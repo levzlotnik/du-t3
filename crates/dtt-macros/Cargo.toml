@@ -4,12 +4,13 @@ version.workspace = true
 edition.workspace = true
 
 # All macros in one crate: `dtt!` is the single entry point; node kinds are
-# productions inside it. T2 populates the compiler phases
-# (syntax/parse/analyze/plan/emit); for now only the placeholder entry point
-# exists. Emitted code references `dtt::…` paths but this crate mints tokens,
-# not values — no hard dependency on `dtt`. Deps (declared at the workspace
-# level): `proc-macro2`, `quote`; NOT `syn` — the grammar is ours.
+# productions inside it. Emitted code references `dtt::…` paths but this crate
+# mints tokens, not values — no hard dependency on `dtt`. Deps (declared at
+# the workspace level): `proc-macro2`, `quote`; NOT `syn` — the grammar is
+# ours.
 [lib]
 proc-macro = true
 
 [dependencies]
+proc-macro2 = { workspace = true }
+quote = { workspace = true }
