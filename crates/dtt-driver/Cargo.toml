@@ -1,0 +1,12 @@
+[package]
+name = "dtt-driver"
+version.workspace = true
+edition.workspace = true
+
+# The `rustc_driver` pass (T7+, per `full_project.md` §`dtt-driver`). Rides
+# `rustc_private` — unstable, version-locked internals (the Clippy/Miri
+# situation): pinned to the corpus-validated rustc (1.91.1). A
+# post-expansion, type-checking-time pass: it reads trait-solver verdicts
+# (never a second kernel), so it is also pinned to the same nightly-adjacent
+# version discipline as the corpus itself. No code yet.
+[dependencies]

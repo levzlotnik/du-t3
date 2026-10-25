@@ -24,7 +24,7 @@ empty crate shells for `crates/dtt-macros/`, `crates/dtt-corpus/`, `crates/dtt-d
      the no-large-elimination guard), `Assert` (+ blanket).
    - `src/univ/algebra.rs` — `LSucc` (L0→L1, L1→L2, **NO impl for L2** — the Girard cap),
      `LMax` (6 concrete cross rows + `impl<U: Univ> LMax<U> for U { type Out = U; }`,
-     the reflexive blanket; NO `LSucc` analog), the seals (`SealedLSucc`/`SealedLMax`
+     the reflexive blanket; NO `LSucc` analog), the seals (`SealUniv`/`SealedLMax`
      as in base.rs, blanket-implemented for `U: Univ` inside the module),
      `Max`/`Succ` aliases, `OfTerm`/`OfType`.
    - `src/eq.rs` — the foundational Eq module: Prop-tier formation (`AsProp`,

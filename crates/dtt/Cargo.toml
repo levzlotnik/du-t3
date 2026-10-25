@@ -1,0 +1,9 @@
+[package]
+name = "dtt"
+version.workspace = true
+edition.workspace = true
+
+# The foundation crate has no dependencies: rustc is the kernel, and this
+# crate only arranges types for it. Pinned to the corpus-validated rustc
+# (1.91.1) behavior.
+[dependencies]
