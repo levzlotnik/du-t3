@@ -606,6 +606,85 @@ fn decl_zfn_emission_matches_probe16_listbinop_golden() {
     assert!(!tokens.contains("where"), "a ride leaked into: {tokens}");
 }
 
+// ══════════════════════════════════════════════════════════════════════════
+// T6 — the zfn golden: probe-16's Concat (the subscription)
+// ══════════════════════════════════════════════════════════════════════════
+
+/// The Concat surface — the corpus's zfn use case (see
+/// `crates/dtt-corpus/src/lib.rs`'s T6 block); keep the two in lockstep.
+const ZFN_CONCAT_SURFACE: &str = r#"
+    zfn Concat: ListBinOp<
+        U: Universe,
+        T: Type<U>,
+        L1: List::AsTrait<U = U, T = T>,
+        L2: List::AsTrait<U = U, T = T>
+    > {
+        match L1 as List::AsTrait<U = U, T = T> {
+            List::Nil<U, T> => L2,
+            List::Cons<Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> =>
+                List::Cons<U, T, Head, Concat::Apply<Tail, L2>>,
+        }
+    }"#;
+
+/// The probe-16 golden's Concat subtree.
+fn golden_zfn_items() -> Vec<Item> {
+    let golden_src = include_str!("../../../tmp/probe-16/pos.rs");
+    let stream = TokenStream::from_str(golden_src).expect("pos.rs tokenizes");
+    let tokens: Vec<TokenTree> = stream.into_iter().collect();
+    let root = walk(&tokens);
+    find_mod(&root, "Concat")
+        .unwrap_or_else(|| panic!("pos.rs declares pub mod Concat"))
+        .to_vec()
+}
+
+/// **The zfn golden (T6).** The emission for the Concat surface must carry
+/// the same item inventory as probe-16's hand-validated Concat — every
+/// struct, impl head, ATB, GAT, and alias, in the same nesting — modulo
+/// the path prefixes normalized by the walker (`crate::univ::` → `dtt::`;
+/// the emission's `dtt::`-imports + the 2-segment `{Domain}::` spellings
+/// match the golden's `use crate::{..}` spellings).
+///
+/// **The where-clause pins** (the walker skips where-clauses by design):
+/// the golden's two FORCED deviations ride as raw strings — the RECURSION
+/// CLAUSE on the Cons arm's decl-family impl and the **p16 CASCADE RIDE**
+/// on its ctor-keyed TMD impl (rustc's own suggested clause,
+/// err-pos-pass1-specform.txt) — one clause, two occurrences, pinned
+/// verbatim:
+///
+/// ```text
+/// InputRec<Tail, L2>: ListBinOp::TypeMotiveDomain<U, T, M>
+/// ```
+#[test]
+fn zfn_emission_matches_probe16_concat_golden() {
+    let root = expanded_items(ZFN_CONCAT_SURFACE);
+    let mine = find_mod(&root, "Concat")
+        .expect("the emission expands to pub mod Concat")
+        .to_vec();
+    assert_inventory_eq(mine, golden_zfn_items(), "probe-16 Concat");
+
+    // ── the where-clause pins (over the raw emitted tokens): exactly the
+    //    two forced rides — the absorber + the cascade — nothing else.
+    let stream = TokenStream::from_str(ZFN_CONCAT_SURFACE).expect("the fixture tokenizes");
+    let block = {
+        let mut cursor = crate::parse::Cursor::new(stream);
+        crate::parse::parse_dtt_block(&mut cursor).expect("the fixture surface parses")
+    };
+    assert_eq!(block.nodes.len(), 1, "the fixture surface is one node");
+    let plan = crate::analyze::plan_node(&block.nodes[0]).expect("the fixture surface analyzes");
+    let tokens = crate::emit::emit_node(&plan).to_string();
+    let clause = "InputRec < Tail , L2 > : ListBinOp :: TypeMotiveDomain < U , T , M >";
+    assert_eq!(
+        tokens.matches(clause).count(),
+        2,
+        "the recursion clause + the cascade ride must both appear verbatim:\n{tokens}"
+    );
+    assert_eq!(
+        tokens.matches("where").count(),
+        2,
+        "exactly the two clauses (the family impl's + the TMD cascade):\n{tokens}"
+    );
+}
+
 fn golden_schema_items() -> Vec<Item> {
     let golden_src = include_str!("../../../tmp/probe-10/pos.rs");
     let stream = TokenStream::from_str(golden_src).expect("pos.rs tokenizes");

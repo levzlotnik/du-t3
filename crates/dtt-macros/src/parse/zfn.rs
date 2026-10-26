@@ -8,27 +8,28 @@ use crate::syntax::zfn::{Arm, CongrTactic, CtorPattern, Match, ZfnDef};
 
 use super::bound::parse_telescope_opt;
 use super::cursor::{join, Cursor};
-use super::decl_zfn::parse_codomain;
 use super::expr::{parse_as_trait_ref, parse_expr};
 use super::zenum::parse_ctor_arg;
 use super::{comma_list_until_end, comma_list_until_punct, expect_end, parse_body_item};
 
-/// `zfn_def ::= "zfn" ident telescope? ":" codomain "{" body "}"`
+/// `zfn_def ::= "zfn" ident ":" decl_path telescope? "{" body "}"`
 ///
-/// The telescope is restated in full (the local-macro ruling).
+/// The telescope is restated in full (the local-macro ruling); the decl is
+/// referenced by name → path only (the emitted module sits at the user
+/// crate's root — the convention's cross-item linking layer).
 pub fn parse(cur: &mut Cursor) -> Result<ZfnDef, Error> {
     let start = cur.expect_keyword("zfn")?;
     let name = cur.expect_ident()?;
-    let restated_telescope = parse_telescope_opt(cur)?;
     cur.expect_punct(':')?;
-    let target = parse_codomain(cur)?;
+    let decl = cur.expect_ident()?;
+    let restated_telescope = parse_telescope_opt(cur)?;
     let group = cur.expect_group(Delimiter::Brace)?;
     let mut inner = Cursor::new(group.stream());
     let body = parse_body_item(&mut inner)?;
     expect_end(&mut inner)?;
     Ok(ZfnDef {
         name,
-        target,
+        decl,
         restated_telescope,
         body,
         span: join(start, cur.last_span()),

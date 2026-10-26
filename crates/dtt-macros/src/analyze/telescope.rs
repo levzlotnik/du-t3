@@ -584,18 +584,37 @@ enum PiTag<'a> {
     Judgement(&'a Expr),
 }
 
-/// The decl zfn analysis: telescope → coords + record fields, the codomain
-/// per-site, the level fold + its rides ledger — the plan that decides the
-/// entire probe-16 ListBinOp emission.
-pub fn plan_decl_zfn(def: &DeclZfnDef) -> Result<DeclZfnPlan, Error> {
+/// The classified coord-scheme telescope — shared by the decl zfn slice
+/// (T5) and the restated zfn telescope (T6): the coords, the `Domain`
+/// record's fields, and the level-fold pieces (decl zfn only).
+pub(crate) struct PiTelescope {
+    /// The coordinate telescope (`U: Universe`, `T: Type<U>`).
+    pub coords: Vec<PiCoord>,
+    /// The term-arg telescope (the `Domain` record's fields).
+    pub fields: Vec<PiField>,
+    /// The level-fold pieces, in telescope order (the decl zfn's `InU`
+    /// alias body — unused by the zfn slice).
+    pub pieces: Vec<LevelTree>,
+    /// Every telescope name, in order (the coord-resolution table).
+    pub coord_names: Vec<String>,
+}
+
+/// The shared coord-scheme telescope classification (p16 §7e ruling 1):
+/// name hygiene (pairwise-distinct, no fixed-name collisions), then the
+/// `Universe`/`Type<W>` binders → coords and the `D::AsTrait<..>`/
+/// `TypeCheck<..>` binders → record fields, with the per-site bound
+/// resolution and the level-fold pieces in telescope order.
+pub(crate) fn classify_pi_telescope(
+    telescope: &crate::syntax::telescope::Telescope,
+) -> Result<PiTelescope, Error> {
     // ── name hygiene: coords + fields pairwise distinct, no fixed-name
     //    collisions with the emitted module tree.
     let mut names: HashSet<String> = HashSet::new();
-    for b in &def.telescope.bounds {
+    for b in &telescope.bounds {
         check_pi_fixed(&b.ident)?;
         if !names.insert(b.ident.to_string()) {
             return Err(analyze_err(
-                format!("duplicate name `{}` in the decl zfn telescope", b.ident),
+                format!("duplicate name `{}` in the telescope", b.ident),
                 b.ident.span(),
             ));
         }
@@ -603,7 +622,7 @@ pub fn plan_decl_zfn(def: &DeclZfnDef) -> Result<DeclZfnPlan, Error> {
 
     // ── pass 1: tag the telescope (coords vs term args). ──
     let mut tagged: Vec<(&Bound, PiTag)> = Vec::new();
-    for b in &def.telescope.bounds {
+    for b in &telescope.bounds {
         let tag = match &b.rhs {
             BoundRhs::Universe { .. } => PiTag::Univ,
             BoundRhs::Type(level) => PiTag::Type(level),
@@ -612,7 +631,7 @@ pub fn plan_decl_zfn(def: &DeclZfnDef) -> Result<DeclZfnPlan, Error> {
             BoundRhs::EqSugar(..) => {
                 return Err(analyze_err(
                     "hypothesis telescope bounds (`H: A = B` — the Eq sugar) are the Prop \
-                     tier's term-arg form; the decl zfn slice emits the Type tier (the \
+                     tier's term-arg form; this slice emits the Type tier (the \
                      Prop-tier Pi is T7/T9's)",
                     b.span,
                 ));
@@ -621,7 +640,7 @@ pub fn plan_decl_zfn(def: &DeclZfnDef) -> Result<DeclZfnPlan, Error> {
                 return Err(analyze_err(
                     format!(
                         "user-trait bounds (`{}`) are the zstruct telescope's coordinate \
-                         form; a decl zfn telescope is `Universe`/`Type<..>` coordinates \
+                         form; this telescope is `Universe`/`Type<..>` coordinates \
                          plus `D::AsTrait<..>`/`TypeCheck<..>` term args",
                         t.traits[0]
                     ),
@@ -710,7 +729,27 @@ pub fn plan_decl_zfn(def: &DeclZfnDef) -> Result<DeclZfnPlan, Error> {
         }
     }
 
+    Ok(PiTelescope {
+        coords,
+        fields,
+        pieces,
+        coord_names,
+    })
+}
+
+/// The decl zfn analysis: telescope → coords + record fields, the codomain
+/// per-site, the level fold + its rides ledger — the plan that decides the
+/// entire probe-16 ListBinOp emission.
+pub fn plan_decl_zfn(def: &DeclZfnDef) -> Result<DeclZfnPlan, Error> {
+    // ── the shared coord-scheme classification (name hygiene, coords,
+    //    fields, the fold pieces) — T6's restated zfn telescope shares it.
+    let tel = classify_pi_telescope(&def.telescope)?;
+    let coords = tel.coords;
+    let fields = tel.fields;
+    let coord_names = tel.coord_names;
+
     // ── the codomain — per-site resolved; the return piece joins the fold. ──
+    let mut pieces = tel.pieces;
     let codomain = match &def.codomain {
         Codomain::AsTrait(r) => {
             pieces.push(LevelTree::OfType {
@@ -947,6 +986,21 @@ fn pi_as_trait_bound(
     })
 }
 
+/// The domain of a `D::AsTrait<..>` field bound (the membership's owner) —
+/// `pi_as_trait_bound`'s `crate::{Domain}::AsTrait` chain, second segment.
+/// `None` for every other bound shape (a `TypeCheck` judgement).
+pub(crate) fn pi_bound_domain(b: &SiteBound) -> Option<&Ident> {
+    let chain = b.chain.first()?;
+    if chain.len() == 3
+        && chain[0].to_string() == convention::user::CRATE
+        && chain[2].to_string() == convention::traits::AS_TRAIT
+    {
+        Some(&chain[1])
+    } else {
+        None
+    }
+}
+
 /// `D::AsType<Val1, ..>` — the term-position spelling of an `AsTrait` ref,
 /// for the level fold's `OfType` piece (some_thoughts.md's verbatim rule:
 /// the coord names drop, the VALUES keep their order).
@@ -978,8 +1032,9 @@ fn pi_as_type_expr(r: &AsTraitRef, coord_names: &[String]) -> Result<SiteExpr, E
 
 /// A surface name that would collide with a fixed name of the Pi's emission
 /// — the module tree's items, the minted ATB/param names, and the kernel
-/// traits the emission imports unqualified — is rejected.
-fn check_pi_fixed(id: &Ident) -> Result<(), Error> {
+/// traits the emission imports unqualified — is rejected. (Shared with the
+/// zfn slice's pattern bindings — T6.)
+pub(crate) fn check_pi_fixed(id: &Ident) -> Result<(), Error> {
     const FIXED: &[&str] = &[
         // the module tree
         convention::modules::FORMATION,

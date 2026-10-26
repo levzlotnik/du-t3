@@ -62,6 +62,10 @@ pub mod traits {
     pub const TYPE_MOTIVE_DOMAIN: &str = "TypeMotiveDomain";
     /// The zenum ctor intro trait — p07:120 (`pub trait Intro`).
     pub const INTRO: &str = "Intro";
+    /// The decl family's output ATB — p16:261 (`type Out: List::AsTrait<..>`
+    /// — the ListBinOp family); the arms fill it (p16:387 `type Out = L2`)
+    /// and the subscription double-projects it (p16:464 `::Out`).
+    pub const OUT: &str = "Out";
     /// The eliminator term — p07:270 (`congr::Ind`, also `double::Ind`:410).
     pub const IND: &str = "Ind";
     /// The intro-local seal — `mod sealed { pub trait SealIntro {} }` inside
@@ -107,6 +111,12 @@ pub mod minted {
     pub const FN: &str = "Fn";
     /// THE call surface — p16:342 (`pub type Apply<F, Input>`).
     pub const APPLY: &str = "Apply";
+    /// The subscription's interface carrier — p16:454 (`pub struct
+    /// Body<U, T>`), p16:466 (`Fn<U, T> = Lambda<Body<U, T>>`).
+    pub const BODY: &str = "Body";
+    /// The capture motive wrapper's param — p16:443 (`pub struct
+    /// CapMotive<C>`).
+    pub const CAP_PARAM: &str = "C";
     /// The raw fold alias — p16:292 (`pub type InU<U, T> = Max<…>`).
     pub const IN_U: &str = "InU";
     /// `I` — the zstruct Interface param (`Data<I: Interface>`, p10:641).

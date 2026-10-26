@@ -73,10 +73,11 @@ const DECL_ZFN_EQ_SUGAR: &str = r#"
 decl zfn F<U: Universe>: Concat::Apply<U, U> = U;"#;
 
 const ZFN_CONCAT: &str = r#"
-zfn Concat<U: Universe, T: Type<U>,
+zfn Concat: ListBinOp<
+    U: Universe, T: Type<U>,
     L1: List::AsTrait<U = U, T = T>,
-    L2: List::AsTrait<U = U, T = T>,
->: List::AsTrait<U = U, T = T>
+    L2: List::AsTrait<U = U, T = T>
+>
 {
     match L1 as List::AsTrait<U = U, T = T> {
         List::Nil<U, T> => L2,
@@ -86,13 +87,13 @@ zfn Concat<U: Universe, T: Type<U>,
 }"#;
 
 const ZFN_CONCATCONGR: &str = r#"
-zfn ConcatCongr<
+zfn ConcatCongr: EqConcat<
     U: Universe, T: Type<U>,
     L: List::AsTrait<U = U, T = T>,
     L1: List::AsTrait<U = U, T = T>,
     L2: List::AsTrait<U = U, T = T>,
-    H_Eq: L1 = L2,
->: Concat::Apply<U, T, L, L1> = Concat::Apply<U, T, L, L2>
+    H_Eq: L1 = L2
+>
 {
     Eq::congr!(H_Eq: L1 = L2, Z => Concat::Apply<U, T, L, Z>)
 }"#;
@@ -405,14 +406,9 @@ fn zfn_concat_parses() {
         panic!("not a zfn");
     };
     assert_eq!(id(&def.name), "Concat");
+    // the decl is referenced by name → path only (the local-macro ruling):
+    assert_eq!(id(&def.decl), "ListBinOp");
     assert_eq!(def.restated_telescope.bounds.len(), 4);
-    match &def.target {
-        Codomain::AsTrait(r) => {
-            assert_eq!(id(&r.domain), "List");
-            assert_eq!(r.args.len(), 2);
-        }
-        other => panic!("Concat's target should be AsTrait, got {other:?}"),
-    }
     let ZfnBody::Match(m) = &def.body else {
         panic!("Concat's body should be a match");
     };
@@ -424,10 +420,12 @@ fn zfn_concat_parses() {
     let nil_arm = &m.arms[0];
     assert_eq!(id(&nil_arm.pattern.name), "Nil");
     assert_eq!(id(nil_arm.pattern.domain.as_ref().unwrap()), "List");
+    assert_eq!(nil_arm.pattern.args.len(), 2); // the coord re-instantiations
     assert!(matches!(&nil_arm.rhs, ZfnBody::Expr(e) if id_match(e, "L2")));
 
-    // Cons arm: pattern with two fresh bindings; RHS a Cons whose last arg
-    // is the recursive call `Concat::Apply<Tail, L2>` (the IH surface form).
+    // Cons arm: pattern with two fresh bindings (the coords omitted at the
+    // surface — the ctor point inherits the scrutinee's); RHS a Cons whose
+    // last arg is the recursive call `Concat::Apply<Tail, L2>` (the IH).
     let cons_arm = &m.arms[1];
     assert_eq!(id(&cons_arm.pattern.name), "Cons");
     assert_eq!(cons_arm.pattern.args.len(), 2);
@@ -453,6 +451,7 @@ fn zfn_concatcongr_parses() {
         panic!("not a zfn");
     };
     assert_eq!(id(&def.name), "ConcatCongr");
+    assert_eq!(id(&def.decl), "EqConcat");
     assert_eq!(def.restated_telescope.bounds.len(), 6);
     match &def.restated_telescope.bounds[5].rhs {
         BoundRhs::EqSugar(lhs, rhs) => {
@@ -461,7 +460,6 @@ fn zfn_concatcongr_parses() {
         }
         other => panic!("H_Eq's bound should be EqSugar, got {other:?}"),
     }
-    assert!(matches!(def.target, Codomain::EqSugar(_, _)));
     let ZfnBody::Tactic(t) = &def.body else {
         panic!("ConcatCongr's body should be the congr tactic");
     };
@@ -878,7 +876,7 @@ fn unknown_node_kind_errors() {
 
 #[test]
 fn malformed_congr_errors() {
-    let err = parse_err("zfn F: A = A { Eq::congr!(H: A = A) }");
+    let err = parse_err("zfn F: EqPi<H: A = A> { Eq::congr!(H: A = A) }");
     assert!(matches!(
         err.inner,
         ErrorKind::Parse(ParseErrorKind::ExpectedPunct { ch: ',' })
@@ -889,11 +887,10 @@ fn malformed_congr_errors() {
 
 #[test]
 fn each_not_yet_kind_expands_to_not_yet_emitted() {
-    // T3: the zstruct emits; T4: the zenum emits; T5: the decl zfn emits
-    // (the Type-tier codomain); the remaining three kinds still report
-    // themselves.
+    // T3: the zstruct emits; T4: the zenum emits; T5: the decl zfn emits;
+    // T6: the zfn emits (the match lowering); the remaining two kinds
+    // still report themselves.
     let cases = [
-        ("zfn", "zfn F: A = A { Eq::congr!(H: A = A, Z => Z) }"),
         ("theorem", "theorem T: A = A;"),
         ("proof", "proof T { Eq::Refl<A> }"),
     ];
@@ -1282,4 +1279,321 @@ fn level_fold_param_vs_param_telescope_carries_the_lmax_ride() {
     let folded = level_fold::fold([const_leaf("L0"), const_leaf("L1")].into());
     assert_eq!(folded.tree.key(), "Max<dtt::L0, dtt::L1>");
     assert!(folded.rides.is_empty());
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// T6 — the zfn emission + the IH-classification matrix (rustc-free)
+// ══════════════════════════════════════════════════════════════════════════
+
+/// The Concat surface — the corpus's `dtt!` block's T6 node (see
+/// `crates/dtt-corpus/src/lib.rs`); the golden structural test walks this
+/// emission against `tmp/probe-16/pos.rs`'s Concat.
+const ZFN_CONCAT_SURFACE: &str = r#"
+    zfn Concat: ListBinOp<
+        U: Universe,
+        T: Type<U>,
+        L1: List::AsTrait<U = U, T = T>,
+        L2: List::AsTrait<U = U, T = T>
+    > {
+        match L1 as List::AsTrait<U = U, T = T> {
+            List::Nil<U, T> => L2,
+            List::Cons<Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> =>
+                List::Cons<U, T, Head, Concat::Apply<Tail, L2>>,
+        }
+    }"#;
+
+fn zfn_plan(src: &str) -> crate::plan::zfn::ZfnPlan {
+    let ts = TokenStream::from_str(src).unwrap();
+    let mut cursor = crate::parse::Cursor::new(ts);
+    let block = parse_dtt_block(&mut cursor).unwrap();
+    let crate::syntax::Node::Zfn(def) = &block.nodes[0] else {
+        panic!("not a zfn node");
+    };
+    crate::analyze::r#match::plan_zfn(def).expect("the fixture surface analyzes")
+}
+
+#[test]
+fn zfn_concat_emits_the_probe16_subscription() {
+    let out = expand_str(ZFN_CONCAT_SURFACE);
+    assert!(!out.contains("compile_error"), "got: {out}");
+    for expected in [
+        "pub mod Concat",
+        // the body-minted motive key:
+        "impl ListBinOp :: TypeMotive for M",
+        // the record + the Domain impl:
+        "pub struct InputRec < L1 , L2 >",
+        "ListBinOp :: formation :: Domain < U , T > for InputRec < L1 , L2 >",
+        // the arms — the handler struct + the three impls (Nil's full set,
+        // the Cons recursion pieces):
+        "pub struct Arm__Nil < U , T , L2 >",
+        "dtt :: TypeFamily for Arm__Nil < U , T , L2 >",
+        "List :: elim :: TypeFamily < List :: Nil < U , T > > for Arm__Nil < U , T , L2 >",
+        "ListBinOp :: TypeFamily < U , T , InputRec < List :: Nil < U , T > , L2 > > for Arm__Nil < U , T , L2 >",
+        "type Out = L2 ;",
+        "pub struct Arm__Cons < U , T , L2 , Head , Tail >",
+        "List :: elim :: TypeFamily < List :: Cons < U , T , Head , Tail > > for Arm__Cons < U , T , L2 , Head , Tail >",
+        // the recursive arm's Out — the double projection (the IH fiber):
+        "< < InputRec < Tail , L2 > as ListBinOp :: TypeMotiveDomain < U , T , M > > :: TypeInd as ListBinOp :: TypeFamily < U , T , InputRec < Tail , L2 > > > :: Out",
+        // the ctor-keyed TMD impls (the motive GAT mirror):
+        "ListBinOp :: TypeMotiveDomain < U , T , M > for InputRec < List :: Nil < U , T > , L2 >",
+        "ListBinOp :: TypeMotiveDomain < U , T , M > for InputRec < List :: Cons < U , T , Head , Tail > , L2 >",
+        "type TypeInd = Arm__Cons < U , T , L2 , Head , Tail >",
+        // the exhaustiveness witness — the scrutinee motive with the IH
+        // GAT param (law 5):
+        "pub struct Capture < U , T , L2 >",
+        "pub struct CapMotive < C >",
+        "List :: elim :: TypeMotive < U , T > for CapMotive < Capture < U , T , L2 > >",
+        "IH_Tail : List :: elim :: TypeFamily < Tail >",
+        // the subscription — the double-projection Compute, the aliases:
+        "ListBinOp :: Interface for Body < U , T >",
+        "type Compute < Input : ListBinOp :: TypeMotiveDomain < U , T , M > > = < < Input as ListBinOp :: TypeMotiveDomain < U , T , M > > :: TypeInd as ListBinOp :: TypeFamily < U , T , Input > > :: Out",
+        "pub type Fn < U , T > = ListBinOp :: Lambda < Body < U , T > >",
+        "pub type Apply < U , T , L1 , L2 > = < Fn < U , T > as ListBinOp :: AsTrait > :: Compute < InputRec < L1 , L2 > >",
+    ] {
+        assert!(out.contains(expected), "missing `{expected}` in:\n{out}");
+    }
+}
+
+#[test]
+fn zfn_concat_pins_the_recursion_clause_and_the_cascade_ride() {
+    // THE where-clause pins (the golden walker skips where-clauses — these
+    // two strings are asserted against probe-16's Concat verbatim, the way
+    // T4 pinned the zenum routing clauses): the RECURSION CLAUSE on the
+    // Cons arm's decl-family impl and the p16 CASCADE RIDE on its TMD
+    // impl — one clause, TWO occurrences.
+    let out = expand_str(ZFN_CONCAT_SURFACE);
+    let clause = "InputRec < Tail , L2 > : ListBinOp :: TypeMotiveDomain < U , T , M >";
+    let count = out.matches(clause).count();
+    assert_eq!(
+        count, 2,
+        "the absorber must ride exactly the family impl + the TMD impl (found {count}) in:\n{out}"
+    );
+    assert_eq!(out.matches("where").count(), 2, "exactly the two clauses: {out}");
+    // the direct-form call: no other rides anywhere.
+    assert!(!out.contains("LSucc"), "got: {out}");
+}
+
+#[test]
+fn zfn_direct_form_call_classification() {
+    // Concat's own call — `Concat::Apply<Tail, L2>` — is DIRECT-FORM (the
+    // record args are exactly a binding + a capture): one clause, keyed by
+    // the per-binding absorber shape; the motive's IH GAT param mirrors it.
+    let plan = zfn_plan(ZFN_CONCAT_SURFACE);
+    assert_eq!(plan.arms.len(), 2);
+    let nil = &plan.arms[0];
+    assert!(nil.clauses.is_empty(), "the Nil arm has no recursive calls");
+    let cons = &plan.arms[1];
+    assert_eq!(cons.clauses.len(), 1);
+    assert_eq!(cons.clauses[0].key, "Tail, L2");
+    // the recursive binding mints the IH GAT param; the TypeCheck one does
+    // not:
+    let tail = cons.bindings.iter().find(|b| b.name.to_string() == "Tail").unwrap();
+    let head = cons.bindings.iter().find(|b| b.name.to_string() == "Head").unwrap();
+    assert!(tail.recursive);
+    assert!(!head.recursive);
+    // the RHS's single Ih node is the direct-form call.
+    fn count_ih(r: &crate::plan::zfn::ZfnRhs) -> usize {
+        match r {
+            crate::plan::zfn::ZfnRhs::Path { args, .. } => args.iter().map(count_ih).sum(),
+            crate::plan::zfn::ZfnRhs::Ih(ih) => {
+                1 + ih.args.iter().map(count_ih).sum::<usize>()
+            }
+        }
+    }
+    fn direct_forms(r: &crate::plan::zfn::ZfnRhs, out: &mut Vec<bool>) {
+        match r {
+            crate::plan::zfn::ZfnRhs::Path { args, .. } => args.iter().for_each(|a| direct_forms(a, out)),
+            crate::plan::zfn::ZfnRhs::Ih(ih) => {
+                out.push(ih.direct_form);
+                ih.args.iter().for_each(|a| direct_forms(a, out));
+            }
+        }
+    }
+    assert_eq!(count_ih(&cons.rhs), 1);
+    let mut forms = Vec::new();
+    direct_forms(&cons.rhs, &mut forms);
+    assert_eq!(forms, vec![true], "Concat's call is direct-form");
+}
+
+#[test]
+fn zfn_modified_args_call_mints_the_per_call_site_clause() {
+    // A MODIFIED-ARGS call — any synthesized record arg (here `L2`'s slot
+    // is a ctor app) — mints its own clause keyed by the call's ACTUAL
+    // coordinates, in ADDITION to (or instead of) the per-binding shape;
+    // the fiber still lowers to the double projection over them.
+    let src = r#"
+        zfn Snoc: ListBinOp<
+            U: Universe, T: Type<U>,
+            L1: List::AsTrait<U = U, T = T>,
+            L2: List::AsTrait<U = U, T = T>
+        > {
+            match L1 as List::AsTrait<U = U, T = T> {
+                List::Nil<U, T> => L2,
+                List::Cons<Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> =>
+                    List::Cons<U, T, Head, Snoc::Apply<Tail, List::Cons<U, T, Head, List::Nil<U, T>>>>,
+            }
+        }"#;
+    let plan = zfn_plan(src);
+    let cons = &plan.arms[1];
+    // two calls' worth of clauses: the direct-form one (Tail, L2 → wait —
+    // no direct call here) — the ONE call is modified-args: its clause is
+    // keyed by the call's actual coordinates.
+    assert_eq!(cons.clauses.len(), 1);
+    let clause = &cons.clauses[0];
+    assert_eq!(
+        clause.key,
+        "Tail, List::Cons<U, T, Head, List::Nil<U, T>>",
+        "the per-call-site clause is keyed by the call's actual coordinates"
+    );
+    let out = expand_str(src);
+    assert!(
+        out.contains("InputRec < Tail , List :: Cons < U , T , Head , List :: Nil < U , T > > > : ListBinOp :: TypeMotiveDomain < U , T , M >"),
+        "the per-call-site clause must be spelled at the call's coordinates: {out}"
+    );
+    // the fiber lowers over the same coordinates:
+    assert!(
+        out.contains("< < InputRec < Tail , List :: Cons < U , T , Head , List :: Nil < U , T > > >"),
+        "the double projection rides the call's coordinates: {out}"
+    );
+    let mut forms = Vec::new();
+    fn direct_forms2(r: &crate::plan::zfn::ZfnRhs, out: &mut Vec<bool>) {
+        match r {
+            crate::plan::zfn::ZfnRhs::Path { args, .. } => args.iter().for_each(|a| direct_forms2(a, out)),
+            crate::plan::zfn::ZfnRhs::Ih(ih) => {
+                out.push(ih.direct_form);
+                ih.args.iter().for_each(|a| direct_forms2(a, out));
+            }
+        }
+    }
+    direct_forms2(&cons.rhs, &mut forms);
+    assert_eq!(forms, vec![false], "the synthesized-arg call is modified-args");
+}
+
+#[test]
+fn zfn_rejections() {
+    // the top-level body must be a match (the T2 hand-forward):
+    let out = expand_str("zfn F: ListBinOp<U: Universe, T: Type<U>> { L2 }");
+    assert!(out.contains("the zfn body must be a"), "got: {out}");
+    // the tactic bodies are a future slice:
+    let out = expand_str("zfn F: EqPi<H: A = B> { Eq::congr!(H: A = B, Z => Z) }");
+    assert!(out.contains("the tactic bodies"), "got: {out}");
+    // nested matches are a future slice:
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match L1 as List::AsTrait<U = U, T = T> {
+                List::Nil<U, T> => match L2 as List::AsTrait<U = U, T = T> { List::Nil<U, T> => L2 },
+            }
+        }"#);
+    assert!(out.contains("nested matches"), "got: {out}");
+    // the tactic ARM RHS is a future slice (the analysis rejects it before
+    // rustc ever sees the hypothesis-less congr):
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match L1 as List::AsTrait<U = U, T = T> {
+                List::Nil<U, T> => Eq::congr!(H: L1 = L1, Z => Z),
+            }
+        }"#);
+    assert!(out.contains("the tactic arm RHS"), "got: {out}");
+    // the scrutinee must be a term arg:
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match U as List::AsTrait<U = U, T = T> { List::Nil<U, T> => L2 }
+        }"#);
+    assert!(out.contains("is not a term argument"), "got: {out}");
+    // the scrutinee spelling must match the field's bound domain:
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match L1 as Nat::AsTrait<U = U, T = T> { List::Nil<U, T> => L2 }
+        }"#);
+    assert!(out.contains("does not match the scrutinee's telescope bound"), "got: {out}");
+    // a fixed-level scrutinee domain (no coords) is a future slice:
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, N: Nat::AsTrait> {
+            match N as Nat::AsTrait { Nat::Zero => N }
+        }"#);
+    assert!(out.contains("fixed-level scrutinee domain"), "got: {out}");
+    // duplicate arms are E0119 downstream — rejected at analysis:
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match L1 as List::AsTrait<U = U, T = T> {
+                List::Nil<U, T> => L2,
+                List::Nil<U, T> => L2,
+            }
+        }"#);
+    assert!(out.contains("duplicate arm"), "got: {out}");
+    // the arm's pattern domain must name the scrutinee's:
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match L1 as List::AsTrait<U = U, T = T> { Nat::Zero => L2 }
+        }"#);
+    assert!(out.contains("does not match the scrutinee's domain"), "got: {out}");
+    // an unknown RHS name is rejected (with the scope listed):
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match L1 as List::AsTrait<U = U, T = T> { List::Nil<U, T> => L3 }
+        }"#);
+    assert!(out.contains("`L3` is not in scope"), "got: {out}");
+    // the scrutinee itself is NOT in scope at an arm:
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match L1 as List::AsTrait<U = U, T = T> { List::Nil<U, T> => L1 }
+        }"#);
+    assert!(out.contains("`L1` is not in scope"), "got: {out}");
+    // a foreign Apply call is a future form:
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match L1 as List::AsTrait<U = U, T = T> {
+                List::Nil<U, T> => L2,
+                List::Cons<Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> =>
+                    List::Cons<U, T, Head, Other::Apply<Tail, L2>>,
+            }
+        }"#);
+    assert!(out.contains("a foreign `Apply` call"), "got: {out}");
+    // the recursive call's arity is checked (the record args):
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match L1 as List::AsTrait<U = U, T = T> {
+                List::Nil<U, T> => L2,
+                List::Cons<Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> =>
+                    List::Cons<U, T, Head, F::Apply<Tail>>,
+            }
+        }"#);
+    assert!(out.contains("the recursive call surface takes the record args"), "got: {out}");
+    // the fully explicit call form validates the coord prefix:
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match L1 as List::AsTrait<U = U, T = T> {
+                List::Nil<U, T> => L2,
+                List::Cons<Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> =>
+                    List::Cons<U, T, Head, F::Apply<T, U, Tail, L2>>,
+            }
+        }"#);
+    assert!(out.contains("the fully explicit call form prefixes"), "got: {out}");
+    // `Self::` mentions are the interface form:
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match L1 as List::AsTrait<U = U, T = T> { List::Nil<U, T> => Self::L1 }
+        }"#);
+    assert!(out.contains("`Self::` mentions"), "got: {out}");
+    // the coord re-instantiations must match the scrutinee's coords, in order:
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match L1 as List::AsTrait<U = U, T = T> { List::Nil<T, U> => L2 }
+        }"#);
+    assert!(out.contains("re-instantiate the scrutinee's coordinates in order"), "got: {out}");
+    // a pattern binding shadows a telescope name:
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match L1 as List::AsTrait<U = U, T = T> {
+                List::Nil<U, T> => L2,
+                List::Cons<L2: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> => L2,
+            }
+        }"#);
+    assert!(out.contains("shadows a telescope name"), "got: {out}");
+    // fixed names of the emission are rejected at pattern position:
+    let out = expand_str(r#"
+        zfn F: ListBinOp<U: Universe, T: Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>> {
+            match L1 as List::AsTrait<U = U, T = T> { List::Nil<U, T> => L2, List::Cons<Input: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> => L2 }
+        }"#);
+    assert!(out.contains("fixed name"), "got: {out}");
 }

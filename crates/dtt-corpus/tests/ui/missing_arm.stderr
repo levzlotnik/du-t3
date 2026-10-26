@@ -1,0 +1,8 @@
+error[E0046]: not all trait items implemented, missing: `Cons`
+  --> tests/ui/missing_arm.rs:33:9
+   |
+15 |         Cons<U, T, Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>>,
+   |         ---- `Cons` from trait
+...
+33 |         match L1 as List::AsTrait<U = U, T = T> {
+   |         ^^^^^ missing `Cons` in implementation

@@ -10,6 +10,62 @@ use crate::convention;
 use crate::plan::decl_zfn::{LevelTree, Ride};
 use crate::plan::zstruct::{SiteArg, SiteBound, SiteExpr};
 
+/// `use dtt::{A, B};` — the golden's unqualified import style (the module
+/// imports exactly the kernel names it spells unqualified; p16:251's set).
+pub fn dtt_use(names: &[&str], span: Span) -> TokenStream {
+    let dtt = convention::ident(convention::kernel::CRATE, span);
+    let idents: Vec<Ident> = names.iter().map(|n| convention::ident(n, span)).collect();
+    quote_spanned! { span => use #dtt::{#(#idents),*}; }
+}
+
+/// Print a resolved bound — the `+`-chain of paths with the args attaching
+/// to the last entry, the kernel `dtt::` heads stripped (the module's
+/// `use dtt::{..}` covers them; the golden's imported style).
+pub fn bound_tokens(b: &SiteBound) -> TokenStream {
+    let span = b.span;
+    let paths = b
+        .chain
+        .iter()
+        .map(|c| {
+            let segments: Vec<Ident> = if c.len() >= 2
+                && c[0].to_string() == convention::kernel::CRATE
+            {
+                c[1..].to_vec()
+            } else {
+                c.clone()
+            };
+            path(&segments, span)
+        })
+        .collect::<Vec<_>>();
+    let head = match paths.split_first() {
+        None => TokenStream::new(),
+        Some((first, rest)) => {
+            if rest.is_empty() {
+                first.clone()
+            } else {
+                quote_spanned! { span => #first #(+ #rest)* }
+            }
+        }
+    };
+    if b.args.is_empty() {
+        head
+    } else {
+        let args = b.args.iter().map(|a| site_arg(a));
+        quote_spanned! { span => #head <#(#args),*> }
+    }
+}
+
+/// The fn-pointer carrier's type — `PhantomData<fn() -> (A, B, ..)>` /
+/// `PhantomData<fn()>` (emission law 14 — no `?Sized` hazards; the
+/// golden's tuple spelling, p16:361/370/390/442/454).
+pub fn carrier_ty(args: &[Ident], span: Span) -> TokenStream {
+    if args.is_empty() {
+        quote_spanned! { span => fn () }
+    } else {
+        quote_spanned! { span => fn () -> (#(#args),*) }
+    }
+}
+
 /// `mod sealed { pub trait Seal {} }` — the domain-root seal (emission law
 /// 1: `sealed` at the domain root, all implants inside the module).
 pub fn sealed_mod(span: Span) -> TokenStream {

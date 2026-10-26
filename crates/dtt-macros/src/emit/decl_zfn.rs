@@ -85,11 +85,9 @@ pub(crate) fn emit(plan: &DeclZfnPlan) -> TokenStream {
 // ── the small stamps ──
 
 /// `use dtt::{A, B};` — the golden's unqualified style (the module imports
-/// exactly the kernel names it spells unqualified).
+/// exactly the kernel names it spells unqualified) — the shared stamp.
 fn dtt_use(names: &[&str], span: Span) -> TokenStream {
-    let dtt = convention::ident(kernel::CRATE, span);
-    let idents: Vec<Ident> = names.iter().map(|n| convention::ident(n, span)).collect();
-    quote_spanned! { span => use #dtt::{#(#idents),*}; }
+    shared::dtt_use(names, span)
 }
 
 /// `<U: Univ, T: Type<U>>` — the coords as trait/struct params.
@@ -106,42 +104,10 @@ fn coord_params(coords: &[PiCoord], bound_of: impl Fn(&PiCoord) -> &SiteBound) -
     quote_spanned! { span => <#(#params),*> }
 }
 
-/// Print a resolved bound — the `+`-chain with the args attaching to the
-/// last entry, the kernel paths unqualified (the module's `use dtt::{..}`
-/// covers them; the golden's imported style).
+/// Print a resolved bound — the shared strip-`dtt::` printer (the module
+/// imports the kernel names it spells unqualified; the golden's style).
 fn bound_tokens(b: &SiteBound) -> TokenStream {
-    let span = b.span;
-    let paths = b
-        .chain
-        .iter()
-        .map(|c| shared::path(&strip_dtt(c), span))
-        .collect::<Vec<_>>();
-    let head = match paths.split_first() {
-        None => TokenStream::new(),
-        Some((first, rest)) => {
-            if rest.is_empty() {
-                first.clone()
-            } else {
-                quote_spanned! { span => #first #(+ #rest)* }
-            }
-        }
-    };
-    if b.args.is_empty() {
-        head
-    } else {
-        let args = b.args.iter().map(|a| shared::site_arg(a));
-        quote_spanned! { span => #head <#(#args),*> }
-    }
-}
-
-/// Drop the leading `dtt::` from a kernel path (the module imports the
-/// kernel names it spells unqualified).
-fn strip_dtt(segments: &[Ident]) -> Vec<Ident> {
-    if segments.len() >= 2 && segments[0].to_string() == kernel::CRATE {
-        segments[1..].to_vec()
-    } else {
-        segments.to_vec()
-    }
+    shared::bound_tokens(b)
 }
 
 /// The plain coord mentions — `U, T` (the Domain/TMD/TypeFamily param
@@ -228,7 +194,7 @@ fn type_motive_trait(span: Span) -> TokenStream {
 fn type_family_trait(plan: &DeclZfnPlan) -> TokenStream {
     let span = plan.span;
     let family = convention::ident(traits::TYPE_FAMILY, span);
-    let out = convention::ident("Out", span);
+    let out = convention::ident(traits::OUT, span);
     let input = convention::ident(minted::INPUT, span);
     // ONE generics list: the coords, then the Domain point param.
     let mut params: Vec<TokenStream> = plan
@@ -375,11 +341,7 @@ fn formation_body(plan: &DeclZfnPlan) -> TokenStream {
     // (emission law 14 — no `?Sized` hazards).
     let as_type = convention::ident(traits::AS_TYPE, span);
     let coords = coord_names(&plan.coords);
-    let carrier_ty = if coords.is_empty() {
-        quote_spanned! { span => fn () }
-    } else {
-        quote_spanned! { span => fn () -> (#(#coords),*) }
-    };
+    let carrier_ty = shared::carrier_ty(&coords, span);
     let as_type_struct = spans::item(
         span,
         quote_spanned! { span =>

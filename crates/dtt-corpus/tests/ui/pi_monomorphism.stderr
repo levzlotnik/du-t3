@@ -1,13 +1,13 @@
-error[E0271]: type mismatch resolving `<Lambda<Body> as InferType>::Type == AsType<L1, TE1>`
-  --> tests/ui/pi_monomorphism.rs:26:9
+error[E0271]: type mismatch resolving `<Lambda<Body<L0, TInt>> as InferType>::Type == AsType<L1, TE1>`
+  --> tests/ui/pi_monomorphism.rs:28:9
    |
-26 |     h::<ListBinOp::Lambda<Body>>();
-   |         ^^^^^^^^^^^^^^^^^^^^^^^ expected `AsType<L1, TE1>`, found `AsType<L0, TInt>`
+28 |     h::<ListBinOp::Lambda<Concat::Body<dtt::L0, dtt_corpus::TInt>>>();
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `AsType<L1, TE1>`, found `AsType<L0, TInt>`
    |
    = note: expected struct `dtt_corpus::ListBinOp::AsType<L1, TE1>`
               found struct `dtt_corpus::ListBinOp::AsType<L0, TInt>`
 note: required by a bound in `h`
-  --> tests/ui/pi_monomorphism.rs:23:9
+  --> tests/ui/pi_monomorphism.rs:25:9
    |
-23 | fn h<X: dtt::TypeCheck<ListBinOp::AsType<dtt::L1, TE1>>>() {}
+25 | fn h<X: dtt::TypeCheck<ListBinOp::AsType<dtt::L1, TE1>>>() {}
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `h`

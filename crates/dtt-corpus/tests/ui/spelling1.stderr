@@ -1,0 +1,21 @@
+error[E0277]: the trait bound `ListBinOpS1::TypeInd<U, T, ConcatS1::M, Input>: ListBinOpS1::TypeFamily<U, T, Input>` is not satisfied
+   --> tests/ui/spelling1.rs:151:13
+    |
+151 | /             <ListBinOpS1::TypeInd<U, T, M, Input>
+152 | |                 as ListBinOpS1::TypeFamily<U, T, Input>>::Out;
+    | |_____________________________________________________________^ unsatisfied trait bound
+    |
+help: the trait `ListBinOpS1::TypeFamily<U, T, Input>` is not implemented for `ListBinOpS1::TypeInd<U, T, ConcatS1::M, Input>`
+   --> tests/ui/spelling1.rs:28:5
+    |
+ 28 | /     pub struct TypeInd<
+ 29 | |         U: Univ,
+ 30 | |         T: Type<U>,
+ 31 | |         M: TypeMotive,
+ 32 | |         Input: formation::Domain<U, T>,
+ 33 | |     >(
+    | |_____^
+help: consider introducing a `where` clause, but there might be an alternative better way to express this requirement
+    |
+146 |     impl<U: Univ, T: Type<U>> ListBinOpS1::Interface for Body<U, T> where ListBinOpS1::TypeInd<U, T, ConcatS1::M, Input>: ListBinOpS1::TypeFamily<U, T, Input> {
+    |                                                                     ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++

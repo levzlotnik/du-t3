@@ -11,6 +11,7 @@ pub mod zstruct;
 
 use decl_zfn::DeclZfnPlan;
 use zenum::ZenumPlan;
+use zfn::ZfnPlan;
 use zstruct::ZstructPlan;
 
 /// A fully-analyzed node — the emit input (a pure `plan -> TokenStream`).
@@ -22,4 +23,7 @@ pub enum NodePlan {
     /// The decl zfn slice (T5) — the probe-16 ListBinOp emission (the
     /// coord-scheme Pi).
     DeclZfn(DeclZfnPlan),
+    /// The zfn slice (T6) — the probe-16 Concat subscription (the match
+    /// lowering: arms, TMD mirrors, the capture motive, Body/Fn/Apply).
+    Zfn(ZfnPlan),
 }

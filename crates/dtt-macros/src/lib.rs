@@ -5,28 +5,22 @@
 //! name and module-shape constant) and `diagnostics.rs`. THIN `lib.rs`: no
 //! other exports (proc-macro crates cannot export ordinary items).
 //!
-//! **T5 state: the decl zfn slice emits.** T3's zstruct and T4's zenum are
-//! joined by the coord-scheme Pi: a parsed `decl zfn` lowers through
-//! `analyze` (the telescope classification — `Universe`/`Type<..>` binders
-//! are COORDINATES riding `AsTrait`/`Interface`/`AsType`/`Domain` exactly
-//! like `List<U, T>`, the `D::AsTrait<..>`/`TypeCheck<..>` binders are
-//! the `Domain` record's term args; the codomain desugars per-site) plus
-//! `analyze/level_fold.rs` (the argument parse rules → dedup → the RAW
-//! `Max`/`Succ` tree — NEVER normalized by the macro; rustc reduces it
-//! via the reflexive `LMax` blanket — and the rides ledger, law 3), and
-//! `emit/decl_zfn.rs` stamps the probe-16 ListBinOp module shape: the
-//! `Domain` record, the RAW `InU` fold alias, `AsType` +
-//! `InferUniv{Univ = InU}`, `Gate`/sealed, `AsTrait` with `{U, T, M}`
-//! ATBs and the `Compute` GAT (bound `TypeMotiveDomain<Self::U, Self::T,
-//! Self::M>`), the phantom `TypeMotive` + the decl `TypeFamily` + the
-//! witnessed `TypeMotiveDomain` (**`+ Sized` — law 19, mandatory**),
-//! `Interface`, `Lambda` + its two promotion blankets (**zero
-//! where-clauses** — the p14 cap ride is dead under the coord scheme),
-//! and the `Apply` alias. The golden structural test walks
-//! `tmp/probe-16/pos.rs`'s ListBinOp. Every other node kind still
-//! reports itself as not yet emitted — one spanned `compile_error!` per
-//! node, the constant tag per node kind; an **empty** `dtt! {}` expands
-//! to nothing; parse errors yield spanned diagnostics.
+//! **T6 state: the zfn slice emits.** T3's zstruct, T4's zenum, and T5's
+//! decl zfn are joined by the subscription: a `zfn` restates its full
+//! telescope inline (the local-macro ruling), references the decl by name
+//! → path only, and lowers its `match` body into the witness-in-record
+//! emission — the body-minted `M`, the `InputRec` record, ctor-keyed
+//! `Arm__{Ctor}` handlers (the kernel hook + the scrutinee domain's elim
+//! hook + the decl family with the arm RHS), ctor-keyed TMD impls
+//! mirroring the motive GAT values (the recursive ones carrying the p16
+//! **cascade ride**), the `Capture`/`CapMotive` **E0046 exhaustiveness
+//! witness**, and the `Body`/`Fn`/`Apply` subscription — §8a's wall is
+//! dead (the double-projection `Compute` is total by construction).
+//! The golden structural test walks `tmp/probe-16/pos.rs`'s Concat. The
+//! theorem/proof kinds still report themselves as not yet emitted — one
+//! spanned `compile_error!` per node, the constant tag per node kind; an
+//! **empty** `dtt! {}` expands to nothing; parse errors yield spanned
+//! diagnostics.
 //!
 //! The zstruct surface (the Schema use case lives in `dtt-corpus`; the
 //! golden structural test in `src/golden.rs`):
@@ -65,13 +59,13 @@
 //! dtt_macros::dtt! {}
 //! ```
 //!
-//! The decl zfn kind parses and **emits** (T5 — the ListBinOp golden
-//! above); the zfn/theorem/proof kinds still report themselves — one
-//! spanned `compile_error!` per node, carrying the node's surface span
-//! (the block below stays red through those three; the emitted decl zfn
-//! module targets the split layout — `crate::List`, `dtt::` — which this
-//! doctest harness does not link; the rustc-checked use case lives in
-//! `dtt-corpus`):
+//! The decl zfn and zfn kinds parse and **emit** (T5/T6 — the ListBinOp
+//! golden above); the theorem/proof kinds still report themselves — one
+//! spanned `compile_error!` per node, carrying the node's surface span.
+//! The emitted modules target the split layout — `crate::List`,
+//! `crate::ListBinOp`, `dtt::` — which this doctest harness does not
+//! link, so the block below stays red on resolution (the rustc-checked
+//! use cases live in `dtt-corpus`):
 //!
 //! ```compile_fail
 //! dtt_macros::dtt! {
@@ -80,10 +74,11 @@
 //!         L1: List::AsTrait<U = U, T = T>,
 //!         L2: List::AsTrait<U = U, T = T>
 //!     >: List::AsTrait<U = U, T = T>;
-//!     zfn Concat<U: Universe, T: Type<U>,
+//!     zfn Concat: ListBinOp<
+//!         U: Universe, T: Type<U>,
 //!         L1: List::AsTrait<U = U, T = T>,
 //!         L2: List::AsTrait<U = U, T = T>
-//!     >: List::AsTrait<U = U, T = T> {
+//!     > {
 //!         match L1 as List::AsTrait<U = U, T = T> {
 //!             List::Nil<U, T> => L2,
 //!             List::Cons<Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> =>

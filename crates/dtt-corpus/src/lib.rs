@@ -410,8 +410,39 @@ dtt_macros::dtt! {
     >: List::AsTrait<U = U, T = T>;
 }
 
+// ══════════════════════════════════════════════════════════════════════════
+// T6 — the zfn use case: Concat via the macro (the subscription).
+//
+// The telescope is RESTATED inline (the local-macro ruling); the decl is
+// referenced by name → path only (`ListBinOp` — the convention places the
+// emitted decl module at the user crate's root). The match lowers to the
+// witness-in-record emission: the body-minted `M`, the `InputRec` record,
+// ctor-keyed `Arm__{Nil,Cons}` handlers (the kernel hook + List's elim
+// hook + the decl family with the arm RHS), ctor-keyed TMD impls (the
+// Cons one carrying the p16 CASCADE RIDE — the forced deviation of
+// err-pos-pass1-specform.txt), the `Capture`/`CapMotive` E0046
+// exhaustiveness witness (with the `IH_Tail` GAT param — law 5), and the
+// `Body`/`Fn`/`Apply` subscription — the double-projection `Compute`,
+// total by construction (§8a's wall is dead).
+// ══════════════════════════════════════════════════════════════════════════
+
+dtt_macros::dtt! {
+    zfn Concat: ListBinOp<
+        U: Universe,
+        T: Type<U>,
+        L1: List::AsTrait<U = U, T = T>,
+        L2: List::AsTrait<U = U, T = T>
+    > {
+        match L1 as List::AsTrait<U = U, T = T> {
+            List::Nil<U, T> => L2,
+            List::Cons<Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> =>
+                List::Cons<U, T, Head, Concat::Apply<Tail, L2>>,
+        }
+    }
+}
+
 // ── the teeth (probe-16's ListBinOp battery, teeth 5–6 + the passability
-//    control of p14's neg3; the Concat teeth are T6's) ──
+//    control of p14's neg3; and probe-16's Concat battery, teeth 1–4) ──
 
 // The teeth fns are compile-time assertions (never called — dead_code).
 #[allow(dead_code)]
@@ -451,20 +482,19 @@ const _: () = {
     //    Lambda<Body>: TypeCheck<AsType<L0, TInt>> holds concretely.
     fn t_mono_positive<X: dtt::TypeCheck<ListBinOp::AsType<dtt::L0, TInt>>>() {}
     fn t_mono_positive_call() {
-        t_mono_positive::<ListBinOp::Lambda<Body>>();
+        t_mono_positive::<ListBinOp::Lambda<Concat::Body<dtt::L0, TInt>>>();
     }
 
     // ── tooth 3 (p16) — passable: the defined zfn IS an inhabitant of the
-    //    declared Pi — the subscription's `Fn` alias (T6 mints Concat's;
-    //    the local Body below stands in for it here).
+    //    declared Pi — the subscription's `Fn` alias (the Concat module's).
     fn f_pass<X: ListBinOp::AsTrait<U = dtt::L0, T = TInt>>() {}
-    fn t_passable() {
-        f_pass::<ListBinOp::Lambda<Body>>();
+    fn t3_passable() {
+        f_pass::<Concat::Fn<dtt::L0, TInt>>();
     }
 
     // ── tooth 4 (p16) — abstract-F application, zero rides beyond the
     //    bounds: the record threads through the GAT param's ATB.
-    fn t_abstract_f<
+    fn t4_abstract_f<
         F: ListBinOp::AsTrait,
         Input: ListBinOp::TypeMotiveDomain<
             <F as ListBinOp::AsTrait>::U,
@@ -474,54 +504,25 @@ const _: () = {
     >(
     ) {
     }
-    fn t_abstract_f_call() {
-        t_abstract_f::<ListBinOp::Lambda<Body>, InputRec<TCons, TCons>>();
+    fn t4_call() {
+        t4_abstract_f::<Concat::Fn<dtt::L0, TInt>, Concat::InputRec<TCons, TCons>>();
+    }
+
+    // ── tooth 1 (p16, ported) — Concat(nil, L) = L (the Nil arm through
+    //    the Pi surface).
+    fn t1_nil_arm() where Concat::Apply<dtt::L0, TInt, TNil, TCons>: dtt::Assert<TCons> {}
+
+    // ── tooth 2 (p16, ported) — Concat([3], [3]) = [3, 3]: β THROUGH THE
+    //    RECURSION CLAUSE (the Cons arm's clause discharges at the ctor
+    //    points — the wrongtooth trybuild fixture flips this witness).
+    fn t2_cons_recursion()
+    where
+        Concat::Apply<dtt::L0, TInt, TCons, TCons>: dtt::Assert<CAx>,
+    {
     }
 };
 
-// ── the subscription fixtures (the T6 Concat shapes, minimal) ──
-//
-// The p16 verdict: `Interface` impls are total by construction — the
-// `Compute` value is the DOUBLE PROJECTION over the witnessed domain's
-// ATB (law 17 escaped, law 18). The pieces below are the minimal Body: a
-// motive key `M`, an input record `InputRec<L1, L2>` (the `Domain` impl),
-// and the double-projection `Compute` — no arms, no TMD impls (the
-// exhaustiveness machinery is T6's).
+// ── the Concat fixtures (probe-16 pos.rs:483, verbatim) ──
 
-/// The motive key instance (the phantom key's witness for THIS body).
-pub struct M;
-impl ListBinOp::TypeMotive for M {}
-
-/// The input record — the `Domain` impl for the term telescope.
-pub struct InputRec<L1, L2>(core::marker::PhantomData<fn() -> (L1, L2)>);
-impl<U: dtt::Univ, T: dtt::Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>>
-    ListBinOp::formation::Domain<U, T> for InputRec<L1, L2>
-{
-    type L1 = L1;
-    type L2 = L2;
-}
-
-/// A minimal single-point family member + TMD impl — the concrete witness
-/// the abstract-F tooth discharges at (T6 mints the ctor-keyed sets; this
-/// is the one-point hand form). The TypeInd ATB carries the per-point
-/// eliminator membership (spelling 2) — and the double projection
-/// COMPUTES through it:
-pub struct ArmConcrete;
-impl ListBinOp::TypeFamily<dtt::L0, TInt, InputRec<TCons, TCons>> for ArmConcrete {
-    type Out = TCons;
-}
-impl ListBinOp::TypeMotiveDomain<dtt::L0, TInt, M> for InputRec<TCons, TCons> {
-    type TypeInd = ArmConcrete;
-}
-
-/// The body — `Compute` is the total-by-construction double projection
-/// (the arms' family membership rides the TMD ATB, implied — law 18).
-pub struct Body;
-impl ListBinOp::Interface for Body {
-    type U = dtt::L0;
-    type T = TInt;
-    type M = M;
-    type Compute<Input: ListBinOp::TypeMotiveDomain<dtt::L0, TInt, M>> =
-        <<Input as ListBinOp::TypeMotiveDomain<dtt::L0, TInt, M>>::TypeInd
-            as ListBinOp::TypeFamily<dtt::L0, TInt, Input>>::Out;
-}
+/// The `[3, 3]` shape — `Cons<I3, [3]>` (the tooth-2 witness).
+pub type CAx = List::Cons<dtt::L0, TInt, I3, TCons>;

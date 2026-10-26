@@ -3,22 +3,22 @@
 
 use proc_macro2::{Ident, Span};
 
-use super::decl_zfn::Codomain;
 use super::expr::{AsTraitRef, Expr};
 use super::telescope::Telescope;
 use super::zenum::CtorArg;
 
-/// `zfn_def ::= "zfn" ident telescope? ":" codomain "{" body "}"`
+/// `zfn_def ::= "zfn" ident ":" decl_path telescope? "{" body "}"`
 ///
-/// The zfn restates its full telescope inline (the local-macro ruling: the
-/// decl is referenced only by name → path, and the convention derives every
-/// shape the subscription needs).
+/// The zfn restates its full telescope inline (the local-macro ruling): the
+/// subscribed decl is referenced only by name → path (`{DeclPath}` — the
+/// convention places the emitted decl module at the user crate's root), and
+/// the convention derives every other shape the subscription needs. The
+/// decl's codomain is NOT restated (the decl family's `Out` ATB carries it).
 #[derive(Debug)]
 pub struct ZfnDef {
     pub name: Ident,
-    /// The restated codomain — the computation's target type (dtt_design's
-    /// `ret_type`; Eq sugar is the `A = B` form).
-    pub target: Codomain,
+    /// `{DeclPath}` — the subscribed decl, a name → path.
+    pub decl: Ident,
     /// The FULL restated telescope.
     pub restated_telescope: Telescope,
     pub body: ZfnBody,

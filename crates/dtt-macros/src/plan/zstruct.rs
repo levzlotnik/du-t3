@@ -42,7 +42,7 @@ pub enum SiteArg {
 /// args attaching to the chain's last entry (per the surface BNF). p10 law
 /// 14: the surface `?Sized` relaxation is dropped (never carried into the
 /// plan).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SiteBound {
     pub chain: Vec<Vec<Ident>>,
     pub args: Vec<SiteArg>,
