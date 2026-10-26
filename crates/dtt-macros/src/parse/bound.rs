@@ -2,6 +2,7 @@
 //! `bound_rhs`, `pat_binding` (dtt_design §Grammar).
 
 use crate::diagnostics::{Error, ParseErrorKind};
+use crate::syntax::expr::Expr;
 use crate::syntax::telescope::{Bound, BoundRhs, PatBinding, Telescope};
 
 use super::cursor::{join, Cursor};
@@ -41,11 +42,16 @@ pub fn parse_bound(cur: &mut Cursor) -> Result<Bound, Error> {
 }
 
 /// `bound_rhs ::= "Universe" | "Type" "<" level_expr ">" | "TypeCheck" "<" expr ">"
-///              | ident "::" "AsTrait" ("<" as_args ">")? | expr "=" expr`
+///              | ident "::" "AsTrait" ("<" as_args ">")? | expr "=" expr
+///              | trait_bound`
 ///
 /// The kernel spelling `Univ` is also accepted for `Universe` — the surface
 /// examples use both spellings (dtt_design.md: `U: Universe`;
-/// some_thoughts.md: `U: Univ`).
+/// some_thoughts.md: `U: Univ`). The `trait_bound` fall-through is the
+/// zstruct telescope's coordinate form (`E: Entity + ?Sized`): the leading
+/// ident parses as an expr first; `= expr` after it is the Eq sugar (the
+/// trait list is then exactly that one ident), anything parseable as a
+/// trait-bound tail is a plain user-trait bound.
 pub fn parse_bound_rhs(cur: &mut Cursor) -> Result<BoundRhs, Error> {
     if let Some(span) = cur
         .eat_keyword("Universe")
@@ -75,14 +81,24 @@ pub fn parse_bound_rhs(cur: &mut Cursor) -> Result<BoundRhs, Error> {
     {
         return Ok(BoundRhs::AsTrait(parse_as_trait_ref(cur)?));
     }
-    // `expr = expr` (the Eq sugar); anything else is not a bound.
     if cur.peek_ident(0).is_none() {
         return Err(cur.error(ParseErrorKind::ExpectedBound));
     }
-    let lhs = parse_expr(cur)?;
-    cur.expect_punct('=')?;
-    let rhs = parse_expr(cur)?;
-    Ok(BoundRhs::EqSugar(lhs, rhs))
+    // Fall-through: `expr = expr` (the Eq sugar) or a plain user-trait
+    // bound (the zstruct telescope's coordinates, dtt_design §zstruct BNF).
+    let start = cur.next_span();
+    let first = parse_expr(cur)?;
+    if cur.peek_punct('=') {
+        cur.expect_punct('=')?;
+        let rhs = parse_expr(cur)?;
+        return Ok(BoundRhs::EqSugar(first, rhs));
+    }
+    match first {
+        Expr::Ident(trait0) => {
+            Ok(BoundRhs::Trait(super::zstruct::finish_trait_bound(cur, start, trait0)?))
+        }
+        _ => Err(cur.error(ParseErrorKind::ExpectedBound)),
+    }
 }
 
 /// `pat_binding ::= ident ":" bound_rhs` — a fresh pattern binding in

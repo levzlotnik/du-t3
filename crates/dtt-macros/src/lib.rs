@@ -5,102 +5,122 @@
 //! name and module-shape constant) and `diagnostics.rs`. THIN `lib.rs`: no
 //! other exports (proc-macro crates cannot export ordinary items).
 //!
-//! **T2 state: phase-1 only — parse.** No analysis, no emission: a parsed
-//! node yields a spanned `compile_error!("not yet emitted: <kind>")` (one per
-//! node, the constant tag per node kind); an **empty** `dtt! {}` expands to
-//! nothing; parse errors yield spanned diagnostics.
-
-mod analyze;
-mod convention;
-mod diagnostics;
-mod emit;
-mod parse;
-mod plan;
-mod syntax;
-
-#[cfg(test)]
-mod tests;
-
-use proc_macro::TokenStream;
-use proc_macro2::TokenStream as TokenStream2;
-
-/// The single entry point. All node kinds are productions inside it:
-/// `dtt_block ::= "{" (zenum | zstruct | decl zfn | zfn | theorem | proof)* "}"`.
-///
-/// An empty block expands to nothing:
-///
-/// ```
-/// dtt_macros::dtt! {}
-/// ```
-///
-/// Every node kind currently parses and then reports itself as not yet
-/// emitted — one spanned `compile_error!` per node, carrying the node's
-/// surface span:
-///
-/// ```compile_fail
-/// dtt_macros::dtt! {
-///     zenum List<U: Universe, T: Type<U>>: Type<U> {
-///         Nil<U, T>,
-///         Cons<U, T, Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>>,
-///     }
-///     zstruct Schema: Type<L1> {
-///         type Entity: Entity + ?Sized;
-///         const GENERATOR: Self::Generator;
-///         fn describe() -> String;
-///     }
-///     decl zfn ListBinOp<
-///         U: Universe, T: Type<U>,
-///         L1: List::AsTrait<U = U, T = T>,
-///         L2: List::AsTrait<U = U, T = T>
-///     >: List::AsTrait<U = U, T = T>;
-///     zfn Concat<U: Universe, T: Type<U>,
-///         L1: List::AsTrait<U = U, T = T>,
-///         L2: List::AsTrait<U = U, T = T>
-///     >: List::AsTrait<U = U, T = T> {
-///         match L1 as List::AsTrait<U = U, T = T> {
-///             List::Nil<U, T> => L2,
-///             List::Cons<Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> =>
-///                 List::Cons<U, T, Head, Concat::Apply<Tail, L2>>,
-///         }
-///     }
-///     theorem AppendNil<U: Universe, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
-///         Concat::Apply<U, T, L, List::Nil<U, T>> = L;
-///     proof AppendNil {
-///         Eq::Refl<U, T, Concat::Apply<U, T, L, List::Nil<U, T>>>
-///     }
-/// }
-/// ```
-///
-/// Parse errors are spanned diagnostics pointing at the offending token:
-///
-/// ```compile_fail
-/// dtt_macros::dtt! { zenum Bad<T: >: Type<L1> { Zero } }
-/// ```
+//! **T3 state: the zstruct slice emits.** A parsed `zstruct` lowers through
+//! `analyze` (the telescope classification + the p10 emission laws) into
+//! the plan, and `emit` stamps the probe-10 module shape (formation /
+//! intro / elim + the mod-root projections; the golden structural test
+//! walks `tmp/probe-10/pos.rs`). The emitted code targets the foundation
+//! crate's prelude (`dtt::Type`, `dtt::InferType`, …) and the user crate's
+//! root (`crate::Entity`) — see `convention.rs`. Every other node kind
+//! still reports itself as not yet emitted — one spanned `compile_error!`
+//! per node, the constant tag per node kind; an **empty** `dtt! {}`
+//! expands to nothing; parse errors yield spanned diagnostics.
+//!
+//! The zstruct surface (the Schema use case lives in `dtt-corpus`; the
+//! golden structural test in `src/golden.rs`):
+//!
+//! ```text
+//! dtt! {
+//!     zstruct Schema<E: Entity + ?Sized, V: Sense>: Type<L0> {
+//!         type Container: Container<V>;
+//!         type Generator: Generator<E, V, Self::Container>;
+//!         const GENERATOR: Self::Generator;
+//!         fn describe() -> String;
+//!         type MethodAsGAT<X: XTrait>: RetType<Self::V>;
+//!     }
+//! }
+//! ```
+//!
+//! An empty block expands to nothing:
+//!
+//! ```
+//! dtt_macros::dtt! {}
+//! ```
+//!
+//! Every not-yet-emitted node kind parses and then reports itself — one
+//! spanned `compile_error!` per node, carrying the node's surface span:
+//!
+//! ```compile_fail
+//! dtt_macros::dtt! {
+//!     zenum List<U: Universe, T: Type<U>>: Type<U> {
+//!         Nil<U, T>,
+//!         Cons<U, T, Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>>,
+//!     }
+//!     decl zfn ListBinOp<
+//!         U: Universe, T: Type<U>,
+//!         L1: List::AsTrait<U = U, T = T>,
+//!         L2: List::AsTrait<U = U, T = T>
+//!     >: List::AsTrait<U = U, T = T>;
+//!     zfn Concat<U: Universe, T: Type<U>,
+//!         L1: List::AsTrait<U = U, T = T>,
+//!         L2: List::AsTrait<U = U, T = T>
+//!     >: List::AsTrait<U = U, T = T> {
+//!         match L1 as List::AsTrait<U = U, T = T> {
+//!             List::Nil<U, T> => L2,
+//!             List::Cons<Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> =>
+//!                 List::Cons<U, T, Head, Concat::Apply<Tail, L2>>,
+//!         }
+//!     }
+//!     theorem AppendNil<U: Universe, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
+//!         Concat::Apply<U, T, L, List::Nil<U, T>> = L;
+//!     proof AppendNil {
+//!         Eq::Refl<U, T, List::Nil<U, T>>
+//!     }
+//! }
+//! ```
+//!
+//! The zstruct slice enforces the p10 emission laws at analysis — a GAT
+//! bound with a bare `Self` argument (E0277 twice in the hand-validated
+//! probe) is rejected with a spanned diagnostic naming the fix:
+//!
+//! ```compile_fail
+//! dtt_macros::dtt! {
+//!     zstruct S: Type<L0> {
+//!         type M<X: XTrait>: RetType<Self>;
+//!     }
+//! }
+//! ```
+//!
+//! Parse errors are spanned diagnostics pointing at the offending token:
+//!
+//! ```compile_fail
+//! dtt_macros::dtt! { zenum Bad<T: >: Type<L1> { Zero } }
+//! ```
 #[proc_macro]
 pub fn dtt(input: TokenStream) -> TokenStream {
     expand(TokenStream2::from(input)).into()
 }
 
-/// The internal pipeline (unit-testable without rustc): parse → (for now)
-/// the not-yet-emitted / error `compile_error!`s.
+/// The internal pipeline (unit-testable without rustc): parse → analyze →
+/// emit, per node — a failing node lowers to its spanned `compile_error!`
+/// instead (one per node), so a block reports every bad node at once.
 pub(crate) fn expand(input: TokenStream2) -> TokenStream2 {
     let mut cursor = parse::Cursor::new(input);
     match parse::parse_dtt_block(&mut cursor) {
         Ok(block) if block.nodes.is_empty() => TokenStream2::new(),
-        Ok(block) => diagnostics::to_compile_errors(&not_yet_emitted(&block)),
+        Ok(block) => block
+            .nodes
+            .iter()
+            .map(|node| match analyze::plan_node(node) {
+                Ok(plan) => emit::emit_node(&plan),
+                Err(err) => diagnostics::to_compile_errors(std::slice::from_ref(&err)),
+            })
+            .collect(),
         Err(err) => diagnostics::to_compile_errors(std::slice::from_ref(&err)),
     }
 }
 
-/// One `NotYetEmitted` error per node, spanned at the node — the constant tag
-/// comes from `syntax::Node::kind()`.
-fn not_yet_emitted(block: &syntax::DttBlock) -> Vec<diagnostics::Error> {
-    block
-        .nodes
-        .iter()
-        .map(|node| diagnostics::Error {
-            inner: diagnostics::ErrorKind::NotYetEmitted(node.kind()),
-            span: node.span(),
-        })
-        .collect()
-}
+mod analyze;
+mod convention;
+mod diagnostics;
+mod emit;
+#[cfg(test)]
+mod golden;
+mod parse;
+mod plan;
+#[cfg(test)]
+mod tests;
+mod syntax;
+
+use proc_macro::TokenStream;
+use proc_macro2::TokenStream as TokenStream2;

@@ -22,9 +22,9 @@ pub enum ErrorKind {
     /// The node kind parsed, but no emitter exists for it yet (one per node
     /// kind; the constant tag lives on `syntax::Node::kind`).
     NotYetEmitted(&'static str),
-    /// PHASE 2 — syntax → plan; the emission laws — T5+.
-    #[allow(dead_code)] // pinned for the phase structure; constructed from T5
-    Analyze,
+    /// PHASE 2 — syntax → plan; the emission laws. Constructed from T3 (the
+    /// zstruct slice's p10 rulings); `msg` names the law and the artifact.
+    Analyze { msg: String },
     /// The plan IR — T5+.
     #[allow(dead_code)] // pinned for the phase structure; constructed from T5
     Plan,
@@ -77,7 +77,7 @@ impl ErrorKind {
         match self {
             ErrorKind::Parse(kind) => format!("parse error: {}", kind.message()),
             ErrorKind::NotYetEmitted(kind) => format!("not yet emitted: {kind}"),
-            ErrorKind::Analyze => "analysis error".into(),
+            ErrorKind::Analyze { msg } => format!("analysis error: {msg}"),
             ErrorKind::Plan => "plan error".into(),
             ErrorKind::Emit => "emission error".into(),
         }

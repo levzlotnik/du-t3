@@ -11,6 +11,7 @@ name = "dtt-corpus"
 version = "0.1.0"
 dependencies = [
  "dtt",
+ "dtt-macros",
 ]
 
 [[package]]

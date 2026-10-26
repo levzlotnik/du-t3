@@ -64,6 +64,8 @@ pub mod traits {
     pub const INTRO: &str = "Intro";
     /// The eliminator term — p07:270 (`congr::Ind`, also `double::Ind`:410).
     pub const IND: &str = "Ind";
+    /// The zstruct intro carrier — `pub struct Data<I: Interface>` — p10:641.
+    pub const DATA: &str = "Data";
 }
 
 /// Fixed members of the module shape.
@@ -94,9 +96,70 @@ pub mod minted {
     pub const APPLY: &str = "Apply";
     /// The raw fold alias — p16:292 (`pub type InU<U, T> = Max<…>`).
     pub const IN_U: &str = "InU";
+    /// `I` — the zstruct Interface param (`Data<I: Interface>`, p10:641).
+    pub const IFACE_PARAM: &str = "I";
+    /// `D` — the zstruct mod-root projection param (`pub type Entity<D>`,
+    /// p10:676).
+    pub const PROJ_PARAM: &str = "D";
+    /// `P` — the zstruct elim hook's point param (`TypeFamily<P: AsTrait>`,
+    /// p10:671).
+    pub const POINT_PARAM: &str = "P";
 
     /// `Arm__{Ctor}` — the ctor-keyed arm handler, per the fixed rule.
     pub fn arm(ctor: &str, span: Span) -> Ident {
         Ident::new(&format!("{ARM}{ctor}"), span)
     }
+}
+
+/// Kernel names the emitted code references at the foundation crate's root
+/// (`dtt::…` — the prelude re-exports, crates/dtt/src/lib.rs). The probes
+/// were single files, so their spellings are `crate::univ::…`
+/// (tmp/probe-10/pos.rs:609); the crate split (full_project §`dtt`) routes
+/// them through the foundation crate.
+pub mod kernel {
+    /// The foundation crate — `dtt::Type`, `dtt::InferType`, …
+    pub const CRATE: &str = "dtt";
+    /// `pub trait Univ` — p10:64 (dtt: univ/mod.rs).
+    pub const UNIV: &str = "Univ";
+    /// `pub trait Type<W: Univ>` — p10:89.
+    pub const TYPE: &str = "Type";
+    /// `pub trait InferUniv` — p10:90.
+    pub const INFER_UNIV: &str = "InferUniv";
+    /// `pub trait InferType` — p10:91.
+    pub const INFER_TYPE: &str = "InferType";
+    /// `pub trait TypeCheck<Ty>` — p10:95.
+    pub const TYPE_CHECK: &str = "TypeCheck";
+    /// `pub trait TypeFamily` — p10:101.
+    pub const TYPE_FAMILY: &str = "TypeFamily";
+    /// `TypeFamily`'s scrutinee-level ATB — `InU` (p10:101).
+    pub const IN_U: &str = "InU";
+    /// `InferUniv`/`InferType`'s ATB — `type Univ = ..;` (p10:92).
+    pub const UNIV_ATB: &str = "Univ";
+    /// `InferType`'s ATB — `type Type = ..;` (p10:93).
+    pub const TYPE_ATB: &str = "Type";
+    /// `pub struct L0` — p10:68.
+    pub const L0: &str = "L0";
+    /// `pub struct L1` — p10:69.
+    pub const L1: &str = "L1";
+    /// `pub struct L2` — p10:70.
+    pub const L2: &str = "L2";
+}
+
+/// Names minted at the emission's user-crate boundary.
+pub mod user {
+    /// `crate::` — the prefix for surface-named traits inside the emitted
+    /// module (`type E: crate::Entity;` — p10:615; the convention places the
+    /// `dtt!` invocation — and the user traits — at the user crate's root).
+    pub const CRATE: &str = "crate";
+}
+
+/// The phantom-data carrier spelling (p10:603/608:
+/// `use core::marker::PhantomData;` … `PhantomData<fn() -> (E, V)>`).
+pub mod carrier {
+    /// The `PhantomData` ident.
+    pub const PHANTOM_DATA: &str = "PhantomData";
+    /// The import path — `core::marker`.
+    pub const CORE: &str = "core";
+    /// The import path's second segment.
+    pub const MARKER: &str = "marker";
 }

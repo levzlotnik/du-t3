@@ -5,6 +5,7 @@ edition.workspace = true
 
 # The corpus crate: validated `dtt!` use cases + compile-time teeth + the
 # trybuild negative suite (populated from T3 onward). It builds on `dtt`
-# and will depend on `dtt-macros` once the emitter exists.
+# and drives `dtt-macros`.
 [dependencies]
 dtt = { path = "../dtt" }
+dtt-macros = { path = "../dtt-macros" }

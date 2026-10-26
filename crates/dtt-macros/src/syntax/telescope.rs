@@ -4,6 +4,7 @@
 use proc_macro2::{Ident, Span};
 
 use super::expr::{AsTraitRef, Expr, LevelExpr};
+use super::zstruct::TraitBound;
 
 /// `telescope ::= bound ("," bound)*` — possibly empty (a node head may omit
 /// the `<…>`; an empty telescope is the empty vector).
@@ -22,10 +23,13 @@ pub struct Bound {
 }
 
 /// `bound_rhs ::= "Universe" | "Type" "<" level_expr ">" | "TypeCheck" "<" expr ">"
-///              | ident "::" "AsTrait" "<" as_args ">" | expr "=" expr`
+///              | ident "::" "AsTrait" "<" as_args ">" | expr "=" expr
+///              | trait_bound`
 ///
 /// (The kernel spelling `Univ` is also accepted for `Universe` — the surface
-/// examples in dtt_design.md and some_thoughts.md use both.)
+/// examples in dtt_design.md and some_thoughts.md use both. The
+/// `trait_bound` form is the zstruct telescope's coordinate bound — `E:
+/// Entity + ?Sized`, `C: Container<V>` — per dtt_design §zstruct's BNF.)
 #[derive(Debug)]
 pub enum BoundRhs {
     /// `U: Universe` — a universe coordinate.
@@ -39,6 +43,9 @@ pub enum BoundRhs {
     /// `H_Eq: L1 = L2` — hypothesis sugar (desugars to `Eq::AsTrait<X = ..,
     /// Y = ..>` at analysis; the desugar is T5's, the parse is ours).
     EqSugar(Expr, Expr),
+    /// `E: Entity + ?Sized` — a plain user-trait bound (the zstruct
+    /// telescope's coordinates; also usable wherever a bound parses).
+    Trait(TraitBound),
 }
 
 /// `pat_binding ::= ident ":" bound_rhs` — a fresh binding in ctor/arm

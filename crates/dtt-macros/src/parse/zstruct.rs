@@ -1,7 +1,7 @@
 //! The zstruct productions: `zstruct_def`, `member`, `trait_bound`,
 //! `fn_param` (dtt_design §zstruct BNF).
 
-use proc_macro2::Delimiter;
+use proc_macro2::{Delimiter, Ident, Span};
 
 use crate::diagnostics::{Error, ParseErrorKind};
 use crate::syntax::zstruct::{FnParam, GatArg, Member, TraitBound, ZstructDef};
@@ -112,7 +112,19 @@ pub fn parse_gat_arg(cur: &mut Cursor) -> Result<GatArg, Error> {
 /// `trait_bound ::= ident ("+" ident)* ("<" as_args ">")? ("+ ?Sized")?`
 pub fn parse_trait_bound(cur: &mut Cursor) -> Result<TraitBound, Error> {
     let start = cur.next_span();
-    let mut traits = vec![cur.expect_ident()?];
+    let first = cur.expect_ident()?;
+    finish_trait_bound(cur, start, first)
+}
+
+/// The tail of a `trait_bound` once its principal ident is consumed —
+/// shared with the telescope's plain-trait-bound fall-through
+/// (`E: Entity + ?Sized`, `C: Container<V>` — the zstruct coordinates).
+pub fn finish_trait_bound(
+    cur: &mut Cursor,
+    start: Span,
+    first: Ident,
+) -> Result<TraitBound, Error> {
+    let mut traits = vec![first];
     while cur.peek_punct('+') && cur.peek_ident(1).is_some() {
         cur.expect_punct('+')?;
         traits.push(cur.expect_ident()?);

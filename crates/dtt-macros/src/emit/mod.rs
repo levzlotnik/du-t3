@@ -1,7 +1,8 @@
 //! PHASE 3 — plan → TokenStream (proc-macro2 + quote). A pure function of
-//! the plan: `shared.rs` holds the convention staples, `spans.rs` the span
-//! discipline (every minted item carries its node's surface span — day one).
-//! T2 ships the skeleton only; T3+ populate the files.
+//! the plan: `shared.rs` holds the convention staples and the plan
+//! printers, `spans.rs` the span discipline (every minted item carries its
+//! node's surface span — day one). T3 populates the zstruct emitter; T4+
+//! populate theirs.
 
 pub mod decl_zfn;
 pub mod proof;
@@ -10,3 +11,14 @@ pub mod spans;
 pub mod zenum;
 pub mod zfn;
 pub mod zstruct;
+
+use proc_macro2::TokenStream;
+
+use crate::plan::NodePlan;
+
+/// Emit one analyzed node — a pure `plan -> TokenStream`.
+pub(crate) fn emit_node(plan: &NodePlan) -> TokenStream {
+    match plan {
+        NodePlan::Zstruct(p) => zstruct::emit(p),
+    }
+}
