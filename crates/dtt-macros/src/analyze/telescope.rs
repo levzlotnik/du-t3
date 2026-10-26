@@ -3,6 +3,14 @@
 //! the construction site of the zstruct plan (full_project §`dtt-macros`:
 //! analyze decides EVERYTHING; emit is a pure printer).
 //!
+//! T5 extends the file with the **decl zfn slice** (`plan_decl_zfn`, below):
+//! the coord-scheme Pi classification — `Universe`/`Type<..>` binders are
+//! coordinates (p16 §7e ruling 1: they ride `AsTrait`/`Interface` as ATBs
+//! and `AsType`/`Domain` as params, exactly like `List<U, T>`), the
+//! `D::AsTrait<..>`/`TypeCheck<..>` binders are the `Domain` record's term
+//! args, the codomain desugars per-site, and the level fold
+//! (`analyze/level_fold.rs`) is computed over the parsed pieces.
+//!
 //! The classification (dtt_design §zstruct + the p10 rulings, FINDINGS §5):
 //!   - every telescope bound is a **coord**: an `AsType` struct param AND a
 //!     leading `AsTrait`/`Interface` ATB — `<E: Entity + ?Sized, V: Sense>`
@@ -24,13 +32,16 @@ use std::collections::HashSet;
 
 use proc_macro2::{Ident, Span};
 
+use crate::analyze::level_fold;
 use crate::convention;
 use crate::diagnostics::{Error, ErrorKind};
+use crate::plan::decl_zfn::{site_key, DeclZfnPlan, LevelTree, PiCodomain, PiCoord, PiField};
 use crate::plan::zstruct::{
     Coord, FnParam, GatArg, LevelPlan, Member, SiteArg, SiteBound, SiteExpr, SiteExprs,
     ZstructPlan,
 };
-use crate::syntax::expr::{AsArg, Expr, LevelExpr, LevelKind};
+use crate::syntax::decl_zfn::{Codomain, DeclZfnDef};
+use crate::syntax::expr::{AsArg, AsTraitRef, Expr, LevelExpr, LevelKind};
 use crate::syntax::telescope::{Bound, BoundRhs};
 use crate::syntax::zstruct::{Member as SurfaceMember, TraitBound, ZstructDef};
 
@@ -543,5 +554,490 @@ fn kernel_bound(name: &str, span: Span) -> SiteBound {
         chain: vec![kernel_path(name, span)],
         args: Vec::new(),
         span,
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// T5 — the decl zfn slice: the coord-scheme Pi (probe-16's ListBinOp)
+// ══════════════════════════════════════════════════════════════════════════
+
+/// The two re-spelling sites of the Pi's telescope: plain at the param
+/// positions (`AsType`/`Domain`/`TypeFamily`/`TypeMotiveDomain` params, the
+/// `InU` alias, the record's ATB bounds — the coords are trait params
+/// there) and `Self::` at the AsTrait/Interface ATB decls.
+#[derive(Copy, Clone)]
+enum PiSite {
+    Param,
+    Atb,
+}
+
+/// The pass-1 tag of a decl zfn telescope bound (borrowed from the surface).
+enum PiTag<'a> {
+    /// `U: Univ` — a level coordinate.
+    Univ,
+    /// `T: Type<U>` — a type coordinate at the level expr (the COORD rule's
+    /// subject).
+    Type(&'a LevelExpr),
+    /// `L1: List::AsTrait<..>` — a term arg (a `Domain` record field).
+    Member(&'a AsTraitRef),
+    /// `H: TypeCheck<Expr>` — a term arg bound by the typing judgement.
+    Judgement(&'a Expr),
+}
+
+/// The decl zfn analysis: telescope → coords + record fields, the codomain
+/// per-site, the level fold + its rides ledger — the plan that decides the
+/// entire probe-16 ListBinOp emission.
+pub fn plan_decl_zfn(def: &DeclZfnDef) -> Result<DeclZfnPlan, Error> {
+    // ── name hygiene: coords + fields pairwise distinct, no fixed-name
+    //    collisions with the emitted module tree.
+    let mut names: HashSet<String> = HashSet::new();
+    for b in &def.telescope.bounds {
+        check_pi_fixed(&b.ident)?;
+        if !names.insert(b.ident.to_string()) {
+            return Err(analyze_err(
+                format!("duplicate name `{}` in the decl zfn telescope", b.ident),
+                b.ident.span(),
+            ));
+        }
+    }
+
+    // ── pass 1: tag the telescope (coords vs term args). ──
+    let mut tagged: Vec<(&Bound, PiTag)> = Vec::new();
+    for b in &def.telescope.bounds {
+        let tag = match &b.rhs {
+            BoundRhs::Universe { .. } => PiTag::Univ,
+            BoundRhs::Type(level) => PiTag::Type(level),
+            BoundRhs::AsTrait(r) => PiTag::Member(r),
+            BoundRhs::TypeCheck(ty) => PiTag::Judgement(ty),
+            BoundRhs::EqSugar(..) => {
+                return Err(analyze_err(
+                    "hypothesis telescope bounds (`H: A = B` — the Eq sugar) are the Prop \
+                     tier's term-arg form; the decl zfn slice emits the Type tier (the \
+                     Prop-tier Pi is T7/T9's)",
+                    b.span,
+                ));
+            }
+            BoundRhs::Trait(t) => {
+                return Err(analyze_err(
+                    format!(
+                        "user-trait bounds (`{}`) are the zstruct telescope's coordinate \
+                         form; a decl zfn telescope is `Universe`/`Type<..>` coordinates \
+                         plus `D::AsTrait<..>`/`TypeCheck<..>` term args",
+                        t.traits[0]
+                    ),
+                    b.span,
+                ));
+            }
+        };
+        tagged.push((b, tag));
+    }
+    let univ_coords: Vec<String> = tagged
+        .iter()
+        .filter(|(_, t)| matches!(t, PiTag::Univ))
+        .map(|(b, _)| b.ident.to_string())
+        .collect();
+    let coord_names: Vec<String> = tagged.iter().map(|(b, _)| b.ident.to_string()).collect();
+
+    // ── pass 2: resolve — the coords, the record fields, the level pieces. ──
+    let mut coords: Vec<PiCoord> = Vec::new();
+    let mut fields: Vec<PiField> = Vec::new();
+    let mut pieces: Vec<LevelTree> = Vec::new();
+    for (b, tag) in &tagged {
+        let span = b.span;
+        match tag {
+            PiTag::Univ => {
+                coords.push(PiCoord {
+                    name: b.ident.clone(),
+                    span,
+                    param_bound: kernel_bound(convention::kernel::UNIV, span),
+                    atb_bound: kernel_bound(convention::kernel::UNIV, span),
+                });
+                // the parse rule: `x: Univ` → contributes x.
+                pieces.push(LevelTree::Param {
+                    name: b.ident.clone(),
+                    span: b.ident.span(),
+                });
+            }
+            PiTag::Type(level) => {
+                let param = SiteBound {
+                    chain: vec![kernel_path(convention::kernel::TYPE, span)],
+                    args: vec![SiteArg::Pos(pi_level_site(level, &univ_coords, PiSite::Param)?)],
+                    span,
+                };
+                let atb = SiteBound {
+                    chain: vec![kernel_path(convention::kernel::TYPE, span)],
+                    args: vec![SiteArg::Pos(pi_level_site(level, &univ_coords, PiSite::Atb)?)],
+                    span,
+                };
+                coords.push(PiCoord {
+                    name: b.ident.clone(),
+                    span,
+                    param_bound: param,
+                    atb_bound: atb,
+                });
+                // the COORD rule: `x: Type<W>` → contributes W (the old
+                // bound-binder `Succ<W>` rule is DEAD — p16 ruling 1).
+                pieces.push(pi_level_leaf(level, &univ_coords)?);
+            }
+            PiTag::Member(r) => {
+                fields.push(PiField {
+                    name: b.ident.clone(),
+                    span,
+                    bound: pi_as_trait_bound(r, &coord_names, PiSite::Param)?,
+                });
+                // the parse rule: `x: D::AsTrait<..>` → OfType<D::AsType<..>>.
+                pieces.push(LevelTree::OfType {
+                    inner: pi_as_type_expr(r, &coord_names)?,
+                    span: r.span,
+                });
+            }
+            PiTag::Judgement(ty) => {
+                fields.push(PiField {
+                    name: b.ident.clone(),
+                    span,
+                    bound: SiteBound {
+                        chain: vec![kernel_path(convention::kernel::TYPE_CHECK, span)],
+                        args: vec![SiteArg::Pos(pi_resolve_expr(ty, &coord_names, PiSite::Param)?)],
+                        span,
+                    },
+                });
+                // the parse rule: `x: TypeCheck<Expr>` → OfType<Expr>.
+                pieces.push(LevelTree::OfType {
+                    inner: pi_resolve_expr(ty, &coord_names, PiSite::Param)?,
+                    span: ty.span(),
+                });
+            }
+        }
+    }
+
+    // ── the codomain — per-site resolved; the return piece joins the fold. ──
+    let codomain = match &def.codomain {
+        Codomain::AsTrait(r) => {
+            pieces.push(LevelTree::OfType {
+                inner: pi_as_type_expr(r, &coord_names)?,
+                span: r.span,
+            });
+            PiCodomain {
+                plain: pi_as_trait_bound(r, &coord_names, PiSite::Param)?,
+                atb: pi_as_trait_bound(r, &coord_names, PiSite::Atb)?,
+                span: r.span,
+            }
+        }
+        Codomain::EqSugar(lhs, rhs) => {
+            // The DESUGAR (the spec's site): `A = B` ↝
+            // `dtt::Eq::AsTrait<X = A, Y = B>` — the kernel's Eq domain,
+            // with the value coordinates spelled from the sugar's sides.
+            // The Prop-tier Pi itself (the impredicative Forall, p11) is a
+            // later slice — report the desugared spelling with the refusal.
+            let x = pi_resolve_expr(lhs, &coord_names, PiSite::Param)?;
+            let y = pi_resolve_expr(rhs, &coord_names, PiSite::Param)?;
+            return Err(analyze_err(
+                format!(
+                    "the Eq-sugar codomain desugars to `dtt::Eq::AsTrait<X = {}, Y = {}>` — \
+                     the Prop-tier Pi (the impredicative Forall; no level contribution) is a \
+                     later slice (T7/T9); the decl zfn slice emits the Type tier",
+                    site_key(&x),
+                    site_key(&y),
+                ),
+                lhs.span(),
+            ));
+        }
+    };
+
+    // ── the level fold: dedup, the raw tree, the rides ledger. ──
+    if pieces.is_empty() {
+        return Err(analyze_err(
+            "the level fold is empty — a Type-tier Pi must contribute at least one level \
+             piece (a `Universe` coordinate, a `Type<W>` coordinate, or a member level)",
+            def.span,
+        ));
+    }
+    let fold = level_fold::fold(pieces);
+
+    // ── emission law 4: every InU alias parameter must appear in the alias
+    //    body (E0091) — the coord scheme expects each type coordinate to be
+    //    carried by some OfType piece.
+    let mut mentioned: Vec<String> = Vec::new();
+    fold.tree.mentions(&mut mentioned);
+    for c in &coords {
+        if !mentioned.contains(&c.name.to_string()) {
+            return Err(analyze_err(
+                format!(
+                    "emission law 4: the coordinate `{}` does not appear in the level fold — \
+                     every `InU` alias parameter must appear in the alias body (E0091); the \
+                     coord scheme expects each type coordinate to be carried by some \
+                     `OfType<D::AsType<..>>` piece",
+                    c.name
+                ),
+                c.span,
+            ));
+        }
+    }
+
+    Ok(DeclZfnPlan {
+        name: def.name.clone(),
+        span: def.span,
+        coords,
+        fields,
+        codomain,
+        fold,
+    })
+}
+
+// ── the decl zfn site table ──
+
+/// Resolve one surface expr at a Pi site: a telescope coordinate becomes
+/// the site's mention (plain at params, `Self::` at the AsTrait/Interface
+/// ATB decls); anything else passes verbatim (rustc judges those).
+/// `Self::` mentions are rejected — the decl's surface has no interface for
+/// them to project (that is the subscription's form, T6).
+fn pi_resolve_expr(e: &Expr, coord_names: &[String], site: PiSite) -> Result<SiteExpr, Error> {
+    match e {
+        Expr::Ident(id) => {
+            if coord_names.contains(&id.to_string()) {
+                Ok(match site {
+                    PiSite::Param => SiteExpr::Path {
+                        segments: vec![id.clone()],
+                        args: Vec::new(),
+                        span: id.span(),
+                    },
+                    PiSite::Atb => SiteExpr::SelfMention {
+                        member: id.clone(),
+                        span: id.span(),
+                    },
+                })
+            } else {
+                Ok(SiteExpr::Path {
+                    segments: vec![id.clone()],
+                    args: Vec::new(),
+                    span: id.span(),
+                })
+            }
+        }
+        Expr::SelfPath { span, .. } => Err(analyze_err(
+            "`Self::` mentions are the subscription's form (a zfn body's Interface); the \
+             decl zfn names its telescope coordinates directly",
+            *span,
+        )),
+        Expr::Qualified { path, args, span } | Expr::Apply { path, args, span } => {
+            let args = args
+                .iter()
+                .map(|a| pi_resolve_expr(a, coord_names, site))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(SiteExpr::Path {
+                segments: path.segments.clone(),
+                args,
+                span: *span,
+            })
+        }
+    }
+}
+
+/// A level expr at a Pi site: constants print as kernel paths (`dtt::Lx`);
+/// parameters must name a `Universe` coordinate (plain at Param,
+/// `Self::`-mentioned at the ATB decls).
+fn pi_level_site(
+    level: &LevelExpr,
+    univ_coords: &[String],
+    site: PiSite,
+) -> Result<SiteExpr, Error> {
+    match level {
+        LevelExpr::Const { level, span } => {
+            let name = pi_level_const_name(&level.kind, *span)?;
+            Ok(kernel_level_site(name, *span))
+        }
+        LevelExpr::Param(id) => {
+            if !univ_coords.contains(&id.to_string()) {
+                return Err(analyze_err(
+                    format!(
+                        "the level parameter `{id}` must be a `Universe` coordinate of the \
+                         telescope (the coord scheme: `Type<W>`'s W is a level, named by a \
+                         `Universe` binder)"
+                    ),
+                    id.span(),
+                ));
+            }
+            Ok(match site {
+                PiSite::Param => SiteExpr::Path {
+                    segments: vec![id.clone()],
+                    args: Vec::new(),
+                    span: id.span(),
+                },
+                PiSite::Atb => SiteExpr::SelfMention {
+                    member: id.clone(),
+                    span: id.span(),
+                },
+            })
+        }
+    }
+}
+
+/// The COORD-rule contribution of `x: Type<W>`: the level leaf `W` (a
+/// `Universe` coordinate parameter or a kernel constant).
+fn pi_level_leaf(level: &LevelExpr, univ_coords: &[String]) -> Result<LevelTree, Error> {
+    match level {
+        LevelExpr::Const { level, span } => Ok(LevelTree::Const {
+            name: pi_level_const_name(&level.kind, *span)?,
+            span: *span,
+        }),
+        LevelExpr::Param(id) => {
+            if !univ_coords.contains(&id.to_string()) {
+                return Err(analyze_err(
+                    format!(
+                        "the level parameter `{id}` must be a `Universe` coordinate of the \
+                         telescope (the coord scheme: `Type<W>`'s W is a level, named by a \
+                         `Universe` binder)"
+                    ),
+                    id.span(),
+                ));
+            }
+            Ok(LevelTree::Param {
+                name: id.clone(),
+                span: id.span(),
+            })
+        }
+    }
+}
+
+/// The kernel level-constant name (the Type tier; `LProp` is the kernel's
+/// Eq story).
+fn pi_level_const_name(kind: &LevelKind, span: Span) -> Result<&'static str, Error> {
+    match kind {
+        LevelKind::L0 => Ok(convention::kernel::L0),
+        LevelKind::L1 => Ok(convention::kernel::L1),
+        LevelKind::L2 => Ok(convention::kernel::L2),
+        LevelKind::LProp => Err(analyze_err(
+            "Prop-tier levels are the kernel's story (`dtt::Eq`); the decl zfn slice emits \
+             the Type tier",
+            span,
+        )),
+    }
+}
+
+/// `D::AsTrait<..>` as a bound at a Pi site — crate-rooted (the emitted
+/// module is rooted at the user crate; the convention places the domains at
+/// its root), the args re-spelled per the site.
+fn pi_as_trait_bound(
+    r: &AsTraitRef,
+    coord_names: &[String],
+    site: PiSite,
+) -> Result<SiteBound, Error> {
+    let span = r.span;
+    let args = r
+        .args
+        .iter()
+        .map(|a| match a {
+            AsArg::Expr(e) => {
+                Ok(SiteArg::Pos(pi_resolve_expr(e, coord_names, site)?))
+            }
+            AsArg::Coord(c) => Ok(SiteArg::Named {
+                name: c.ident.clone(),
+                expr: pi_resolve_expr(&c.expr, coord_names, site)?,
+            }),
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    Ok(SiteBound {
+        chain: vec![vec![
+            convention::ident(convention::user::CRATE, span),
+            r.domain.clone(),
+            convention::ident(convention::traits::AS_TRAIT, span),
+        ]],
+        args,
+        span,
+    })
+}
+
+/// `D::AsType<Val1, ..>` — the term-position spelling of an `AsTrait` ref,
+/// for the level fold's `OfType` piece (some_thoughts.md's verbatim rule:
+/// the coord names drop, the VALUES keep their order).
+fn pi_as_type_expr(r: &AsTraitRef, coord_names: &[String]) -> Result<SiteExpr, Error> {
+    let span = r.span;
+    let args = r
+        .args
+        .iter()
+        .map(|a| {
+            let e = match a {
+                AsArg::Expr(e) => e,
+                AsArg::Coord(c) => &c.expr,
+            };
+            pi_resolve_expr(e, coord_names, PiSite::Param)
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    Ok(SiteExpr::Path {
+        segments: vec![
+            convention::ident(convention::user::CRATE, span),
+            r.domain.clone(),
+            convention::ident(convention::traits::AS_TYPE, span),
+        ],
+        args,
+        span,
+    })
+}
+
+// ── the fixed-name guard (the Pi's module tree) ──
+
+/// A surface name that would collide with a fixed name of the Pi's emission
+/// — the module tree's items, the minted ATB/param names, and the kernel
+/// traits the emission imports unqualified — is rejected.
+fn check_pi_fixed(id: &Ident) -> Result<(), Error> {
+    const FIXED: &[&str] = &[
+        // the module tree
+        convention::modules::FORMATION,
+        convention::modules::INTRO,
+        convention::modules::ELIM,
+        convention::modules::CONV,
+        convention::members::SEALED,
+        convention::members::SEAL,
+        // the emitted traits / carriers / aliases
+        convention::traits::GATE,
+        convention::traits::AS_TRAIT,
+        convention::traits::AS_TYPE,
+        convention::traits::DOMAIN,
+        convention::traits::INTERFACE,
+        convention::traits::LAMBDA,
+        convention::traits::COMPUTE,
+        convention::traits::TYPE_MOTIVE,
+        convention::traits::TYPE_FAMILY,
+        convention::traits::TYPE_MOTIVE_DOMAIN,
+        convention::minted::IN_U,
+        convention::minted::APPLY,
+        // the minted params / ATBs
+        convention::minted::M,
+        convention::minted::INPUT,
+        convention::minted::APPLY_F,
+        convention::minted::IFACE_PARAM,
+        // the kernel traits the emission imports unqualified
+        convention::kernel::UNIV,
+        convention::kernel::TYPE,
+        convention::kernel::TYPE_CHECK,
+        convention::kernel::INFER_UNIV,
+        convention::kernel::INFER_TYPE,
+        convention::kernel::MAX,
+        convention::kernel::OF_TYPE,
+        convention::kernel::LMAX,
+        convention::kernel::LSUCC,
+        convention::kernel::SUCC,
+        convention::kernel::EQ,
+        // NOTE: the level constants (`L0`/`L1`/`L2`) are NOT guarded here —
+        // unlike the zenum slice, this emission never imports them
+        // unqualified (a `Const` fold leaf prints `dtt::Lx`, fully
+        // qualified), so the golden's own `L1`/`L2` term-arg names are
+        // legal surface (p16:279's telescope).
+        "dtt",
+        "crate",
+        "super",
+        "Self",
+    ];
+    let name = id.to_string();
+    if FIXED.contains(&name.as_str()) {
+        Err(analyze_err(
+            format!(
+                "`{name}` is a fixed name of the decl zfn emission's module tree; rename \
+                 the surface name"
+            ),
+            id.span(),
+        ))
+    } else {
+        Ok(())
     }
 }

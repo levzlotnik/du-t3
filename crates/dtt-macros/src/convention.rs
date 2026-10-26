@@ -91,7 +91,9 @@ pub mod members {
 pub mod minted {
     use proc_macro2::{Ident, Span};
 
-    /// The body's motive-key witness — p16:357 (`pub struct M`).
+    /// The motive key: the AsTrait/Interface `M` ATB (p16:305/320, bound to
+    /// the phantom `TypeMotive`) and the body's witness — p16:357 (`pub
+    /// struct M`).
     pub const M: &str = "M";
     /// The input record — p16:361 (`pub struct InputRec<L1, L2>`).
     pub const INPUT_REC: &str = "InputRec";
@@ -128,6 +130,13 @@ pub mod minted {
     /// `IH_` — the inductive-hypothesis GAT-param prefix (p13:582 `IH_N`,
     /// p16:168 `IH_Tail`; the original doc's emission law 5).
     pub const IH: &str = "IH_";
+    /// `Input` — the Pi's elimination GAT param (p16:306 `type
+    /// Compute<Input: ..>`, p16:321 the Interface's; also `Apply<F, Input>`,
+    /// p16:342).
+    pub const INPUT: &str = "Input";
+    /// `F` — the Apply alias's function param (p16:342 `pub type Apply<F,
+    /// Input>`).
+    pub const APPLY_F: &str = "F";
 
     /// `Arm__{Ctor}` — the ctor-keyed arm handler, per the fixed rule.
     pub fn arm(ctor: &str, span: Span) -> Ident {
@@ -183,6 +192,26 @@ pub mod kernel {
     pub const L1: &str = "L1";
     /// `pub struct L2` — p10:70.
     pub const L2: &str = "L2";
+    /// `pub type Max<A: Univ, B: LMax<A>>` — p16:53 (dtt: univ/algebra.rs:41);
+    /// the head of the RAW level fold (the InU alias body, p16:293).
+    pub const MAX: &str = "Max";
+    /// `pub type Succ<A: LSucc>` — p16:54 (dtt: univ/algebra.rs:42); the
+    /// level fold's successor node (the legacy bound-binder rule — no
+    /// Succ node in the coord fold, p16 §7e ruling 1).
+    pub const SUCC: &str = "Succ";
+    /// `pub type OfType<Ty: InferUniv>` — p16:70 (dtt: univ/algebra.rs:45);
+    /// the level-of-a-type projection in the fold (p16:293).
+    pub const OF_TYPE: &str = "OfType";
+    /// `pub trait LSucc: Univ` — p16:41 (dtt: univ/algebra.rs:25); the
+    /// Girard cap fn-trait (the Succ node's ride).
+    pub const LSUCC: &str = "LSucc";
+    /// `pub trait LMax<Other: Univ>` — p16:44 (dtt: univ/algebra.rs:29);
+    /// the Max node's ride (the reflexive blanket discharges the golden's
+    /// raw fold — FINDINGS §1).
+    pub const LMAX: &str = "LMax";
+    /// `pub mod Eq` — p16:177 (dtt: eq.rs); the Eq-sugar desugar target
+    /// (`A = B` ↝ `dtt::Eq::AsTrait<X = A, Y = B>`).
+    pub const EQ: &str = "Eq";
 }
 
 /// Names minted at the emission's user-crate boundary.

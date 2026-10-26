@@ -1,6 +1,7 @@
 //! PHASE 2 — syntax → plan; THE EMISSION LAWS LIVE HERE (full_project
 //! §`dtt-macros`). T3 populated the zstruct slice (`telescope.rs`), T4 the
-//! zenum slice (`zenum.rs`). The other node kinds still report themselves
+//! zenum slice (`zenum.rs`), T5 the decl zfn slice (`telescope.rs` +
+//! `level_fold.rs`). The other node kinds still report themselves
 //! as not yet emitted (one spanned error per node).
 
 pub mod checks;
@@ -21,6 +22,7 @@ pub fn plan_node(node: &Node) -> Result<NodePlan, Error> {
     match node {
         Node::Zstruct(def) => Ok(NodePlan::Zstruct(telescope::plan_zstruct(def)?)),
         Node::Zenum(def) => Ok(NodePlan::Zenum(zenum::plan_zenum(def)?)),
+        Node::DeclZfn(def) => Ok(NodePlan::DeclZfn(telescope::plan_decl_zfn(def)?)),
         other => Err(Error {
             inner: ErrorKind::NotYetEmitted(other.kind()),
             span: other.span(),

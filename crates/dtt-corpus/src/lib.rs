@@ -259,6 +259,13 @@ pub type TNil = List::Nil<dtt::L0, TInt>;
 pub type TCons = List::Cons<dtt::L0, TInt, I3, List::Nil<dtt::L0, TInt>>;
 pub type N2 = Nat::Succ<Nat::Succ<Nat::Zero>>;
 
+// the L2-level base fixture (the cap-relocation tooth's, T5): a base type
+// minted at L2 (as TInt is at L0) — strict levels bar cross-level nesting
+// (p16's t-nesting), so L2-level witnesses are minted, not nested.
+pub struct TE2;
+impl dtt::Type<dtt::L2> for TE2 {}
+pub type T_L2 = List::AsType<dtt::L2, TE2>;
+
 // ── the downstream motive witnesses (the p13/p15 patterns) ──
 //
 // A type-valued constant motive over Nat: every fiber is `Nat::AsType`
@@ -379,3 +386,142 @@ const _: () = {
     {
     }
 };
+
+// ══════════════════════════════════════════════════════════════════════════
+// T5 — the decl zfn use case: ListBinOp via the macro.
+//
+// The coord-scheme Pi (probe-16's ListBinOp): universe-relevant args
+// (`U: Universe`, `T: Type<U>`) are COORDINATES — they ride
+// `AsTrait`/`Interface` as ATBs and `AsType`/`Domain` as params, exactly
+// like `List<U, T>` — and the term args (`L1`, `L2`) ride the `Domain`
+// record. The level fold is emitted RAW (`InU<U, T> = Max<U,
+// OfType<List::AsType<U, T>>>`) and rustc reduces it; the Girard-dangerous
+// ∀T object no longer exists in the object language (no Succ node — zero
+// LSucc rides anywhere; the p14 cap ride is DEAD). The `U = L2`
+// instantiation is FORMABLE now (tooth 5 below).
+// ══════════════════════════════════════════════════════════════════════════
+
+dtt_macros::dtt! {
+    decl zfn ListBinOp<
+        U: Universe,
+        T: Type<U>,
+        L1: List::AsTrait<U = U, T = T>,
+        L2: List::AsTrait<U = U, T = T>
+    >: List::AsTrait<U = U, T = T>;
+}
+
+// ── the teeth (probe-16's ListBinOp battery, teeth 5–6 + the passability
+//    control of p14's neg3; the Concat teeth are T6's) ──
+
+// The teeth fns are compile-time assertions (never called — dead_code).
+#[allow(dead_code)]
+const _: () = {
+    // ── tooth 6 (p16) — the RAW fold normalizes at a concrete point:
+    //    InU<L0, TInt> = Max<L0, OfType<List::AsType<L0, TInt>>> ↝
+    //    Max<L0, L0> ↝ L0 — i.e. AsType<L0, TInt>: Type<InU<..>> holds:
+    //    `AsType<L0, TInt>: Type<InU<L0, TInt>>`, verbatim:
+    fn g_fold<X: dtt::Type<ListBinOp::formation::InU<dtt::L0, TInt>>>() {}
+    fn t_fold_alias() {
+        g_fold::<ListBinOp::AsType<dtt::L0, TInt>>();
+    }
+
+    // ── tooth 5 (p16) — CAP RELOCATION: the Pi at U = L2 is FORMABLE.
+    //    Under the coord scheme the ∀T object is gone (no Succ node to
+    //    cap), so the instantiation at L2 just works. DEVIATION from the
+    //    sketch (p16 pos.rs:523-534): the suggested cross-level nesting
+    //    `List::AsType<L2, List::AsType<L1, ..>>` is impossible under
+    //    STRICT levels, so an L2-level base type is minted locally (as TInt
+    //    is at L0) and the nesting stays at L2.
+    //    InU<L2, T_L2> = Max<L2, OfType<T_L2>> ↝ Max<L2, L2> ↝ L2.
+    fn g_l2<X: dtt::Type<dtt::L2>>() {}
+    fn t_cap_relocated() {
+        g_l2::<ListBinOp::AsType<dtt::L2, T_L2>>();
+    }
+
+    // ── the InferUniv side of the same fold: the alias is the ATB value.
+    fn t_univ_fold()
+    where
+        <ListBinOp::AsType<dtt::L0, TInt> as dtt::InferUniv>::Univ:
+            dtt::Assert<ListBinOp::formation::InU<dtt::L0, TInt>>,
+    {
+    }
+
+    // ── the monomorphism POSITIVE control (p14 neg3's `h` at the RIGHT
+    //    level): one Interface impl = one level instantiation —
+    //    Lambda<Body>: TypeCheck<AsType<L0, TInt>> holds concretely.
+    fn t_mono_positive<X: dtt::TypeCheck<ListBinOp::AsType<dtt::L0, TInt>>>() {}
+    fn t_mono_positive_call() {
+        t_mono_positive::<ListBinOp::Lambda<Body>>();
+    }
+
+    // ── tooth 3 (p16) — passable: the defined zfn IS an inhabitant of the
+    //    declared Pi — the subscription's `Fn` alias (T6 mints Concat's;
+    //    the local Body below stands in for it here).
+    fn f_pass<X: ListBinOp::AsTrait<U = dtt::L0, T = TInt>>() {}
+    fn t_passable() {
+        f_pass::<ListBinOp::Lambda<Body>>();
+    }
+
+    // ── tooth 4 (p16) — abstract-F application, zero rides beyond the
+    //    bounds: the record threads through the GAT param's ATB.
+    fn t_abstract_f<
+        F: ListBinOp::AsTrait,
+        Input: ListBinOp::TypeMotiveDomain<
+            <F as ListBinOp::AsTrait>::U,
+            <F as ListBinOp::AsTrait>::T,
+            <F as ListBinOp::AsTrait>::M,
+        >,
+    >(
+    ) {
+    }
+    fn t_abstract_f_call() {
+        t_abstract_f::<ListBinOp::Lambda<Body>, InputRec<TCons, TCons>>();
+    }
+};
+
+// ── the subscription fixtures (the T6 Concat shapes, minimal) ──
+//
+// The p16 verdict: `Interface` impls are total by construction — the
+// `Compute` value is the DOUBLE PROJECTION over the witnessed domain's
+// ATB (law 17 escaped, law 18). The pieces below are the minimal Body: a
+// motive key `M`, an input record `InputRec<L1, L2>` (the `Domain` impl),
+// and the double-projection `Compute` — no arms, no TMD impls (the
+// exhaustiveness machinery is T6's).
+
+/// The motive key instance (the phantom key's witness for THIS body).
+pub struct M;
+impl ListBinOp::TypeMotive for M {}
+
+/// The input record — the `Domain` impl for the term telescope.
+pub struct InputRec<L1, L2>(core::marker::PhantomData<fn() -> (L1, L2)>);
+impl<U: dtt::Univ, T: dtt::Type<U>, L1: List::AsTrait<U = U, T = T>, L2: List::AsTrait<U = U, T = T>>
+    ListBinOp::formation::Domain<U, T> for InputRec<L1, L2>
+{
+    type L1 = L1;
+    type L2 = L2;
+}
+
+/// A minimal single-point family member + TMD impl — the concrete witness
+/// the abstract-F tooth discharges at (T6 mints the ctor-keyed sets; this
+/// is the one-point hand form). The TypeInd ATB carries the per-point
+/// eliminator membership (spelling 2) — and the double projection
+/// COMPUTES through it:
+pub struct ArmConcrete;
+impl ListBinOp::TypeFamily<dtt::L0, TInt, InputRec<TCons, TCons>> for ArmConcrete {
+    type Out = TCons;
+}
+impl ListBinOp::TypeMotiveDomain<dtt::L0, TInt, M> for InputRec<TCons, TCons> {
+    type TypeInd = ArmConcrete;
+}
+
+/// The body — `Compute` is the total-by-construction double projection
+/// (the arms' family membership rides the TMD ATB, implied — law 18).
+pub struct Body;
+impl ListBinOp::Interface for Body {
+    type U = dtt::L0;
+    type T = TInt;
+    type M = M;
+    type Compute<Input: ListBinOp::TypeMotiveDomain<dtt::L0, TInt, M>> =
+        <<Input as ListBinOp::TypeMotiveDomain<dtt::L0, TInt, M>>::TypeInd
+            as ListBinOp::TypeFamily<dtt::L0, TInt, Input>>::Out;
+}

@@ -5,23 +5,28 @@
 //! name and module-shape constant) and `diagnostics.rs`. THIN `lib.rs`: no
 //! other exports (proc-macro crates cannot export ordinary items).
 //!
-//! **T4 state: the zstruct and zenum slices emit.** A parsed `zstruct`
-//! lowers through `analyze` (the telescope classification + the p10
-//! emission laws) into the plan, and `emit` stamps the probe-10 module
-//! shape (formation / intro / elim + the mod-root projections; the golden
-//! structural test walks `tmp/probe-10/pos.rs`). A parsed `zenum` lowers
-//! through `analyze/zenum.rs` (the telescope classification, the
-//! recursive-ctor detection, the InferType policy — emission law 5) into
-//! the plan, and `emit/zenum.rs` stamps the probe-07 module shape
-//! (formation / intro / the promotion blankets / elim + conv with the
-//! p13/p15/p16 motive machinery — the golden structural test walks
-//! `tmp/probe-07/pos.rs`'s List/Nat). The emitted code targets the
-//! foundation crate's prelude (`dtt::Type`, `dtt::InferType`, …) and the
-//! user crate's root (`crate::Entity`, `crate::List`) — see
-//! `convention.rs`. Every other node kind still reports itself as not yet
-//! emitted — one spanned `compile_error!` per node, the constant tag per
-//! node kind; an **empty** `dtt! {}` expands to nothing; parse errors
-//! yield spanned diagnostics.
+//! **T5 state: the decl zfn slice emits.** T3's zstruct and T4's zenum are
+//! joined by the coord-scheme Pi: a parsed `decl zfn` lowers through
+//! `analyze` (the telescope classification — `Universe`/`Type<..>` binders
+//! are COORDINATES riding `AsTrait`/`Interface`/`AsType`/`Domain` exactly
+//! like `List<U, T>`, the `D::AsTrait<..>`/`TypeCheck<..>` binders are
+//! the `Domain` record's term args; the codomain desugars per-site) plus
+//! `analyze/level_fold.rs` (the argument parse rules → dedup → the RAW
+//! `Max`/`Succ` tree — NEVER normalized by the macro; rustc reduces it
+//! via the reflexive `LMax` blanket — and the rides ledger, law 3), and
+//! `emit/decl_zfn.rs` stamps the probe-16 ListBinOp module shape: the
+//! `Domain` record, the RAW `InU` fold alias, `AsType` +
+//! `InferUniv{Univ = InU}`, `Gate`/sealed, `AsTrait` with `{U, T, M}`
+//! ATBs and the `Compute` GAT (bound `TypeMotiveDomain<Self::U, Self::T,
+//! Self::M>`), the phantom `TypeMotive` + the decl `TypeFamily` + the
+//! witnessed `TypeMotiveDomain` (**`+ Sized` — law 19, mandatory**),
+//! `Interface`, `Lambda` + its two promotion blankets (**zero
+//! where-clauses** — the p14 cap ride is dead under the coord scheme),
+//! and the `Apply` alias. The golden structural test walks
+//! `tmp/probe-16/pos.rs`'s ListBinOp. Every other node kind still
+//! reports itself as not yet emitted — one spanned `compile_error!` per
+//! node, the constant tag per node kind; an **empty** `dtt! {}` expands
+//! to nothing; parse errors yield spanned diagnostics.
 //!
 //! The zstruct surface (the Schema use case lives in `dtt-corpus`; the
 //! golden structural test in `src/golden.rs`):
@@ -60,8 +65,13 @@
 //! dtt_macros::dtt! {}
 //! ```
 //!
-//! Every not-yet-emitted node kind parses and then reports itself — one
-//! spanned `compile_error!` per node, carrying the node's surface span:
+//! The decl zfn kind parses and **emits** (T5 — the ListBinOp golden
+//! above); the zfn/theorem/proof kinds still report themselves — one
+//! spanned `compile_error!` per node, carrying the node's surface span
+//! (the block below stays red through those three; the emitted decl zfn
+//! module targets the split layout — `crate::List`, `dtt::` — which this
+//! doctest harness does not link; the rustc-checked use case lives in
+//! `dtt-corpus`):
 //!
 //! ```compile_fail
 //! dtt_macros::dtt! {
@@ -100,9 +110,19 @@
 //! }
 //! ```
 //!
-//! The zenum slice enforces the emission laws at analysis — the
-//! block-level law 5 (two domain-wide `InferType` promotion blankets are
-//! E0119; probe-07's Nat deviation, machine-checked):
+//! **[post-split reality — the T4 audit]** The block-level law-5 guard
+//! (at most one domain-wide `InferType` promotion blanket per crate; two
+//! are E0119 — coherence cannot refute `L: A::AsTrait ∧ L: B::AsTrait`)
+//! is **dormant** post-E0210: the crate split orphan-blocks the blanket
+//! in the user crate, so every user-crate zenum plans the per-ctor policy
+//! and no two plans are ever domain-wide. The guard (and the
+//! `DomainBlanket` spelling it pins) is retained with driver-era
+//! provenance — it re-arms when a domain is emitted into a crate where
+//! `InferType` is local (the kernel's own). The A/B block below is kept
+//! as that guard's fixture; it is red here **not** as an E0119 capture
+//! (that machine-check lives in probe-07's error artifacts): this doctest
+//! harness does not link the split layout (`dtt::`), so the two emitted
+//! modules fail resolution.
 //!
 //! ```compile_fail
 //! dtt_macros::dtt! {

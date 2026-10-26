@@ -1,6 +1,7 @@
 //! The IR — one plan type per node kind; all decisions made here (the plan
 //! layer makes the emitter dumb; full_project §`dtt-macros`). T3 populated
-//! the zstruct plan; T4 the zenum plan; T5+ populate theirs.
+//! the zstruct plan; T4 the zenum plan; T5 the decl zfn plan; T6+ populate
+//! theirs.
 
 pub mod decl_zfn;
 pub mod proof;
@@ -8,6 +9,7 @@ pub mod zenum;
 pub mod zfn;
 pub mod zstruct;
 
+use decl_zfn::DeclZfnPlan;
 use zenum::ZenumPlan;
 use zstruct::ZstructPlan;
 
@@ -17,4 +19,7 @@ pub enum NodePlan {
     Zstruct(ZstructPlan),
     /// The zenum slice (T4) — the probe-07 emission + the motive machinery.
     Zenum(ZenumPlan),
+    /// The decl zfn slice (T5) — the probe-16 ListBinOp emission (the
+    /// coord-scheme Pi).
+    DeclZfn(DeclZfnPlan),
 }

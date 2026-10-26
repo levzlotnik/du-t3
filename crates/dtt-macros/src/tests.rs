@@ -792,11 +792,12 @@ fn zenum_policy_is_per_ctor_post_split() {
 }
 
 #[test]
-fn zenum_law5_two_domain_blankets_are_flagged() {
+fn zenum_law5_guard_dormant_two_zenum_block_plans_clean() {
     // law 5's block-level guard: at most one domain-wide InferType blanket.
     // Post-split no plan is DomainBlanket (the E0210 finding) so the guard
     // is dormant — pinned here by exercising the pass on the corpus's own
-    // block (one coordinated + one telescope-less zenum: legal).
+    // block (one coordinated + one telescope-less zenum: legal, both
+    // per-ctor policies, zero flags).
     let src = format!("{ZENUM_LIST_SURFACE} {ZENUM_NAT_SURFACE}");
     let ts = TokenStream::from_str(&src).unwrap();
     let mut cursor = crate::parse::Cursor::new(ts);
@@ -888,10 +889,10 @@ fn malformed_congr_errors() {
 
 #[test]
 fn each_not_yet_kind_expands_to_not_yet_emitted() {
-    // T3: the zstruct emits; T4: the zenum emits; the other four kinds
-    // still report themselves.
+    // T3: the zstruct emits; T4: the zenum emits; T5: the decl zfn emits
+    // (the Type-tier codomain); the remaining three kinds still report
+    // themselves.
     let cases = [
-        ("decl zfn", "decl zfn F<U: Universe>: U = U;"),
         ("zfn", "zfn F: A = A { Eq::congr!(H: A = A, Z => Z) }"),
         ("theorem", "theorem T: A = A;"),
         ("proof", "proof T { Eq::Refl<A> }"),
@@ -985,4 +986,300 @@ fn every_node_carries_a_span() {
 // helper for `matches!(expr_ref, Expr(e) if id_match(e, ".."))` guards
 fn id_match(expr: &Expr, s: &str) -> bool {
     matches!(expr, Expr::Ident(i) if i.to_string() == s)
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// T5 — the decl zfn emission + the level-fold unit matrix (rustc-free)
+// ══════════════════════════════════════════════════════════════════════════
+
+/// The ListBinOp surface — the corpus's decl zfn use case (see
+/// `crates/dtt-corpus/src/lib.rs`'s T5 block; the golden structural test
+/// walks this emission against `tmp/probe-16/pos.rs`'s ListBinOp).
+const DECL_ZFN_LISTBINOP_SURFACE: &str = r#"
+    decl zfn ListBinOp<
+        U: Universe,
+        T: Type<U>,
+        L1: List::AsTrait<U = U, T = T>,
+        L2: List::AsTrait<U = U, T = T>
+    >: List::AsTrait<U = U, T = T>;"#;
+
+#[test]
+fn decl_zfn_listbinop_emits_the_probe16_module_tree() {
+    let out = expand_str(DECL_ZFN_LISTBINOP_SURFACE);
+    assert!(!out.contains("compile_error"), "got: {out}");
+    for expected in [
+        "pub mod ListBinOp",
+        "mod sealed",
+        // the root: the phantom key (open), the decl family, the witnessed
+        // domain (+ Sized — law 19, MANDATORY):
+        "pub trait TypeMotive",
+        "pub trait TypeFamily < U : Univ , T : Type < U > , Input : formation :: Domain < U , T > > {",
+        "pub trait TypeMotiveDomain < U : Univ , T : Type < U > , M : TypeMotive > : formation :: Domain < U , T > + Sized",
+        "type TypeInd : TypeFamily < U , T , Self >",
+        // formation: the record, the RAW fold alias, the type former, the
+        // gate, AsTrait with the Compute GAT:
+        "pub trait Domain < U : Univ , T : Type < U > > {",
+        "pub type InU < U : Univ , T : Type < U > > = dtt :: Max < U , dtt :: OfType < crate :: List :: AsType < U , T > > >",
+        "pub struct AsType < U : Univ , T : Type < U > >",
+        "type Univ = InU < U , T >",
+        "impl < U : Univ , T : Type < U > > Type < InU < U , T > > for AsType < U , T >",
+        "pub trait AsTrait : Gate + TypeCheck < AsType < Self :: U , Self :: T > >",
+        "type M : super :: TypeMotive",
+        "type Compute < Input : super :: TypeMotiveDomain < Self :: U , Self :: T , Self :: M > > : crate :: List :: AsTrait < U = Self :: U , T = Self :: T >",
+        // intro: the Interface, the closed Lambda, the two blankets —
+        // ZERO where-clauses on either:
+        "pub trait Interface",
+        "pub struct Lambda < I : Interface >",
+        "impl < I : Interface > InferType for Lambda < I > {",
+        "impl < I : Interface > super :: formation :: AsTrait for Lambda < I > {",
+        "type Univ = super :: formation :: InU < < I as Interface > :: U , < I as Interface > :: T >",
+        "type Compute < Input : super :: TypeMotiveDomain < Self :: U , Self :: T , Self :: M > > = < I as Interface > :: Compute < Input >",
+        // β:
+        "pub type Apply < F , Input > = < F as AsTrait > :: Compute < Input >",
+    ] {
+        assert!(out.contains(expected), "missing `{expected}` in:\n{out}");
+    }
+}
+
+#[test]
+fn decl_zfn_listbinop_fold_is_raw_with_zero_rides_and_zero_lsucc() {
+    // THE grep assertion (the spec's acceptance): no `LSucc` bound appears
+    // anywhere in the emitted ListBinOp tokens — the coord fold has no
+    // Succ node, so the p14 cap ride is DEAD.
+    let out = expand_str(DECL_ZFN_LISTBINOP_SURFACE);
+    assert!(!out.contains("LSucc"), "an LSucc bound leaked into: {out}");
+    assert!(!out.contains("Succ"), "a Succ node leaked into: {out}");
+    assert!(!out.contains("where"), "a ride leaked into: {out}");
+
+    // the plan: the fold is the RAW alias (never normalized), the ledger
+    // empty.
+    let ts = TokenStream::from_str(DECL_ZFN_LISTBINOP_SURFACE).unwrap();
+    let mut cursor = crate::parse::Cursor::new(ts);
+    let block = parse_dtt_block(&mut cursor).unwrap();
+    let Node::DeclZfn(def) = &block.nodes[0] else { panic!("not a decl zfn") };
+    let plan = crate::analyze::telescope::plan_decl_zfn(def).unwrap();
+    assert_eq!(
+        plan.fold.tree.key(),
+        "Max<U, dtt::OfType<crate::List::AsType<U, T>>>",
+        "the fold must be the RAW InU alias body"
+    );
+    assert!(plan.fold.rides.is_empty(), "the ListBinOp ledger must be empty");
+}
+
+#[test]
+fn decl_zfn_eq_sugar_codomain_desugars_and_defers() {
+    // the Eq sugar DESUGARS at analysis — `A = B` ↝ `dtt::Eq::AsTrait<X
+    // = A, Y = B>` (the kernel's Eq domain, the value coords spelled from
+    // the sides) — and the Prop-tier Pi (the impredicative Forall) is
+    // refused with the desugared spelling in the error (T7/T9's slice).
+    let out = expand_str("decl zfn F<U: Universe>: Concat::Apply<U, U> = U;");
+    assert!(out.contains("compile_error"), "got: {out}");
+    assert!(
+        out.contains("desugars to `dtt::Eq::AsTrait<X = Concat::Apply<U, U>, Y = U>`"),
+        "got: {out}"
+    );
+}
+
+#[test]
+fn decl_zfn_telescope_rejections() {
+    // hypothesis bounds (the Eq sugar) are the Prop tier's term args:
+    let out = expand_str("decl zfn F<U: Universe, H: A = B>: List::AsTrait<U = U>;");
+    assert!(out.contains("hypothesis telescope bounds"), "got: {out}");
+    // user-trait bounds are the zstruct telescope's coordinate form:
+    let out = expand_str("decl zfn F<E: Entity>: List::AsTrait;");
+    assert!(out.contains("user-trait bounds"), "got: {out}");
+    // `Self::` mentions are the subscription's form (T6):
+    let out = expand_str("decl zfn F<U: Universe>: List::AsTrait<U = U, T = Self::T>;");
+    assert!(out.contains("`Self::` mentions are the subscription's form"), "got: {out}");
+    // fixed names of the Pi's module tree are rejected (M, Input minted):
+    let out = expand_str("decl zfn F<M: Universe>: List::AsTrait;");
+    assert!(out.contains("fixed name"), "got: {out}");
+    let out = expand_str("decl zfn F<Input: Universe>: List::AsTrait;");
+    assert!(out.contains("fixed name"), "got: {out}");
+    // duplicate telescope names:
+    let out = expand_str("decl zfn F<U: Universe, U: Universe>: List::AsTrait;");
+    assert!(out.contains("duplicate name"), "got: {out}");
+    // a `Type<W>`'s W must name a `Universe` coordinate (the coord scheme:
+    // W is a level, never a type):
+    let out = expand_str("decl zfn F<T: Type<T>, U: Universe>: List::AsTrait<U = U>;");
+    assert!(out.contains("must be a `Universe` coordinate"), "got: {out}");
+    // law 4: every InU parameter appears in the fold body (E0091) — a type
+    // coordinate carried by NO OfType piece:
+    let out = expand_str(
+        "decl zfn F<U: Universe, T: Type<U>, X: List::AsTrait<U = U, T = T2>>: List::AsTrait<U = U, T = T2>;",
+    );
+    assert!(out.contains("does not appear in the level fold"), "got: {out}");
+    // Prop-tier levels are the kernel's Eq story:
+    let out = expand_str("decl zfn F<T: Type<LProp>>: List::AsTrait;");
+    assert!(out.contains("Prop-tier levels"), "got: {out}");
+}
+
+#[test]
+fn decl_zfn_two_level_telescope_carries_the_live_lmax_ride() {
+    // the LIVE law-3 machinery: two distinct level parameters in the fold —
+    // `Max<U, Max<V, OfType<..>>>` — the obligation rustc cannot discharge
+    // at abstract points (`Max<V, ..>: LMax<U>`), so the plan carries the
+    // ride and the emitter attaches it as a where-clause on the AsType
+    // impls and the Lambda blankets.
+    let src = r#"
+        decl zfn Two<
+            U: Universe,
+            V: Universe,
+            L1: List::AsTrait<U = V, T = U>,
+            L2: List::AsTrait<U = V, T = U>
+        >: List::AsTrait<U = V, T = U>;"#;
+    let ts = TokenStream::from_str(src).unwrap();
+    let mut cursor = crate::parse::Cursor::new(ts);
+    let block = parse_dtt_block(&mut cursor).unwrap();
+    let Node::DeclZfn(def) = &block.nodes[0] else { panic!("not a decl zfn") };
+    let plan = crate::analyze::telescope::plan_decl_zfn(def).unwrap();
+    assert_eq!(
+        plan.fold.tree.key(),
+        "Max<U, Max<V, dtt::OfType<crate::List::AsType<V, U>>>>"
+    );
+    let rides: Vec<String> = plan.fold.rides.iter().map(|r| r.key()).collect();
+    assert_eq!(
+        rides,
+        ["Max<V, dtt::OfType<crate::List::AsType<V, U>>>: dtt::LMax<U>".to_string()],
+        "the live two-level fold carries exactly its LMax ride"
+    );
+    let out = expand_str(src);
+    assert!(out.contains("where"), "the ride must attach as a where-clause: {out}");
+    assert!(
+        out.contains(": dtt :: LMax < U >"),
+        "the LMax ride must be spelled in the where-clause: {out}"
+    );
+}
+
+// ── the level-fold unit matrix ──
+
+use crate::analyze::level_fold;
+use crate::plan::decl_zfn::LevelTree;
+use proc_macro2::{Ident as PmIdent, Span as PmSpan};
+
+/// `U` — a level parameter piece.
+fn lvl(name: &str) -> LevelTree {
+    LevelTree::Param {
+        name: PmIdent::new(name, PmSpan::call_site()),
+        span: PmSpan::call_site(),
+    }
+}
+
+/// A kernel level-constant piece (`dtt::Lx`).
+fn const_leaf(name: &'static str) -> LevelTree {
+    LevelTree::Const {
+        name,
+        span: PmSpan::call_site(),
+    }
+}
+
+/// `OfType<D::AsType<args..>>` — the membership parse rule's piece.
+fn of_type_piece(segments: &[&str], args: &[&str]) -> LevelTree {
+    let span = PmSpan::call_site();
+    let inner = crate::plan::zstruct::SiteExpr::Path {
+        segments: segments.iter().map(|s| PmIdent::new(s, span)).collect(),
+        args: args
+            .iter()
+            .map(|a| crate::plan::zstruct::SiteExpr::Path {
+                segments: vec![PmIdent::new(a, span)],
+                args: Vec::new(),
+                span,
+            })
+            .collect(),
+        span,
+    };
+    LevelTree::OfType { inner, span }
+}
+
+#[test]
+fn level_fold_listbinop_telescope_is_the_raw_inu_alias() {
+    // CASE 1 — the ListBinOp telescope (the corpus's surface), through the
+    // LIVE parse rules: `U: Univ` → U; `T: Type<U>` → U (the COORD rule —
+    // the old bound-binder Succ rule is DEAD); `L1`/`L2`/the codomain →
+    // `OfType<List::AsType<U, T>>` (deduped). Expected tree: the RAW
+    // `Max<U, OfType<List::AsType<U, T>>>` — the InU alias — ZERO rides,
+    // zero LSucc anywhere.
+    let pieces = [
+        lvl("U"), // U: Univ
+        lvl("U"), // T: Type<U> (the COORD rule)
+        of_type_piece(&["crate", "List", "AsType"], &["U", "T"]), // L1
+        of_type_piece(&["crate", "List", "AsType"], &["U", "T"]), // L2 (dup)
+        of_type_piece(&["crate", "List", "AsType"], &["U", "T"]), // the codomain (dup)
+    ];
+    let folded = level_fold::fold(pieces.into());
+    assert_eq!(
+        folded.tree.key(),
+        "Max<U, dtt::OfType<crate::List::AsType<U, T>>>"
+    );
+    assert!(folded.rides.is_empty(), "the ListBinOp ledger must be empty");
+}
+
+#[test]
+fn level_fold_p14_mixed_telescope_carries_the_two_rides() {
+    // CASE 2 — the p14 mixed telescope (`Domain2<U: Univ, V: Univ> {
+    // T1: Type<U>, T2: Type<V> }`, tmp/probe-14/mixed.rs), under the
+    // LEGACY bound-binder rule that minted `Succ<W>` pieces: the fold
+    // `Max<Succ<U>, Succ<V>>` — the ledger normalizes ↝ `Succ<Max<U, V>>`
+    // (law 8: lsuc distributes) — carries exactly the TWO rides of the
+    // artifact's shape (mixed.rs:73-85): ride 1 `V: LMax<U>` (the Max
+    // projection — mind the direction, p14's transposed-spelling
+    // falsifier), ride 2 `Max<U, V>: LSucc` (ASSUMED — the abstract
+    // projection; discharges at concrete levels, refuses L2-touching ones:
+    // the cap relocated onto the Max).
+    let pieces = [
+        level_fold::legacy_succ(lvl("U")), // T1: Type<U> (the legacy rule)
+        level_fold::legacy_succ(lvl("V")), // T2: Type<V>
+    ];
+    let folded = level_fold::fold(pieces.into());
+    // the emitted tree stays RAW (never pre-normalized):
+    assert_eq!(folded.tree.key(), "Max<Succ<U>, Succ<V>>");
+    // the ledger's normalization (law 8):
+    assert_eq!(level_fold::normalize(&folded.tree).key(), "Succ<Max<U, V>>");
+    // the two rides — the exact tmp/probe-14/mixed.rs:75-76 shape:
+    let rides: Vec<String> = folded.rides.iter().map(|r| r.key()).collect();
+    assert_eq!(
+        rides,
+        [
+            "V: dtt::LMax<U>".to_string(), // mixed.rs:75 `V: MaxFn<U>`
+            "Max<U, V>: dtt::LSucc".to_string(), // mixed.rs:76 `Max<U, V>: SuccFn`
+        ]
+    );
+}
+
+#[test]
+fn level_fold_type_binder_heavy_telescope_carries_the_succ_ride() {
+    // CASE 3 — a `Type<W>`-heavy telescope under the legacy rule — the p12
+    // single-collapse shape (`Max<Succ<W>, W, W> ↝ Succ<W>`, FINDINGS
+    // §7c): the ledger keeps exactly ONE ride — the `Succ` node's
+    // evidence `W: LSucc` (assumed abstract; discharges at concrete
+    // levels below the cap). NO Max node survives, so no LMax ride.
+    let pieces = [
+        level_fold::legacy_succ(lvl("W")), // T1: Type<W> (the legacy rule)
+        lvl("W"), // T2: Type<W>
+        lvl("W"), // T3: Type<W> (dup)
+    ];
+    let folded = level_fold::fold(pieces.into());
+    assert_eq!(folded.tree.key(), "Max<Succ<W>, W>");
+    assert_eq!(level_fold::normalize(&folded.tree).key(), "Succ<W>");
+    let rides: Vec<String> = folded.rides.iter().map(|r| r.key()).collect();
+    assert_eq!(rides, ["W: dtt::LSucc".to_string()]);
+}
+
+#[test]
+fn level_fold_param_vs_param_telescope_carries_the_lmax_ride() {
+    // the param-vs-param atom case: `Max<U, V>` over two distinct level
+    // parameters — two abstract atoms never unify, so exactly one ride,
+    // `V: LMax<U>` (the reflexive blanket discharges only `U: LMax<U>`).
+    let folded = level_fold::fold([lvl("U"), lvl("V")].into());
+    assert_eq!(folded.tree.key(), "Max<U, V>");
+    let rides: Vec<String> = folded.rides.iter().map(|r| r.key()).collect();
+    assert_eq!(rides, ["V: dtt::LMax<U>".to_string()]);
+    // idempotence: `Max<U, U>` collapses (a ⊔ a = a), no ride:
+    let folded = level_fold::fold([lvl("U"), lvl("U")].into());
+    assert_eq!(folded.tree.key(), "U");
+    assert!(folded.rides.is_empty());
+    // constants: `Max<L0, L1>` — the concrete rows discharge, no ride:
+    let folded = level_fold::fold([const_leaf("L0"), const_leaf("L1")].into());
+    assert_eq!(folded.tree.key(), "Max<dtt::L0, dtt::L1>");
+    assert!(folded.rides.is_empty());
 }

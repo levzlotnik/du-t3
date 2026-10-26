@@ -2,7 +2,7 @@
 //! the plan: `shared.rs` holds the convention staples and the plan
 //! printers, `spans.rs` the span discipline (every minted item carries its
 //! node's surface span — day one). T3 populated the zstruct emitter, T4 the
-//! zenum emitter; T5+ populate theirs.
+//! zenum emitter, T5 the decl zfn emitter; T6+ populate theirs.
 
 pub mod decl_zfn;
 pub mod proof;
@@ -21,5 +21,6 @@ pub(crate) fn emit_node(plan: &NodePlan) -> TokenStream {
     match plan {
         NodePlan::Zstruct(p) => zstruct::emit(p),
         NodePlan::Zenum(p) => zenum::emit(p),
+        NodePlan::DeclZfn(p) => decl_zfn::emit(p),
     }
 }

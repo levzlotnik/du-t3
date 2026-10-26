@@ -546,6 +546,66 @@ fn zenum_emission_matches_probe7_nat_golden() {
     assert_inventory_eq(mine, golden_zenum_items("Nat"), "probe-07 Nat");
 }
 
+// ══════════════════════════════════════════════════════════════════════════
+// T5 — the decl zfn golden: probe-16's ListBinOp (the coord-scheme Pi)
+// ══════════════════════════════════════════════════════════════════════════
+
+/// The ListBinOp surface — the corpus's decl zfn use case (see
+/// `crates/dtt-corpus/src/lib.rs`'s T5 block); keep the two in lockstep.
+const DECL_ZFN_LISTBINOP_SURFACE: &str = r#"
+    decl zfn ListBinOp<
+        U: Universe,
+        T: Type<U>,
+        L1: List::AsTrait<U = U, T = T>,
+        L2: List::AsTrait<U = U, T = T>
+    >: List::AsTrait<U = U, T = T>;"#;
+
+/// The probe-16 golden's ListBinOp subtree.
+fn golden_decl_zfn_items() -> Vec<Item> {
+    let golden_src = include_str!("../../../tmp/probe-16/pos.rs");
+    let stream = TokenStream::from_str(golden_src).expect("pos.rs tokenizes");
+    let tokens: Vec<TokenTree> = stream.into_iter().collect();
+    let root = walk(&tokens);
+    find_mod(&root, "ListBinOp")
+        .unwrap_or_else(|| panic!("pos.rs declares pub mod ListBinOp"))
+        .to_vec()
+}
+
+/// **The decl zfn golden (T5).** The emission for the ListBinOp surface
+/// must carry the same item inventory as probe-16's hand-validated
+/// ListBinOp — every module, trait (+ATBs), struct, impl head, and alias,
+/// in the same nesting — modulo the path prefixes normalized by the
+/// walker (`crate::univ::` → `dtt::`; the emission's `dtt::`-imports +
+/// unqualified spellings match the golden's `use crate::univ::{..}`
+/// spellings).
+///
+/// Plus **the grep assertion** (the spec's acceptance): no `LSucc` bound
+/// appears anywhere in the emitted ListBinOp tokens — the coord fold has
+/// no Succ node (p16 §7e ruling 1), so the p14 cap ride is DEAD and the
+/// rides ledger is empty (zero where-clauses on the Lambda blankets).
+#[test]
+fn decl_zfn_emission_matches_probe16_listbinop_golden() {
+    let root = expanded_items(DECL_ZFN_LISTBINOP_SURFACE);
+    let mine = find_mod(&root, "ListBinOp")
+        .expect("the emission expands to pub mod ListBinOp")
+        .to_vec();
+    assert_inventory_eq(mine, golden_decl_zfn_items(), "probe-16 ListBinOp");
+
+    // THE grep assertion — over the raw emitted tokens (not the walked
+    // inventory): zero `LSucc`/`Succ`/`where` anywhere.
+    let stream = TokenStream::from_str(DECL_ZFN_LISTBINOP_SURFACE).expect("the fixture tokenizes");
+    let block = {
+        let mut cursor = crate::parse::Cursor::new(stream);
+        crate::parse::parse_dtt_block(&mut cursor).expect("the fixture surface parses")
+    };
+    assert_eq!(block.nodes.len(), 1, "the fixture surface is one node");
+    let plan = crate::analyze::plan_node(&block.nodes[0]).expect("the fixture surface analyzes");
+    let tokens = crate::emit::emit_node(&plan).to_string();
+    assert!(!tokens.contains("LSucc"), "an LSucc bound leaked into: {tokens}");
+    assert!(!tokens.contains("Succ"), "a Succ node leaked into: {tokens}");
+    assert!(!tokens.contains("where"), "a ride leaked into: {tokens}");
+}
+
 fn golden_schema_items() -> Vec<Item> {
     let golden_src = include_str!("../../../tmp/probe-10/pos.rs");
     let stream = TokenStream::from_str(golden_src).expect("pos.rs tokenizes");
