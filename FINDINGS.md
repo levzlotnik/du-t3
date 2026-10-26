@@ -565,6 +565,12 @@ bound (§7e, spelling 2) — the body's `M` keys the witness family locally, and
     values of type `Self` cannot be known at compilation time"; rustc's own first
     suggestion) (p16).
 
+**Law-adjacent amendment (2026-10-26, author ruling)**: zstruct mod-root projections
+are coord-named uniformly — every coord mints
+`pub type {Coord}<D> = <D as AsTrait>::{Coord};`, same rule as members. Supersedes
+probe-10:676's `Entity<D>` (hand-written anomaly, inconsistent with its own member
+lines); the golden test pins the substitution.
+
 ## 10. TODO ledger
 
 | TODO | status |

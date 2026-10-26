@@ -684,13 +684,12 @@ fn the_plan_decides_the_site_spellings() {
     // the members: Container, Generator, GENERATOR, describe, MethodAsGAT.
     assert_eq!(plan.members.len(), 5);
 
-    // the role-name alias: E abbreviates Entity → `Entity<D>`; V does not
-    // abbreviate Sense → no alias (the golden's set, pos.rs:676-680).
-    assert_eq!(
-        plan.coords[0].alias.as_ref().unwrap().to_string(),
-        "Entity"
-    );
-    assert!(plan.coords[1].alias.is_none());
+    // the mod-root aliases: minted UNIFORMLY from the coords' own idents —
+    // `E<D>` and `V<D>`, the same rule as the member aliases (the
+    // 2026-10-26 author ruling; the golden test pins the probe-10:676
+    // substitution).
+    assert_eq!(plan.coords[0].alias.to_string(), "E");
+    assert_eq!(plan.coords[1].alias.to_string(), "V");
 
     // the level: constant L0, spelled `dtt::L0` at all three sites.
     for site in [&plan.level.as_type, &plan.level.data_univ, &plan.level.elim_inu] {

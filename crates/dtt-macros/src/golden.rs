@@ -534,6 +534,32 @@ fn drop_impl_by_head(items: Vec<Item>, head: &str, what: &str) -> Vec<Item> {
     out
 }
 
+/// Drop (and pin) ONE type-alias item by name — the name must occur exactly
+/// once; the caller names what it expects in the message. (The coord-alias
+/// substitution's mechanism — same shape as `drop_impl_by_head`.)
+fn drop_type_alias_by_name(items: Vec<Item>, name: &str, what: &str) -> Vec<Item> {
+    let mut found = 0;
+    let mut seen: Vec<String> = Vec::new();
+    let out: Vec<Item> = items
+        .into_iter()
+        .filter(|it| {
+            if let Item::TypeDecl { name: n, .. } = it {
+                seen.push(n.clone());
+                if n == name {
+                    found += 1;
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+    assert_eq!(
+        found, 1,
+        "expected exactly one {what} (alias `{name}`); the inventory's type decls: {seen:#?}"
+    );
+    out
+}
+
 /// **The zenum golden — Nat.** The fixed-level, telescope-less emission
 /// (the per-ctor InferType policy) vs probe-07's Nat.
 #[test]
@@ -698,7 +724,8 @@ fn golden_schema_items() -> Vec<Item> {
 /// must carry the same item inventory as the hand-validated probe-10
 /// emission — every module, trait (+ATBs), struct, impl head, and alias,
 /// in the same nesting; the only permitted differences are path prefixes
-/// (normalized here: `crate::univ::` → `dtt::`).
+/// (normalized here: `crate::univ::` → `dtt::`) and ONE pinned coord-alias
+/// substitution (below — the 2026-10-26 author ruling).
 #[test]
 fn zstruct_emission_matches_probe10_golden() {
     // The emission expands to exactly one domain module; the golden's
@@ -708,5 +735,41 @@ fn zstruct_emission_matches_probe10_golden() {
     let mine = find_mod(&mine_root, "Schema")
         .expect("the emission expands to pub mod Schema")
         .to_vec();
-    assert_inventory_eq(mine, golden_schema_items(), "probe-10 Schema");
+
+    // THE PINNED COORD-ALIAS SUBSTITUTION (the 2026-10-26 author ruling):
+    // zstruct mod-root projections are coord-named UNIFORMLY — every coord
+    // mints `pub type {Coord}<D> = <D as AsTrait>::{Coord};`, exactly like
+    // the members. Probe-10:676's `pub type Entity<D> = <D as AsTrait>::E;`
+    // is a hand-written anomaly, inconsistent with its own member lines
+    // (677-679, which project under the member's own name) — the ruling
+    // supersedes it. Both sides drop their coord aliases here (same
+    // mechanism as the E0210 pin's `drop_impl_by_head`); the emission's
+    // `E<D>`/`V<D>` spellings are pinned verbatim below.
+    let golden = drop_type_alias_by_name(
+        golden_schema_items(),
+        "Entity",
+        "the golden's anomalous `Entity<D>` coord alias (probe-10:676)",
+    );
+    let mine = drop_type_alias_by_name(mine, "E", "the emission's `E<D>` coord alias");
+    let mine = drop_type_alias_by_name(mine, "V", "the emission's `V<D>` coord alias");
+    assert_inventory_eq(mine, golden, "probe-10 Schema");
+
+    // ── the E/V pins (over the raw emitted tokens): the ruled uniform
+    //    spellings, verbatim, exactly once each.
+    let stream = TokenStream::from_str(SCHEMA_SURFACE).expect("the fixture surface tokenizes");
+    let block = {
+        let mut cursor = crate::parse::Cursor::new(stream);
+        crate::parse::parse_dtt_block(&mut cursor).expect("the fixture surface parses")
+    };
+    assert_eq!(block.nodes.len(), 1, "the fixture surface is one node");
+    let plan = crate::analyze::plan_node(&block.nodes[0]).expect("the fixture surface analyzes");
+    let tokens = crate::emit::emit_node(&plan).to_string();
+    for coord in ["E", "V"] {
+        let pin = format!("pub type {coord} < D > = < D as AsTrait > :: {coord} ;");
+        assert_eq!(
+            tokens.matches(&pin).count(),
+            1,
+            "the ruled uniform coord alias `{coord}<D>` must appear verbatim:\n{tokens}"
+        );
+    }
 }

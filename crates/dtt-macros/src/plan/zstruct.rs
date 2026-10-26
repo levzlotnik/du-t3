@@ -85,12 +85,12 @@ pub struct Coord {
     pub span: Span,
     pub param_bound: SiteBound,
     pub atb_bound: SiteBound,
-    /// The mod-root role-name alias (`pub type Entity<D> = <D as
-    /// AsTrait>::E;` — p10:676, dtt_design §zstruct's public projection
-    /// name for the coordinate), minted when the coordinate's name
-    /// abbreviates its bound's principal trait (`E: Entity`); `None`
-    /// otherwise (p10's `V: Sense` carries no dedicated alias).
-    pub alias: Option<Ident>,
+    /// The mod-root projection alias — minted UNIFORMLY from the
+    /// coordinate's own ident (`pub type E<D> = <D as AsTrait>::E;`),
+    /// the same rule as the member aliases (2026-10-26 author ruling;
+    /// supersedes probe-10:676's hand-written `Entity<D>` anomaly,
+    /// which was inconsistent with its own member lines 677-679).
+    pub alias: Ident,
 }
 
 /// A record member — a trailing `AsTrait`/`Interface` ATB. The GAT carries

@@ -133,10 +133,16 @@ const _: () = {
         <Schema::Data<MySchema> as Schema::AsTrait>::Generator: dtt::Assert<G0>,
     {
     }
-    // mod-root aliases:
-    fn t_alias_entity()
+    // mod-root aliases (coord-named, uniformly — the 2026-10-26 author
+    // ruling; supersedes probe-10:676's `Entity<D>` anomaly):
+    fn t_alias_e()
     where
-        Schema::Entity<Schema::Data<MySchema>>: dtt::Assert<E0>,
+        Schema::E<Schema::Data<MySchema>>: dtt::Assert<E0>,
+    {
+    }
+    fn t_alias_v()
+    where
+        Schema::V<Schema::Data<MySchema>>: dtt::Assert<V0>,
     {
     }
     fn t_alias_container()

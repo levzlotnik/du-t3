@@ -520,7 +520,7 @@ pub mod Schema {
     }
     pub use elim::TypeFamily;
 
-    pub type Entity<D> = <D as AsTrait>::Entity;
+    pub type E<D> = <D as AsTrait>::E;
     pub type V<D> = <D as AsTrait>::V;
     pub type Container<D> = <D as AsTrait>::Container;
     pub fn describe<D: AsTrait>() -> String {

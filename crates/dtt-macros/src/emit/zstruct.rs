@@ -20,7 +20,7 @@
 //!         ...
 //!     }
 //!     pub use elim::TypeFamily;
-//!     // mod root: the role-name + field + GAT aliases, then the free fns
+//!     // mod root: the coord + field + GAT aliases, then the free fns
 //! }
 //! ```
 
@@ -511,9 +511,10 @@ fn elim_mod(plan: &ZstructPlan) -> TokenStream {
 // ── the mod root: projection aliases + the free fns ──
 
 /// The golden's root tail (pos.rs:675-680): every type-level projection as
-/// an alias first — the coords' role-name aliases, then the field and GAT
-/// aliases in member order — then the fn members as free fns. Consts get
-/// no mod-root item (value-level, not type-projectable).
+/// an alias first — the coords' aliases (minted uniformly from the coord
+/// idents, the 2026-10-26 author ruling), then the field and GAT aliases
+/// in member order — then the fn members as free fns. Consts get no
+/// mod-root item (value-level, not type-projectable).
 fn root_items(plan: &ZstructPlan) -> TokenStream {
     let span = plan.span;
     let d = convention::ident(minted::PROJ_PARAM, span);
@@ -527,13 +528,12 @@ fn root_items(plan: &ZstructPlan) -> TokenStream {
         })
     };
     for c in &plan.coords {
-        if let Some(alias) = &c.alias {
-            let target = proj(&c.name, c.span);
-            aliases.extend(spans::item(
-                c.span,
-                quote_spanned! { c.span => pub type #alias <#d> = #target; },
-            ));
-        }
+        let alias = &c.alias;
+        let target = proj(&c.name, c.span);
+        aliases.extend(spans::item(
+            c.span,
+            quote_spanned! { c.span => pub type #alias <#d> = #target; },
+        ));
     }
     for m in &plan.members {
         let m_span = member_span(m);

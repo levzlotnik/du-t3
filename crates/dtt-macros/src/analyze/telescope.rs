@@ -24,9 +24,11 @@
 //!     but never emitted);
 //!   - GAT bounds must be ATB **mentions** — a bare `Self` argument is
 //!     rejected here (p10 law 7: E0277 ×2);
-//!   - a coordinate whose name abbreviates its bound's principal trait
-//!     carries the de-abbreviated mod-root role-name alias (`E: Entity` →
-//!     `pub type Entity<D> = <D as AsTrait>::E;` — pos.rs:676).
+//!   - every coordinate mints a mod-root projection alias under its own
+//!     name (`pub type E<D> = <D as AsTrait>::E;`) — UNIFORMLY, the same
+//!     rule as the member aliases (2026-10-26 author ruling; supersedes
+//!     pos.rs:676's hand-written `Entity<D>` anomaly, inconsistent with
+//!     its own member lines 677-679).
 
 use std::collections::HashSet;
 
@@ -269,20 +271,20 @@ fn kernel_level_site(name: &str, span: Span) -> SiteExpr {
 
 // ── the coords ──
 
-/// One telescope bound → a plan coord: the AsType param spelling and the
-/// ATB-decl spelling of its bound, plus the role-name alias decision.
+/// One telescope bound → a plan coord: the AsType param spelling, the
+/// ATB-decl spelling of its bound, and the mod-root alias (the coord's own
+/// ident — minted uniformly, the 2026-10-26 author ruling).
 fn coord_plan(
     b: &Bound,
     tag: &TaggedBound,
     names: &HashSet<String>,
 ) -> Result<Coord, Error> {
     let span = b.span;
-    let (param_bound, atb_bound, alias) = match tag {
-        TaggedBound::Univ => {
-            let param = kernel_bound(convention::kernel::UNIV, span);
-            let atb = kernel_bound(convention::kernel::UNIV, span);
-            (param, atb, None)
-        }
+    let (param_bound, atb_bound) = match tag {
+        TaggedBound::Univ => (
+            kernel_bound(convention::kernel::UNIV, span),
+            kernel_bound(convention::kernel::UNIV, span),
+        ),
         TaggedBound::Type(level) => {
             let param = SiteBound {
                 chain: vec![kernel_path(convention::kernel::TYPE, span)],
@@ -294,7 +296,7 @@ fn coord_plan(
                 args: vec![SiteArg::Pos(level_site(level, names, Site::Atb)?)],
                 span,
             };
-            (param, atb, None)
+            (param, atb)
         }
         TaggedBound::TypeCheck(ty) => {
             let param = SiteBound {
@@ -307,39 +309,20 @@ fn coord_plan(
                 args: vec![SiteArg::Pos(resolve_expr(ty, names, Site::Atb))],
                 span,
             };
-            (param, atb, None)
+            (param, atb)
         }
-        TaggedBound::Trait(bound) => {
-            let param = resolve_bound(bound, names, Site::Param);
-            let atb = resolve_bound(bound, names, Site::Atb);
-            let alias = role_alias(&b.ident, bound);
-            (param, atb, alias)
-        }
+        TaggedBound::Trait(bound) => (
+            resolve_bound(bound, names, Site::Param),
+            resolve_bound(bound, names, Site::Atb),
+        ),
     };
     Ok(Coord {
         name: b.ident.clone(),
         span,
         param_bound,
         atb_bound,
-        alias,
+        alias: b.ident.clone(),
     })
-}
-
-/// The p10 role-name alias: a coordinate whose name abbreviates its bound's
-/// principal trait (`E: Entity`) carries the de-abbreviated mod-root
-/// projection (`pub type Entity<D> = <D as AsTrait>::E;` — pos.rs:676, the
-/// doc's public projection name for the coordinate, dtt_design §zstruct's
-/// acceptance). Coordinates whose names are not abbreviations of their
-/// bounds (p10's `V: Sense`) carry no dedicated alias — the golden's set.
-fn role_alias(coord: &Ident, bound: &TraitBound) -> Option<Ident> {
-    let c = coord.to_string();
-    let principal = &bound.traits[0];
-    let p = principal.to_string();
-    if p.len() > c.len() && p.starts_with(&c) {
-        Some(principal.clone())
-    } else {
-        None
-    }
 }
 
 // ── the members ──
