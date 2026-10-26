@@ -703,6 +703,137 @@ fn the_plan_decides_the_site_spellings() {
     }
 }
 
+// ── T4: the zenum emission (the pipeline, rustc-free) ──
+
+const ZENUM_LIST_SURFACE: &str = r#"
+zenum List<U: Universe, T: Type<U>>: Type<U> {
+    Nil<U, T>,
+    Cons<U, T, Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>>,
+}"#;
+
+const ZENUM_NAT_SURFACE: &str = r#"
+zenum Nat: Type<L1> {
+    Zero,
+    Succ<N: Nat::AsTrait>,
+}"#;
+
+#[test]
+fn zenum_list_emits_the_probe7_module_tree() {
+    let out = expand_str(ZENUM_LIST_SURFACE);
+    assert!(!out.contains("compile_error"), "got: {out}");
+    for expected in [
+        "pub mod List",
+        "mod sealed",
+        "pub trait Gate : super :: sealed :: Seal",
+        "pub trait AsTrait : Gate",
+        "pub struct AsType < U : Univ , T : Type < U > >",
+        // the plain promotion blanket (FINDINGS §2's settled form):
+        "impl < I : intro :: Intro > AsTrait for I",
+        // [T4 E0210 finding] per-ctor InferType implants stand in for the
+        // orphan-blocked domain blanket:
+        "impl < U : Univ , T : Type < U > > dtt :: InferType for Nil < U , T >",
+        // the elim/conv machinery:
+        "pub trait TypeFamily < P : super :: AsTrait > : dtt :: TypeFamily < InU = < P as super :: AsTrait > :: U >",
+        "type Type : Type < Self :: OutU > ;",
+        "pub trait TypeMotive < U : Univ , T : Type < U > >",
+        "IH_Tail : TypeFamily < Tail >",
+        "pub struct TypeInd < M , P >",
+        // the double projection (p13 fix 1) + the recursion clause:
+        "< < M as TypeMotive < U , T > > :: Cons < Head , Tail , TypeInd < M , Tail > > as TypeFamily < super :: Cons < U , T , Head , Tail > >> :: Type",
+        "where TypeInd < M , Tail > : TypeFamily < Tail >",
+    ] {
+        assert!(out.contains(expected), "missing `{expected}` in:\n{out}");
+    }
+}
+
+#[test]
+fn zenum_nat_emits_the_probe7_module_tree() {
+    let out = expand_str(ZENUM_NAT_SURFACE);
+    assert!(!out.contains("compile_error"), "got: {out}");
+    for expected in [
+        "pub mod Nat",
+        "impl dtt :: Type < dtt :: L1 > for AsType { }",
+        // the per-ctor InferType implants (the golden's shape):
+        "impl dtt :: InferType for Zero",
+        "impl < N : crate :: Nat :: AsTrait > dtt :: InferType for Succ < N >",
+        // the telescope-less motive: no trait params, the bounded Ind
+        // (p13:585's spelling):
+        "pub trait TypeMotive {",
+        "pub struct TypeInd < M : TypeMotive , P : super :: AsTrait >",
+        "< < M as TypeMotive > :: Succ < N , TypeInd < M , N > > as TypeFamily < super :: Succ < N > >> :: Type",
+        "where TypeInd < M , N > : TypeFamily < N >",
+    ] {
+        assert!(out.contains(expected), "missing `{expected}` in:\n{out}");
+    }
+}
+
+#[test]
+fn zenum_policy_is_per_ctor_post_split() {
+    // [T4 rustc finding — E0210] the p06 domain blanket is orphan-blocked
+    // in the user crate (a foreign trait over a generic Self); every
+    // user-crate zenum plans the p07 Nat fallback. The golden's blanket
+    // spelling is pinned by `emit::zenum::domain_blanket` (dead until the
+    // driver era) and by the golden test's substitution.
+    let ts = TokenStream::from_str(ZENUM_LIST_SURFACE).unwrap();
+    let mut cursor = crate::parse::Cursor::new(ts);
+    let block = parse_dtt_block(&mut cursor).unwrap();
+    let Node::Zenum(def) = &block.nodes[0] else { panic!() };
+    let plan = crate::analyze::zenum::plan_zenum(def).unwrap();
+    assert!(matches!(
+        plan.infer_type,
+        crate::plan::zenum::InferTypePolicy::PerCtor
+    ));
+    let out = expand_str(ZENUM_LIST_SURFACE);
+    assert!(
+        !out.contains("impl<L: AsTrait>"),
+        "the orphan-blocked blanket leaked into: {out}"
+    );
+    assert!(!out.contains("BLANKET_PARAM"), "got: {out}");
+}
+
+#[test]
+fn zenum_law5_two_domain_blankets_are_flagged() {
+    // law 5's block-level guard: at most one domain-wide InferType blanket.
+    // Post-split no plan is DomainBlanket (the E0210 finding) so the guard
+    // is dormant — pinned here by exercising the pass on the corpus's own
+    // block (one coordinated + one telescope-less zenum: legal).
+    let src = format!("{ZENUM_LIST_SURFACE} {ZENUM_NAT_SURFACE}");
+    let ts = TokenStream::from_str(&src).unwrap();
+    let mut cursor = crate::parse::Cursor::new(ts);
+    let block = parse_dtt_block(&mut cursor).unwrap();
+    let plans = crate::analyze::plan_block(&block);
+    assert_eq!(plans.len(), 2);
+    assert!(plans.iter().all(|p| p.is_ok()), "the corpus block is legal");
+}
+
+#[test]
+fn zenum_rejections() {
+    // the Prop tier is the kernel's Eq story:
+    let out = expand_str("zenum E<U: Universe, T: Type<U>, X: TypeCheck<T>, Y: TypeCheck<T>>: Type<LProp> { R<U, T, X> }");
+    assert!(out.contains("Prop-tier zenums"), "got: {out}");
+    // ctor targets (the Eq::Refl UIP form) are the Prop tier's:
+    let out = expand_str(
+        "zenum E2<U: Universe, T: Type<U>, X: TypeCheck<T>, Y: TypeCheck<T>>: Type<L0> { R<U, T, X>: E2::AsTrait<U, T, X, X> }",
+    );
+    assert!(out.contains("ctor targets"), "got: {out}");
+    // a telescope membership bound is not a zenum coordinate:
+    let out = expand_str("zenum T<Q: List::AsTrait>: Type<L0> { A<Q> }");
+    assert!(out.contains("not supported in a zenum telescope"), "got: {out}");
+    // ctors re-instantiate the coordinates in order:
+    let out = expand_str("zenum F<U: Universe, T: Type<U>>: Type<U> { A<T, U> }");
+    assert!(out.contains("in order"), "got: {out}");
+    let out = expand_str("zenum F<U: Universe, T: Type<U>>: Type<U> { A<U> }");
+    assert!(out.contains("must re-instantiate all of them"), "got: {out}");
+    // fixed names are rejected:
+    let out = expand_str("zenum F: Type<L0> { formation }");
+    assert!(out.contains("fixed name"), "got: {out}");
+    // a level parameter must be a Universe coordinate:
+    let out = expand_str("zenum F: Type<W> { Zero }");
+    assert!(out.contains("not a coordinate"), "got: {out}");
+    let out = expand_str("zenum F<T: Type<L0>>: Type<T> { A<T> }");
+    assert!(out.contains("must be a `Universe` coordinate"), "got: {out}");
+}
+
 // ── diagnostics: malformed input ──
 
 #[test]
@@ -757,9 +888,9 @@ fn malformed_congr_errors() {
 
 #[test]
 fn each_not_yet_kind_expands_to_not_yet_emitted() {
-    // T3: the zstruct emits; the other five kinds still report themselves.
+    // T3: the zstruct emits; T4: the zenum emits; the other four kinds
+    // still report themselves.
     let cases = [
-        ("zenum", "zenum List<U: Universe, T: Type<U>>: Type<U> { Nil<U, T> }"),
         ("decl zfn", "decl zfn F<U: Universe>: U = U;"),
         ("zfn", "zfn F: A = A { Eq::congr!(H: A = A, Z => Z) }"),
         ("theorem", "theorem T: A = A;"),

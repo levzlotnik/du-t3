@@ -64,6 +64,17 @@ pub mod traits {
     pub const INTRO: &str = "Intro";
     /// The eliminator term — p07:270 (`congr::Ind`, also `double::Ind`:410).
     pub const IND: &str = "Ind";
+    /// The intro-local seal — `mod sealed { pub trait SealIntro {} }` inside
+    /// `List::intro` — p07:117.
+    pub const SEAL_INTRO: &str = "SealIntro";
+    /// The Type-tier eliminator term — `pub struct TypeInd<M: TypeMotive, F:
+    /// AsTrait>` p15:403; the T4 emission sites also spell it as the ATB /
+    /// impl value — p16:275 (`type TypeInd: TypeFamily<..>`), p16:423/435
+    /// (`type TypeInd = Arm__Nil<..>` / `Arm__Cons<..>`).
+    pub const TYPE_IND: &str = "TypeInd";
+    /// The Prop-tier eliminator term — `pub struct PropInd<M: PropMotive, F:
+    /// AsTrait>` p15:404, re-exported p15:451.
+    pub const PROP_IND: &str = "PropInd";
     /// The zstruct intro carrier — `pub struct Data<I: Interface>` — p10:641.
     pub const DATA: &str = "Data";
 }
@@ -102,12 +113,31 @@ pub mod minted {
     /// p10:676).
     pub const PROJ_PARAM: &str = "D";
     /// `P` — the zstruct elim hook's point param (`TypeFamily<P: AsTrait>`,
-    /// p10:671).
+    /// p10:671) and the zenum elim hook's (`TypeFamily<P: super::AsTrait>`,
+    /// p07:168).
     pub const POINT_PARAM: &str = "P";
+    /// `I` — the promotion blanket's param (`impl<I: intro::Intro> AsTrait
+    /// for I`, p07:155).
+    pub const INTRO_PARAM: &str = "I";
+    /// `L` — the InferType domain blanket's param (`impl<L: AsTrait>
+    /// crate::univ::InferType for L`, p07:161).
+    pub const BLANKET_PARAM: &str = "L";
+    /// `M` — the eliminator terms' motive param (`Ind<M: Motive, P>`,
+    /// p13:585; also p16:357's body motive key).
+    pub const MOTIVE_PARAM: &str = "M";
+    /// `IH_` — the inductive-hypothesis GAT-param prefix (p13:582 `IH_N`,
+    /// p16:168 `IH_Tail`; the original doc's emission law 5).
+    pub const IH: &str = "IH_";
 
     /// `Arm__{Ctor}` — the ctor-keyed arm handler, per the fixed rule.
     pub fn arm(ctor: &str, span: Span) -> Ident {
         Ident::new(&format!("{ARM}{ctor}"), span)
+    }
+
+    /// `IH_{name}` — the inductive-hypothesis GAT param of a recursive ctor
+    /// arg, per the fixed rule.
+    pub fn ih(name: &str, span: Span) -> Ident {
+        Ident::new(&format!("{IH}{name}"), span)
     }
 }
 
@@ -131,10 +161,20 @@ pub mod kernel {
     pub const TYPE_CHECK: &str = "TypeCheck";
     /// `pub trait TypeFamily` — p10:101.
     pub const TYPE_FAMILY: &str = "TypeFamily";
+    /// `pub trait PropFamily` — dtt: univ/mod.rs:48 (p10:102).
+    pub const PROP_FAMILY: &str = "PropFamily";
     /// `TypeFamily`'s scrutinee-level ATB — `InU` (p10:101).
     pub const IN_U: &str = "InU";
+    /// `TypeFamily`'s output-level ATB — `OutU` (p10:101).
+    pub const OUT_U: &str = "OutU";
+    /// `pub trait Prop` — dtt: univ/mod.rs:43 (p10:100).
+    pub const PROP: &str = "Prop";
     /// `InferUniv`/`InferType`'s ATB — `type Univ = ..;` (p10:92).
     pub const UNIV_ATB: &str = "Univ";
+    /// `InferProp`'s ATB — `type Prop: Prop;` (dtt: univ/mod.rs:44) — the
+    /// Prop-tier fiber ATB's name (`Eq::elim::PropFamily`'s guard, p11;
+    /// spelled as the Pi hook's output ATB, p15:386).
+    pub const PROP_ATB: &str = "Prop";
     /// `InferType`'s ATB — `type Type = ..;` (p10:93).
     pub const TYPE_ATB: &str = "Type";
     /// `pub struct L0` — p10:68.
@@ -151,6 +191,10 @@ pub mod user {
     /// module (`type E: crate::Entity;` — p10:615; the convention places the
     /// `dtt!` invocation — and the user traits — at the user crate's root).
     pub const CRATE: &str = "crate";
+    /// `super::` — the intra-domain prefix (the elim/conv children naming
+    /// the domain root's re-exports: `super::AsTrait`, `super::Nil<U, T>` —
+    /// p16:167-170).
+    pub const SUPER: &str = "super";
 }
 
 /// The phantom-data carrier spelling (p10:603/608:

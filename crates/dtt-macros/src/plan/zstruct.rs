@@ -10,7 +10,7 @@ use proc_macro2::{Ident, Span};
 /// A surface type expr resolved for ONE emission site — analyze's decision
 /// for how it spells here (the coordinate/Self-mention rewrites per
 /// position; emit only prints).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum SiteExpr {
     /// A plain path, optionally applied — `String`, `dtt::L0`, `Self`,
     /// `Nat::Succ<..>` (args recursively resolved).
@@ -31,7 +31,7 @@ pub enum SiteExpr {
 
 /// One argument of a resolved trait bound — positional or coord-named
 /// (order preserved; `V = V` surface args stay named).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum SiteArg {
     Pos(SiteExpr),
     Named { name: Ident, expr: SiteExpr },

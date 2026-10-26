@@ -1,13 +1,23 @@
-//! The golden structural test (T3 acceptance): the zstruct emission for the
-//! Schema surface vs `tmp/probe-10/pos.rs`'s hand-validated `Schema` —
-//! **item-set equality, not byte equality**: modules, traits (with their
-//! ATBs), structs, impl heads, and aliases, in the same nesting. Spans and
-//! path prefixes differ by construction (the probe was a single file:
-//! its `crate::univ::Type` is the emission's `dtt::Type`; the emitted
-//! module also carries the span/allow plumbing the probe took from
-//! file-level attributes), so the walker compares *normalized inventories*
-//! — every item name and every impl/trait head string, with the kernel
-//! path prefix rewritten.
+//! The golden structural tests (T3 + T4 acceptance): the emission for a
+//! surface vs the hand-validated probe module — **item-set equality, not
+//! byte equality**: modules, traits (with their ATBs), structs, impl
+//! heads, and aliases, in the same nesting. Spans and path prefixes
+//! differ by construction (the probe was a single file: its
+//! `crate::univ::Type` is the emission's `dtt::Type`; the emitted module
+//! also carries the span/allow plumbing the probe took from file-level
+//! attributes), so the walker compares *normalized inventories* — every
+//! item name and every impl/trait head string, with the kernel path
+//! prefix rewritten.
+//!
+//! T4's zenum goldens are `tmp/probe-07/pos.rs`'s List and Nat. The spec
+//! also mandates the elim/conv motive machinery, which probe-07's
+//! domain trees lack entirely — those additions are PINNED by the test's
+//! mask (`mask_zenum_t4_additions`: the conv module; the Prop mirror,
+//! the motives, the Ind terms and their kernel hooks inside elim; and
+//! the p16 total-space fiber ATB on the TypeFamily hook). Everything
+//! else — every module, trait, struct, impl head, and ATB, in nesting
+//! order — must match the golden exactly; any shape drift outside the
+//! pinned additions fails the comparison.
 
 use std::str::FromStr;
 
@@ -355,19 +365,185 @@ fn find_mod<'a>(items: &'a [Item], name: &str) -> Option<&'a [Item]> {
     })
 }
 
-fn expanded_schema_items() -> Vec<Item> {
-    let stream =
-        TokenStream::from_str(SCHEMA_SURFACE).expect("the fixture surface tokenizes");
+/// Expand ONE surface node through the pipeline (no rustc involvement —
+/// the comparison is over the emitted tokens).
+fn expanded_items(surface: &str) -> Vec<Item> {
+    let stream = TokenStream::from_str(surface).expect("the fixture surface tokenizes");
     let block = {
         let mut cursor = crate::parse::Cursor::new(stream);
         crate::parse::parse_dtt_block(&mut cursor).expect("the fixture surface parses")
     };
-    // one zstruct node → analyze → emit, straight through the pipeline
-    // (no rustc involvement — the comparison is over the emitted tokens).
+    assert_eq!(block.nodes.len(), 1, "the fixture surface is one node");
     let node = &block.nodes[0];
     let plan = crate::analyze::plan_node(node).expect("the fixture surface analyzes");
     let tokens: Vec<TokenTree> = crate::emit::emit_node(&plan).into_iter().collect();
     walk(&tokens)
+}
+
+/// The T4 zenum surfaces — the corpus's `dtt!` block's List/Nat (see
+/// `crates/dtt-corpus/src/lib.rs`); keep the two in lockstep.
+const ZENUM_LIST_SURFACE: &str = r#"
+    zenum List<U: Universe, T: Type<U>>: Type<U> {
+        Nil<U, T>,
+        Cons<U, T, Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>>,
+    }"#;
+
+const ZENUM_NAT_SURFACE: &str = r#"
+    zenum Nat: Type<L1> {
+        Zero,
+        Succ<N: Nat::AsTrait>,
+    }"#;
+
+/// The pinned T4 additions — the elim/conv motive machinery the spec
+/// mandates and probe-07's domain trees lack. Everything the mask keeps
+/// must match the golden exactly; anything the emitter adds beyond BOTH
+/// the golden and this mask fails the comparison.
+///
+/// - the `conv` module (the ctor-keyed routing layer — p13's fixed form);
+/// - inside `elim`: the `{Type,Prop}Motive`/`PropFamily` traits, the
+///   `{Type,Prop}Ind` terms, and the Inds' kernel hook impls (p13/p15/p16);
+/// - the p16 total-space fiber ATB (`type Type: Type<Self::OutU>`) on the
+///   `TypeFamily` hook — probe-07's hook is bare; p16 extended it.
+fn mask_zenum_t4_additions(items: Vec<Item>) -> Vec<Item> {
+    items
+        .into_iter()
+        .filter_map(|it| match it {
+            Item::Mod { name, .. } if name == "conv" => None,
+            Item::Mod { name, items } if name == "elim" => Some(Item::Mod {
+                name,
+                items: items
+                    .into_iter()
+                    .filter_map(|it| match it {
+                        Item::Trait { name, .. }
+                            if matches!(
+                                name.as_str(),
+                                "PropFamily" | "TypeMotive" | "PropMotive"
+                            ) =>
+                        {
+                            None
+                        }
+                        Item::Struct { name, .. }
+                            if matches!(name.as_str(), "TypeInd" | "PropInd") =>
+                        {
+                            None
+                        }
+                        Item::Impl { .. } => None,
+                        Item::Trait { name, head, items } if name == "TypeFamily" => {
+                            Some(Item::Trait {
+                                name,
+                                head,
+                                items: items
+                                    .into_iter()
+                                    .filter(|it| {
+                                        !matches!(it, Item::TypeDecl { name, .. } if name == "Type")
+                                    })
+                                    .collect(),
+                            })
+                        }
+                        other => Some(other),
+                    })
+                    .collect(),
+            }),
+            other => Some(other),
+        })
+        .collect()
+}
+
+/// The probe-07 golden's domain subtree (List or Nat).
+fn golden_zenum_items(domain: &str) -> Vec<Item> {
+    let golden_src = include_str!("../../../tmp/probe-07/pos.rs");
+    let stream = TokenStream::from_str(golden_src).expect("pos.rs tokenizes");
+    let tokens: Vec<TokenTree> = stream.into_iter().collect();
+    let root = walk(&tokens);
+    find_mod(&root, domain)
+        .unwrap_or_else(|| panic!("pos.rs declares pub mod {domain}"))
+        .to_vec()
+}
+
+fn assert_inventory_eq(mine: Vec<Item>, golden: Vec<Item>, label: &str) {
+    let mut mine_s = String::new();
+    render(&mine, 0, &mut mine_s);
+    let mut golden_s = String::new();
+    render(&golden, 0, &mut golden_s);
+    assert_eq!(
+        mine_s, golden_s,
+        "\n── emitted (mine) vs golden ({label}) inventories differ ──\n\
+         mine:\n{mine_s}\ngolden:\n{golden_s}\n"
+    );
+}
+
+/// **The zenum golden — List.** The emission for the List surface must
+/// carry the same item inventory as probe-07's hand-validated List —
+/// every module, trait (+ATBs), struct, and impl head, in the same
+/// nesting — modulo the pinned T4 elim/conv additions and ONE pinned
+/// rustc-forced substitution: the golden's domain-wide InferType blanket
+/// vs the emission's per-ctor implants (the **T4 E0210 finding** — the
+/// blanket `impl<L: AsTrait> dtt::InferType for L` is orphan-blocked in
+/// the user crate post-split; it was legal in the single-file probes only
+/// because `InferType` was local. The substitution is pinned on BOTH
+/// sides below — anything else fails the comparison.)
+#[test]
+fn zenum_emission_matches_probe7_list_golden() {
+    let root = expanded_items(ZENUM_LIST_SURFACE);
+    let mine = find_mod(&root, "List")
+        .expect("the emission expands to pub mod List")
+        .to_vec();
+    let mine = mask_zenum_t4_additions(mine);
+
+    // the golden's blanket — dropped, and pinned (the walker's impl heads
+    // omit the leading `impl` keyword):
+    const GOLDEN_BLANKET: &str = "<L:AsTrait>dtt::InferTypeforL";
+    // the emission's stand-ins — dropped, and pinned:
+    const MINE_NIL: &str = "<U:Univ,T:Type<U>>dtt::InferTypeforNil<U,T>";
+    const MINE_CONS: &str =
+        "<U:Univ,T:Type<U>,Head:TypeCheck<T>,Tail:crate::List::AsTrait<U=U,T=T>>dtt::InferTypeforCons<U,T,Head,Tail>";
+
+    let mine = drop_impl_by_head(mine, MINE_NIL, "the emission's Nil InferType implant");
+    let mine = drop_impl_by_head(mine, MINE_CONS, "the emission's Cons InferType implant");
+    let golden = drop_impl_by_head(
+        golden_zenum_items("List"),
+        GOLDEN_BLANKET,
+        "the golden's domain blanket",
+    );
+
+    assert_inventory_eq(mine, golden, "probe-07 List");
+}
+
+/// Drop (and pin) ONE impl item by its normalized head — the head must
+/// occur exactly once; the caller names what it expects in the message.
+fn drop_impl_by_head(items: Vec<Item>, head: &str, what: &str) -> Vec<Item> {
+    let mut found = 0;
+    let mut seen: Vec<String> = Vec::new();
+    let out: Vec<Item> = items
+        .into_iter()
+        .filter(|it| {
+            if let Item::Impl { head: h, .. } = it {
+                seen.push(h.clone());
+                if h == head {
+                    found += 1;
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+    assert_eq!(
+        found, 1,
+        "expected exactly one {what} (head `{head}`); the inventory's impl heads: {seen:#?}"
+    );
+    out
+}
+
+/// **The zenum golden — Nat.** The fixed-level, telescope-less emission
+/// (the per-ctor InferType policy) vs probe-07's Nat.
+#[test]
+fn zenum_emission_matches_probe7_nat_golden() {
+    let root = expanded_items(ZENUM_NAT_SURFACE);
+    let mine = find_mod(&root, "Nat")
+        .expect("the emission expands to pub mod Nat")
+        .to_vec();
+    let mine = mask_zenum_t4_additions(mine);
+    assert_inventory_eq(mine, golden_zenum_items("Nat"), "probe-07 Nat");
 }
 
 fn golden_schema_items() -> Vec<Item> {
@@ -379,7 +555,7 @@ fn golden_schema_items() -> Vec<Item> {
     schema.to_vec()
 }
 
-/// **The golden structural test.** The emission for the Schema surface
+/// **The golden structural test (T3).** The emission for the Schema surface
 /// must carry the same item inventory as the hand-validated probe-10
 /// emission — every module, trait (+ATBs), struct, impl head, and alias,
 /// in the same nesting; the only permitted differences are path prefixes
@@ -389,20 +565,9 @@ fn zstruct_emission_matches_probe10_golden() {
     // The emission expands to exactly one domain module; the golden's
     // `Schema` is one module among pos.rs's many — compare the two
     // subtrees.
-    let mine_root = expanded_schema_items();
+    let mine_root = expanded_items(SCHEMA_SURFACE);
     let mine = find_mod(&mine_root, "Schema")
         .expect("the emission expands to pub mod Schema")
         .to_vec();
-    let golden = golden_schema_items();
-
-    let mut mine_s = String::new();
-    render(&mine, 0, &mut mine_s);
-    let mut golden_s = String::new();
-    render(&golden, 0, &mut golden_s);
-
-    assert_eq!(
-        mine_s, golden_s,
-        "\n── emitted (mine) vs golden (probe-10) inventories differ ──\n\
-         mine:\n{mine_s}\ngolden:\n{golden_s}\n"
-    );
+    assert_inventory_eq(mine, golden_schema_items(), "probe-10 Schema");
 }

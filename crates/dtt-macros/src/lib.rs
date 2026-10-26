@@ -5,16 +5,23 @@
 //! name and module-shape constant) and `diagnostics.rs`. THIN `lib.rs`: no
 //! other exports (proc-macro crates cannot export ordinary items).
 //!
-//! **T3 state: the zstruct slice emits.** A parsed `zstruct` lowers through
-//! `analyze` (the telescope classification + the p10 emission laws) into
-//! the plan, and `emit` stamps the probe-10 module shape (formation /
-//! intro / elim + the mod-root projections; the golden structural test
-//! walks `tmp/probe-10/pos.rs`). The emitted code targets the foundation
-//! crate's prelude (`dtt::Type`, `dtt::InferType`, …) and the user crate's
-//! root (`crate::Entity`) — see `convention.rs`. Every other node kind
-//! still reports itself as not yet emitted — one spanned `compile_error!`
-//! per node, the constant tag per node kind; an **empty** `dtt! {}`
-//! expands to nothing; parse errors yield spanned diagnostics.
+//! **T4 state: the zstruct and zenum slices emit.** A parsed `zstruct`
+//! lowers through `analyze` (the telescope classification + the p10
+//! emission laws) into the plan, and `emit` stamps the probe-10 module
+//! shape (formation / intro / elim + the mod-root projections; the golden
+//! structural test walks `tmp/probe-10/pos.rs`). A parsed `zenum` lowers
+//! through `analyze/zenum.rs` (the telescope classification, the
+//! recursive-ctor detection, the InferType policy — emission law 5) into
+//! the plan, and `emit/zenum.rs` stamps the probe-07 module shape
+//! (formation / intro / the promotion blankets / elim + conv with the
+//! p13/p15/p16 motive machinery — the golden structural test walks
+//! `tmp/probe-07/pos.rs`'s List/Nat). The emitted code targets the
+//! foundation crate's prelude (`dtt::Type`, `dtt::InferType`, …) and the
+//! user crate's root (`crate::Entity`, `crate::List`) — see
+//! `convention.rs`. Every other node kind still reports itself as not yet
+//! emitted — one spanned `compile_error!` per node, the constant tag per
+//! node kind; an **empty** `dtt! {}` expands to nothing; parse errors
+//! yield spanned diagnostics.
 //!
 //! The zstruct surface (the Schema use case lives in `dtt-corpus`; the
 //! golden structural test in `src/golden.rs`):
@@ -31,6 +38,22 @@
 //! }
 //! ```
 //!
+//! The zenum surface (the List/Nat use cases live in `dtt-corpus`; the
+//! golden structural tests in `src/golden.rs`):
+//!
+//! ```text
+//! dtt! {
+//!     zenum List<U: Universe, T: Type<U>>: Type<U> {
+//!         Nil<U, T>,
+//!         Cons<U, T, Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>>,
+//!     }
+//!     zenum Nat: Type<L1> {
+//!         Zero,
+//!         Succ<N: Nat::AsTrait>,
+//!     }
+//! }
+//! ```
+//!
 //! An empty block expands to nothing:
 //!
 //! ```
@@ -42,10 +65,6 @@
 //!
 //! ```compile_fail
 //! dtt_macros::dtt! {
-//!     zenum List<U: Universe, T: Type<U>>: Type<U> {
-//!         Nil<U, T>,
-//!         Cons<U, T, Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>>,
-//!     }
 //!     decl zfn ListBinOp<
 //!         U: Universe, T: Type<U>,
 //!         L1: List::AsTrait<U = U, T = T>,
@@ -81,6 +100,17 @@
 //! }
 //! ```
 //!
+//! The zenum slice enforces the emission laws at analysis — the
+//! block-level law 5 (two domain-wide `InferType` promotion blankets are
+//! E0119; probe-07's Nat deviation, machine-checked):
+//!
+//! ```compile_fail
+//! dtt_macros::dtt! {
+//!     zenum A<U: Universe, T: Type<U>>: Type<U> { Nil<U, T> }
+//!     zenum B<V: Universe, S: Type<V>>: Type<V> { Nul<V, S> }
+//! }
+//! ```
+//!
 //! Parse errors are spanned diagnostics pointing at the offending token:
 //!
 //! ```compile_fail
@@ -92,16 +122,17 @@ pub fn dtt(input: TokenStream) -> TokenStream {
 }
 
 /// The internal pipeline (unit-testable without rustc): parse → analyze →
-/// emit, per node — a failing node lowers to its spanned `compile_error!`
-/// instead (one per node), so a block reports every bad node at once.
+/// emit — the BLOCK-level analysis pass carries the block-level emission
+/// laws (the zenum slice's law 5: at most one domain-wide `InferType`
+/// blanket), a failing node lowers to its spanned `compile_error!` instead
+/// (one per node), so a block reports every bad node at once.
 pub(crate) fn expand(input: TokenStream2) -> TokenStream2 {
     let mut cursor = parse::Cursor::new(input);
     match parse::parse_dtt_block(&mut cursor) {
         Ok(block) if block.nodes.is_empty() => TokenStream2::new(),
-        Ok(block) => block
-            .nodes
-            .iter()
-            .map(|node| match analyze::plan_node(node) {
+        Ok(block) => analyze::plan_block(&block)
+            .into_iter()
+            .map(|plan| match plan {
                 Ok(plan) => emit::emit_node(&plan),
                 Err(err) => diagnostics::to_compile_errors(std::slice::from_ref(&err)),
             })

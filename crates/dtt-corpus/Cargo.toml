@@ -4,8 +4,15 @@ version.workspace = true
 edition.workspace = true
 
 # The corpus crate: validated `dtt!` use cases + compile-time teeth + the
-# trybuild negative suite (populated from T3 onward). It builds on `dtt`
+# trybuild negative suite (populated from T4). It builds on `dtt`
 # and drives `dtt-macros`.
 [dependencies]
 dtt = { path = "../dtt" }
 dtt-macros = { path = "../dtt-macros" }
+
+# The trybuild negative suite (T4): closure/seal-path/motive-exhaustiveness
+# fixtures asserting rustc's own diagnostics against the macro-emitted
+# modules. Declared at the workspace level (T1) so all crates resolve one
+# version.
+[dev-dependencies]
+trybuild = { workspace = true }

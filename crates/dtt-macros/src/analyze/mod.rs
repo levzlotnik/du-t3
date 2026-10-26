@@ -1,16 +1,18 @@
 //! PHASE 2 — syntax → plan; THE EMISSION LAWS LIVE HERE (full_project
-//! §`dtt-macros`). T3 populates the zstruct slice (`telescope.rs`); T4+
-//! populate theirs. The other node kinds still report themselves as not
-//! yet emitted (one spanned error per node).
+//! §`dtt-macros`). T3 populated the zstruct slice (`telescope.rs`), T4 the
+//! zenum slice (`zenum.rs`). The other node kinds still report themselves
+//! as not yet emitted (one spanned error per node).
 
 pub mod checks;
 pub mod level_fold;
 pub mod r#match;
 pub mod telescope;
+pub mod zenum;
 
 use crate::diagnostics::{Error, ErrorKind};
 use crate::plan::NodePlan;
-use crate::syntax::Node;
+use crate::plan::zenum::InferTypePolicy;
+use crate::syntax::{DttBlock, Node};
 
 /// Analyze one node into its plan — or the spanned error that replaces it
 /// in the expansion (a parse-time shape the pipeline rejects, a not-yet
@@ -18,9 +20,47 @@ use crate::syntax::Node;
 pub fn plan_node(node: &Node) -> Result<NodePlan, Error> {
     match node {
         Node::Zstruct(def) => Ok(NodePlan::Zstruct(telescope::plan_zstruct(def)?)),
+        Node::Zenum(def) => Ok(NodePlan::Zenum(zenum::plan_zenum(def)?)),
         other => Err(Error {
             inner: ErrorKind::NotYetEmitted(other.kind()),
             span: other.span(),
         }),
     }
+}
+
+/// Analyze the whole block — the per-node plans plus the BLOCK-LEVEL
+/// emission laws. Law 5 (FINDINGS §2/§9): at most ONE domain-wide
+/// `InferType` promotion blanket per crate — two param-headed blankets
+/// over two privately-sealed AsTraits are E0119 (coherence cannot refute
+/// `L: A::AsTrait ∧ L: B::AsTrait`); the second blanket's node is replaced
+/// by its spanned error. Per-ctor implants (the Nat form) coexist with any
+/// blanket, as do concrete-headed ones (the zstruct `Data<I>`).
+pub fn plan_block(block: &DttBlock) -> Vec<Result<NodePlan, Error>> {
+    let mut plans: Vec<Result<NodePlan, Error>> = block.nodes.iter().map(plan_node).collect();
+    let mut blanket_owner: Option<String> = None;
+    for (node, plan) in block.nodes.iter().zip(plans.iter_mut()) {
+        let Node::Zenum(def) = node else { continue };
+        let Ok(NodePlan::Zenum(p)) = plan else { continue };
+        if !matches!(p.infer_type, InferTypePolicy::DomainBlanket) {
+            continue;
+        }
+        if let Some(owner) = &blanket_owner {
+            *plan = Err(Error {
+                inner: ErrorKind::Analyze {
+                    msg: format!(
+                        "emission law 5: at most ONE domain-wide `InferType` promotion \
+                         blanket per crate — `{owner}` already holds it (a second \
+                         param-headed blanket is E0119: coherence cannot refute a type being \
+                         a member of both privately-sealed AsTraits); give `{}` per-ctor \
+                         implants instead",
+                        def.name
+                    ),
+                },
+                span: def.span,
+            });
+        } else {
+            blanket_owner = Some(def.name.to_string());
+        }
+    }
+    plans
 }
