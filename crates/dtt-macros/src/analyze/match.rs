@@ -178,6 +178,12 @@ fn site_to_rhs(s: SiteExpr) -> ZfnRhs {
                 span,
             }
         }
+        // the zfn analysis never mints the trait projection (resolve_site
+        // only produces plain paths; the form is the statement desugar's
+        // coordinate spelling, T7's) — an internal invariant, kept loud.
+        SiteExpr::TraitProj { .. } => {
+            unreachable!("the zfn analysis never mints trait projections")
+        }
     }
 }
 

@@ -212,6 +212,14 @@ pub(crate) fn site_key(e: &SiteExpr) -> String {
                 format!("<D as AsTrait>::{}", member)
             }
         }
+        SiteExpr::TraitProj { of, path, member, .. } => {
+            let tr = path
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+                .join("::");
+            format!("<{} as {}>::{}", site_key(of), tr, member)
+        }
     }
 }
 
@@ -242,5 +250,10 @@ fn site_mentions(e: &SiteExpr, out: &mut Vec<String>) {
                 out.push(n);
             }
         }
+        // the trait path is a fixed kernel head (`dtt::InferType` — never
+        // a coordinate) and the member is a guarded fixed name
+        // (`check_pi_fixed` bars `Type`/`Univ` as telescope names), so only
+        // the subject's mentions count.
+        SiteExpr::TraitProj { of, .. } => site_mentions(of, out),
     }
 }

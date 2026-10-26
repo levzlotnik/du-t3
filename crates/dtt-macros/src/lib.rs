@@ -22,6 +22,26 @@
 //! **empty** `dtt! {}` expands to nothing; parse errors yield spanned
 //! diagnostics.
 //!
+//! **T7 state: the theorem statement desugars.** The reasoning layer's
+//! grammar is pinned in full — the `by {Theorem}<{args}>` appeal form
+//! (minted at parse into the `{Theorem}::Apply<{args}>` call-surface
+//! expr), the `Eq::congr!(H: A = B, Z => F<.., Z>: T)` delegation tactic,
+//! induction matches, and direct witnesses — and the `A = B` statement
+//! sugar DESUGARS at analysis into the kernel Eq's four coordinates
+//! (`dtt::Eq::AsTrait<U = dtt::OfTerm<A>, T = <A as dtt::InferType>::Type,
+//! X = A, Y = B>` — `plan/statement.rs`), its spanned errors surfacing
+//! ahead of the not-yet report. Emission stays deferred to T9: a
+//! well-formed theorem still expands to exactly the one spanned not-yet
+//! error — the block below isolates it (its only node analyzes clean, so
+//! the `compile_error!` is the sole emitted item):
+//!
+//! ```compile_fail
+//! dtt_macros::dtt! {
+//!     theorem AppendNil<U: Universe, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
+//!         Concat::Apply<U, T, L, List::Nil<U, T>> = L;
+//! }
+//! ```
+//!
 //! The zstruct surface (the Schema use case lives in `dtt-corpus`; the
 //! golden structural test in `src/golden.rs`):
 //!

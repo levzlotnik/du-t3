@@ -1,10 +1,12 @@
 //! The IR — one plan type per node kind; all decisions made here (the plan
 //! layer makes the emitter dumb; full_project §`dtt-macros`). T3 populated
-//! the zstruct plan; T4 the zenum plan; T5 the decl zfn plan; T6+ populate
-//! theirs.
+//! the zstruct plan; T4 the zenum plan; T5 the decl zfn plan; T6 the zfn
+//! plan; T7 the theorem-statement desugar (`statement.rs` — the proof-body
+//! plan stays reserved for T9).
 
 pub mod decl_zfn;
 pub mod proof;
+pub mod statement;
 pub mod zenum;
 pub mod zfn;
 pub mod zstruct;

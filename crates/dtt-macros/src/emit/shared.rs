@@ -101,7 +101,8 @@ impl SiteExpr {
             SiteExpr::Path { span, .. }
             | SiteExpr::SelfMention { span, .. }
             | SiteExpr::InterfaceProj { span, .. }
-            | SiteExpr::AsTraitProj { span, .. } => *span,
+            | SiteExpr::AsTraitProj { span, .. }
+            | SiteExpr::TraitProj { span, .. } => *span,
         }
     }
 }
@@ -137,6 +138,13 @@ pub fn site_expr(e: &SiteExpr) -> TokenStream {
                 let d = convention::ident(convention::minted::PROJ_PARAM, span);
                 quote_spanned! { span => <#d as #as_trait> :: #member }
             }
+        }
+        SiteExpr::TraitProj { of, path: tr, member, .. } => {
+            // the desugar-minted coordinate form: `<{of} as {tr}>::{member}`
+            // (the `A = B` sugar's T coordinate — `<A as dtt::InferType>::Type`).
+            let t = path(&tr, span);
+            let o = site_expr(of);
+            quote_spanned! { span => <#o as #t> :: #member }
         }
     }
 }

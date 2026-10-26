@@ -27,6 +27,20 @@ pub enum SiteExpr {
     /// `<D as AsTrait>::member` — the mod-root projection spelling;
     /// `via_super` selects the elim hook's `<P as super::AsTrait>::member`.
     AsTraitProj { member: Ident, via_super: bool, span: Span },
+    /// `<{of} as {path}>::{member}` — a qualified projection of an
+    /// arbitrary expr through a trait path. Minted by the statement
+    /// desugar (T7): the `A = B` sugar's T coordinate, `<A as
+    /// dtt::InferType>::Type` — the rework's `TypeOf<A>` (the kernel has
+    /// the `OfTerm` alias but not `TypeOf`, so the coordinate spells the
+    /// expansion; dtt_design_rework §Universe Levels). T9's congr!
+    /// lowering reuses the form (`<F<A> as InferType>::Type`,
+    /// dtt_design §`Eq::congr!()`).
+    TraitProj {
+        of: Box<SiteExpr>,
+        path: Vec<Ident>,
+        member: Ident,
+        span: Span,
+    },
 }
 
 /// One argument of a resolved trait bound — positional or coord-named

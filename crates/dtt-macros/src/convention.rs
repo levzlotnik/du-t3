@@ -81,6 +81,16 @@ pub mod traits {
     pub const PROP_IND: &str = "PropInd";
     /// The zstruct intro carrier — `pub struct Data<I: Interface>` — p10:641.
     pub const DATA: &str = "Data";
+    /// The congr delegation's family — `pub trait CTrait<..>:
+    /// Eq::PropFamily<H_Eq> { type Out: Eq::AsTrait<..> }` —
+    /// tmp/probe-06/pos-fixed.rs:244 (FINDINGS §3): the conclusion stated
+    /// as ATBs at the abstract point; `Out` a projection, never a value.
+    pub const CTRAIT: &str = "CTrait";
+    /// The delegation's sealed iota site — `pub trait AuxC<..>:
+    /// aux_seal::AuxSeal { type Out: .. }` — pos-fixed.rs:272: pub+sealed
+    /// (a rogue iota is E0277), the SOLE value-writing site (the diagonal
+    /// `Refl` impl, pos-fixed.rs:293-297).
+    pub const AUX_C: &str = "AuxC";
 }
 
 /// Fixed members of the module shape.
@@ -89,6 +99,12 @@ pub mod members {
     pub const SEALED: &str = "sealed";
     /// `pub trait Seal {}` — p16:81.
     pub const SEAL: &str = "Seal";
+    /// `mod aux_seal` — the congr delegation's iota-seal module (private
+    /// to the congr! site) — tmp/probe-06/pos-fixed.rs:269.
+    pub const AUX_SEAL_MOD: &str = "aux_seal";
+    /// `pub trait AuxSeal {}` — pos-fixed.rs:270 (the pub+sealed gate of
+    /// `AuxC`, the delegation's sole value-writing site).
+    pub const AUX_SEAL: &str = "AuxSeal";
 }
 
 /// Idents minted by fixed rules at subscription/elimination sites.
@@ -219,9 +235,39 @@ pub mod kernel {
     /// the Max node's ride (the reflexive blanket discharges the golden's
     /// raw fold — FINDINGS §1).
     pub const LMAX: &str = "LMax";
+    /// `pub type OfTerm<T: InferType> = <T as InferType>::Univ` — dtt:
+    /// univ/algebra.rs:44 (the p15 level-of helpers, FINDINGS §1; also
+    /// dtt_design_rework: `pub type OfTerm<Term: InferType>`). The `A = B`
+    /// statement desugar's U coordinate: `U = OfTerm<A>` (the level of
+    /// the equated terms' type — dtt_design_rework §Universe Levels).
+    pub const OF_TERM: &str = "OfTerm";
     /// `pub mod Eq` — p16:177 (dtt: eq.rs); the Eq-sugar desugar target
     /// (`A = B` ↝ `dtt::Eq::AsTrait<X = A, Y = B>`).
     pub const EQ: &str = "Eq";
+}
+
+/// The kernel Eq domain's fixed names (crates/dtt/src/eq.rs — the
+/// foundational zenum, hand-written; the desugar target of the `A = B`
+/// statement sugar: `A = B` ↝ `dtt::Eq::AsTrait<U = .., T = .., X = A,
+/// Y = B>`, dtt_design §zfn ret_type + dtt_design_rework §Universe
+/// Levels). The T9 emitter fills the four ATB positions from
+/// `plan::statement::EqCoords`.
+pub mod eq {
+    /// `type U: Univ` — eq.rs:17 (the level of the equated terms' type —
+    /// the desugar's U coordinate).
+    pub const U: &str = "U";
+    /// `type T: Type<Self::U>` — eq.rs:18 (the equated terms' type — the
+    /// desugar's T coordinate).
+    pub const T: &str = "T";
+    /// `type X: TypeCheck<Self::T>` — eq.rs:19 (the LHS coordinate).
+    pub const X: &str = "X";
+    /// `type Y: TypeCheck<Self::T>` — eq.rs:20 (the RHS coordinate; the
+    /// Refl implant writes the UIP `type Y = X` — eq.rs:54, emission law
+    /// 7: a ctor implant, consumed by projection, never assumed).
+    pub const Y: &str = "Y";
+    /// `pub struct Refl<U, T, X>` — eq.rs:45 (the sole ctor; the direct
+    /// witness spelling of a proof body, `Eq::Refl<..>`).
+    pub const REFL: &str = "Refl";
 }
 
 /// Names minted at the emission's user-crate boundary.

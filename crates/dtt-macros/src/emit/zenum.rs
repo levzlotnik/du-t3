@@ -109,8 +109,9 @@ fn expr_tokens(e: &SiteExpr, unqual: bool) -> TokenStream {
             quote_spanned! { span => Self :: #member }
         }
         // the zenum analysis never mints these (no interface, no mod-root
-        // projection sites).
-        SiteExpr::InterfaceProj { .. } | SiteExpr::AsTraitProj { .. } => {
+        // projection sites; the trait projection is the statement
+        // desugar's coordinate form — T7/T9's, never a zenum site's).
+        SiteExpr::InterfaceProj { .. } | SiteExpr::AsTraitProj { .. } | SiteExpr::TraitProj { .. } => {
             quote_spanned! { span => compile_error!("zenum: unresolvable site expr") }
         }
     }
@@ -121,7 +122,8 @@ fn expr_span(e: &SiteExpr) -> Span {
         SiteExpr::Path { span, .. }
         | SiteExpr::SelfMention { span, .. }
         | SiteExpr::InterfaceProj { span, .. }
-        | SiteExpr::AsTraitProj { span, .. } => *span,
+        | SiteExpr::AsTraitProj { span, .. }
+        | SiteExpr::TraitProj { span, .. } => *span,
     }
 }
 

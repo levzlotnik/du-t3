@@ -889,9 +889,11 @@ fn malformed_congr_errors() {
 fn each_not_yet_kind_expands_to_not_yet_emitted() {
     // T3: the zstruct emits; T4: the zenum emits; T5: the decl zfn emits;
     // T6: the zfn emits (the match lowering); the remaining two kinds
-    // still report themselves.
+    // still report themselves. T7: the theorem's statement DESUGARS
+    // first (analyze/statement.rs) — so the fixture must be well-formed
+    // (a scoped, desugarable statement) to reach the not-yet report.
     let cases = [
-        ("theorem", "theorem T: A = A;"),
+        ("theorem", "theorem T<X: Type<L0>>: X = X;"),
         ("proof", "proof T { Eq::Refl<A> }"),
     ];
     for (kind, src) in cases {
@@ -947,6 +949,21 @@ fn convention_constants_are_the_abi() {
     assert_eq!(minted::FN, "Fn"); // p16 Concat::Fn
     assert_eq!(minted::APPLY, "Apply"); // p16 Concat::Apply
     assert_eq!(minted::IN_U, "InU"); // p16 ListBinOp::formation::InU
+
+    // the Eq domain + the desugar's kernel mention (grep-verified against
+    // crates/dtt/src/eq.rs and dtt: univ/algebra.rs):
+    assert_eq!(crate::convention::eq::U, "U"); // eq.rs:17
+    assert_eq!(crate::convention::eq::T, "T"); // eq.rs:18
+    assert_eq!(crate::convention::eq::X, "X"); // eq.rs:19
+    assert_eq!(crate::convention::eq::Y, "Y"); // eq.rs:20
+    assert_eq!(crate::convention::eq::REFL, "Refl"); // eq.rs:45
+    assert_eq!(crate::convention::kernel::OF_TERM, "OfTerm"); // algebra.rs:44
+
+    // the congr delegation regime (tmp/probe-06/pos-fixed.rs — FINDINGS §3):
+    assert_eq!(traits::CTRAIT, "CTrait"); // pos-fixed.rs:244
+    assert_eq!(traits::AUX_C, "AuxC"); // pos-fixed.rs:272
+    assert_eq!(members::AUX_SEAL_MOD, "aux_seal"); // pos-fixed.rs:269
+    assert_eq!(members::AUX_SEAL, "AuxSeal"); // pos-fixed.rs:270
 }
 
 #[test]
@@ -1596,4 +1613,293 @@ fn zfn_rejections() {
             match L1 as List::AsTrait<U = U, T = T> { List::Nil<U, T> => L2, List::Cons<Input: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> => L2 }
         }"#);
     assert!(out.contains("fixed name"), "got: {out}");
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// T7 — the reasoning layer: the body-grammar round-trip, the statement
+// desugar, and the malformed-spans matrix (rustc-free)
+// ════════════════════════════════════════════════════════════════════════
+
+use crate::plan::decl_zfn::site_key;
+use crate::plan::statement::StatementPlan;
+use crate::plan::zstruct::SiteArg;
+use crate::syntax::proof::ProofBody;
+
+/// Parse a one-theorem fixture into its DESUGARED plan (the statement
+/// desugar — `analyze/statement.rs`).
+fn theorem_plan(src: &str) -> crate::plan::statement::TheoremPlan {
+    let ts = TokenStream::from_str(src).unwrap();
+    let mut cursor = Cursor::new(ts);
+    let block = parse_dtt_block(&mut cursor).unwrap();
+    let Node::Theorem(def) = &block.nodes[0] else {
+        panic!("not a theorem node");
+    };
+    crate::analyze::statement::plan_theorem(def).expect("the fixture theorem analyzes")
+}
+
+// ── group 1: the round-trip (the AppendNil flagship surface) ──
+
+#[test]
+fn appendnil_theorem_and_proof_round_trip() {
+    // THE flagship surface (full_project §Background's reasoning-layer
+    // pair): a statement (the `A = B` sugar over `Concat::Apply`) and an
+    // induction proof inhabiting it — parsed into TheoremDef/ProofDef
+    // with the interlocking shapes.
+    let src = format!("{THEOREM_APPENDNIL} {PROOF_INDUCTION}");
+    let block = parse_ok(&src);
+    assert_eq!(block.nodes.len(), 2);
+    let (Node::Theorem(thm), Node::Proof(prf)) = (&block.nodes[0], &block.nodes[1]) else {
+        panic!("expected a theorem then a proof");
+    };
+    // the theorem: the name, the 3-bound telescope, the Eq-sugar statement.
+    assert_eq!(id(&thm.name), "AppendNil");
+    assert_eq!(thm.telescope.bounds.len(), 3);
+    let Codomain::EqSugar(lhs, rhs) = &thm.statement else {
+        panic!("the statement should be EqSugar, got {:?}", thm.statement);
+    };
+    let Expr::Apply { path, args, .. } = lhs else {
+        panic!("the statement's LHS should be the Concat::Apply call");
+    };
+    assert_eq!(id(&path.segments[0]), "Concat");
+    assert_eq!(args.len(), 4);
+    assert!(matches!(args[3], Expr::Qualified { .. })); // List::Nil<U, T>
+    assert_eq!(expr_ident_str(rhs), "L");
+    // the proof: names the theorem as its target, eliminates on the
+    // telescope's `L`, both arms direct Refl witnesses.
+    assert_eq!(id(&prf.target), "AppendNil");
+    let ProofBody::Induction(m) = &prf.body else {
+        panic!("expected an induction body");
+    };
+    assert_eq!(id(&m.scrutinee), "L");
+    assert_eq!(m.arms.len(), 2);
+    for arm in &m.arms {
+        assert!(
+            matches!(arm.rhs, ZfnBody::Expr(Expr::Qualified { .. })),
+            "each arm should be a Refl witness, got {:?}",
+            arm.rhs
+        );
+    }
+}
+
+#[test]
+fn proof_by_appeal_parses_as_the_call_surface() {
+    // The `by {Theorem}<{args}>` form (T7) mints the call-surface
+    // `{Theorem}::Apply<{args}>` expr — ONE appeal representation
+    // (full_project §Roadmap's gloss: "by-appeals (`Apply` of another
+    // theorem)").
+    let Node::Proof(p) = one_node("proof AppendNil { by ConcatCongr<U, T, L> }") else {
+        panic!("not a proof");
+    };
+    assert_eq!(id(&p.target), "AppendNil");
+    let ProofBody::Appeal(Expr::Apply { path, args, .. }) = &p.body else {
+        panic!("the by-form should be an appeal, got {:?}", p.body);
+    };
+    assert_eq!(id(&path.segments[0]), "ConcatCongr");
+    assert_eq!(id(&path.segments[1]), "Apply");
+    assert_eq!(args.len(), 3);
+    assert_eq!(expr_ident_str(&args[0]), "U");
+
+    // the arg-less form: `by Th` ↦ `Th::Apply<>` (an empty telescope).
+    let Node::Proof(p) = one_node("proof P { by Refl_Theorem }") else {
+        panic!("not a proof");
+    };
+    let ProofBody::Appeal(Expr::Apply { path, args, .. }) = &p.body else {
+        panic!("the arg-less by-form should be an appeal");
+    };
+    assert_eq!(id(&path.segments[0]), "Refl_Theorem");
+    assert!(args.is_empty());
+}
+
+#[test]
+fn proof_congr_body_parses_with_the_ret_annotation() {
+    // The delegation tactic in proof-body position, with the optional ret
+    // annotation (`Z => F<.., Z>: T`, dtt_design's congr BNF).
+    let src = r#"
+        proof AppendNil {
+            Eq::congr!(H: Concat::Apply<U, T, List::Nil<U, T>, L> = L,
+                       Z => Concat::Apply<U, T, L, Z>: List::AsType<U, T>)
+        }"#;
+    let Node::Proof(p) = one_node(src) else {
+        panic!("not a proof");
+    };
+    let ProofBody::Congruence(t) = &p.body else {
+        panic!("expected the congr tactic, got {:?}", p.body);
+    };
+    assert_eq!(expr_ident_str(&t.hyp), "H");
+    assert!(matches!(t.lhs, Expr::Apply { .. }));
+    assert_eq!(expr_ident_str(&t.rhs), "L");
+    assert_eq!(id(&t.binder), "Z");
+    assert!(matches!(t.body, Expr::Apply { .. }));
+    let ret = t.ret.as_ref().expect("the ret annotation should parse");
+    assert!(matches!(ret, Expr::Qualified { .. })); // List::AsType<U, T>
+}
+
+#[test]
+fn proof_trailing_semicolon_is_accepted() {
+    // The spec's `proof {Name} { .. };` spelling — the trailing `;` is
+    // optional (the T2 no-`;` spelling stays legal, pinned by every
+    // other proof fixture above).
+    let Node::Proof(p) = one_node("proof P { Eq::Refl<U, T, X> };") else {
+        panic!("not a proof");
+    };
+    assert!(matches!(p.body, ProofBody::Witness(_)));
+}
+
+// ── group 2: the desugar (the worked example + the pass-through) ──
+
+#[test]
+fn theorem_statement_eq_sugar_desugars_to_the_four_eq_coordinates() {
+    // THE worked example (the spec's acceptance): `Concat::Apply<U, T, L,
+    // List::Nil<U, T>> = L` produces EXACTLY the kernel Eq's four
+    // coordinates — per dtt_design_rework §Universe Levels'
+    // `Eq::AsTrait<U = univ::OfTerm<Expr1>, T = TypeOf<Expr1>, Expr1,
+    // Expr2>`: U = OfTerm<LHS> (the level of the LHS's type), T = TypeOf<LHS>
+    // (the LHS's type — spelled `<LHS as dtt::InferType>::Type`; the
+    // kernel has the OfTerm alias but not TypeOf), X = the LHS, Y = the
+    // RHS. Both projections ride the LHS.
+    let plan = theorem_plan(THEOREM_APPENDNIL);
+    assert_eq!(id(&plan.name), "AppendNil");
+    assert_eq!(
+        plan.telescope_names
+            .iter()
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>(),
+        ["U", "T", "L"],
+        "the telescope names are the statement's scope"
+    );
+    let StatementPlan::Eq(coords) = &plan.statement else {
+        panic!("the Eq-sugar statement should desugar, got {:?}", plan.statement);
+    };
+    let lhs = "Concat::Apply<U, T, L, List::Nil<U, T>>";
+    assert_eq!(site_key(&coords.u), format!("dtt::OfTerm<{lhs}>"), "the U coordinate");
+    assert_eq!(
+        site_key(&coords.t),
+        format!("<{lhs} as dtt::InferType>::Type"),
+        "the T coordinate"
+    );
+    assert_eq!(site_key(&coords.x), lhs, "the X coordinate");
+    assert_eq!(site_key(&coords.y), "L", "the Y coordinate");
+
+    // the minted coordinates render through the shared site printers —
+    // T9's emitter consumes them as-is (the exact identities are the
+    // site_key pins above; these check the rendered head/subject
+    // spellings, robust to token-stream spacing):
+    let u = crate::emit::shared::site_expr(&coords.u).to_string();
+    assert!(u.contains("dtt :: OfTerm <"), "the U spelling: {u}");
+    assert!(u.contains("Concat :: Apply < U , T , L , List :: Nil"), "the U subject: {u}");
+    let t = crate::emit::shared::site_expr(&coords.t).to_string();
+    assert!(t.contains("as dtt :: InferType > :: Type"), "the T spelling: {t}");
+    assert!(t.contains("Concat :: Apply < U , T , L , List :: Nil"), "the T subject: {t}");
+}
+
+#[test]
+fn theorem_statement_as_trait_path_passes_through() {
+    // A statement that is already an AsTrait path passes through: the
+    // kernel Eq domain resolves `dtt::`-rooted (the desugar target's own
+    // domain); a user domain is crate-rooted (the decl zfn codomain's
+    // rule).
+    let src = r#"
+        theorem EqRefl<U: Universe, T: Type<U>, X: TypeCheck<T>>:
+            Eq::AsTrait<U = U, T = T, X = X, Y = X>;"#;
+    let plan = theorem_plan(src);
+    let StatementPlan::AsTrait { bound, .. } = &plan.statement else {
+        panic!("the AsTrait statement should pass through, got {:?}", plan.statement);
+    };
+    let chain = &bound.chain[0];
+    assert_eq!(id(&chain[0]), "dtt");
+    assert_eq!(id(&chain[1]), "Eq");
+    assert_eq!(id(&chain[2]), "AsTrait");
+    assert_eq!(bound.args.len(), 4);
+    assert!(matches!(&bound.args[3], SiteArg::Named { name, .. } if id(name) == "Y"));
+
+    let src = r#"
+        theorem Th<U: Universe, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
+            List::AsTrait<U = U, T = T>;"#;
+    let plan = theorem_plan(src);
+    let StatementPlan::AsTrait { bound, .. } = &plan.statement else {
+        panic!("the user-domain statement should pass through");
+    };
+    let chain = &bound.chain[0];
+    assert_eq!(id(&chain[0]), "crate");
+    assert_eq!(id(&chain[1]), "List");
+}
+
+#[test]
+fn theorem_statement_rejections() {
+    // an unknown bare name (the zfn arm-RHS discipline — the statement is
+    // the theorem's meaning; a bare ident names a telescope coordinate):
+    let out = expand_str("theorem T<U: Universe>: A = U;");
+    assert!(out.contains("`A` is not in scope"), "got: {out}");
+    // the empty-telescope spelling of the same error:
+    let out = expand_str("theorem T: A = B;");
+    assert!(out.contains("the telescope is empty"), "got: {out}");
+    // `Self::` mentions are the subscription's form:
+    let out = expand_str("theorem T<Ty: Type<L0>>: Self::Ty = Ty;");
+    assert!(out.contains("`Self::` mentions"), "got: {out}");
+    // duplicate telescope names:
+    let out = expand_str("theorem T<U: Universe, U: Universe>: U = U;");
+    assert!(out.contains("duplicate name"), "got: {out}");
+    // and the analysis errors surface AHEAD of the not-yet report — a
+    // well-formed statement still reaches it (the not-yet pin above).
+}
+
+// ── group 3: malformed statement / congr! — spanned errors ──
+
+#[test]
+fn malformed_statement_errors_with_offending_span() {
+    // `theorem T: A;` — the Eq sugar's `=` is missing.
+    let src = "theorem T: A;";
+    let err = parse_err(src);
+    assert!(matches!(
+        err.inner,
+        ErrorKind::Parse(ParseErrorKind::ExpectedPunct { ch: '=' })
+    ));
+    // The error carries the span of the offending token — the `;` right
+    // after the LHS (token index 4); Span has no PartialEq, so compare
+    // Debug renderings (the doctests exercise the real span via rustc).
+    let ts = TokenStream::from_str(src).unwrap();
+    let offending = ts.into_iter().nth(4).expect("token index 4 exists");
+    assert_eq!(format!("{:?}", err.span), format!("{:?}", offending.span()));
+
+    // `theorem T: A = ;` — the RHS side is missing.
+    let err = parse_err("theorem T: A = ;");
+    assert!(matches!(
+        err.inner,
+        ErrorKind::Parse(ParseErrorKind::ExpectedIdent)
+    ));
+}
+
+#[test]
+fn malformed_congr_in_proof_position_errors() {
+    // The delegation tactic's comma is missing (the proof-body position;
+    // the zfn-position case is `malformed_congr_errors`'s — the span
+    // discipline is the same cursor code path, exercised with a real
+    // span by the doctests).
+    let err = parse_err("proof T { Eq::congr!(H: A = B Z => F<Z>) }");
+    assert!(matches!(
+        err.inner,
+        ErrorKind::Parse(ParseErrorKind::ExpectedPunct { ch: ',' })
+    ));
+    // the binder's `=>` is missing:
+    let err = parse_err("proof T { Eq::congr!(H: A = B, Z F<Z>) }");
+    assert!(matches!(
+        err.inner,
+        ErrorKind::Parse(ParseErrorKind::ExpectedPunct { ch: '=' })
+    ));
+}
+
+#[test]
+fn malformed_by_appeal_errors() {
+    // `by` with no theorem name:
+    let err = parse_err("proof T { by }");
+    assert!(matches!(
+        err.inner,
+        ErrorKind::Parse(ParseErrorKind::ExpectedIdent)
+    ));
+    // an unterminated argument list:
+    let err = parse_err("proof T { by Th<U }");
+    assert!(matches!(
+        err.inner,
+        ErrorKind::Parse(ParseErrorKind::ExpectedPunct { ch: '>' })
+    ));
 }
