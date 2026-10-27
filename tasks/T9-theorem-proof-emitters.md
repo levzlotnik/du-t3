@@ -34,6 +34,17 @@ Proof bodies, each lowering to validated machinery:
    `dtt_design.md` congr! and FINDINGS §3; the Eq hypothesis sits at the scrutinee's type).
 4. **`by {Theorem}<{args}>`**: an appeal = `Apply` of the other theorem's proof family.
 
+### Prop-tier `zstruct` emitter (scope broadened 2026-10-27)
+
+The `prop` member marker: `prop MyProp: SomeProp<Self::X>;` emits the ATB **with the
+sort bound** — `type MyProp: SomeProp<Self::X> + Prop;` — while `type` members stay
+`type X: Type<L0>;` (`Type<L0>` is already the sort bound). `intro::Data` →
+**`intro::Exists`** at Prop (`Interface` unchanged). The **per-tier projection
+filter**: Prop mints `prop`-marked projections only (no `X` — `ex` has no `proj1`);
+Type mints all (T3b, read per tier). Family hooks per the tiering law: `PropFamily`
+only, never `TypeFamily`, no output ATB — law text in
+`tasks/T8-prop-subscription-probe.md` §"The tiering law"; golden = T8's artifacts.
+
 ### Corpus — the flagship
 
 `theorem AppendNil` + `proof AppendNil` (induction on L; Nil arm a Refl witness; Cons arm
@@ -43,7 +54,8 @@ points and the passability tooth at Prop.
 ### trybuild negatives
 
 The T8 negatives, now as fixtures against emitted code: the no-large-elimination guard
-(E0277), missing-arm E0046, plus tier-coherence fixtures as T8 discovered them.
+(E0277), missing-arm E0046, tier mismatch (the `+ Prop` sort bound), plus
+tier-coherence fixtures as T8 discovered them.
 
 ## Acceptance
 

@@ -116,6 +116,13 @@ The distinction matters for the surface grammar: `X: T` in `dtt!` syntax desugar
   same pair (a statement is a telescope ending in a Prop; a proof inhabits it). Proofs
   compose from validated pieces: direct witnesses (`Refl`), induction (Prop-tier motives),
   congruence (the delegation regime), and appeals (`Apply` of another theorem).
+- **No large elimination, except subsingleton-qualified** (ruled 2026-10-27). Type-sorted
+  domains mint both family hooks; Prop-sorted formations mint the Prop image only —
+  `PropFamily`, no output ATB, **never a `TypeFamily` hook**; proof elimination is
+  `Apply`. The one sanctioned exception — a subsingleton Prop formation eliminating
+  into Type (Lean's rule: ≤1 ctor, every ctor arg Prop-sorted or index-pinned; `Eq`
+  qualifies, `Exists` does not) — is **not minted in v0.1**; the `Eq` macro family +
+  transport is a TODO (2026-10-27). Law text: `tasks/T8-prop-subscription-probe.md`.
 
 ---
 
@@ -482,6 +489,10 @@ derivation ever re-enters the loop.
 - [ ] Emitter: `Forall` formation (the `AsProp`/`PropFamily` image of `decl zfn`) + proof
       bodies: `match` → Prop-tier motive, `Eq::Refl` arm values, `Eq::congr!` (the
       delegation regime), `by`-appeals (`Apply` of another theorem) — **T9, gated on T8**
+- [ ] Prop-tier `zstruct` emitter (scope broadened 2026-10-27): the `prop` member marker →
+      `+ Prop` sort bound on the ATB, `intro::Data` → `intro::Exists`, per-tier projection
+      filter (Prop mints `prop`-marked only), family hooks per the tiering law — **T9;
+      golden = T8**
 - [ ] Corpus: `AppendNil` (induction + congr step) — the flagship proof *(T9)*
 - [ ] trybuild: no-large-elimination guard negatives (p11) *(T9)*
 
@@ -494,6 +505,9 @@ derivation ever re-enters the loop.
       call's coordinates (direct-form calls → motive IH GAT param)
 - [ ] `zfn` tactics beyond match (`congr!` as a body form)
 - [ ] TODO 9 (ToSchema arms), TODO 10 (nested `congr!` naming) from the original ledger
+- [ ] `Eq` macro family: `Eq::{refl,symm,trans,ap,transport}!(...)` + Eq's subsingleton
+      large-elim exception (= `transport`, `Eq.rec` at a Type-valued motive; Lean 4's
+      recursor shape is the hint) — TODO (author 2026-10-27), own design pass
 
 ### `dtt-driver` (the diagnostics engine — §`dtt-driver` for the architecture)
 
