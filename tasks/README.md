@@ -26,17 +26,32 @@ T1 workspace+dtt ──▶ T2 macro skeleton ──▶ T3 zstruct ──▶ T4 z
                                                                                               T8 Prop probe (user-called) ──▶ T9
 ```
 
-Phase 4 (T10+): nested matches, tactics, the `dtt-driver` chain — spec'd when the slices
-teach us what they need.
+Driver era (post-T10): Driver-A productize → Driver-B the diagnostics engine → Driver-C
+cargo integration — spec'd by `full_project.md` §`dtt-driver` + `DIAGNOSTICS.md`; task docs
+written when dispatched. Driver-A/B are buildable against the computational corpus (List/
+Nat/ListBinOp/Concat) now; theorem-level diagnostics want T9.
 
-| task | doc | depends on |
-|---|---|---|
-| T1 | `T1-foundation-crate.md` | — |
-| T2 | `T2-macro-skeleton.md` | T1 |
-| T3 | `T3-zstruct-slice.md` | T2 |
-| T4 | `T4-zenum-slice.md` | T3 |
-| T5 | `T5-decl-zfn.md` | T4 |
-| T6 | `T6-zfn-emitter.md` | T5 |
-| T7 | `T7-theorem-proof-syntax.md` | T6 (parallelizable with T8) |
-| T8 | `T8-prop-subscription-probe.md` | user-called, whenever |
-| T9 | `T9-theorem-proof-emitters.md` | T7 + T8 |
+## Status (updated 2026-10-27)
+
+| task | doc | depends on | status |
+|---|---|---|---|
+| T1 | `T1-foundation-crate.md` | — | **done** — `7b95289` (audit: DeviationsButOk) |
+| T2 | `T2-macro-skeleton.md` | T1 | **done** — `e4d8f69` (DeviationsButOk) |
+| T3 | `T3-zstruct-slice.md` | T2 | **done** — `54b6187` (DeviationsButOk) |
+| T3b | — (chat dispatch 2026-10-26) | T3 | **done** — `84f7908` (audit: Success) — coord aliases mint uniformly (author ruling) |
+| T4 | `T4-zenum-slice.md` | T3 | **done** — `eb35f67` (DeviationsButOk; **F-T4-1** canon amendment — domain blanket E0210 post-split, per-ctor implants + explicit judgement bounds — ratified 2026-10-26) |
+| T5 | `T5-decl-zfn.md` | T4 | **done** — `ddd3583` (DeviationsButOk; latent defect: multi-universe telescopes E0412 at the `Lambda` blankets — refused/re-spell decision open, see Housekeeping) |
+| T6 | `T6-zfn-emitter.md` | T5 | **done** — `88da51c` (DeviationsButOk) |
+| T7 | `T7-theorem-proof-syntax.md` | T6 | **done** — `6594d9c` (audit: Success) — parse + desugar; emission deferred |
+| T8 | `T8-prop-subscription-probe.md` | user-called | **pending — the gate for T9** |
+| T9 | `T9-theorem-proof-emitters.md` | T7 + T8 | pending |
+| T10 | — (probe: `tmp/driver-explore/`) | — | **done** — driver-stage exploration + skeleton prototype; C1–C4 proven, re-proven on 1.99.1 (`EXPLORE.md`, `PROTO.md`, `runs/`) |
+| T11 | — (migration 2026-10-26) | T10 | **done** — `241df1b` (audit: Success) — toolchain 1.99.1, `rust-toolchain.toml` pin, re-bless, driver re-verification |
+| Driver-A | to be spec'd | — | pending — productize the prototype (`crates/dtt-driver`, feature-gated) + ConventionMap |
+| Driver-B | to be spec'd | Driver-A | pending — the diagnostics engine; `DIAGNOSTICS.md` is the acceptance spec |
+| Driver-C | to be spec'd | Driver-B | pending — cargo integration; Continue-clean/Stop-failures (2026-10-27 ruling) |
+
+Also open (see `full_project.md` Roadmap → Housekeeping): the `Lambda` rides defect (T5),
+`type_alias_bounds` on the minted alias (D3), the fixtures-in-crate migration + kernel crate
+name + LICENSE (crates.io notes, 2026-10-26 chat), the ToSchema (TODO 9) task doc, nested
+matches, and the v3 FINDINGS fold. LSP-like applet: **postponed by ruling (2026-10-27)**.

@@ -278,34 +278,114 @@ only by name → path, and the convention derives every shape the subscription n
 
 ## `dtt-driver`
 
-A `rustc_driver` pass — a Clippy-shaped run over the crate, reading `TyCtxt` and querying
-**the same trait solver** rustc uses.
+The **diagnostics engine** of the system: a `rustc_driver` pass that reads the trait system
+itself as a logic engine, infers the type-theoretic failure modes, and emits high-level,
+actionable diagnostics — **before rustc rejects the program with its own errors about
+traits/types the DSL hides**.
 
-**It is never a second kernel.** It reads solver verdicts (`evaluate_obligation` / the new
-solver's structured failure explanations); it never alters acceptance. Everything rustc
-*can* enforce stays rustc-enforced — the error modes are the enforcement, and they compose
-for downstream users for free.
+**The trait system is the logic engine; rustc's rejection is the enforcement backstop.**
+Every DTT obligation lives as a real trait bound / GAT bound / impl on emitted items, so a
+user who ignores or bypasses the driver still cannot compile an unproven program: plain
+`cargo build` enforces the same clauses. The driver never replaces that check — it
+enumerates the clause set, queries it, and explains it in type-theoretic terms.
 
-What it buys:
+### Where it sits (T10/T11-proven)
 
-1. **DTT-framed diagnostics at surface spans.** The macro's span discipline maps each
-   emitted item to its surface node; the driver reports "Girard cap: Pi declared at U = L2"
-   instead of a raw E0277 forty lines deep in generated code. The err-*.txt corpus
-   (p01–p16) — every capture already attributed in FINDINGS — *is* the specification and
-   test corpus of this translation.
-2. **Convention-consistency checks rustc cannot express.** Motive↔TMD mirroring; emitted
-   folds vs the declared telescope grammar; recursion-clause re-spelling; ride presence on
-   every abstract Max/Succ-user site.
-3. **Fix suggestions naming the emission laws** — convention-aware `where`-clause and impl
-   suggestions.
+Inside the **normal build**, not a separate executable: `cargo build` / `cargo check` with
+the driver as the `rustc` wrapper (`RUSTC_WORKSPACE_WRAPPER`-style; a `cargo-dtt` subcommand
+may set it). Per crate:
 
-The governing invariant: after the driver pass, any residual rustc error in emitted code is
-either a driver-detectable user error (re-reported, better) or an emitter bug (ours, "please
-file"). rustc's diagnostics become the internal assertion layer.
+```
+parse ──▶ expand (dtt! emits) ──▶ resolve ──▶ [DRIVER at after_expansion] ──▶ analysis ──▶ after_analysis
+                                        │            │                       (WF: E0046 · coherence: E0119
+                                   E0603 fires      │ Continue on clean       · typeck: E0277/E0271)
+                                   HERE (pre-       Stop on driver-found
+                                   window)          failures
+```
 
-Constraints: `rustc_private` (unstable, version-locked — pinned to the corpus-validated
-rustc); a post-expansion type-checking-time pass (MIR is irrelevant; we are pure
-type-level); depends on the shared convention knowledge (the `dtt-abi` extraction).
+- `after_crate_root_parsing` — pre-expansion: the convention modules do not exist yet.
+- **`after_expansion` — the driver's home**: HIR + resolution done, `TyCtxt` in hand,
+  analysis not started. The driver sees the full clause set with **zero rejections emitted
+  yet** (T10-proven: E0277/E0046/E0119/E0271 are all analysis-time; errors are buffered
+  item-by-item and the abort is a later gate panic).
+- `after_analysis` — never reached on erroring crates (T10/T11-proven): dead as a
+  diagnostic site.
+- E0603 (seal naming) fires inside **resolution** — before `after_expansion`; it cannot be
+  pre-empted, only covered by the emitter-side wrapper.
+
+**Ruling (2026-10-27):** the driver returns `Continue` on a clean pass (analysis runs
+normally underneath), `Stop` when it found failures (its high-level diagnostics are then the
+build's output). Consequently a driver-clean `cargo build` proceeds to full analysis and
+`after_analysis` fires as normal — and any rustc error surviving a driver-clean pass is
+either **(1) an error outside the eDSL surface** (plain Rust — rustc's diagnostic is correct
+and passes through untouched) or **(2) a mismatch between the obligations our framework sets
+up and the obligations rustc derives** — case (2) is an emitter/driver bug (ours), reported to
+FINDINGS, never blessed.
+
+### The pipeline
+
+1. **Enumerate** the clause set from `TyCtxt`: the foundation vocabulary (`Type`, `Prop`,
+   `TypeFamily`, `PropFamily`, the Motive traits, `TypeCheck`/`InferType`, `Univ`/`LMax`/
+   `LSucc`, `Eq`) → by supertrait closure every derived trait in the crate (every
+   convention shape — Gate, AsTrait, Intro, TypeFamily, TypeMotiveDomain, CapMotive…) →
+   every impl → every obligation (`predicates_of`: ATB bounds, where-clauses, GAT value
+   bounds).
+2. **Classify** via the convention (`convention.rs`): which trait plays which role (domain
+   / motive / arm handler / Interface / TMD…), which impl is which surface node, which spans
+   point into the `dtt!` text (the macro's span discipline stamps them).
+3. **Build the data structures** — the obligation graph: points, intro rules, obligations
+   with spans, ctor telescopes (`generics_of`/`predicates_of` per ctor DefId — the source
+   of "the missing case's pattern, with its generic args").
+4. **Query** the solver — pure verdict APIs (`evaluate_obligation`; dummy causes;
+   proof trees for the "why") — **answered by the same solver configuration that decides
+   the user's final plain-build acceptance** (the default mix; no forcing — forcing was
+   observed live to turn E0271 into E0277, which would break driver-green ⇒ cargo-green
+   prediction; see `DIAGNOSTICS.md`).
+5. **Infer the failure mode** over our graph — non-exhaustive match / rogue membership /
+   cap violation / determinism conflict / level monomorphism / missing ATB / … — never
+   parsed out of rustc's strings. The mode↔code correspondence is tracked by humans in
+   `DIAGNOSTICS.md` (rows = failure modes, columns = rustc versions).
+6. **Emit high-level diagnostics** in type-theorist language, at the `dtt!` surface spans,
+   actionable — *the missing arm with its telescope; the unprovable level; the rogue ctor* —
+   so a type theorist needs no Rust expertise to act on them. Optional trailing note:
+   `note: rustc would reject this on E00XX at <emitted item hidden by the DSL>`.
+
+### The emitter wrapper (demoted)
+
+`Callbacks::psess_created` installs a wrapping `Emitter` (T10-proven shape — records and
+delegates, never drops). In this architecture it is **noise management**, not the primary
+diagnostic channel: (a) it covers resolution-time rejections (E0603) that pre-date the
+driver window; (b) during a driver `Stop` run it demotes rustc's raw analysis errors at
+already-diagnosed sites to compact notes, so the user sees one story. Acceptance is rustc's
+alone; the wrapper never adds or drops a rejection.
+
+### Constraints
+
+`rustc_private` (unstable, version-locked — pinned to 1.99.1 via `rust-toolchain.toml` with
+the `rustc-dev` + `rust-src` components); a post-expansion, pre-analysis pass (MIR is
+irrelevant — pure type-level); the productized crate lands in `crates/dtt-driver` behind a
+non-default feature so plain `cargo build` stays green where `rustc-dev` is absent; the
+convention knowledge stays in `dtt-macros/src/convention.rs` until the `dtt-abi` extraction
+is warranted.
+
+### Proven (T10/T11, machine-checked)
+
+Hook order `config → psess_created → after_crate_root_parsing → after_expansion →
+[analysis] → after_analysis` (last only on success); E0603 at the wrapper **before**
+`after_expansion` fires; errors buffered with the abort at the gate; pure verdict queries
+(zero diagnostics emitted, exit parity); solver-mode flip readable and coherence-safe
+(E0119 emitted by next-solver coherence under the forced config); driver-rendered stderr
+byte-identical to plain rustc; the 1.91.1→1.99.1 API deltas recorded in
+`tmp/driver-explore/PROTO.md`. Canon: `tmp/driver-explore/` (`EXPLORE.md`, `PROTO.md`,
+`runs/`) and `DIAGNOSTICS.md`.
+
+### Deferred (2026-10-27 ruling)
+
+LSP-like applet / proof-state panel — postponed: foundation first (traits/types behaving,
+macro stabilization, high-level diagnostics + the shell loop). The acceptance north star:
+an agent can be tasked to translate Lean4 theorems into the eDSL, run the loop, and receive
+exactly which case is missing (with its telescope) / which obligation is not discharged —
+actionable feedback, no Rust expertise required.
 
 ---
 
@@ -342,62 +422,68 @@ derivation ever re-enters the loop.
 
 ### Scaffold
 
-- [ ] Workspace `Cargo.toml` + the four crate skeletons
-- [ ] `dtt` populated from `tmp/probe-16/base.rs` (the idempotent kernel) + the Eq module
-- [ ] `dtt-macros` module skeleton: `syntax/`, `parse/`, `analyze/`, `plan/`, `emit/`,
-      `convention.rs`, `diagnostics.rs`
-- [ ] `dtt!` block parse-only: `DttBlock`, `Node`; spanned "not yet emitted" errors for all kinds
-- [ ] Span discipline: every minted item carries its node's surface span
-- [ ] `convention.rs` first pass: the fixed-name constants + module-shape builders
+- [x] Workspace `Cargo.toml` + the four crate skeletons *(T1)*
+- [x] `dtt` populated from `tmp/probe-16/base.rs` (the idempotent kernel) + the Eq module *(T1)*
+- [x] `dtt-macros` module skeleton: `syntax/`, `parse/`, `analyze/`, `plan/`, `emit/`,
+      `convention.rs`, `diagnostics.rs` *(T2)*
+- [x] `dtt!` block parse-only: `DttBlock`, `Node`; spanned "not yet emitted" errors for all kinds *(T2)*
+- [x] Span discipline: every minted item carries its node's surface span *(T2+, `emit/spans.rs`)*
+- [x] `convention.rs` first pass: the fixed-name constants + module-shape builders *(T2;
+      every constant grep-verified against a probe artifact)*
+- [x] Toolchain migration 1.91.1 → **1.99.1** + `rust-toolchain.toml` pin *(T11)*
 
 ### `zstruct` emitter (first slice — most verbatim emission)
 
-- [ ] Syntax: `ZstructDef`, `Member` types + parser productions
-- [ ] Analysis: telescope → coords/members; level extraction
-- [ ] Emitter: `formation` (Gate/sealed/AsType/AsTrait), `intro` (`Interface` + `Data<I>` +
+- [x] Syntax: `ZstructDef`, `Member` types + parser productions *(T3)*
+- [x] Analysis: telescope → coords/members; level extraction *(T3)*
+- [x] Emitter: `formation` (Gate/sealed/AsType/AsTrait), `intro` (`Interface` + `Data<I>` +
       Seal/Gate implants + InferType blanket + AsTrait blanket), `elim` (TypeFamily hook),
-      projections at mod root — verbatim per p10 (no rides)
-- [ ] Corpus: `Schema` use case; index-recoverability tooth (`Data<MySchema>: TypeCheck<AsType<..>>`)
-- [ ] Golden test vs `tmp/probe-10/pos.rs`
+      projections at mod root — verbatim per p10 (no rides) *(T3)*
+- [x] Corpus: `Schema` use case; index-recoverability tooth (`Data<MySchema>: TypeCheck<AsType<..>>`) *(T3)*
+- [x] Golden test vs `tmp/probe-10/pos.rs` *(T3; +T3b pinned substitution)*
+- [x] **Coord aliases mint uniformly** (2026-10-26 author ruling; `role_alias` deleted,
+      golden substitution pinned, `dtt_design.md` template line + FINDINGS amendment) *(T3b)*
 
 ### `zenum` emitter
 
-- [ ] Syntax: `ZenumDef`, `Ctor` + parser productions
-- [ ] Emitter: `formation` (seal at domain root, `Gate`, `AsTrait` w/ coords, `AsType` +
-      `Type<W>` + `InferUniv`), `intro` (per-ctor Seal/Gate/Intro implants + InferType,
-      promotion blanket + its ride), `elim` (`{Type,Prop}Family` hooks + `{Type,Prop}Motive`
-      per the rework + the p13 fixes: double projection, coords as trait params)
-- [ ] InferType policy encoded: one domain-wide promotion blanket max (E0119)
-- [ ] Corpus: `List`, `Nat`; the List InferType blanket
-- [ ] trybuild negatives: rogue `AsTrait` impl (E0277 + sealed-trait note), seal naming (E0603)
-- [ ] Golden test vs `tmp/probe-07/pos.rs`
+- [x] Syntax: `ZenumDef`, `Ctor` + parser productions *(T4)*
+- [x] Emitter: formation (seal at domain root), intro (per-ctor Seal/Gate/Intro implants +
+      InferType), elim (`{Type,Prop}Family` hooks + `{Type,Prop}Motive` per the rework +
+      the p13 fixes: double projection, coords as trait params) *(T4)*
+- [x] InferType policy encoded *(T4 + **F-T4-1**: the domain-wide blanket is E0210
+      orphan-blocked in user crates — per-ctor implants everywhere + explicit judgement
+      bounds at abstract points; canon amendment ratified 2026-10-26)*
+- [x] Corpus: `List`, `Nat` *(T4)*
+- [x] trybuild negatives: rogue `AsTrait` impl (E0277 + sealed-trait note), seal naming (E0603),
+      missing motive arm (E0046) *(T4)*
+- [x] Golden test vs `tmp/probe-07/pos.rs` *(T4, pinned E0210 substitution)*
 
 ### `decl zfn` + `zfn` emitters
 
-- [ ] `decl zfn` syntax + emitter: `Domain` record, the raw `InU` fold (syntactic only),
+- [x] `decl zfn` syntax + emitter: `Domain` record, the raw `InU` fold (syntactic only),
       `AsType<U, T>: Type<InU<U, T>>`, `AsTrait` (`U`/`T`/`M` ATBs + `Compute`), the phantom
       `TypeMotive`, the decl `TypeFamily`, `TypeMotiveDomain` (**with `+ Sized`** — law 19),
-      `Interface`, `Lambda` + blankets, `Apply` alias — per p16 (zero `LSucc` rides)
-- [ ] `zfn` syntax + emitter: restated telescope; the match → `CapMotive` (the E0046
+      `Interface`, `Lambda` + blankets, `Apply` alias — per p16 (zero `LSucc` rides) *(T5)*
+- [x] `zfn` syntax + emitter: restated telescope; the match → `CapMotive` (the E0046
       exhaustiveness witness, GAT values = the arms), arms as ctor-keyed decl-family impls +
       domain-hook impls, ctor-keyed TMD impls (mirroring the motive), the recursion clause
-      **plus the p16 cascade ride on the Cons TMD impl**, `Body`/`M`/`Fn`/`Apply` via `InputRec`
-- [ ] Corpus: `decl zfn ListBinOp` + `zfn Concat` end-to-end; β teeth through the recursion
-      clause; passability teeth (concrete + abstract-F)
-- [ ] trybuild negatives: missing arm (E0046), rogue TMD (E0119), spelling-1 (E0277)
-- [ ] Golden test vs `tmp/probe-16/pos.rs`
+      **plus the p16 cascade ride on the Cons TMD impl**, `Body`/`M`/`Fn`/`Apply` via `InputRec` *(T6)*
+- [x] Corpus: `decl zfn ListBinOp` + `zfn Concat` end-to-end; β teeth through the recursion
+      clause; passability teeth (concrete + abstract-F) *(T5/T6)*
+- [x] trybuild negatives: missing arm (E0046), rogue TMD (E0119), spelling-1 (E0277) *(T6)*
+- [x] Golden test vs `tmp/probe-16/pos.rs` *(T5/T6; where-clause string pins)*
 
 ### `theorem` / `proof`
 
 - [ ] Prop-tier subscription probe: the p16 witness-in-record pattern at Prop
-      (`PropFamily` shape, no output ATB, `AsProp`) — *pending; probe when called*
-- [ ] Syntax: `TheoremDef` (statement — the `A = B` sugar → `Eq::AsTrait<...>`),
-      `ProofDef` (proof body)
+      (`PropFamily` shape, no output ATB, `AsProp`) — **T8, user-called; the gate for T9**
+- [x] Syntax: `TheoremDef` (statement — the `A = B` sugar → `Eq::AsTrait<...>`),
+      `ProofDef` (proof body) *(T7: parse + desugar, emission deferred)*
 - [ ] Emitter: `Forall` formation (the `AsProp`/`PropFamily` image of `decl zfn`) + proof
       bodies: `match` → Prop-tier motive, `Eq::Refl` arm values, `Eq::congr!` (the
-      delegation regime), `by`-appeals (`Apply` of another theorem)
-- [ ] Corpus: `AppendNil` (induction + congr step) — the flagship proof
-- [ ] trybuild: no-large-elimination guard negatives (p11)
+      delegation regime), `by`-appeals (`Apply` of another theorem) — **T9, gated on T8**
+- [ ] Corpus: `AppendNil` (induction + congr step) — the flagship proof *(T9)*
+- [ ] trybuild: no-large-elimination guard negatives (p11) *(T9)*
 
 ### Iterative language features (use-case driven)
 
@@ -409,18 +495,40 @@ derivation ever re-enters the loop.
 - [ ] `zfn` tactics beyond match (`congr!` as a body form)
 - [ ] TODO 9 (ToSchema arms), TODO 10 (nested `congr!` naming) from the original ledger
 
-### `dtt-driver`
+### `dtt-driver` (the diagnostics engine — §`dtt-driver` for the architecture)
 
-- [ ] `rustc_driver` skeleton, pinned to the corpus rustc version
-- [ ] Convention recognition pass: walk the emitted modules from `TyCtxt`
-- [ ] Obligation-query layer: `evaluate_obligation` / new-solver failure explanations
-- [ ] DTT-framed diagnostics: the err-corpus attribution table as the classifier
+- [x] `rustc_driver` skeleton, pinned to the corpus rustc — **prototype proven** *(T10/T11:
+      `tmp/driver-explore/proto/`; hook order, the E0603 pre-window, buffered errors, pure
+      verdict queries — all proven, re-proven on 1.99.1; `PROTO.md §0`)*
+- [ ] **Driver-A — productize**: `crates/dtt-driver` behind a non-default `driver` feature
+      (plain `cargo build` stays green without `rustc-dev`); the emitter replica (~25 lines
+      on 1.99.1); README recipe; the recognition walk becomes the **ConventionMap** (span →
+      surface node, ctor telescopes via `generics_of`/`predicates_of`)
+- [ ] **Driver-B — the diagnostics engine**: enumerate the clause set from `TyCtxt` →
+      classify via `convention.rs` → the obligation graph → pure solver queries (same
+      solver as final acceptance — drop the prototype's forcing) → infer the failure mode →
+      high-level diagnostics at `dtt!` spans, actionable (missing arm **with telescope**,
+      optional `note: rustc would reject this on E00XX`); `DIAGNOSTICS.md` is the acceptance
+      spec, its unmeasured cells filled by fixtures
+- [ ] **Driver-C — cargo integration**: the shell loop (`RUSTC_WORKSPACE_WRAPPER`-style /
+      `cargo-dtt check`), **Continue on clean / Stop on failures** (2026-10-27 ruling) —
+      driver-clean `cargo build` proceeds to full analysis; surviving rustc errors are
+      non-DSL errors or our bug
 - [ ] Convention-consistency checks (motive↔TMD mirror, fold grammar, ride re-spelling)
-- [ ] Fix suggestions naming the emission laws
+- [ ] Fix suggestions (`span_suggestion` — the missing arm + its telescope,
+      rustfix-compatible)
 - [ ] `dtt-abi` extraction (shared convention crate for macro + driver)
 
 ### Housekeeping
 
 - [ ] Fold FINDINGS' rulings into a v3 delta against `dtt_design_rework.md`
-- [ ] Decide the fate of the Pi's own `elim`/`conv` (§7d) under the phantom-key ruling
+- [x] Decide the fate of the Pi's own `elim`/`conv` (§7d) under the phantom-key ruling —
+      **settled by §7e/T5**: the `zfn` subscription's match carries the elimination; the
+      decl emits no `elim`/`conv` of its own
 - [ ] Keep `tmp/` read-only as the artifact archive; corpus tests supersede it per slice
+      (the golden `include_str!`s still bind the build to `tmp/` — fixtures move into the
+      crates before any publish; see the crates.io notes in FINDINGS/chat 2026-10-26)
+- [ ] Kill the `Lambda`-blanket rides defect (T5-latent): multi-universe telescopes emit
+      E0412 — refuse at analysis until probed, or re-spell per law 3
+- [ ] `type_alias_bounds` allow → move onto the minted alias (D3; travels with the emission)
+- [ ] Kernel crate name for crates.io (`dtt` is taken) + LICENSE + fixtures-in-crate
