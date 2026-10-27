@@ -450,6 +450,113 @@ type Compute<Input: ..> = <<Input as TMD<U, T, M>>::TypeInd as TypeFamily<U, T, 
    needed on the Cons **TMD impl** too, not just the Cons arm's family impl — the ATB
    bound check cascades; rustc suggests exactly the clause.
 
+### 7f. The Prop-tier subscription (p17-validated) — Forall, Exists, AppendNil
+
+**Toolchain note**: p17 is the FIRST probe validated under the pin (rustc **1.99.1**,
+edition 2024) — its captures are **T9's golden** (the p01–p16 artifacts stay 1.91.1
+history).
+
+**Capture provenance** (audit-verified 2026-10-27): every `err-*.txt` capture was
+re-authored through the write tools from fresh rustc runs (bash authorship is
+banned); the dumps are byte-identical to fresh renders except each lacks the
+file-final newline, and `err-pos-pass1.txt` additionally differs from the byte-exact
+original render by 4 decoration-length lines (3 caret underlines, 1 suggestion `+`
+run) — codes/spans/messages byte-identical. The E0782/E0404 statement-alias claims
+are reported rustc behavior without an in-repo capture (the pass-1 source variant is
+not preserved; only its stderr is). **F-T4-1 applies throughout**: no domain-wide `InferType` blanket (E0210 in
+user crates); per-ctor implants + explicit `L: List::AsTrait<..> + InferType<Type =
+List::AsType<..>>` judgement bounds at every abstract Eq::AsTrait endpoint (the p06
+blanket sites re-derived — `pos.rs`'s congr).
+
+**The Forall formation** (the Prop image of `decl zfn`, validated end-to-end as the
+`AppendNil` theorem — `tmp/probe-17/pos.rs`, CLEAN):
+
+- `AsProp<U, T>: Prop` — **no level params** (p11); the coord scheme survives (U, T as
+  ATB coords, L riding the `Domain` record). `AsTrait: Gate + PropCheck<AsProp<Self::U,
+  Self::T>>` (NOT TypeCheck) — the passability route is the Lambda carrier blanket's OWN
+  `InferProp` impl (p04 carrier form) with **ZERO rides** (open question 2: trivially
+  yes — at Prop there are no levels to ride).
+- **[the central finding] the STATEMENT cannot ride the ATB bounds.** The statement
+  `Eq(Concat(L, Nil), L)` has a GAT-projection X endpoint (`Concat::Apply<L, Nil>`)
+  whose WF demands `Concat::InputRec<L, Nil>: ListBinOp::TypeMotiveDomain` (the Concat
+  Compute GAT-param bound) at EVERY site the bound elaborates: the
+  `formation::AsTrait::Compute` / `intro::Interface::Compute` **declarations** (the GAT
+  param `Input` is out of where-clause scope — **§8a's wall at the WF level**, E0277
+  unescapable; rustc's own suggested fix is the unrepresentable GAT-param clause), and —
+  via a trait where-clause on the family — the `PropMotiveDomain` declaration and the
+  Body's double projection. All captured (`err-pos-pass1.txt` — 14 errors, the
+  statement-typed first pass). The statement **alias** is unspellable anyway
+  (`pub type Statement<..> = Eq::AsTrait<..>` is E0782 — a trait ref is not a type; the
+  alias in ATB-bound position is E0404). **Working shape**: the Compute GATs and the
+  family output ATB carry the **endpoint-free codomain sort** (`Eq::AsTrait<U = .., T =
+  ..>` — "an Eq at the coords", endpoints existential); the statement rides the
+  **ctor-keyed arms** (assumption clauses — the recursion clauses are assumable there)
+  and the **teeth** (the PropCheck unification forces it at concrete points).
+- `PropMotiveDomain` (spelling 2 at Prop): the `PropInd` ATB bounded by the Prop family
+  — **law 19's `+ Sized` corner REAPPEARS** (open question 1: without it, E0277 "the
+  size for values of type `Self` cannot be known at compilation time" at the ATB bound —
+  `t-pmd-sized.rs`); the arms + ctor-keyed PMD impls mirror p16 (the Cons side carries
+  the arm's clauses — the cascade). `CapMotive: List::elim::PropMotive` (the NEW List
+  hook — a Type-sorted domain mints BOTH family images per the tiering law; the Prop
+  fiber is guarded `type Prop: Prop`) is the E0046 exhaustiveness witness with constant
+  `P0` fibers (p16's constant-fiber analog; unconsumed).
+- **The Cons arm is ride-heavy — the honest ledger** (all assumed at the arm/TMD impl,
+  discharged at the teeth): the AppendNil recursion clause (the IH source); **Concat's
+  own recursion clause** (the statement-X normalization — a Prop-tier proof inheriting
+  a Type-tier recursion assumption); the F-T4-1 judgement bound on `Tail`; the
+  stuck-`Concat::Apply<Tail, Nil>: InferType<Type = ..>` ride (per-ctor implants cannot
+  type a stuck projection — spelled in the stuck normal form, since assumptions match
+  syntactically while obligations normalize); the IH's Eq-endpoint assumption (the
+  family bound is endpoint-free); and the p06 congr-delegation gap
+  (`congr::Ind<IH>: AuxC<..>` — Eq has one ctor). The **wrongtooth** proves it all
+  non-vacuous: the flipped teeth print the FULL β cascade (`Refl<.., Nil>` ≠
+  `Refl<.., Cons>` E0277; the PropCheck X≠Y **E0271** — `err-wrongtooth.txt`).
+
+**Where Prop-tier β meets Type-tier β** (open question 3): at THREE sites — the Nil
+arm's Refl COORDINATES (the unification normalizes `Concat::Apply<Nil, Nil>` through
+Concat's Nil arm — Type-tier β fixing a Prop-tier ctor coordinate); the Cons arm's goal
+reduction (`Concat::Apply<Cons, Nil>` ↝ `Cons<H, Concat(T, Nil)>` through Concat's Cons
+arm + its recursion clause); and the teeth's full cascade (Prop Compute → the PMD ATB →
+the ctor-keyed arm → the congr diagonal iota → Refl — one unification).
+
+**The Exists formation** (`zstruct` at Prop — `exists.rs`, CLEAN): the `prop` marker
+elaborates as the ATB **sort bound** `type MyProp: SomeProp::AsTrait<X = ..> + Prop`
+(the macro cannot query the family's sort — the marker reifies it); `type`-marked
+members stay `type X: Type<L0>` (`Type<L0>` is already the sort bound).
+`intro::Data` → `intro::Exists`; the `Interface` unchanged. The **projection filter**:
+only `prop`-marked members mint module projections (`MyExists::MyProp<D>` ✓ —
+`exists.rs` tooth 3; `MyExists::X<D>` → **E0425** — `t-proj-filter.rs`). The hooks per
+the tiering law: `PropFamily` ONLY, the **shipped-Eq shape (NO output ATB)**, `InU`
+hardcoded (the p15 fixed-level precedent). **The `+ Prop` cost** (open question 4): the
+VALUE class needs per-ctor `impl Prop` on the Prop-family intro ctors (`Unit<X>`);
+the formations keep per-formation `impl Prop` (the Eq precedent — a blanket over
+generic Self is E0210 in user crates, F-T4-1); and the sort bound must ride EVERY
+judgement site — drop it from the `Interface` and **two E0277s** fire, at the InferProp
+and AsTrait blankets (`t-prop-bound.rs`). No E0119 risk measured (per-formation impls,
+disjoint types).
+
+**The negatives** (§5, all captured verbatim): tier mismatch — a `prop` member bound to
+a Type-domain family is E0277 **at the ATB site** (`Nil<L0, TInt>: Prop` "required by a
+bound in `Interface::MyList`" — `neg-tier-mismatch.rs`); no-large-elim — a Type-tier
+value in the Prop fiber is E0277 **at the output ATB** (the p11 guard —
+`neg-no-large-elim.rs`); missing arm — **E0046** at the Prop motive
+(`neg-missing-arm.rs`); tier coherence — a `List`-typed value in the Eq-sorted Compute
+renders as **E0277 + a CROSS-DOMAIN "similarly named trait" note**
+(`List::formation::AsTrait` vs `Eq::formation::AsTrait` — `neg-tier-coherence.rs`).
+**The ambient leak is REAL** (§5.5, non-diagnostic — `t-ambient-leak.rs`): the X ATB is
+ambient-readable (`<D as MyExists::AsTrait>::X` compiles — the filter is a SURFACE
+filter), and ambient Rust can hand-mint a `TypeFamily` hook on the Prop domain (the
+guard is BY EMISSION — the DSL cannot reach it; the DSL-spellable Prop elim is guarded).
+Open question 5: **no DSL-expressible large elim remains**. The `AsWitness` split would
+close the cross-crate half of the leak (E0603); capture-don't-build stands — soundness
+rides the seals either way.
+
+**DIAGNOSTICS.md row seeds** (1.99.1 default solver): tier mismatch → E0277 at the ATB
+value ("required by a bound in `{I}::{member}`"); no-large-elim → E0277 at the fiber
+value ("required by a bound in `{Family}::Prop`"); tier coherence → E0277 + the
+similarly-named-trait note; the statement-in-a-GAT-bound WF cascade → E0277 ×n with
+rustc's unrepresentable GAT-param-clause suggestion (the §8a render, `err-pos-pass1.txt`).
+
 ## 8. zfn with a body — `match L as List::AsTrait<...> { ... }` (induction half:
 p07/p15-validated; passability half: **refuted**, §8a)
 
@@ -626,4 +733,5 @@ lines); the golden test pins the substitution.
 | `tmp/probe-14/` | corrected Pi (§7c) validated: pos (clean), pos-specform (verbatim capture → the one ride), wrongtooth (non-vacuous β), neg1 cap / neg2 under-level / neg3 monomorphism (E0271), mixed + mixed-neg (two rides: direction + relocation) |
 | `tmp/probe-15/` | four-module Pi: open-intro elim/conv (pos clean), motive GAT-param fix, rename sweep (base.rs), subscription refutation (pos-concat-sub E0277 + neg-catchall E0119 + wrongtooth disagreement), Eval dropped (neg-eval E0119 + t-eval-two-ds silent half), abstract-F gap (neg-abstract E0277), hook-where requirement (neg-hook-nowhere), fold-alias normalization tooth |
 | `tmp/probe-16/` | **current baseline** — idempotent kernel + coord-scheme Pi + witness-in-record Concat (pos clean, §8a dead); formation-oldkernel (E0277 `U: LMax<U>` — the motivating capture), spelling1 (E0277 at the GAT value — law 18), neg-keep-rows (E0119), neg-cap (E0277 — cap survives), neg-missing-arm (E0046), neg-rogue-tmd (E0119 — determinism pin), wrongtooth (non-vacuity, prints normalized values), t-nesting (strict levels), t-oldkernel-idem (blanket load-bearing), err-pos-pass1-specform (the two forced deviations) |
+| `tmp/probe-17/` | **Prop-tier subscription (1.99.1 — T9's golden)** — Forall + Exists + AppendNil end-to-end (pos/exists clean; the Cons-arm ride ledger); the statement-cannot-ride-the-bounds WF cascade (err-pos-pass1, 14 errs — §8a at the WF level; E0782/E0404 the alias); wrongtooth (non-vacuity: E0277 + E0271, prints the full β cascade); t-pmd-sized (law 19 REAPPEARS at Prop — E0277 size-for-Self); t-prop-bound (the `+ Prop` blanket cost — E0277 ×2); t-proj-filter (E0425 — the filter holds); neg-tier-mismatch (E0277 at the ATB site), neg-no-large-elim (E0277 at the output ATB — the p11 guard), neg-missing-arm (E0046 at the Prop motive), neg-tier-coherence (E0277 + cross-domain note); t-ambient-leak (NON-diagnostic — the X-leak + the ambient-minted TypeFamily; AsWitness capture-don't-build) |
 | `tmp/lean-verify/` | Lean 4.35.0 Pi-rule proofs: `verify.lean` (clean), `wrong.lean` (E: Type (u+1) vs Type u) |

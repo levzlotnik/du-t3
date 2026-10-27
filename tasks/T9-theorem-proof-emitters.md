@@ -19,7 +19,10 @@
 The `Forall` formation — the Prop image of `decl zfn` (T5's emitter parameterized by
 tier): `AsProp`, `Prop`-tier `Domain`, phantom motive, the Prop family (no output ATB),
 `PropMotiveDomain` (+ Sized per law 19 — verify from the golden), `Interface` with
-`Compute<Input: PropMotiveDomain<..>>: {desugared statement}`, the `Lambda` analog +
+`Compute<Input: PropMotiveDomain<..>>: {the endpoint-free codomain sort}` — **p17's
+central finding (§7f): the desugared statement CANNOT ride the ATB bounds** (the
+GAT-param WF wall, `tmp/probe-17/err-pos-pass1.txt`); it rides the ctor-keyed arms
+(assumption clauses) + the teeth — the `Lambda` analog +
 blankets, `Apply`.
 
 ### `proof` emitter
