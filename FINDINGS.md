@@ -535,6 +535,20 @@ judgement site — drop it from the `Interface` and **two E0277s** fire, at the 
 and AsTrait blankets (`t-prop-bound.rs`). No E0119 risk measured (per-formation impls,
 disjoint types).
 
+**[Amendment — the author's trait-split ruling, 2026-10-27 (T8b)]** the `+ Prop`
+sort bound above is a **category error**: `Prop`/`Type<U>` mark *formations* (the
+`::AsType`-side type formers — `Eq::AsProp: Prop`, `eq.rs:26`);
+`InferProp`/`InferType` (plus the `PropCheck`/`TypeCheck` sugar) judge *terms*, the
+`::AsTrait` side (`Eq::Refl: InferProp<Prop = AsProp<..>>`, `eq.rs:57`). The tell:
+the probe had to invent a per-ctor `impl Prop for Unit<X>` value class
+(`exists.rs:129`) that exists nowhere in the kernel — and under `+ Prop`, Eq's own
+`Refl` could never discharge a `prop` slot (`Refl: InferProp` holds; `Refl: Prop` is
+false). The bound is **`+ InferProp`** — the F-T4-1 Type-side mirror (`+ InferType`,
+exact `+ InferType<Type = AsType<..>>` / `+ PropCheck<AsProp<..>>`).
+`tmp/probe-17b/` (T8b) re-validates the Exists §2/§5.1 material under the corrected
+bound and measures the supertrait elaboration variant; its artifacts supersede
+`tmp/probe-17/` as T9's golden.
+
 **The negatives** (§5, all captured verbatim): tier mismatch — a `prop` member bound to
 a Type-domain family is E0277 **at the ATB site** (`Nil<L0, TInt>: Prop` "required by a
 bound in `Interface::MyList`" — `neg-tier-mismatch.rs`); no-large-elim — a Type-tier

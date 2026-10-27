@@ -40,13 +40,17 @@ Proof bodies, each lowering to validated machinery:
 ### Prop-tier `zstruct` emitter (scope broadened 2026-10-27)
 
 The `prop` member marker: `prop MyProp: SomeProp<Self::X>;` emits the ATB **with the
-sort bound** — `type MyProp: SomeProp<Self::X> + Prop;` — while `type` members stay
-`type X: Type<L0>;` (`Type<L0>` is already the sort bound). `intro::Data` →
-**`intro::Exists`** at Prop (`Interface` unchanged). The **per-tier projection
-filter**: Prop mints `prop`-marked projections only (no `X` — `ex` has no `proj1`);
-Type mints all (T3b, read per tier). Family hooks per the tiering law: `PropFamily`
-only, never `TypeFamily`, no output ATB — law text in
-`tasks/T8-prop-subscription-probe.md` §"The tiering law"; golden = T8's artifacts.
+sort bound** — `type MyProp: SomeProp::AsTrait<X = Self::X> + InferProp;` per the
+**trait-split ruling (2026-10-27)**: `Prop`/`Type<U>` mark *formations* (the
+`::AsType` side), `InferProp`/`InferType` judge *terms* (the `::AsTrait` side — the
+F-T4-1 mirror: `+ InferType`, exact `+ PropCheck<SomeProp::AsProp<Self::X>>`);
+`type` members stay `type X: Type<L0>;` (`Type<L0>` is the formation-side sort).
+`intro::Data` → **`intro::Exists`** at Prop (`Interface` unchanged). The **per-tier
+projection filter**: Prop mints `prop`-marked projections only (no `X` — `ex` has no
+`proj1`); Type mints all (T3b, read per tier). Family hooks per the tiering law:
+`PropFamily` only, never `TypeFamily`, no output ATB — law text in
+`tasks/T8-prop-subscription-probe.md` §"The tiering law"; golden = **T8b's**
+artifacts (`tmp/probe-17b/`, superseding `tmp/probe-17/`).
 
 ### Corpus — the flagship
 
@@ -57,14 +61,15 @@ points and the passability tooth at Prop.
 ### trybuild negatives
 
 The T8 negatives, now as fixtures against emitted code: the no-large-elimination guard
-(E0277), missing-arm E0046, tier mismatch (the `+ Prop` sort bound), plus
-tier-coherence fixtures as T8 discovered them.
+(E0277), missing-arm E0046, tier mismatch (the `+ InferProp` sort bound — T8b's
+spelling), plus tier-coherence fixtures as T8/T8b discovered them.
 
 ## Acceptance
 
 - `cargo build`/`cargo test` green; the flagship proof compiles and normalizes; teeth pass.
 - All trybuild negatives fire with the expected codes.
-- Structural golden vs `tmp/probe-17/`'s emission.
+- Structural golden vs `tmp/probe-17b/`'s emission (T8b's artifacts; `tmp/probe-17/`
+  is the superseded pre-amendment record).
 - `tmp/` untouched by product code (the golden is read-only input).
 
 ## Report

@@ -123,6 +123,15 @@ The distinction matters for the surface grammar: `X: T` in `dtt!` syntax desugar
   into Type (Lean's rule: ≤1 ctor, every ctor arg Prop-sorted or index-pinned; `Eq`
   qualifies, `Exists` does not) — is **not minted in v0.1**; the `Eq` macro family +
   transport is a TODO (2026-10-27). Law text: `tasks/T8-prop-subscription-probe.md`.
+- **Sort markers vs inference traits** (ruled 2026-10-27): `Prop`/`Type<U>` mark
+  *formations* — the `::AsType`-side type formers (`List::AsType: Type<U>`,
+  `Eq::AsProp: Prop`, `crates/dtt/src/eq.rs:26`); `InferProp`/`InferType` — with the
+  `PropCheck`/`TypeCheck` exact-judgement sugar — judge *terms*, the `::AsTrait`
+  side (`Eq::Refl: InferProp<Prop = AsProp<..>>`, `eq.rs:57`). A term slot never
+  takes a formation-side marker: a `prop` member's ATB sort bound is
+  **`+ InferProp`** (the F-T4-1 Type-side mirror: `+ InferType`, exact
+  `+ InferType<Type = AsType<..>>` / `+ PropCheck<AsProp<..>>`). T8b
+  (`tasks/T8b-prop-sort-bound-probe.md`) validates.
 
 ---
 

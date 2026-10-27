@@ -148,3 +148,21 @@ The standard probe format: per-file verdicts, verbatim diagnostics, answers to t
 open questions, **`DIAGNOSTICS.md` row seeds** (the new failure modes — tier mismatch,
 no-large-elim, tier coherence — × the 1.99.1 default-solver render), and a
 `FINDINGS.md` §7f entry + index row. This probe's artifacts become **T9's golden**.
+
+## Amendment (ruled 2026-10-27, post-probe — T8b)
+
+**The `+ Prop` sort bound is RETIRED.** The author's trait-split ruling:
+`Prop`/`Type<U>` mark *formations* (the `::AsType`-side type formers —
+`Eq::AsProp: Prop`, `crates/dtt/src/eq.rs:26`); `InferProp`/`InferType` (with the
+`PropCheck`/`TypeCheck` exact-judgement sugar) judge *terms* — the `::AsTrait` side
+(`Eq::Refl: InferProp<Prop = AsProp<..>>`, `eq.rs:57`). A `prop` member's ATB holds
+a *term*: its sort bound is **`+ InferProp`** — the F-T4-1 Type-side mirror
+(`+ InferType`, exact `+ InferType<Type = AsType<..>>` / `+ PropCheck<AsProp<..>>`).
+The tell that `+ Prop` was wrong: the probe had to invent a per-ctor
+`impl Prop for Unit<X>` value class (`exists.rs:129`) — a channel the kernel doesn't
+have; under `+ Prop`, Eq's own `Refl` could never discharge a `prop` slot
+(`Refl: InferProp` holds; `Refl: Prop` is false). This probe's §2/§5.1 material is
+re-validated under the corrected bound by **T8b**
+(`tasks/T8b-prop-sort-bound-probe.md`, `tmp/probe-17b/`) — its artifacts supersede
+`tmp/probe-17/` as **T9's golden**. The rest of the probe (the projection filter,
+`Exists`, the PropFamily-only hooks, the `AppendNil` proof) is unaffected.
