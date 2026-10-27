@@ -15,7 +15,7 @@
 
 use dtt_corpus::List;
 
-// ── the SPELLING-1 decl (hand-written — the membership rides a trait
+// ── the SPELLING-1 decl (hand-written — the membership is assumed at a trait
 //    where-clause; the decl-emitted TypeInd replaces the record's ATB) ──
 mod ListBinOpS1 {
     use core::marker::PhantomData;

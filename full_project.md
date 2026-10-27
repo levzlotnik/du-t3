@@ -99,7 +99,7 @@ The distinction matters for the surface grammar: `X: T` in `dtt!` syntax desugar
 
 - **Bounds carry assumptions valid for all inputs; ctor-keyed impls hold only per shape.**
   A GAT value in an impl is elaborated at the abstract param — impl-time totality. The
-  p16 resolution: per-point eliminator membership rides the *input record* as an ATB bound
+  p16 resolution: per-point eliminator membership is carried by the *input record* as an ATB bound
   (the witness-in-record design), so a match-defined function's `Compute` value is a
   total-by-construction double projection. Implied bounds = supertraits + ATB bounds only —
   trait where-clauses are obligations, never implications.
@@ -156,7 +156,7 @@ dtt-driver ──(reads via rustc internals; shares the convention/ABI knowledge
   (it mints tokens, not values); `dtt` is a dev-dependency for its unit tests.
 - `dtt-corpus` depends on both, and is both the user-facing library of validated definitions
   and the macro's acceptance suite.
-- `dtt-driver` rides `rustc_private` (unstable, version-locked internals — the Clippy/Miri
+- `dtt-driver` builds against `rustc_private` (unstable, version-locked internals — the Clippy/Miri
   situation) and depends on the same convention knowledge as the macro; when it arrives, a
   tiny shared `dtt-abi` crate is extracted from `dtt-macros`' convention module so both read
   one source of truth.
@@ -231,11 +231,11 @@ crates/dtt-macros/src/
 │   ├── telescope.rs      #   coord classification: (U: Univ | T: Type<W>) → coords/ATBs;
 │   │                     #   everything else → record fields / GAT args
 │   ├── level_fold.rs     #   the parse rules → the raw Max/Succ tree (NEVER normalized);
-│   │                     #   rides computed per surviving node (incl. the mixed two-ride form)
+│   │                     #   bounds computed per surviving node (incl. the mixed two-bound form)
 │   ├── match.rs          #   captures per match; recursive Self::Apply detection →
 │   │                     #   IH_{Binding}; direct-form vs modified-args call classification
 │   │                     #   → which recursion clauses are minted where (incl. the p16
-│   │                     #   cascade: the ride on the Cons TMD impl)
+│   │                     #   cascade: the bound on the Cons TMD impl)
 │   └── checks.rs         #   E0091 hazards, ident clashes, unsupported-form diagnostics
 ├── plan/                 # the IR — one plan type per node kind; all decisions made here
 ├── emit/                 # PHASE 3 — plan → TokenStream (proc-macro2 + quote)
@@ -253,7 +253,7 @@ crates/dtt-macros/src/
 
 Principles:
 
-- **The plan layer makes the emitter dumb.** All decisions (coords, folds, rides, IH
+- **The plan layer makes the emitter dumb.** All decisions (coords, folds, bounds, IH
   minting, mirrors) happen in `analyze`; `emit` is a pure `plan → TokenStream` function.
 - **The convention is the contract.** `convention.rs` holds every fixed string
   (`formation`, `Compute`, `TypeMotiveDomain`, `Arm__`, …) — and encodes the emission laws
@@ -445,7 +445,7 @@ derivation ever re-enters the loop.
 - [x] Analysis: telescope → coords/members; level extraction *(T3)*
 - [x] Emitter: `formation` (Gate/sealed/AsType/AsTrait), `intro` (`Interface` + `Data<I>` +
       Seal/Gate implants + InferType blanket + AsTrait blanket), `elim` (TypeFamily hook),
-      projections at mod root — verbatim per p10 (no rides) *(T3)*
+      projections at mod root — verbatim per p10 (no extra bounds) *(T3)*
 - [x] Corpus: `Schema` use case; index-recoverability tooth (`Data<MySchema>: TypeCheck<AsType<..>>`) *(T3)*
 - [x] Golden test vs `tmp/probe-10/pos.rs` *(T3; +T3b pinned substitution)*
 - [x] **Coord aliases mint uniformly** (2026-10-26 author ruling; `role_alias` deleted,
@@ -470,11 +470,11 @@ derivation ever re-enters the loop.
 - [x] `decl zfn` syntax + emitter: `Domain` record, the raw `InU` fold (syntactic only),
       `AsType<U, T>: Type<InU<U, T>>`, `AsTrait` (`U`/`T`/`M` ATBs + `Compute`), the phantom
       `TypeMotive`, the decl `TypeFamily`, `TypeMotiveDomain` (**with `+ Sized`** — law 19),
-      `Interface`, `Lambda` + blankets, `Apply` alias — per p16 (zero `LSucc` rides) *(T5)*
+      `Interface`, `Lambda` + blankets, `Apply` alias — per p16 (zero `LSucc` where-clauses) *(T5)*
 - [x] `zfn` syntax + emitter: restated telescope; the match → `CapMotive` (the E0046
       exhaustiveness witness, GAT values = the arms), arms as ctor-keyed decl-family impls +
       domain-hook impls, ctor-keyed TMD impls (mirroring the motive), the recursion clause
-      **plus the p16 cascade ride on the Cons TMD impl**, `Body`/`M`/`Fn`/`Apply` via `InputRec` *(T6)*
+      **plus the p16 cascade bound on the Cons TMD impl**, `Body`/`M`/`Fn`/`Apply` via `InputRec` *(T6)*
 - [x] Corpus: `decl zfn ListBinOp` + `zfn Concat` end-to-end; β teeth through the recursion
       clause; passability teeth (concrete + abstract-F) *(T5/T6)*
 - [x] trybuild negatives: missing arm (E0046), rogue TMD (E0119), spelling-1 (E0277) *(T6)*
@@ -528,7 +528,7 @@ derivation ever re-enters the loop.
       `cargo-dtt check`), **Continue on clean / Stop on failures** (2026-10-27 ruling) —
       driver-clean `cargo build` proceeds to full analysis; surviving rustc errors are
       non-DSL errors or our bug
-- [ ] Convention-consistency checks (motive↔TMD mirror, fold grammar, ride re-spelling)
+- [ ] Convention-consistency checks (motive↔TMD mirror, fold grammar, bound re-spelling)
 - [ ] Fix suggestions (`span_suggestion` — the missing arm + its telescope,
       rustfix-compatible)
 - [ ] `dtt-abi` extraction (shared convention crate for macro + driver)
@@ -542,7 +542,7 @@ derivation ever re-enters the loop.
 - [ ] Keep `tmp/` read-only as the artifact archive; corpus tests supersede it per slice
       (the golden `include_str!`s still bind the build to `tmp/` — fixtures move into the
       crates before any publish; see the crates.io notes in FINDINGS/chat 2026-10-26)
-- [ ] Kill the `Lambda`-blanket rides defect (T5-latent): multi-universe telescopes emit
+- [ ] Kill the `Lambda`-blanket bounds defect (T5-latent): multi-universe telescopes emit
       E0412 — refuse at analysis until probed, or re-spell per law 3
 - [ ] `type_alias_bounds` allow → move onto the minted alias (D3; travels with the emission)
 - [ ] Kernel crate name for crates.io (`dtt` is taken) + LICENSE + fixtures-in-crate

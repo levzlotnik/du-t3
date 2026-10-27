@@ -7,7 +7,7 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote_spanned;
 
 use crate::convention;
-use crate::plan::decl_zfn::{LevelTree, Ride};
+use crate::plan::decl_zfn::{LevelTree, LevelBound};
 use crate::plan::zstruct::{SiteArg, SiteBound, SiteExpr};
 
 /// `use dtt::{A, B};` — the golden's unqualified import style (the module
@@ -181,7 +181,7 @@ pub(crate) fn site_arg(a: &SiteArg) -> TokenStream {
     }
 }
 
-// ── T5: the level-fold printers (the raw tree + the rides ledger) ──
+// ── T5: the level-fold printers (the raw tree + the bounds ledger) ──
 
 /// Print the RAW fold tree — the `InU` alias body. Never pre-normalized
 /// (p16: rustc reduces it; the reflexive `LMax` blanket is load-bearing).
@@ -216,21 +216,21 @@ pub fn level_tree(tree: &LevelTree) -> TokenStream {
     }
 }
 
-/// Print one rides-ledger obligation — a where-clause predicate (emission
+/// Print one bounds-ledger obligation — a where-clause predicate (emission
 /// law 3): `{rhs}: dtt::LMax<{lhs}>` / `{of}: dtt::LSucc`.
-pub fn ride(r: &Ride) -> TokenStream {
+pub fn bound(r: &LevelBound) -> TokenStream {
     let span = match r {
-        Ride::LMax { span, .. } | Ride::LSucc { span, .. } => *span,
+        LevelBound::LMax { span, .. } | LevelBound::LSucc { span, .. } => *span,
     };
     let dtt = convention::ident(convention::kernel::CRATE, span);
     match r {
-        Ride::LMax { lhs, rhs, .. } => {
+        LevelBound::LMax { lhs, rhs, .. } => {
             let lmax = convention::ident(convention::kernel::LMAX, span);
             let lhs = level_tree(lhs);
             let rhs = level_tree(rhs);
             quote_spanned! { span => #rhs : #dtt :: #lmax < #lhs > }
         }
-        Ride::LSucc { of, .. } => {
+        LevelBound::LSucc { of, .. } => {
             let lsucc = convention::ident(convention::kernel::LSUCC, span);
             let of = level_tree(of);
             quote_spanned! { span => #of : #dtt :: #lsucc }

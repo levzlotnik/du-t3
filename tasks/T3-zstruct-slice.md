@@ -31,7 +31,7 @@ from `dtt_design.md`.
 
 ### Emission (`emit/zstruct.rs` + `emit/shared.rs`)
 
-Port the probe-10 emission **verbatim in shape** (it compiled with zero rides):
+Port the probe-10 emission **verbatim in shape** (it compiled with zero extra bounds):
 
 - `formation`: `sealed` mod (at the domain root — law 1), `Gate`, `AsType<{coords}>` +
   `Type<{level}>`, `AsTrait: Gate + TypeCheck<AsType<{Self coords}>>` carrying the member

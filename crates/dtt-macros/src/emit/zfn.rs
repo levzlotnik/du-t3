@@ -21,7 +21,7 @@
 //!   (the p07/p08 absorber, assumed abstract, cascading concretely);
 //! - the ctor-keyed TMD impls — `type TypeInd = Arm__{Ctor}<..>`,
 //!   mirroring the motive GAT values — the recursive ones carrying the
-//!   **p16 CASCADE RIDE** (the TypeInd ATB bound check needs the family
+//!   **p16 CASCADE BOUND** (the TypeInd ATB bound check needs the family
 //!   impl, whose clause is unprovable at abstract points; rustc suggests
 //!   exactly the clause — err-pos-pass1-specform.txt);
 //! - the scrutinee's motive — `Capture<{coords}, {caps}>` wrapped by
@@ -233,7 +233,7 @@ fn input_rec_at(plan: &ZfnPlan, point: &ZfnRhs) -> TokenStream {
 }
 
 /// One recursion clause — `{InputRec app}: {Decl}::TypeMotiveDomain<{coords}, M>`
-/// (the absorber; rides the arm's family impl AND its TMD impl — the cascade).
+/// (the absorber; assumed at the arm's family impl AND its TMD impl — the cascade).
 fn clause_tokens(clause: &ZfnClause, plan: &ZfnPlan) -> TokenStream {
     let span = clause.span;
     let decl = &plan.decl;
@@ -249,7 +249,7 @@ fn clause_tokens(clause: &ZfnClause, plan: &ZfnPlan) -> TokenStream {
 }
 
 /// `where {clause}, {clause}` — the clause set (the absorbers / the
-/// cascade ride); empty when the arm has no recursive calls.
+/// cascade bound); empty when the arm has no recursive calls.
 fn clauses_where(arm: &ZfnArm, plan: &ZfnPlan) -> TokenStream {
     if arm.clauses.is_empty() {
         TokenStream::new()
@@ -476,7 +476,7 @@ fn arm_item(plan: &ZfnPlan, arm: &ZfnArm) -> TokenStream {
     );
 
     // the decl family: the RHS lives HERE (`type Out`), the recursion
-    // clauses riding as the absorbers (p16:384/407).
+    // clauses acting as the absorbers (p16:384/407).
     let decl = &plan.decl;
     let decl_family = convention::ident(traits::TYPE_FAMILY, span);
     let out = convention::ident(traits::OUT, span);
@@ -509,7 +509,7 @@ fn arms_items(plan: &ZfnPlan) -> TokenStream {
 }
 
 /// The ctor-keyed TMD impls — `type TypeInd = Arm__{Ctor}<..>`, mirroring
-/// the motive GAT values; the recursive arms carry the CASCADE RIDE (the
+/// the motive GAT values; the recursive arms carry the CASCADE BOUND (the
 /// same clause set — the TypeInd ATB bound check needs the family impl,
 /// p16:420-436).
 fn tmd_items(plan: &ZfnPlan) -> TokenStream {
@@ -557,7 +557,7 @@ fn witness_items(plan: &ZfnPlan) -> TokenStream {
     let cap_motive = convention::ident(minted::CAP_MOTIVE, span);
     let cap_param = convention::ident(minted::CAP_PARAM, span);
 
-    // Capture<{coords ++ captures}> — the FIXED coords ride it (the
+    // Capture<{coords ++ captures}> — the FIXED coords are carried by it (the
     // scrutinee is bound by the match and does not, p16:440).
     let capture_params: Vec<Ident> = plan.captures();
     let capture_carrier = shared::carrier_ty(&capture_params, span);

@@ -1,13 +1,13 @@
 //! The zfn plan — the subscription IR (T6). Every decision is made here as
 //! data: `analyze/match.rs` (the match lowering — captures, IH detection +
 //! classification, the RHS re-spelling, every recursion clause incl. the
-//! p16 cascade ride) resolves the surface into these types and `emit/zfn.rs`
+//! p16 cascade bound) resolves the surface into these types and `emit/zfn.rs`
 //! only prints (full_project §`dtt-macros`). The shape is probe-16's Concat
 //! subscription (the witness-in-record design, spelling 2): the body-minted
 //! `M`, the `InputRec` record + `Domain` impl, ctor-keyed `Arm__{Ctor}`
 //! handlers (the kernel hook + the domain hook + the decl-family impl with
 //! the RHS), ctor-keyed TMD impls mirroring the motive GAT values (with the
-//! **cascade ride**), the `Capture`/`CapMotive` exhaustiveness witness, and
+//! **cascade bound**), the `Capture`/`CapMotive` exhaustiveness witness, and
 //! `Body`/`Fn`/`Apply` — §8a's wall is dead (FINDINGS §7e/§8a).
 
 use proc_macro2::{Ident, Span};
@@ -27,12 +27,12 @@ pub struct ZfnBinding {
     /// The bound at every generic/GAT-param site it prints at (the arm
     /// struct's hook/family/TMD generics, the scrutinee motive's GAT
     /// params) — the zfn slice's plain spelling (the module imports the
-    /// domains; kernel names ride `dtt::`).
+    /// domains; kernel names are `dtt::`-qualified).
     pub bound: SiteBound,
     /// The binding is a RECURSIVE occurrence of the scrutinee's domain
     /// (`Tail: List::AsTrait<..>` inside a match over `List`) — it mints an
     /// `IH_{name}` GAT param on the scrutinee motive (dtt_design law 5) and
-    /// rides the recursion clauses.
+    /// is carried by the recursion clauses.
     pub recursive: bool,
 }
 
@@ -121,7 +121,7 @@ pub struct ZfnIh {
     pub span: Span,
 }
 
-/// One recursion clause — the absorber — riding an arm's decl-family impl
+/// One recursion clause — the absorber — assumed at an arm's decl-family impl
 /// (and, by the p16 cascade, the arm's ctor-keyed TMD impl):
 /// `where InputRec<{args}>: {decl}::TypeMotiveDomain<{coords}, M>`.
 #[derive(Debug)]
@@ -146,7 +146,7 @@ pub struct ZfnArm {
     pub rhs: ZfnRhs,
     /// The recursion clauses (deduped per call site — the direct-form
     /// calls share the per-binding shape; modified-args calls key their
-    /// own). Rides the decl-family impl AND the TMD impl (the cascade).
+    /// own). Assumed at the decl-family impl AND the TMD impl (the cascade).
     pub clauses: Vec<ZfnClause>,
 }
 
@@ -217,7 +217,7 @@ impl ZfnPlan {
     /// The capture names, in telescope order (the `Capture` shape): every
     /// telescope name except the scrutinee — the FIXED coords plus the
     /// non-matched term args (p16:440: L1 is bound by the match, so it
-    /// does NOT ride the capture).
+    /// does NOT appear in the capture).
     pub fn captures(&self) -> Vec<Ident> {
         self.coords
             .iter()

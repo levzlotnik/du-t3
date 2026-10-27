@@ -310,7 +310,7 @@ fn intro_body(plan: &ZstructPlan) -> TokenStream {
         },
     );
 
-    // Data's own InferType blanket (p10's Q-RIDE, no ride): the index is
+    // Data's own InferType blanket (p10's blanket-form question, no extra bound): the index is
     // recovered from the instance.
     let univ_atb = convention::ident(kernel::UNIV_ATB, span);
     let type_atb = convention::ident(kernel::TYPE_ATB, span);

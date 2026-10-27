@@ -229,10 +229,10 @@ pub mod kernel {
     /// the level-of-a-type projection in the fold (p16:293).
     pub const OF_TYPE: &str = "OfType";
     /// `pub trait LSucc: Univ` — p16:41 (dtt: univ/algebra.rs:25); the
-    /// Girard cap fn-trait (the Succ node's ride).
+    /// Girard cap fn-trait (the Succ node's bound).
     pub const LSUCC: &str = "LSucc";
     /// `pub trait LMax<Other: Univ>` — p16:44 (dtt: univ/algebra.rs:29);
-    /// the Max node's ride (the reflexive blanket discharges the golden's
+    /// the Max node's bound (the reflexive blanket discharges the golden's
     /// raw fold — FINDINGS §1).
     pub const LMAX: &str = "LMax";
     /// `pub type OfTerm<T: InferType> = <T as InferType>::Univ` — dtt:

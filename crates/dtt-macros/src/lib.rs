@@ -13,7 +13,7 @@
 //! `Arm__{Ctor}` handlers (the kernel hook + the scrutinee domain's elim
 //! hook + the decl family with the arm RHS), ctor-keyed TMD impls
 //! mirroring the motive GAT values (the recursive ones carrying the p16
-//! **cascade ride**), the `Capture`/`CapMotive` **E0046 exhaustiveness
+//! **cascade bound**), the `Capture`/`CapMotive` **E0046 exhaustiveness
 //! witness**, and the `Body`/`Fn`/`Apply` subscription — §8a's wall is
 //! dead (the double-projection `Compute` is total by construction).
 //! The golden structural test walks `tmp/probe-16/pos.rs`'s Concat. The

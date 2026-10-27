@@ -3,8 +3,8 @@ name = "dtt-driver"
 version.workspace = true
 edition.workspace = true
 
-# The `rustc_driver` pass (T10+, per `full_project.md` §`dtt-driver`). Rides
-# `rustc_private` — unstable, version-locked internals (the Clippy/Miri
+# The `rustc_driver` pass (T10+, per `full_project.md` §`dtt-driver`). Builds
+# against `rustc_private` — unstable, version-locked internals (the Clippy/Miri
 # situation): pinned to the corpus-validated rustc (1.99.1 via
 # `rust-toolchain.toml`). A post-expansion pass at `Callbacks::after_expansion`
 # (T10-proven; `after_analysis` is dead on erroring crates) + a diagnostic

@@ -12,7 +12,7 @@
 //!   - **captures**: the telescope names minus the scrutinee, in telescope
 //!     order — the motive's `Capture` shape (the FIXED coords plus the
 //!     non-matched term args; the scrutinee is bound by the match and
-//!     never rides a capture, p16:440);
+//!     never enters a capture, p16:440);
 //!   - the scrutinee must be a TERM arg carrying a `D::AsTrait` membership
 //!     (the match eliminates on a domain member) with a COORDINATED
 //!     spelling — the domain's leading coord (the AsTrait `U`) is the
@@ -27,8 +27,8 @@
 //!     call) vs *modified-args* (any arg synthesized — the call mints a
 //!     per-call-site clause keyed by its actual coordinates);
 //!   - **the recursion clauses** (the p07/p08 absorbers, p16:412/433): one
-//!     per distinct call coordinates, riding the arm's decl-family impl
-//!     AND — the p16 CASCADE RIDE — the arm's ctor-keyed TMD impl (the
+//!     per distinct call coordinates, assumed at the arm's decl-family impl
+//!     AND — the p16 CASCADE BOUND — the arm's ctor-keyed TMD impl (the
 //!     TypeInd ATB bound check needs the family impl, whose clauses are
 //!     assumed abstract; rustc suggests exactly the clause — see
 //!     tmp/probe-16/err-pos-pass1-specform.txt);
@@ -375,7 +375,7 @@ pub fn plan_zfn(def: &ZfnDef) -> Result<ZfnPlan, Error> {
 /// One term-arg bound, re-spelled for the zfn sites: a `D::AsTrait<..>`
 /// membership prints 2-segment (`{D}::AsTrait<..>` — the emission imports
 /// the domain) with its args as plain in-scope paths; a `TypeCheck<..>`
-/// judgement rides `dtt::TypeCheck` (unqualified at the sites).
+/// judgement goes through `dtt::TypeCheck` (unqualified at the sites).
 fn field_bound(b: &Bound, scope: &Scope) -> Result<SiteBound, Error> {
     let span = b.span;
     match &b.rhs {
@@ -587,7 +587,7 @@ fn plan_arm(
 
 /// One pattern binding's bound, with the recursion flag (a binding in the
 /// scrutinee's own domain is a recursive occurrence — it mints an
-/// `IH_{name}` motive GAT param and rides the recursion clauses).
+/// `IH_{name}` motive GAT param and is carried by the recursion clauses).
 fn binding_bound(
     b: &PatBinding,
     scrutinee_domain: &Ident,
@@ -764,7 +764,7 @@ impl ArmCtx {
 /// The multi-segment path heads a resolved bound mentions — the domains the
 /// emission imports (`use crate::{..}`) for the verbatim spellings. The
 /// `dtt::`-headed paths print QUALIFIED (never imported); the chain's
-/// kernel heads ride the `use dtt::{..}` scan (emit-side).
+/// kernel heads go through the `use dtt::{..}` scan (emit-side).
 fn collect_bound_domains(b: &SiteBound, out: &mut Vec<Ident>) {
     for link in &b.chain {
         if link.len() >= 2 && link[0].to_string() != convention::kernel::CRATE {

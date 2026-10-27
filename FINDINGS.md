@@ -46,8 +46,8 @@ clean before anything was added). All spellings in this document read `LSucc`/`L
   `OfTerm<T> = <T as InferType>::Univ`, `OfType<Ty> = <Ty as InferUniv>::Univ`.
 - **`Type<W: Univ>` — level params are marker-bound ONLY.** The rework's
   `trait Type<U: LSucc>` is dead (p01n): E0277 at every abstract point — the obligation
-  elaborates to the *inner* `<X>::U: LSucc`, and no outer ride discharges it.
-- Computed levels at abstract points work **only as ridden where-clauses**:
+  elaborates to the *inner* `<X>::U: LSucc`, and no outer assumed bound discharges it.
+- Computed levels at abstract points work **only as assumed where-clauses**:
   `impl<X> Type<Max<X::U, L1>> for T<X> where L1: LMax<X::U>` — clean (p01 Q4).
 - Alias bounds are decorative (`type_alias_bounds` warning) — obligations live on impls.
   Fully-concrete fn where-clauses ARE checked (trivial-bounds, rust#48214 — p12 neg1).
@@ -75,7 +75,7 @@ clean before anything was added). All spellings in this document read `LSucc`/`L
   (first unmet supertrait `Gate`; rustc 1.91 emits a dedicated "sealed trait" note that
   *enumerates the legal impls*); naming the seal → E0603. TODO 1 settled.
 - **Promotion blanket**: plain form (no TypeCheck supertrait) compiles (p02); the doc form
-  `AsTrait: Gate + TypeCheck<AsType<Self::U, Self::T>>` compiles **with the ride**
+  `AsTrait: Gate + TypeCheck<AsType<Self::U, Self::T>>` compiles **with the assumed bound**
   `where I: TypeCheck<AsType<<I as Intro>::U, <I as Intro>::T>>` (p04 — prediction
   falsified; rustc normalizes the supertrait obligation through the blanket's own ATB
   assignments). TODO 6 settled: under-specified, not broken.
@@ -130,7 +130,7 @@ pub type Apply<..> = <Ind<H_Eq> as CTrait<..>>::Out;
   their family impls (`IH` as generic param: `ConsBranch<.., IH_Tail: Family<Tail>>`);
   ctor-keyed `Ind` routing (disjoint by ctor, no E0119); **recursion clause as a
   where-clause on the routing impl** (`where Ind<.., Tail>: Family<Tail>` — assumed
-  abstract, discharged by cascading selection at ctor-shaped points); fixed args ride
+  abstract, discharged by cascading selection at ctor-shaped points); fixed args are carried by
   `Ind` (Concat's `L2`); double projection (`<Branch<..> as Family<Ctor>>::Out`);
   lazy `Apply` alias. `double 2 ↝ 4`, `Concat ↝ [3,3]`, sanity teeth fail on wrong
   values. **TODO 12 settled.**
@@ -169,12 +169,12 @@ where Ind<M, N>: Family<N> {                                              // ←
 
 ## 5. zstruct (p10) — TODO 2, 7, 8 settled
 
-- Rework's emission compiles **verbatim, no ride**: `Data<I: Interface>` with Seal+Gate
+- Rework's emission compiles **verbatim, no extra bounds**: `Data<I: Interface>` with Seal+Gate
   implants (mandatory when AsTrait carries Gate — neg3 E0277; Gate itself is optional API
   discipline — "Interface is the only door" — neg4 clean), `Data`'s own InferType blanket
   (`type Univ = L0; type Type = AsType<I::E, I::V>;`) which discharges the
-  `TypeCheck<AsType<Self::E, Self::V>>` supertrait through our own blanket (p10's Q-RIDE —
-  contrast p04's `for I`-form which needs the ride).
+  `TypeCheck<AsType<Self::E, Self::V>>` supertrait through our own blanket (p10's blanket-form question —
+  contrast p04's `for I`-form which needs the extra bound).
 - Associated consts typed by `Self` ATBs work (`const GENERATOR: Self::Generator`,
   forwarded in the blanket + an inherent forwarder; both access paths usable at value
   level). GAT/fn forwarding, mod-root projection aliases, index recoverability
@@ -243,7 +243,7 @@ implement these as macro-time normalization).
 
 `U: Universe` as a Pi *argument* is Agda's `Setω` — Lean/Agda make levels *level
 parameters* (`List.{u}`, `{n : Level}`), never term binders. Surface `U: Universe` params
-desugar to level params riding `AsType`/`AsTrait`/`Interface` — never `Domain` fields.
+desugar to level params carried by `AsType`/`AsTrait`/`Interface` — never `Domain` fields.
 (Keeping the `U → U` contribution row is a defensible self-capping design choice, but
 unfaithful to Lean.)
 
@@ -261,7 +261,7 @@ pub mod ListBinOp {
     }
 
     pub mod formation {
-        pub struct AsType<U: Univ>(PhantomData<fn() -> U>);     // level params ONLY ride the type former
+        pub struct AsType<U: Univ>(PhantomData<fn() -> U>);     // level params are ONLY carried by the type former
         impl<U: LSucc> Type<Succ<U>> for AsType<U> {}          // the computed fold — ListBinOp ↝ Succ<U>
         impl<U: LSucc> InferUniv for AsType<U> { type Univ = Succ<U>; }
         pub trait Gate: super::sealed::Seal {}
@@ -283,7 +283,7 @@ pub mod ListBinOp {
         impl<I: Interface> super::sealed::Seal for Lambda<I> {}
         impl<I: Interface> super::formation::Gate for Lambda<I> {}
         impl<I: Interface> InferType for Lambda<I>
-        where <I as Interface>::U: LSucc                         // the cap ride: U = L2 unformable
+        where <I as Interface>::U: LSucc                         // the cap bound: U = L2 unformable
         {
             type Univ = Succ<<I as Interface>::U>;               // same fold, at I's instantiation
             type Type = super::formation::AsType<<I as Interface>::U>;
@@ -304,32 +304,32 @@ pub mod ListBinOp {
 - **Lambda story (p14-validated)**: closed carrier; one Interface impl = one level
   instantiation (Lean's universe monomorphism — "different instantiations create
   incompatible values"). The SOLE §7c amendment is the `where <I as Interface>::U: LSucc`
-  ride on the `AsTrait for Lambda<I>` blanket — without it, E0277 `Lambda<I>: InferType`
-  (rustc even suggests an assumption-ride; law 3's minimal spelling matches the InferType
+  bound on the `AsTrait for Lambda<I>` blanket — without it, E0277 `Lambda<I>: InferType`
+  (rustc even suggests an assumption bound; law 3's minimal spelling matches the InferType
   impl's own clause). Everything else — including the same-trait supertrait
   `AsTrait: Gate + TypeCheck<AsType<Self::U>>` — is verbatim-correct. Teeth: β
   `Apply<Lambda<I0>, D0>` ↝ the right-projection body (non-vacuous — the flipped tooth
   fails E0277); promotion positively testable (`f::<AsType<L0>>()` at `f<X: Type<L1>>`);
-  passable-Π at abstract F re-validated with **zero extra rides** (U5) — TODO 3 settled.
+  passable-Π at abstract F re-validated with **zero extra bounds** (U5) — TODO 3 settled.
 - **Negatives (p14)**: cap — `Interface for I2 { type U = L2 }` is *accepted*, but
-  `g::<Lambda<I2>>()` at `AsTrait` fails E0277 `L2: LSucc` (the ride refuses it);
+  `g::<Lambda<I2>>()` at `AsTrait` fails E0277 `L2: LSucc` (the bound refuses it);
   under-level control — `PinnedAsType<L0>: Type<L1>` fails E0277 ("expected `L0`, found
   `L1`" — levels are strict, no cumulativity) while `AsType<L0>: Type<L1>` passes;
   monomorphism — `Lambda<I0>: TypeCheck<AsType<L1>>` fails **E0271** (projection
   mismatch `AsType<L0>` vs `AsType<L1>`), *not* E0277: rustc discharges TypeCheck via
   unification with the sole InferType impl and reports the ATB-equality failure. Right
   reason, wrong code — expect **E0271**.
-- **Mixed-level telescopes (p14 — prediction falsified: TWO rides, not one)**: when the
+- **Mixed-level telescopes (p14 — prediction falsified: TWO bounds, not one)**: when the
   fold KEEPS a Max node (`Max<Succ<U>, Succ<V>> ↝ Succ<Max<U, V>>`), the normalization
   relocates the LSucc evidence onto the Max projection: `U: LSucc`/`V: LSucc` discharge
   *nothing* in the normalized spelling and drop out. Working form:
   `impl<U: Univ, V: Univ> Type<Succ<Max<U, V>>> for MixedAsType<U, V>
-  where V: LMax<U>, Max<U, V>: LSucc {}` — ride 1 `V: LMax<U>` (kernel
+  where V: LMax<U>, Max<U, V>: LSucc {}` — bound 1 `V: LMax<U>` (kernel
   `Max<A,B> = <B as LMax<A>>::Out`; mind the direction — `U: LMax<V>` is transposed),
-  ride 2 `Max<U, V>: LSucc` **assumed** (abstract projection; discharges at concrete
+  bound 2 `Max<U, V>: LSucc` **assumed** (abstract projection; discharges at concrete
   levels). The cap relocates to the Max node: `MixedAsType<L1, L2>` → E0277 `L2: LSucc`.
   Contrast the single-Max collapse (p12): `Max<Succ<U>, U, U> ↝ Succ<U>` — one LSucc
-  ride, no Max node survives.
+  bound, no Max node survives.
 - **LSup** (p09 Form C) is retired to an escape hatch: every Pi lives at a declared
   level inside L0–L2; LSup only for quantification over all levels.
 - Sigma: same contribution table (components contribute their levels;
@@ -352,7 +352,7 @@ pub mod elim {
     where <F as AsTrait>::U: LSucc
     { type Prop: Prop; }
     // ONE GAT per intro form — Pi has exactly one (Lambda, open in I).
-    // p15-forced form — the level rides as an explicit GAT PARAM (law 16):
+    // p15-forced form — the level is carried as an explicit GAT PARAM (law 16):
     pub trait TypeMotive {
         type Lambda<W: LSucc, I: Interface<U = W>>: TypeFamily<Lambda<I>>;
     }
@@ -364,7 +364,7 @@ pub mod elim {
 }
 pub mod conv {
     // open-intro iota — double projection (p13 fix 1), NO recursion clause (no children);
-    // NO rides beyond the generics' own bounds:
+    // NO extra assumptions beyond the generics' own bounds:
     impl<M: TypeMotive, W: LSucc, I: Interface<U = W>> TypeFamily<Lambda<I>>
         for TypeInd<M, Lambda<I>>
     {
@@ -376,7 +376,7 @@ pub mod conv {
 
 - **The abstract-I iota HOLDS** (the big unprobed claim): the fiber
   `<TypeInd<M, Lambda<I>> as TypeFamily<Lambda<I>>>::Type` discharges at fully abstract
-  `I, M` with exactly the motive-API rides — `W: LSucc` + `I: Interface<U = W>` subsume
+  `I, M` with exactly the motive-API bounds — `W: LSucc` + `I: Interface<U = W>` subsume
   the sketched `I::U: LSucc`.
 - The restored fold aliases are real and normalize concretely: `InU`/`OutU`/`TotalU`
   over ALL args discharge at concrete points — `InU<L0, TNil, TCons> ↝ L1` passes
@@ -392,12 +392,12 @@ pub mod conv {
 Three rulings (the some_thoughts design + the settled subscription):
 
 1. **`T` is a coordinate, not a bound binder**: universe-relevant args (`U: Univ`,
-   `T: Type<U>`) ride `AsTrait`/`Interface` as ATBs and `AsType<U, T>` as params —
-   exactly like `List<U, T>`; term args ride a `Domain<U, T>` record. The level fold is
+   `T: Type<U>`) are carried by `AsTrait`/`Interface` as ATBs and `AsType<U, T>` as params —
+   exactly like `List<U, T>`; term args are carried by a `Domain<U, T>` record. The level fold is
    emitted RAW — macro-syntactic parse → dedup → Max/Succ tree — and **rustc reduces
    it**: `InU<U, T> = Max<U, OfType<List::AsType<U, T>>> ↝ U` (List's InferUniv + the
    reflexive LMax blanket). Consequences: the §7c formation `Type<Succ<U>>` and ALL its
-   `LSucc` rides are dead (no Succ node in the coord fold — `Lambda`'s InferType and
+   `LSucc` assumptions are dead (no Succ node in the coord fold — `Lambda`'s InferType and
    AsTrait blankets have ZERO where-clauses); **`U = L2` is now FORMABLE**
    (`AsType<L2, T_L2>: Type<L2>`) — the Girard-dangerous ∀T object no longer exists in
    the object language: Girard prevention by non-existence. Strict levels bar
@@ -439,14 +439,14 @@ type Compute<Input: ..> = <<Input as TMD<U, T, M>>::TypeInd as TypeFamily<U, T, 
    exhaustiveness witness**, GAT values mirrored into the TMD impls + `Body`/`Fn`/
    `Apply` via `InputRec`. Teeth: β through the recursion clause
    (`Apply<.., TCons, TCons> ↝ [3,3]`; the wrongtooth's E0277s print the fully-normalized
-   computed values); passable (concrete + abstract-F, **zero rides**); E0046 missing-arm
+   computed values); passable (concrete + abstract-F, **zero extra bounds**); E0046 missing-arm
    and E0119 rogue-TMD negatives (the determinism pin). **`impl Interface for Body`
    ELABORATES — §8a is dead.**
 
    Two forced deviations (both rustc-suggested, both machine-captured in
    `err-pos-pass1-specform.txt`): **(a)** `+ Sized` on `TypeMotiveDomain` — an ATB bound
    whose trait args mention the trait's own `Self` needs `Self: Sized` (law 19);
-   **(b)** the recursion ride `where InputRec<Tail, L2>: TypeMotiveDomain<U, T, M>` is
+   **(b)** the recursion clause `where InputRec<Tail, L2>: TypeMotiveDomain<U, T, M>` is
    needed on the Cons **TMD impl** too, not just the Cons arm's family impl — the ATB
    bound check cascades; rustc suggests exactly the clause.
 
@@ -472,11 +472,11 @@ blanket sites re-derived — `pos.rs`'s congr).
 `AppendNil` theorem — `tmp/probe-17/pos.rs`, CLEAN):
 
 - `AsProp<U, T>: Prop` — **no level params** (p11); the coord scheme survives (U, T as
-  ATB coords, L riding the `Domain` record). `AsTrait: Gate + PropCheck<AsProp<Self::U,
+  ATB coords, L carried by the `Domain` record). `AsTrait: Gate + PropCheck<AsProp<Self::U,
   Self::T>>` (NOT TypeCheck) — the passability route is the Lambda carrier blanket's OWN
-  `InferProp` impl (p04 carrier form) with **ZERO rides** (open question 2: trivially
-  yes — at Prop there are no levels to ride).
-- **[the central finding] the STATEMENT cannot ride the ATB bounds.** The statement
+  `InferProp` impl (p04 carrier form) with **ZERO extra bounds** (open question 2: trivially
+  yes — at Prop there are no levels to carry).
+- **[the central finding] the STATEMENT cannot be carried by the ATB bounds.** The statement
   `Eq(Concat(L, Nil), L)` has a GAT-projection X endpoint (`Concat::Apply<L, Nil>`)
   whose WF demands `Concat::InputRec<L, Nil>: ListBinOp::TypeMotiveDomain` (the Concat
   Compute GAT-param bound) at EVERY site the bound elaborates: the
@@ -489,7 +489,7 @@ blanket sites re-derived — `pos.rs`'s congr).
   (`pub type Statement<..> = Eq::AsTrait<..>` is E0782 — a trait ref is not a type; the
   alias in ATB-bound position is E0404). **Working shape**: the Compute GATs and the
   family output ATB carry the **endpoint-free codomain sort** (`Eq::AsTrait<U = .., T =
-  ..>` — "an Eq at the coords", endpoints existential); the statement rides the
+  ..>` — "an Eq at the coords", endpoints existential); the statement is carried by the
   **ctor-keyed arms** (assumption clauses — the recursion clauses are assumable there)
   and the **teeth** (the PropCheck unification forces it at concrete points).
 - `PropMotiveDomain` (spelling 2 at Prop): the `PropInd` ATB bounded by the Prop family
@@ -500,11 +500,11 @@ blanket sites re-derived — `pos.rs`'s congr).
   hook — a Type-sorted domain mints BOTH family images per the tiering law; the Prop
   fiber is guarded `type Prop: Prop`) is the E0046 exhaustiveness witness with constant
   `P0` fibers (p16's constant-fiber analog; unconsumed).
-- **The Cons arm is ride-heavy — the honest ledger** (all assumed at the arm/TMD impl,
+- **The Cons arm is assumption-heavy — the honest ledger** (all assumed at the arm/TMD impl,
   discharged at the teeth): the AppendNil recursion clause (the IH source); **Concat's
   own recursion clause** (the statement-X normalization — a Prop-tier proof inheriting
   a Type-tier recursion assumption); the F-T4-1 judgement bound on `Tail`; the
-  stuck-`Concat::Apply<Tail, Nil>: InferType<Type = ..>` ride (per-ctor implants cannot
+  stuck-`Concat::Apply<Tail, Nil>: InferType<Type = ..>` assumption (per-ctor implants cannot
   type a stuck projection — spelled in the stuck normal form, since assumptions match
   syntactically while obligations normalize); the IH's Eq-endpoint assumption (the
   family bound is endpoint-free); and the p06 congr-delegation gap
@@ -530,7 +530,7 @@ the tiering law: `PropFamily` ONLY, the **shipped-Eq shape (NO output ATB)**, `I
 hardcoded (the p15 fixed-level precedent). **The `+ Prop` cost** (open question 4): the
 VALUE class needs per-ctor `impl Prop` on the Prop-family intro ctors (`Unit<X>`);
 the formations keep per-formation `impl Prop` (the Eq precedent — a blanket over
-generic Self is E0210 in user crates, F-T4-1); and the sort bound must ride EVERY
+generic Self is E0210 in user crates, F-T4-1); and the sort bound must be assumed at EVERY
 judgement site — drop it from the `Interface` and **two E0277s** fire, at the InferProp
 and AsTrait blankets (`t-prop-bound.rs`). No E0119 risk measured (per-formation impls,
 disjoint types).
@@ -549,7 +549,7 @@ filter), and ambient Rust can hand-mint a `TypeFamily` hook on the Prop domain (
 guard is BY EMISSION — the DSL cannot reach it; the DSL-spellable Prop elim is guarded).
 Open question 5: **no DSL-expressible large elim remains**. The `AsWitness` split would
 close the cross-crate half of the leak (E0603); capture-don't-build stands — soundness
-rides the seals either way.
+rests on the seals either way.
 
 **DIAGNOSTICS.md row seeds** (1.99.1 default solver): tier mismatch → E0277 at the ATB
 value ("required by a bound in `{I}::{member}`"); no-large-elim → E0277 at the fiber
@@ -571,7 +571,7 @@ plus a macro-minted body:
    recursive surface calls `Concat::Apply<Tail, L2>` desugar to the **IH GAT param**
    (the original doc's emission law 5 — "IH = the recursive Apply at the binding; the
    macro codegens IH_{Binding}"), instantiated by conv as `Ind<.., Tail>` under the
-   recursion clause; coords (L2) ride as Motive *trait* params (p13 fix 2).
+   recursion clause; coords (L2) are carried as Motive *trait* params (p13 fix 2).
 3. `Concat::Apply<...>` is the single call surface for both decl and def zfn; it
    normalizes at ctor points: Apply → Compute/Ind routing → conv (double projection!)
    → motive → handlers. The totality gap at abstract scrutinees = the recursion clause
@@ -623,7 +623,7 @@ p07's Concat (branch-handler regime per `dtt_design.md`) reorganized into
 `Concat::Apply` normalizes as before. The refutation hits only the passability wiring.
 
 **p16 RESOLUTION**: the wall is dead. The (A)/(B)/(C) fork was answered by a fourth
-design (the user's): per-point eliminator membership rides the INPUT RECORD as an ATB
+design (the user's): per-point eliminator membership is carried by the INPUT RECORD as an ATB
 bound (§7e, spelling 2) — the body's `M` keys the witness family locally, and the
 `Compute` value is a total-by-construction double projection. (A)/(B)/(C) all retired.
 
@@ -631,7 +631,7 @@ bound (§7e, spelling 2) — the body's `M` keys the witness family locally, and
 
 1. `sealed` at the domain root; pub+sealed gates; all implants inside the module.
 2. Classifier level params are marker-bound (`Univ`) — never fn-trait-gated (`LSucc`).
-3. Rides are where-clause obligations that must **syntactically match** the needed
+3. Assumption clauses are where-clause obligations that must **syntactically match** the needed
    projection (with alias expansion); obligations are normalized — emit mixed spellings
    when folds normalize (p09's minimality matrix); re-spell at every abstract Max-user.
 4. Alias params must appear in alias bodies (E0091); alias bounds are decorative.
@@ -643,10 +643,10 @@ bound (§7e, spelling 2) — the body's `M` keys the witness family locally, and
    codomains contribute their levels; normalize via the Agda level laws at macro time.
    When normalization KEEPS a Max node, the LSucc evidence relocates onto the
    projection: assume `Max<U,V>: LSucc` (component `LSucc`s drop out), plus one
-   `LMax` ride for the node (`V: LMax<U>` — `Max<A,B> = <B as LMax<A>>::Out`),
+   `LMax` bound for the node (`V: LMax<U>` — `Max<A,B> = <B as LMax<A>>::Out`),
    and the cap holds at the Max node (L2-touching instantiations refused) (p14 mixed).
 9. A carrier-form blanket discharges its TypeCheck supertrait through its own InferType
-   blanket (no ride); an `I`-form blanket needs the ride (p04).
+   blanket (no extra bound); an `I`-form blanket needs the extra bound (p04).
 10. PropCheck-supertraits demand member-wide InferProp sources; Prop families are
     parameterized by the hypothesis (E0207 otherwise).
 11. Motive conv needs the double projection; domain coords are Motive trait params.
@@ -655,7 +655,7 @@ bound (§7e, spelling 2) — the body's `M` keys the witness family locally, and
 14. No `?Sized` with fn-pointer PhantomData carriers.
 15. The cap is unprovability: no `LSucc for L2`; the T-binder's `Succ<U>` refuses
     formation at the top level by itself.
-16. Rides over GAT params ride as **GAT param bounds**, never GAT where-clauses — GAT
+16. Assumptions over GAT params are carried as **GAT param bounds**, never GAT where-clauses — GAT
     where-clauses are NOT elaborated at the GAT-value check (p15: every concrete motive
     impl E0277 under the where-clause form, even with the clause present; the param form
     `Lambda<W: LSucc, I: Interface<U = W>>` works — and is what makes the abstract-I
@@ -667,7 +667,7 @@ bound (§7e, spelling 2) — the body's `M` keys the witness family locally, and
     bounds carry the membership, the value is the double projection.
 18. Implied bounds = supertraits + **ATB bounds** ONLY. Trait where-clauses are
     obligations on impls, never implied bounds — a membership needed by a GAT value
-    must ride an ATB bound on the GAT param's trait (p16 spelling test: the
+    must be assumed at an ATB bound on the GAT param's trait (p16 spelling test: the
     where-clause form detonates with a single E0277 at the GAT value; the ATB form is
     clean).
 19. An ATB bound whose trait args mention the trait's own `Self` requires
@@ -688,9 +688,9 @@ lines); the golden test pins the substitution.
 | 1 hiddenness, 5 seal path, 6 promotion, 11 diagonal binder, 12 Concat emission | **settled** (p03–p07) |
 | 2 zstruct open questions, 7 Data implants, 8 const GENERATOR | **settled** (p10) |
 | 4 LProp semantics / large-elim guard | **settled** (p05 + p11: Prop decoupled; guard at the output ATB) |
-| 3 passable Π | **settled** (p16 §7e: witness-in-record — the §8a wall is dead; concrete + abstract-F application, zero rides) |
+| 3 passable Π | **settled** (p16 §7e: witness-in-record — the §8a wall is dead; concrete + abstract-F application, zero extra bounds) |
 | 9 ToSchema arms, 10 nested congr! naming | open (surface-level) |
-| Pi emission (rework §Pi) | **settled** (§7c p14-validated; sole amendment = the LSucc ride on the Lambda-AsTrait blanket) |
+| Pi emission (rework §Pi) | **settled** (§7c p14-validated; sole amendment = the LSucc bound on the Lambda-AsTrait blanket) |
 
 ## 11. Next steps
 
@@ -699,7 +699,7 @@ lines); the golden test pins the substitution.
   `Eval` dropped (E0119); Concat reorganized into `{formation,intro,elim,conv}`
   verbatim. The subscription (§8(4)) is **refuted** — the GAT totality wall (§8a).
 - **p16 — DONE** (`tmp/probe-16/`): idempotent kernel (reflexive LMax blanket, rows
-  dropped), coord-scheme formation (raw fold, `U = L2` formable, zero `LSucc` rides),
+  dropped), coord-scheme formation (raw fold, `U = L2` formable, zero `LSucc` where-clauses),
   the spelling test (trait where-clause E0277 / ATB clean — law 18), and the
   witness-in-record Concat end-to-end — **§8a dead**; E0046/E0119 negatives;
   passability concrete + abstract-F.
@@ -720,18 +720,18 @@ lines); the golden test pins the substitution.
 | `tmp/probes/p01n.rs` | cap + LSucc-classifier negatives (E0277) |
 | `tmp/probes/p02.rs` | zenum List end-to-end (compiles) |
 | `tmp/probe-03/` | closure negatives (E0277/E0603 + sealed-trait note) |
-| `tmp/probe-04/` | promotion forms: doc-form E0277, doc-form+ride CLEAN (prediction falsified) |
+| `tmp/probe-04/` | promotion forms: doc-form E0277, doc-form+bound CLEAN (prediction falsified) |
 | `tmp/probe-05/` | Eq Prop tier + UIP implant (clean) |
 | `tmp/probe-06/` | congr delegation (pos-fixed is the kernel-revised baseline: List InferType blanket) |
 | `tmp/probe-07/` | **validated Rust baseline** — double/Concat induction + totality negatives |
 | `tmp/probe-08/` | absorber isolation + the syntactic-match trap |
-| `tmp/probe-09/` | Pi dissected: E0207/E0091/rides; Form B (3 mixed rides) + Form C (LSup); β via GAT |
-| `tmp/probe-10/` | zstruct verbatim (no ride) + GAT-transport + ?Sized negatives |
+| `tmp/probe-09/` | Pi dissected: E0207/E0091/assumption clauses; Form B (3 mixed bounds) + Form C (LSup); β via GAT |
+| `tmp/probe-10/` | zstruct verbatim (no extra bound) + GAT-transport + ?Sized negatives |
 | `tmp/probe-11/` | Prop decoupling + guard-by-construction + Prop-tier Pi |
-| `tmp/probe-12/` | Pi Form B-prime (ride-free uniform / one-ride mixed) — **superseded by §7c** |
+| `tmp/probe-12/` | Pi Form B-prime (bound-free uniform / one-bound mixed) — **superseded by §7c** |
 | `tmp/probe-13/` | Motive machinery (both valences, both fixes) + E0221/E0576/divergence |
-| `tmp/probe-14/` | corrected Pi (§7c) validated: pos (clean), pos-specform (verbatim capture → the one ride), wrongtooth (non-vacuous β), neg1 cap / neg2 under-level / neg3 monomorphism (E0271), mixed + mixed-neg (two rides: direction + relocation) |
+| `tmp/probe-14/` | corrected Pi (§7c) validated: pos (clean), pos-specform (verbatim capture → the one bound), wrongtooth (non-vacuous β), neg1 cap / neg2 under-level / neg3 monomorphism (E0271), mixed + mixed-neg (two bounds: direction + relocation) |
 | `tmp/probe-15/` | four-module Pi: open-intro elim/conv (pos clean), motive GAT-param fix, rename sweep (base.rs), subscription refutation (pos-concat-sub E0277 + neg-catchall E0119 + wrongtooth disagreement), Eval dropped (neg-eval E0119 + t-eval-two-ds silent half), abstract-F gap (neg-abstract E0277), hook-where requirement (neg-hook-nowhere), fold-alias normalization tooth |
 | `tmp/probe-16/` | **current baseline** — idempotent kernel + coord-scheme Pi + witness-in-record Concat (pos clean, §8a dead); formation-oldkernel (E0277 `U: LMax<U>` — the motivating capture), spelling1 (E0277 at the GAT value — law 18), neg-keep-rows (E0119), neg-cap (E0277 — cap survives), neg-missing-arm (E0046), neg-rogue-tmd (E0119 — determinism pin), wrongtooth (non-vacuity, prints normalized values), t-nesting (strict levels), t-oldkernel-idem (blanket load-bearing), err-pos-pass1-specform (the two forced deviations) |
-| `tmp/probe-17/` | **Prop-tier subscription (1.99.1 — T9's golden)** — Forall + Exists + AppendNil end-to-end (pos/exists clean; the Cons-arm ride ledger); the statement-cannot-ride-the-bounds WF cascade (err-pos-pass1, 14 errs — §8a at the WF level; E0782/E0404 the alias); wrongtooth (non-vacuity: E0277 + E0271, prints the full β cascade); t-pmd-sized (law 19 REAPPEARS at Prop — E0277 size-for-Self); t-prop-bound (the `+ Prop` blanket cost — E0277 ×2); t-proj-filter (E0425 — the filter holds); neg-tier-mismatch (E0277 at the ATB site), neg-no-large-elim (E0277 at the output ATB — the p11 guard), neg-missing-arm (E0046 at the Prop motive), neg-tier-coherence (E0277 + cross-domain note); t-ambient-leak (NON-diagnostic — the X-leak + the ambient-minted TypeFamily; AsWitness capture-don't-build) |
+| `tmp/probe-17/` | **Prop-tier subscription (1.99.1 — T9's golden)** — Forall + Exists + AppendNil end-to-end (pos/exists clean; the Cons-arm bounds ledger); the statement-cannot-be-carried-by-the-bounds WF cascade (err-pos-pass1, 14 errs — §8a at the WF level; E0782/E0404 the alias); wrongtooth (non-vacuity: E0277 + E0271, prints the full β cascade); t-pmd-sized (law 19 REAPPEARS at Prop — E0277 size-for-Self); t-prop-bound (the `+ Prop` blanket cost — E0277 ×2); t-proj-filter (E0425 — the filter holds); neg-tier-mismatch (E0277 at the ATB site), neg-no-large-elim (E0277 at the output ATB — the p11 guard), neg-missing-arm (E0046 at the Prop motive), neg-tier-coherence (E0277 + cross-domain note); t-ambient-leak (NON-diagnostic — the X-leak + the ambient-minted TypeFamily; AsWitness capture-don't-build) |
 | `tmp/lean-verify/` | Lean 4.35.0 Pi-rule proofs: `verify.lean` (clean), `wrong.lean` (E: Type (u+1) vs Type u) |

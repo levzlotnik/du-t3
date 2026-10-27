@@ -17,7 +17,7 @@
 //!              Y = B>                               // the RHS
 //! ```
 //!
-//! Both projections ride the LHS (`Expr1`): U is the level of the LHS's
+//! Both projections are carried by the LHS (`Expr1`): U is the level of the LHS's
 //! type (`univ::OfTerm<Expr1>` — the kernel has the alias,
 //! dtt: univ/algebra.rs:44), T is the LHS's type (`TypeOf<Expr1>` — the
 //! kernel has NO `TypeOf` alias, so the coordinate spells the expansion

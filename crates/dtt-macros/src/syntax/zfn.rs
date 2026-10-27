@@ -37,7 +37,7 @@ pub enum ZfnBody {
 /// `match ::= "match" ident "as" as_trait_ref "{" arm* ","? "}"`
 #[derive(Debug)]
 pub struct Match {
-    /// The matched variable (`L1` — bound by the match, never rides a capture).
+    /// The matched variable (`L1` — bound by the match, never enters a capture).
     pub scrutinee: Ident,
     /// The scrutinee's domain spelling.
     pub scrutinee_ty: AsTraitRef,

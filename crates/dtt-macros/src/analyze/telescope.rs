@@ -5,7 +5,7 @@
 //!
 //! T5 extends the file with the **decl zfn slice** (`plan_decl_zfn`, below):
 //! the coord-scheme Pi classification — `Universe`/`Type<..>` binders are
-//! coordinates (p16 §7e ruling 1: they ride `AsTrait`/`Interface` as ATBs
+//! coordinates (p16 §7e ruling 1: they are carried by `AsTrait`/`Interface` as ATBs
 //! and `AsType`/`Domain` as params, exactly like `List<U, T>`), the
 //! `D::AsTrait<..>`/`TypeCheck<..>` binders are the `Domain` record's term
 //! args, the codomain desugars per-site, and the level fold
@@ -721,7 +721,7 @@ pub(crate) fn classify_pi_telescope(
 }
 
 /// The decl zfn analysis: telescope → coords + record fields, the codomain
-/// per-site, the level fold + its rides ledger — the plan that decides the
+/// per-site, the level fold + its bounds ledger — the plan that decides the
 /// entire probe-16 ListBinOp emission.
 pub fn plan_decl_zfn(def: &DeclZfnDef) -> Result<DeclZfnPlan, Error> {
     // ── the shared coord-scheme classification (name hygiene, coords,
@@ -766,7 +766,7 @@ pub fn plan_decl_zfn(def: &DeclZfnDef) -> Result<DeclZfnPlan, Error> {
         }
     };
 
-    // ── the level fold: dedup, the raw tree, the rides ledger. ──
+    // ── the level fold: dedup, the raw tree, the bounds ledger. ──
     if pieces.is_empty() {
         return Err(analyze_err(
             "the level fold is empty — a Type-tier Pi must contribute at least one level \

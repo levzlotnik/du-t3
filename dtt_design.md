@@ -820,7 +820,7 @@ pub mod Concat {
         >;
     }
 
-    // Ind — the eliminator term; the fixed argument L2 rides it
+    // Ind — the eliminator term; the fixed argument L2 is carried by it
     pub struct Ind<L2: List::AsTrait, L1: List::AsTrait>(PhantomData<...>);
 
     impl<L2: List::AsTrait, L1: List::AsTrait> dtt::TypeFamily for Ind<L2, L1> {
@@ -1075,6 +1075,6 @@ TODO 10  congr! nested-site module naming — a congr! inside a zfn arm (when
 TODO 11  ConcatCongr delegation iota: the Refl-diagonal binder — keyed here
          to `X` (the Eq X coord, an existing ident, per your challenge);
          confirm or re-rule.
-TODO 12  Concat emission re-key (ruling-a module naming; `L2` riding `Ind`)
+TODO 12  Concat emission re-key (ruling-a module naming; `L2` carried by `Ind`)
          — compile pending.
 ```

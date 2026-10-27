@@ -123,7 +123,7 @@ Concat::Apply<U, T, L, List::Nil<U, T>> = L`, proved by match on `L`:
    machinery demands a Prop → capture whatever it renders as.
 5. **Ambient leak (documented, NOT a soundness hole):** `<D as
    MyExists::AsTrait>::X` in hand-written ambient Rust compiles (the ATB itself is
-   not hidden from ambient code). Capture it as a **non-diagnostic**. Soundness rides
+   not hidden from ambient code). Capture it as a **non-diagnostic**. Soundness rests on
    the seals (no `AsTrait` impl for a paradox term; DSL theorems are sealed). The
    `AsWitness` split (pub `AsTrait` carrying only `prop` fields + non-pub
    `AsWitness` supertrait carrying `X`, closing cross-crate via E0603) is
@@ -133,7 +133,7 @@ Concat::Apply<U, T, L, List::Nil<U, T>> = L`, proved by match on `L`:
 
 1. Does witness-in-record translate to Prop without a Type-tier escape (the `PropInd`
    ATB's bound is a Prop family — does the `+ Sized` law-19 corner reappear)?
-2. Does the p16 zero-rides story hold at Prop (no levels — expected trivially yes)?
+2. Does the p16 bound-free story hold at Prop (no levels — expected trivially yes)?
 3. Where does Prop-tier β interact with Type-tier β (the `Refl`-coordinate
    normalization in the Nil arm)?
 4. What must the `Prop` sort bound elaborate to for `+ Prop` to work, and what does

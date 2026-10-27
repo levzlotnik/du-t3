@@ -5,7 +5,7 @@
 //!
 //! - formation/intro/the promotion blanket/the InferType policy — p02/p06/
 //!   p07 (the plain form; FINDINGS §2: the doc form's `TypeCheck`
-//!   supertrait + ride was p04's falsified prediction, the probes settled
+//!   supertrait + assumed bound was p04's falsified prediction, the probes settled
 //!   on plain);
 //! - the elim hooks — p16's List extension (`type Type: Type<Self::OutU>`,
 //!   the total-space ATB) + the Prop mirror (`type Prop: Prop` — the p11
@@ -526,7 +526,7 @@ fn intro_body(plan: &ZenumPlan) -> TokenStream {
 
 /// The ctor's carrier struct — the golden's two shapes: a coordinated
 /// domain's carriers are bound-free (`Cons<U, T, Head, Tail>`, p07:126 —
-/// the bounds ride the implants); a telescope-less domain's carriers carry
+/// the implants carry the bounds); a telescope-less domain's carriers carry
 /// their args' bounds (`Succ<N: Nat::AsTrait>`, p07:344). The fn-pointer
 /// carrier either way (law 14).
 fn ctor_struct(plan: &ZenumPlan, c: &ZCtor) -> TokenStream {
@@ -694,7 +694,7 @@ fn domain_blanket(plan: &ZenumPlan) -> TokenStream {
     let type_atb = convention::ident(kernel::TYPE_ATB, span);
 
     // `type Univ = <L as AsTrait>::{coord}` (the level parameter) or the
-    // constant — the level rides the blanket through the projection.
+    // constant — the level is carried by the blanket through the projection.
     let univ = match &plan.level {
         ZLevel::Const { name, span: lspan } => {
             let lx = convention::ident(name, *lspan);
@@ -732,7 +732,7 @@ fn domain_blanket(plan: &ZenumPlan) -> TokenStream {
 /// EVERY user-crate zenum** (E0210, the T4 finding): the p06 blanket is
 /// orphan-blocked in the user crate, so a coordinated domain's members
 /// take their typing judgements per ctor too; the [T4 finding] comment
-/// rides along for the coordinated case.
+/// comes along for the coordinated case.
 fn per_ctor_implants(plan: &ZenumPlan) -> TokenStream {
     let span = plan.span;
     let dtt = convention::ident(kernel::CRATE, span);
@@ -1148,7 +1148,7 @@ fn type_ind_hook_items(plan: &ZenumPlan) -> TokenStream {
             quote_spanned! { c_span => where #clauses }
         };
 
-        // InU rides the ctor point's level; OutU projects through the
+        // InU takes the ctor point's level; OutU projects through the
         // motive GAT instantiated with the Ind at each recursive arg.
         let inu = match &plan.level {
             ZLevel::Const { name, span: lspan } => {

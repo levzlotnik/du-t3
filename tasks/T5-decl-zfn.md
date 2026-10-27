@@ -36,13 +36,13 @@ L2: List::AsTrait<U = U, T = T>>: List::AsTrait<U = U, T = T>;`
   - the return type: `D::AsTrait<..>` → `OfType<D::AsType<..>>`; `A = B` → the Prop tier
     (no level contribution)
 - Dedup identical expressions, fold the list into the `Max`/`Succ` tree.
-- **Rides per surviving node** (law 3): every surviving `Max<A, B>` node → `B: LMax<A>`;
-  every `Succ<W>` node → `W: LSucc`; the mixed two-ride form (`V: LMax<U>` **plus assumed**
+- **Bounds per surviving node** (law 3): every surviving `Max<A, B>` node → `B: LMax<A>`;
+  every `Succ<W>` node → `W: LSucc`; the mixed two-bound form (`V: LMax<U>` **plus assumed**
   `Max<U, V>: LSucc`) when normalization keeps a Max node under a Succ. For ListBinOp the
-  fold collapses to a single `U` node — **zero rides, zero `LSucc` anywhere**.
+  fold collapses to a single `U` node — **zero bounds, zero `LSucc` anywhere**.
 - Unit-test this function against: the ListBinOp telescope (expected tree
-  `Max<U, OfType<List::AsType<U, T>>>`), the p14 mixed telescope (expected two rides),
-  a `Type<W>`-heavy telescope (expected `Succ` ride).
+  `Max<U, OfType<List::AsType<U, T>>>`), the p14 mixed telescope (expected two bounds),
+  a `Type<W>`-heavy telescope (expected `Succ` bound).
 
 ### Plan + emission (per the golden, exactly)
 
@@ -60,7 +60,7 @@ L2: List::AsTrait<U = U, T = T>>: List::AsTrait<U = U, T = T>;`
   TypeFamily<U, T, Self>; }` (**the `+ Sized` is law 19 — mandatory**).
 - `intro`: `Interface` (mirroring AsTrait: `{U, T, M}` + `Compute`), `Lambda<I>` with
   `InferType { Univ = InU<I::U, I::T>; Type = AsType<I::U, I::T> }` and the `AsTrait`
-  blanket (forwarding `Compute`) — **zero where-clauses on either** (the p14 ride is dead
+  blanket (forwarding `Compute`) — **zero where-clauses on either** (the p14 bound is dead
   under the coord scheme; if rustc demands one, STOP and report — that's a finding).
 - Root: `pub type Apply<F, Input> = <F as AsTrait>::Compute<Input>;`.
 
@@ -82,5 +82,5 @@ L2-level base type), monomorphism E0271 (→ trybuild fixture).
 
 ## Report
 
-The fold unit-test matrix; golden inventory diff; ride ledger (expected: empty);
+The fold unit-test matrix; golden inventory diff; bounds ledger (expected: empty);
 deviations.

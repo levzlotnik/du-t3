@@ -25,7 +25,7 @@ Worked fixtures: the `List` and `Nat` surfaces from the docs.
 
 Telescope → coords; ctor args → per-ctor telescopes; recursive-ctor detection (ctor args
 bounding in the enum's own AsTrait — these get IH GAT params in the motive). The plan
-decides: seals, gates, per-ctor implants, the promotion blanket + its ride, the InferType
+decides: seals, gates, per-ctor implants, the promotion blanket + its assumed bound, the InferType
 policy (see below), the elim machinery incl. per-ctor motive GATs with IH params.
 
 ### Emission
@@ -38,7 +38,7 @@ Per the rework's zenum template + the validated fixes:
 - `intro`: `Intro: Gate` with coord ATBs; per-ctor `Seal`/`Gate`/`Intro` implants
   (intro-local `mod sealed`); **the promotion blanket**
   `impl<I: Intro> AsTrait for I { coords := <I as Intro>::coords }` — with the
-  **TypeCheck supertrait ride** `where I: TypeCheck<AsType<{<I as Intro>::coords}>>`
+  **TypeCheck supertrait's assumed bound** `where I: TypeCheck<AsType<{<I as Intro>::coords}>>`
   (p04 finding; use probe-06/07's exact spelling); per-ctor `InferType` impls.
 - **InferType policy** (law 5): at most ONE domain-wide `InferType` promotion blanket —
   encode the analyzer rule: `List` uses the domain blanket (abstract endpoints demand

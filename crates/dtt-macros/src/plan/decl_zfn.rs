@@ -17,7 +17,7 @@ use super::zstruct::{SiteBound, SiteExpr};
 /// The raw `Max`/`Succ` fold tree — the `InU` alias body. **SYNTACTIC ONLY**:
 /// the macro never normalizes the emitted fold (p16 §7e ruling 1 — rustc
 /// reduces it; the reflexive `LMax` blanket is load-bearing, FINDINGS §1).
-/// The tree's `Succ` variant exists for the rides ledger (the legacy
+/// The tree's `Succ` variant exists for the bounds ledger (the legacy
 /// bound-binder folds of p12/p14, law 8); the T5 parse rules — the COORD
 /// rules — never mint one.
 #[derive(Debug, Clone)]
@@ -51,7 +51,7 @@ impl LevelTree {
     }
 
     /// The canonical structural key — the dedup identity ("dedup identical
-    /// expressions", some_thoughts.md) and the rides ledger's equality.
+    /// expressions", some_thoughts.md) and the bounds ledger's equality.
     pub fn key(&self) -> String {
         match self {
             LevelTree::Param { name, .. } => name.to_string(),
@@ -84,12 +84,12 @@ impl LevelTree {
 }
 
 /// A where-clause obligation the emission must carry for the fold — the
-/// rides ledger (emission law 3). Computed per surviving node of the
+/// bounds ledger (emission law 3). Computed per surviving node of the
 /// LEDGER-NORMALIZED tree (law 8's macro-time analysis; the emitted fold
 /// itself stays RAW). For the coord-scheme telescopes of T5 the ledger is
-/// EMPTY (zero rides, zero `LSucc` anywhere — p16's ListBinOp).
+/// EMPTY (zero bounds, zero `LSucc` anywhere — p16's ListBinOp).
 #[derive(Debug, Clone)]
-pub enum Ride {
+pub enum LevelBound {
     /// `{rhs}: dtt::LMax<{lhs}>` — a surviving `Max<lhs, rhs>` node whose
     /// obligation rustc cannot discharge (param-vs-param — two distinct
     /// abstract levels never unify; `Max<A, B> = <B as LMax<A>>::Out`, mind
@@ -102,33 +102,33 @@ pub enum Ride {
     LSucc { of: LevelTree, span: Span },
 }
 
-impl Ride {
-    /// The ride's canonical key — the ledger's identity (consumed by the
+impl LevelBound {
+    /// The bound's canonical key — the ledger's identity (consumed by the
     /// unit tests' matrices).
     #[allow(dead_code)]
     pub fn key(&self) -> String {
         match self {
-            Ride::LMax { lhs, rhs, .. } => format!("{}: dtt::LMax<{}>", rhs.key(), lhs.key()),
-            Ride::LSucc { of, .. } => format!("{}: dtt::LSucc", of.key()),
+            LevelBound::LMax { lhs, rhs, .. } => format!("{}: dtt::LMax<{}>", rhs.key(), lhs.key()),
+            LevelBound::LSucc { of, .. } => format!("{}: dtt::LSucc", of.key()),
         }
     }
 }
 
 /// The complete level fold: the RAW tree (the InU alias body, printed
-/// verbatim — never pre-normalized) plus the rides ledger.
+/// verbatim — never pre-normalized) plus the bounds ledger.
 #[derive(Debug)]
 pub struct LevelFold {
     /// The raw tree — `pub type InU<..> = {tree};` (inert; rustc reduces it
     /// via the reflexive `LMax` blanket).
     pub tree: LevelTree,
     /// The where-clause obligations (law 3) — empty for the ListBinOp shape.
-    pub rides: Vec<Ride>,
+    pub bounds: Vec<LevelBound>,
 }
 
 // ── the telescope ──
 
 /// One coordinate of the Pi — a `U: Universe` or `T: Type<U>` binder (p16
-/// §7e ruling 1: universe-relevant args ride `AsTrait`/`Interface` as ATBs
+/// §7e ruling 1: universe-relevant args are carried by `AsTrait`/`Interface` as ATBs
 /// and `AsType` as params, exactly like `List<U, T>`). `param_bound` is the
 /// `AsType`-param/`Domain`-param/trait-param spelling; `atb_bound` the
 /// AsTrait/Interface ATB-decl spelling (`Self::` mentions).
@@ -158,7 +158,7 @@ pub struct PiField {
 /// `TypeFamily`'s `U, T` are trait params) and the `Compute` GAT bounds
 /// (`Self::` mentions — AsTrait/Interface). The codomain's level
 /// contribution (`OfType<D::AsType<..>>` — some_thoughts.md's return row)
-/// rides the fold tree, not this struct.
+/// is carried by the fold tree, not this struct.
 #[derive(Debug)]
 pub struct PiCodomain {
     /// The `TypeFamily::Out` site (plain coord mentions).
@@ -181,7 +181,7 @@ pub struct DeclZfnPlan {
     pub fields: Vec<PiField>,
     /// The codomain, per-site resolved.
     pub codomain: PiCodomain,
-    /// The level fold — the raw InU tree + the rides ledger.
+    /// The level fold — the raw InU tree + the bounds ledger.
     pub fold: LevelFold,
 }
 

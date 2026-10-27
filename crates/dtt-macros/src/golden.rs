@@ -607,8 +607,8 @@ fn golden_decl_zfn_items() -> Vec<Item> {
 ///
 /// Plus **the grep assertion** (the spec's acceptance): no `LSucc` bound
 /// appears anywhere in the emitted ListBinOp tokens — the coord fold has
-/// no Succ node (p16 §7e ruling 1), so the p14 cap ride is DEAD and the
-/// rides ledger is empty (zero where-clauses on the Lambda blankets).
+/// no Succ node (p16 §7e ruling 1), so the p14 cap bound is DEAD and the
+/// bounds ledger is empty (zero where-clauses on the Lambda blankets).
 #[test]
 fn decl_zfn_emission_matches_probe16_listbinop_golden() {
     let root = expanded_items(DECL_ZFN_LISTBINOP_SURFACE);
@@ -629,7 +629,7 @@ fn decl_zfn_emission_matches_probe16_listbinop_golden() {
     let tokens = crate::emit::emit_node(&plan).to_string();
     assert!(!tokens.contains("LSucc"), "an LSucc bound leaked into: {tokens}");
     assert!(!tokens.contains("Succ"), "a Succ node leaked into: {tokens}");
-    assert!(!tokens.contains("where"), "a ride leaked into: {tokens}");
+    assert!(!tokens.contains("where"), "a where-clause leaked into: {tokens}");
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -671,8 +671,8 @@ fn golden_zfn_items() -> Vec<Item> {
 /// match the golden's `use crate::{..}` spellings).
 ///
 /// **The where-clause pins** (the walker skips where-clauses by design):
-/// the golden's two FORCED deviations ride as raw strings — the RECURSION
-/// CLAUSE on the Cons arm's decl-family impl and the **p16 CASCADE RIDE**
+/// the golden's two FORCED deviations are pinned as raw strings — the RECURSION
+/// CLAUSE on the Cons arm's decl-family impl and the **p16 CASCADE BOUND**
 /// on its ctor-keyed TMD impl (rustc's own suggested clause,
 /// err-pos-pass1-specform.txt) — one clause, two occurrences, pinned
 /// verbatim:
@@ -689,7 +689,7 @@ fn zfn_emission_matches_probe16_concat_golden() {
     assert_inventory_eq(mine, golden_zfn_items(), "probe-16 Concat");
 
     // ── the where-clause pins (over the raw emitted tokens): exactly the
-    //    two forced rides — the absorber + the cascade — nothing else.
+    //    two forced clauses — the absorber + the cascade — nothing else.
     let stream = TokenStream::from_str(ZFN_CONCAT_SURFACE).expect("the fixture tokenizes");
     let block = {
         let mut cursor = crate::parse::Cursor::new(stream);
@@ -702,7 +702,7 @@ fn zfn_emission_matches_probe16_concat_golden() {
     assert_eq!(
         tokens.matches(clause).count(),
         2,
-        "the recursion clause + the cascade ride must both appear verbatim:\n{tokens}"
+        "the recursion clause + the cascade bound must both appear verbatim:\n{tokens}"
     );
     assert_eq!(
         tokens.matches("where").count(),

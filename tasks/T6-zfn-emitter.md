@@ -50,7 +50,7 @@ For Concat-over-ListBinOp the emitted module must match probe-16's Concat:
   plus **domain-hook impls** on the arms (`impl {Domain}::elim::{Sort}Family<{Ctor} point>
   for Arm__{Ctor}` with the total-space ATB — the motive's GAT bounds demand them).
 - **Ctor-keyed TMD impls**: `type TypeInd = Arm__{Ctor}<..>` — mirroring the motive GAT
-  values — and **the p16 cascade ride**: the Cons TMD impl ALSO needs
+  values — and **the p16 cascade bound**: the Cons TMD impl ALSO needs
   `where InputRec<Tail, {caps}>: {DeclPath}::TypeMotiveDomain<U, T, M>` (the ATB bound
   check cascades into the arm's recursion clause; rustc suggests exactly this clause —
   see `err-pos-pass1-specform.txt`).
@@ -68,8 +68,8 @@ For Concat-over-ListBinOp the emitted module must match probe-16's Concat:
   (Assert-pattern `const _:` assertion; plus a flipped-witness trybuild fixture proving
   non-vacuity).
 - Passable: `Fn: ListBinOp::AsTrait<U = U0, T = T0>` at a concrete bound; the abstract-F
-  generic fn projecting `Compute<Input>` with the record threaded — **zero rides beyond
-  the bounds**.
+  generic fn projecting `Compute<Input>` with the record threaded — **no extra bounds
+  beyond the generics' own**.
 
 ### trybuild negatives
 
@@ -83,7 +83,7 @@ For Concat-over-ListBinOp the emitted module must match probe-16's Concat:
 - `cargo build`/`cargo test` green; all corpus teeth pass; all three trybuild negatives
   fire with the expected codes.
 - Structural golden vs probe-16's Concat module (T3's mechanism).
-- The two forced deviations are present (`+ Sized` came in T5; the cascade ride asserted
+- The two forced deviations are present (`+ Sized` came in T5; the cascade bound asserted
   by the golden test).
 - `tmp/` untouched.
 

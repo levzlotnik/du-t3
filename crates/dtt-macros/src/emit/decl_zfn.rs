@@ -18,9 +18,9 @@
 //! - intro: `Interface` (mirroring AsTrait), `Lambda<I>` with
 //!   `InferType{Univ = InU<..>; Type = AsType<..>}` and the `AsTrait`
 //!   blanket forwarding `Compute` — **ZERO where-clauses on either** (the
-//!   p14 ride is dead under the coord scheme; the rides ledger is empty
+//!   p14 bound is dead under the coord scheme; the bounds ledger is empty
 //!   for coord-scheme folds, and a non-empty ledger — the law-3 machinery
-//!   — attaches exactly its rides);
+//!   — attaches exactly its bounds);
 //! - the root `Apply` alias (β — the E0091-safe spelling).
 //!
 //! Every decision was made in `analyze/telescope.rs` +
@@ -150,15 +150,15 @@ fn applied(name: &Ident, coords: &[PiCoord], span: Span) -> TokenStream {
     }
 }
 
-/// The rides ledger as a where-clause — `where {ride}, {ride}`. Empty for
+/// The bounds ledger as a where-clause — `where {bound}, {bound}`. Empty for
 /// the coord-scheme folds (the golden's zero where-clauses); the law-3
 /// machinery for the param-vs-param shapes.
-fn rides_where(plan: &DeclZfnPlan, span: Span) -> TokenStream {
-    if plan.fold.rides.is_empty() {
+fn bounds_where(plan: &DeclZfnPlan, span: Span) -> TokenStream {
+    if plan.fold.bounds.is_empty() {
         TokenStream::new()
     } else {
-        let rides = plan.fold.rides.iter().map(|r| shared::ride(r));
-        quote_spanned! { span => where #(#rides),* }
+        let bounds = plan.fold.bounds.iter().map(|r| shared::bound(r));
+        quote_spanned! { span => where #(#bounds),* }
     }
 }
 
@@ -350,18 +350,18 @@ fn formation_body(plan: &DeclZfnPlan) -> TokenStream {
     );
 
     // InferUniv + the Type impl — both at the RAW fold, both carrying the
-    // rides ledger (empty for the coord-scheme folds — zero where-clauses).
+    // bounds ledger (empty for the coord-scheme folds — zero where-clauses).
     let infer_univ = convention::ident(kernel::INFER_UNIV, span);
     let type_t = convention::ident(kernel::TYPE, span);
     let univ_atb = convention::ident(kernel::UNIV_ATB, span);
     let in_u_app = applied(&in_u, &plan.coords, span);
     let as_type_app = applied(&as_type, &plan.coords, span);
-    let rides = rides_where(plan, span);
+    let bounds = bounds_where(plan, span);
     let infer_univ_impl = spans::item(
         span,
         quote_spanned! { span =>
             impl #domain_params #infer_univ for #as_type_app
-            #rides
+            #bounds
             {
                 type #univ_atb = #in_u_app;
             }
@@ -371,7 +371,7 @@ fn formation_body(plan: &DeclZfnPlan) -> TokenStream {
         span,
         quote_spanned! { span =>
             impl #domain_params #type_t < #in_u_app > for #as_type_app
-            #rides
+            #bounds
             {}
         },
     );
@@ -533,7 +533,7 @@ fn intro_body(plan: &DeclZfnPlan) -> TokenStream {
     );
 
     // the Interface projections: `<I as Interface>::{coord}` — the fold and
-    // the blanket ride through them.
+    // the blanket are carried through them.
     let proj = |name: &Ident| {
         let nspan = name.span();
         quote_spanned! { nspan => < #lambda_i as #interface > :: #name }
@@ -542,8 +542,8 @@ fn intro_body(plan: &DeclZfnPlan) -> TokenStream {
 
     // the four implants — Seal, Gate, InferType, the AsTrait blanket.
     // ZERO where-clauses beyond the ledger (empty for coord-scheme folds:
-    // no Succ node in the coord fold, the p14 LSucc ride is DEAD).
-    let rides = rides_where(plan, span);
+    // no Succ node in the coord fold, the p14 LSucc bound is DEAD).
+    let bounds = bounds_where(plan, span);
     let seal_impl = spans::item(
         span,
         quote_spanned! { span =>
@@ -562,7 +562,7 @@ fn intro_body(plan: &DeclZfnPlan) -> TokenStream {
         span,
         quote_spanned! { span =>
             impl < #lambda_i : #interface > #infer_type for #lambda_ty
-            #rides
+            #bounds
             {
                 type #univ_atb = #in_u_app;
                 type #type_atb = #as_type_app;
@@ -571,7 +571,7 @@ fn intro_body(plan: &DeclZfnPlan) -> TokenStream {
     );
 
     // the blanket: forwards U/T/M + Compute — the sole AsTrait member
-    // (Λ), zero rides.
+    // (Λ), zero bounds.
     let m_proj = proj(&m);
     let mut blanket_atbs: Vec<TokenStream> = plan
         .coords
@@ -599,7 +599,7 @@ fn intro_body(plan: &DeclZfnPlan) -> TokenStream {
         span,
         quote_spanned! { span =>
             impl < #lambda_i : #interface > #sup :: #formation_m :: #as_trait for #lambda_ty
-            #rides
+            #bounds
             {
                 #blanket_atbs
                 #compute_forward

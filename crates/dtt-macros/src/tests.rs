@@ -1055,14 +1055,14 @@ fn decl_zfn_listbinop_emits_the_probe16_module_tree() {
 }
 
 #[test]
-fn decl_zfn_listbinop_fold_is_raw_with_zero_rides_and_zero_lsucc() {
+fn decl_zfn_listbinop_fold_is_raw_with_zero_bounds_and_zero_lsucc() {
     // THE grep assertion (the spec's acceptance): no `LSucc` bound appears
     // anywhere in the emitted ListBinOp tokens — the coord fold has no
-    // Succ node, so the p14 cap ride is DEAD.
+    // Succ node, so the p14 cap bound is DEAD.
     let out = expand_str(DECL_ZFN_LISTBINOP_SURFACE);
     assert!(!out.contains("LSucc"), "an LSucc bound leaked into: {out}");
     assert!(!out.contains("Succ"), "a Succ node leaked into: {out}");
-    assert!(!out.contains("where"), "a ride leaked into: {out}");
+    assert!(!out.contains("where"), "a where-clause leaked into: {out}");
 
     // the plan: the fold is the RAW alias (never normalized), the ledger
     // empty.
@@ -1076,7 +1076,7 @@ fn decl_zfn_listbinop_fold_is_raw_with_zero_rides_and_zero_lsucc() {
         "Max<U, dtt::OfType<crate::List::AsType<U, T>>>",
         "the fold must be the RAW InU alias body"
     );
-    assert!(plan.fold.rides.is_empty(), "the ListBinOp ledger must be empty");
+    assert!(plan.fold.bounds.is_empty(), "the ListBinOp ledger must be empty");
 }
 
 #[test]
@@ -1128,11 +1128,11 @@ fn decl_zfn_telescope_rejections() {
 }
 
 #[test]
-fn decl_zfn_two_level_telescope_carries_the_live_lmax_ride() {
+fn decl_zfn_two_level_telescope_carries_the_live_lmax_bound() {
     // the LIVE law-3 machinery: two distinct level parameters in the fold —
     // `Max<U, Max<V, OfType<..>>>` — the obligation rustc cannot discharge
     // at abstract points (`Max<V, ..>: LMax<U>`), so the plan carries the
-    // ride and the emitter attaches it as a where-clause on the AsType
+    // bound and the emitter attaches it as a where-clause on the AsType
     // impls and the Lambda blankets.
     let src = r#"
         decl zfn Two<
@@ -1150,17 +1150,17 @@ fn decl_zfn_two_level_telescope_carries_the_live_lmax_ride() {
         plan.fold.tree.key(),
         "Max<U, Max<V, dtt::OfType<crate::List::AsType<V, U>>>>"
     );
-    let rides: Vec<String> = plan.fold.rides.iter().map(|r| r.key()).collect();
+    let bounds: Vec<String> = plan.fold.bounds.iter().map(|r| r.key()).collect();
     assert_eq!(
-        rides,
+        bounds,
         ["Max<V, dtt::OfType<crate::List::AsType<V, U>>>: dtt::LMax<U>".to_string()],
-        "the live two-level fold carries exactly its LMax ride"
+        "the live two-level fold carries exactly its LMax bound"
     );
     let out = expand_str(src);
-    assert!(out.contains("where"), "the ride must attach as a where-clause: {out}");
+    assert!(out.contains("where"), "the bound must attach as a where-clause: {out}");
     assert!(
         out.contains(": dtt :: LMax < U >"),
-        "the LMax ride must be spelled in the where-clause: {out}"
+        "the LMax bound must be spelled in the where-clause: {out}"
     );
 }
 
@@ -1210,7 +1210,7 @@ fn level_fold_listbinop_telescope_is_the_raw_inu_alias() {
     // LIVE parse rules: `U: Univ` → U; `T: Type<U>` → U (the COORD rule —
     // the old bound-binder Succ rule is DEAD); `L1`/`L2`/the codomain →
     // `OfType<List::AsType<U, T>>` (deduped). Expected tree: the RAW
-    // `Max<U, OfType<List::AsType<U, T>>>` — the InU alias — ZERO rides,
+    // `Max<U, OfType<List::AsType<U, T>>>` — the InU alias — ZERO bounds,
     // zero LSucc anywhere.
     let pieces = [
         lvl("U"), // U: Univ
@@ -1224,19 +1224,19 @@ fn level_fold_listbinop_telescope_is_the_raw_inu_alias() {
         folded.tree.key(),
         "Max<U, dtt::OfType<crate::List::AsType<U, T>>>"
     );
-    assert!(folded.rides.is_empty(), "the ListBinOp ledger must be empty");
+    assert!(folded.bounds.is_empty(), "the ListBinOp ledger must be empty");
 }
 
 #[test]
-fn level_fold_p14_mixed_telescope_carries_the_two_rides() {
+fn level_fold_p14_mixed_telescope_carries_the_two_bounds() {
     // CASE 2 — the p14 mixed telescope (`Domain2<U: Univ, V: Univ> {
     // T1: Type<U>, T2: Type<V> }`, tmp/probe-14/mixed.rs), under the
     // LEGACY bound-binder rule that minted `Succ<W>` pieces: the fold
     // `Max<Succ<U>, Succ<V>>` — the ledger normalizes ↝ `Succ<Max<U, V>>`
-    // (law 8: lsuc distributes) — carries exactly the TWO rides of the
-    // artifact's shape (mixed.rs:73-85): ride 1 `V: LMax<U>` (the Max
+    // (law 8: lsuc distributes) — carries exactly the TWO bounds of the
+    // artifact's shape (mixed.rs:73-85): bound 1 `V: LMax<U>` (the Max
     // projection — mind the direction, p14's transposed-spelling
-    // falsifier), ride 2 `Max<U, V>: LSucc` (ASSUMED — the abstract
+    // falsifier), bound 2 `Max<U, V>: LSucc` (ASSUMED — the abstract
     // projection; discharges at concrete levels, refuses L2-touching ones:
     // the cap relocated onto the Max).
     let pieces = [
@@ -1248,10 +1248,10 @@ fn level_fold_p14_mixed_telescope_carries_the_two_rides() {
     assert_eq!(folded.tree.key(), "Max<Succ<U>, Succ<V>>");
     // the ledger's normalization (law 8):
     assert_eq!(level_fold::normalize(&folded.tree).key(), "Succ<Max<U, V>>");
-    // the two rides — the exact tmp/probe-14/mixed.rs:75-76 shape:
-    let rides: Vec<String> = folded.rides.iter().map(|r| r.key()).collect();
+    // the two bounds — the exact tmp/probe-14/mixed.rs:75-76 shape:
+    let bounds: Vec<String> = folded.bounds.iter().map(|r| r.key()).collect();
     assert_eq!(
-        rides,
+        bounds,
         [
             "V: dtt::LMax<U>".to_string(), // mixed.rs:75 `V: MaxFn<U>`
             "Max<U, V>: dtt::LSucc".to_string(), // mixed.rs:76 `Max<U, V>: SuccFn`
@@ -1260,12 +1260,12 @@ fn level_fold_p14_mixed_telescope_carries_the_two_rides() {
 }
 
 #[test]
-fn level_fold_type_binder_heavy_telescope_carries_the_succ_ride() {
+fn level_fold_type_binder_heavy_telescope_carries_the_succ_bound() {
     // CASE 3 — a `Type<W>`-heavy telescope under the legacy rule — the p12
     // single-collapse shape (`Max<Succ<W>, W, W> ↝ Succ<W>`, FINDINGS
-    // §7c): the ledger keeps exactly ONE ride — the `Succ` node's
+    // §7c): the ledger keeps exactly ONE bound — the `Succ` node's
     // evidence `W: LSucc` (assumed abstract; discharges at concrete
-    // levels below the cap). NO Max node survives, so no LMax ride.
+    // levels below the cap). NO Max node survives, so no LMax bound.
     let pieces = [
         level_fold::legacy_succ(lvl("W")), // T1: Type<W> (the legacy rule)
         lvl("W"), // T2: Type<W>
@@ -1274,27 +1274,27 @@ fn level_fold_type_binder_heavy_telescope_carries_the_succ_ride() {
     let folded = level_fold::fold(pieces.into());
     assert_eq!(folded.tree.key(), "Max<Succ<W>, W>");
     assert_eq!(level_fold::normalize(&folded.tree).key(), "Succ<W>");
-    let rides: Vec<String> = folded.rides.iter().map(|r| r.key()).collect();
-    assert_eq!(rides, ["W: dtt::LSucc".to_string()]);
+    let bounds: Vec<String> = folded.bounds.iter().map(|r| r.key()).collect();
+    assert_eq!(bounds, ["W: dtt::LSucc".to_string()]);
 }
 
 #[test]
-fn level_fold_param_vs_param_telescope_carries_the_lmax_ride() {
+fn level_fold_param_vs_param_telescope_carries_the_lmax_bound() {
     // the param-vs-param atom case: `Max<U, V>` over two distinct level
-    // parameters — two abstract atoms never unify, so exactly one ride,
+    // parameters — two abstract atoms never unify, so exactly one bound,
     // `V: LMax<U>` (the reflexive blanket discharges only `U: LMax<U>`).
     let folded = level_fold::fold([lvl("U"), lvl("V")].into());
     assert_eq!(folded.tree.key(), "Max<U, V>");
-    let rides: Vec<String> = folded.rides.iter().map(|r| r.key()).collect();
-    assert_eq!(rides, ["V: dtt::LMax<U>".to_string()]);
-    // idempotence: `Max<U, U>` collapses (a ⊔ a = a), no ride:
+    let bounds: Vec<String> = folded.bounds.iter().map(|r| r.key()).collect();
+    assert_eq!(bounds, ["V: dtt::LMax<U>".to_string()]);
+    // idempotence: `Max<U, U>` collapses (a ⊔ a = a), no bound:
     let folded = level_fold::fold([lvl("U"), lvl("U")].into());
     assert_eq!(folded.tree.key(), "U");
-    assert!(folded.rides.is_empty());
-    // constants: `Max<L0, L1>` — the concrete rows discharge, no ride:
+    assert!(folded.bounds.is_empty());
+    // constants: `Max<L0, L1>` — the concrete rows discharge, no bound:
     let folded = level_fold::fold([const_leaf("L0"), const_leaf("L1")].into());
     assert_eq!(folded.tree.key(), "Max<dtt::L0, dtt::L1>");
-    assert!(folded.rides.is_empty());
+    assert!(folded.bounds.is_empty());
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -1371,21 +1371,21 @@ fn zfn_concat_emits_the_probe16_subscription() {
 }
 
 #[test]
-fn zfn_concat_pins_the_recursion_clause_and_the_cascade_ride() {
+fn zfn_concat_pins_the_recursion_clause_and_the_cascade_bound() {
     // THE where-clause pins (the golden walker skips where-clauses — these
     // two strings are asserted against probe-16's Concat verbatim, the way
     // T4 pinned the zenum routing clauses): the RECURSION CLAUSE on the
-    // Cons arm's decl-family impl and the p16 CASCADE RIDE on its TMD
+    // Cons arm's decl-family impl and the p16 CASCADE BOUND on its TMD
     // impl — one clause, TWO occurrences.
     let out = expand_str(ZFN_CONCAT_SURFACE);
     let clause = "InputRec < Tail , L2 > : ListBinOp :: TypeMotiveDomain < U , T , M >";
     let count = out.matches(clause).count();
     assert_eq!(
         count, 2,
-        "the absorber must ride exactly the family impl + the TMD impl (found {count}) in:\n{out}"
+        "the absorber must be assumed at exactly the family impl + the TMD impl (found {count}) in:\n{out}"
     );
     assert_eq!(out.matches("where").count(), 2, "exactly the two clauses: {out}");
-    // the direct-form call: no other rides anywhere.
+    // the direct-form call: no other bounds anywhere.
     assert!(!out.contains("LSucc"), "got: {out}");
 }
 
@@ -1469,7 +1469,7 @@ fn zfn_modified_args_call_mints_the_per_call_site_clause() {
     // the fiber lowers over the same coordinates:
     assert!(
         out.contains("< < InputRec < Tail , List :: Cons < U , T , Head , List :: Nil < U , T > > >"),
-        "the double projection rides the call's coordinates: {out}"
+        "the double projection is carried by the call's coordinates: {out}"
     );
     let mut forms = Vec::new();
     fn direct_forms2(r: &crate::plan::zfn::ZfnRhs, out: &mut Vec<bool>) {
@@ -1755,7 +1755,7 @@ fn theorem_statement_eq_sugar_desugars_to_the_four_eq_coordinates() {
     // Expr2>`: U = OfTerm<LHS> (the level of the LHS's type), T = TypeOf<LHS>
     // (the LHS's type — spelled `<LHS as dtt::InferType>::Type`; the
     // kernel has the OfTerm alias but not TypeOf), X = the LHS, Y = the
-    // RHS. Both projections ride the LHS.
+    // RHS. Both projections are carried by the LHS.
     let plan = theorem_plan(THEOREM_APPENDNIL);
     assert_eq!(id(&plan.name), "AppendNil");
     assert_eq!(

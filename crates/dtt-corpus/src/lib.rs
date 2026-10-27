@@ -397,13 +397,13 @@ const _: () = {
 // T5 — the decl zfn use case: ListBinOp via the macro.
 //
 // The coord-scheme Pi (probe-16's ListBinOp): universe-relevant args
-// (`U: Universe`, `T: Type<U>`) are COORDINATES — they ride
+// (`U: Universe`, `T: Type<U>`) are COORDINATES — they are carried by
 // `AsTrait`/`Interface` as ATBs and `AsType`/`Domain` as params, exactly
-// like `List<U, T>` — and the term args (`L1`, `L2`) ride the `Domain`
+// like `List<U, T>` — and the term args (`L1`, `L2`) are carried by the `Domain`
 // record. The level fold is emitted RAW (`InU<U, T> = Max<U,
 // OfType<List::AsType<U, T>>>`) and rustc reduces it; the Girard-dangerous
 // ∀T object no longer exists in the object language (no Succ node — zero
-// LSucc rides anywhere; the p14 cap ride is DEAD). The `U = L2`
+// LSucc bounds anywhere; the p14 cap bound is DEAD). The `U = L2`
 // instantiation is FORMABLE now (tooth 5 below).
 // ══════════════════════════════════════════════════════════════════════════
 
@@ -425,7 +425,7 @@ dtt_macros::dtt! {
 // witness-in-record emission: the body-minted `M`, the `InputRec` record,
 // ctor-keyed `Arm__{Nil,Cons}` handlers (the kernel hook + List's elim
 // hook + the decl family with the arm RHS), ctor-keyed TMD impls (the
-// Cons one carrying the p16 CASCADE RIDE — the forced deviation of
+// Cons one carrying the p16 CASCADE BOUND — the forced deviation of
 // err-pos-pass1-specform.txt), the `Capture`/`CapMotive` E0046
 // exhaustiveness witness (with the `IH_Tail` GAT param — law 5), and the
 // `Body`/`Fn`/`Apply` subscription — the double-projection `Compute`,
@@ -498,7 +498,7 @@ const _: () = {
         f_pass::<Concat::Fn<dtt::L0, TInt>>();
     }
 
-    // ── tooth 4 (p16) — abstract-F application, zero rides beyond the
+    // ── tooth 4 (p16) — abstract-F application, zero bounds beyond the
     //    bounds: the record threads through the GAT param's ATB.
     fn t4_abstract_f<
         F: ListBinOp::AsTrait,

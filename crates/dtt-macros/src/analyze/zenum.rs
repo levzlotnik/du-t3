@@ -8,7 +8,7 @@
 //!     Gate` (no `TypeCheck` supertrait), the plain promotion blanket
 //!     `impl<I: Intro> AsTrait for I`, and the InferType blanket over
 //!     `AsTrait` members (`impl<L: AsTrait> InferType for L`) — the doc
-//!     form's supertrait + ride was p04's *falsified* prediction; the
+//!     form's supertrait + assumed bound was p04's *falsified* prediction; the
 //!     probes settled on plain (p02/p06/p07, machine-checked);
 //!   - **InferType policy** (law 5): a telescope (coords) ⇒ the domain-wide
 //!     blanket (abstract endpoints demand `X: TypeCheck<AsType<..>>`);

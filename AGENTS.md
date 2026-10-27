@@ -54,8 +54,8 @@ golden baselines from it via `include_str!` (`tmp/probe-07/pos.rs`,
   errors. Uses `proc-macro2`/`quote` but **not `syn`** — the grammar is
   hand-rolled. Emitted code references `dtt::` paths but has no hard dep on
   `dtt` (it mints tokens, not values).
-- `crates/dtt-driver` — the `rustc_driver` diagnostics engine (rides
-  `rustc_private`, version-locked to the pin). Architecture: `full_project.md`
+- `crates/dtt-driver` — the `rustc_driver` diagnostics engine (builds
+  against `rustc_private`, version-locked to the pin). Architecture: `full_project.md`
   §`dtt-driver`; mode↔rustc-code tracker: `DIAGNOSTICS.md`. Prototype:
   `tmp/driver-explore/proto/` (read-only canon — productization is a future
   task; see `tasks/README.md` for current status).
