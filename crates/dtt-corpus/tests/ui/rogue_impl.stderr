@@ -9,9 +9,13 @@ help: the trait `dtt_corpus::List::formation::Gate` is not implemented for `Rogu
    |
  9 | pub struct Rogue;
    | ^^^^^^^^^^^^^^^^
-   = help: the following other types implement trait `dtt_corpus::List::formation::Gate`:
-             Cons<U, T, Head, Tail>
-             Nil<U, T>
+help: the following other types implement trait `dtt_corpus::List::formation::Gate`
+  --> src/lib.rs
+   |
+   |         Nil<U, T>,
+   |         ^^^ `Nil<U, T>`
+   |         Cons<U, T, Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>>,
+   |         ^^^^ `Cons<U, T, Head, Tail>`
 note: required by a bound in `dtt_corpus::List::AsTrait`
   --> src/lib.rs
    |

@@ -42,8 +42,9 @@
 //! `Concat` (the corpus's `dtt!` blocks) and the `dtt` kernel
 //! (`missing_arm.rs` declares its own List + ListBinOp — the emission
 //! references `crate::{Domain}`/`crate::{Decl}`, and a fixture is its own
-//! crate); the `.stderr` files are blessed from this machine's rustc
-//! (1.91.x) — trybuild's `TRYBUILD=overwrite` refreshes them.
+//! crate); the `.stderr` files are blessed from the repo's pinned rustc
+//! (1.99.x per `rust-toolchain.toml`; re-blessed 2026-10-26 from the
+//! 1.91.1 originals) — trybuild's `TRYBUILD=overwrite` refreshes them.
 
 #[test]
 fn ui() {

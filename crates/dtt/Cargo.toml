@@ -5,5 +5,6 @@ edition.workspace = true
 
 # The foundation crate has no dependencies: rustc is the kernel, and this
 # crate only arranges types for it. Pinned to the corpus-validated rustc
-# (1.91.1) behavior.
+# (1.99.1 via `rust-toolchain.toml`; validated on 1.91.1 before the
+# 2026-10-26 migration) behavior.
 [dependencies]

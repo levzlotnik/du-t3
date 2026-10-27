@@ -1,0 +1,10 @@
+# Toolchain pin (T11, 2026-10-26): rustc 1.99.1, edition 2024.
+#
+# `components` are listed so `rustup` installs them automatically on cd:
+# the driver prototype (tmp/driver-explore/proto) and the future
+# `crates/dtt-driver` build against `rustc_private` and need
+# `rustc-dev` (compiler rmeta + librustc_driver.so) and `rust-src`
+# (the compiler source tree cited as the API record of reference).
+[toolchain]
+channel = "1.99.1"
+components = ["rustc-dev", "rust-src"]

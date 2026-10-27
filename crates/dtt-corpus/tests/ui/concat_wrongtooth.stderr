@@ -3,13 +3,9 @@ error[E0277]: the trait bound `Cons<L0, TInt, I3, Cons<L0, TInt, I3, Nil<L0, TIn
    |
 14 | fn bad_recursion() where Concat::Apply<dtt::L0, TInt, TCons, TCons>: dtt::Assert<TNil> {}
    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Assert<Nil<L0, TInt>>` is not implemented for `Cons<L0, TInt, I3, Cons<L0, TInt, I3, Nil<L0, TInt>>>`
-   |
-   = help: see issue #48214
 
 error[E0277]: the trait bound `Cons<L0, TInt, I3, Nil<L0, TInt>>: Assert<Nil<L0, TInt>>` is not satisfied
   --> tests/ui/concat_wrongtooth.rs:16:24
    |
 16 | fn bad_nil_arm() where Concat::Apply<dtt::L0, TInt, TNil, TCons>: dtt::Assert<TNil> {}
    |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Assert<Nil<L0, TInt>>` is not implemented for `Cons<L0, TInt, I3, Nil<L0, TInt>>`
-   |
-   = help: see issue #48214

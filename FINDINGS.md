@@ -2,7 +2,10 @@
 
 This file is the canonical record of the `dtt_design.md` / `dtt_design_rework.md` experimental
 program. It is written to survive a context compact: everything needed to continue is here
-or on disk under `tmp/`. Toolchains: **rustc 1.91.1 (edition 2024)**, **Lean 4.35.0** (nix).
+or on disk under `tmp/`. Toolchains: **rustc 1.99.1 (edition 2024)** (repo-root
+`rust-toolchain.toml`; migrated from 1.91.1 on 2026-10-26 — the probe artifacts and
+`tmp/driver-explore/runs/1.91.1/` captures remain 1.91.1-validated; the corpus trybuild
+blessings were re-blessed under 1.99.1), **Lean 4.35.0** (nix).
 
 Working agreements: experiments live ONLY under `./tmp/` (`tmp/probes/pXX.rs` for p01–p02,
 `tmp/probe-{03..15}/` for subagent-run probes, each with verbatim `err-*.txt` captures;

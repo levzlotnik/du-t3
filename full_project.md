@@ -4,7 +4,9 @@ The complete system design: the emulations, the crate structure, and the build r
 Companion documents: `dtt_design.md` (the original surface/emission spec), `dtt_design_rework.md`
 (the kernel + Motive rework), `some_thoughts.md` (the coord-scheme Pi), `FINDINGS.md` (the
 experimental record — every claim below marked *validated* is machine-checked there), and
-`tmp/` (the probe artifact archive, rustc 1.91.1).
+`tmp/` (the probe artifact archive — validated on rustc 1.91.1, kept as
+read-only history; the corpus itself is pinned to 1.99.1 via `rust-toolchain.toml`,
+migrated 2026-10-26).
 
 ---
 
@@ -141,7 +143,8 @@ dtt  ←──  dtt-corpus  ──(uses)──  dtt-macros
 dtt-driver ──(reads via rustc internals; shares the convention/ABI knowledge)── dtt-macros
 ```
 
-- `dtt` has no dependencies. Pinned to the corpus-validated rustc (1.91.1) behavior.
+- `dtt` has no dependencies. Pinned to the corpus-validated rustc (1.99.1 via
+  `rust-toolchain.toml`; 1.91.1 before the 2026-10-26 migration) behavior.
 - `dtt-macros` emits code *referencing* `dtt::…` paths but needs no hard dependency on it
   (it mints tokens, not values); `dtt` is a dev-dependency for its unit tests.
 - `dtt-corpus` depends on both, and is both the user-facing library of validated definitions

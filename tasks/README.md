@@ -11,8 +11,11 @@ needs nothing else from the conversation. Canon (all on disk, read-only for suba
   subagent is dispatched with the task doc as its prompt.
 - Subagents write ONLY what their doc's **Writes** section lists. `tmp/` is read-only for
   product tasks (T8's probe excepted — probes write under `tmp/probe-17/`).
-- Toolchain: rustc pinned to the corpus-validated behavior (1.91.1), edition 2024,
-  `cargo build` / `cargo test` at the workspace root.
+- Toolchain: rustc pinned to the corpus-validated behavior — **1.99.1, edition 2024**
+  (repo-root `rust-toolchain.toml`, channel + `components = ["rustc-dev", "rust-src"]`;
+  migrated from 1.91.1 on 2026-10-26, trybuild blessings re-blessed under 1.99.1, the
+  `tmp/probe-*/` artifacts remain 1.91.1-validated). `cargo build` / `cargo test` at
+  the workspace root — plain cargo resolves to the pin inside the repo.
 - The delegating agent verifies each result before reporting back: re-runs the build/tests,
   checks the touched-file set, spot-checks the golden comparison.
 
