@@ -54,10 +54,11 @@ golden baselines from it via `include_str!` (`tmp/probe-07/pos.rs`,
   errors. Uses `proc-macro2`/`quote` but **not `syn`** — the grammar is
   hand-rolled. Emitted code references `dtt::` paths but has no hard dep on
   `dtt` (it mints tokens, not values).
-- `crates/dtt-driver` — the `rustc_driver` diagnostics engine (architecture:
-  `full_project.md` §`dtt-driver`; the mode↔rustc-code tracker: `DIAGNOSTICS.md`).
-  Rides `rustc_private`. **No code in-crate yet** — the prototype is proven at
-  `tmp/driver-explore/proto/` (T10/T11); productization (Driver-A/B/C) pending spec.
+- `crates/dtt-driver` — the `rustc_driver` diagnostics engine (rides
+  `rustc_private`, version-locked to the pin). Architecture: `full_project.md`
+  §`dtt-driver`; mode↔rustc-code tracker: `DIAGNOSTICS.md`. Prototype:
+  `tmp/driver-explore/proto/` (read-only canon — productization is a future
+  task; see `tasks/README.md` for current status).
 - `crates/dtt-corpus` — validated `dtt!` use cases, compile-time teeth, and
   the trybuild negative suite (`tests/ui/*.rs` + blessed `.stderr`).
 
@@ -79,9 +80,9 @@ golden baselines from it via `include_str!` (`tmp/probe-07/pos.rs`,
 ## Working protocol (tasks/)
 
 Work proceeds as one task at a time; `tasks/T*.md` are self-contained
-dispatch docs (status per `tasks/README.md`: T1–T7 + T3b/T10/T11 **done**;
-**T8 (the Prop probe, user-called) gates T9**; the driver era Driver-A/B/C
-is pending spec). Protocol from `tasks/README.md`:
+dispatch docs. **Current task status lives in `tasks/README.md`** (the index
+with the dependency graph and the status table) — never here. Protocol from
+`tasks/README.md`:
 
 - Subagents write **only** what the task doc's "Writes" section lists.
 - `tmp/` is read-only for product tasks.
