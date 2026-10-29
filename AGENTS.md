@@ -78,11 +78,6 @@ with the dependency graph and the status table) — never here. Protocol from
 
 ## Conventions that are easy to get wrong
 
-- **The AsTrait supertrait axiom (author ruling, 2026-10-28)**: `{Domain}::AsTrait`
-  ALWAYS carries `TypeCheck<{Domain}::AsType<...>>` (Type tier) /
-  `PropCheck<{Domain}::AsProp<...>>` (Prop tier) as a supertrait. There is no
-  alternative spelling, and the codebase and docs contain no mention of any
-  other form. Do not write, emit, or document `AsTrait` without it.
 - Fn-traits are spelled `LSucc`/`LMax`. Probe artifacts p01–p14 use the
   unauthorized spellings `SuccFn`/`MaxFn` — do not copy those names from old
   probes.
