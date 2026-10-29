@@ -117,3 +117,6 @@ The following shell commands are banned from usage (enforced via `opencode.json`
 - echo
 - sed
 - printf
+- awk
+
+File reading, searching, writing, and editing must use the opencode `Read`/`Grep`/`Write`/`Edit` tools only — never shell commands.

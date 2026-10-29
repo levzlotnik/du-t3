@@ -3,6 +3,7 @@
   "permissions": [
     { "action": "shell", "resource": "echo *", "effect": "deny" },
     { "action": "shell", "resource": "sed *", "effect": "deny" },
-    { "action": "shell", "resource": "printf *", "effect": "deny" }
+    { "action": "shell", "resource": "printf *", "effect": "deny" },
+    { "action": "shell", "resource": "awk *", "effect": "deny" }
   ]
 }
