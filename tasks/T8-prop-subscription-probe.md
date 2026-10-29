@@ -91,7 +91,7 @@ zstruct MyExists: Prop {
   mints all members (T3b uniform minting, read per tier).
 - Family hooks per the law: `PropFamily` only — **no `TypeFamily`**.
 - **The `Prop` sort bound:** the kernel already ships `Prop` as the sort former. The
-  probe settles the cheapest elaboration for `SomeProp<Self::X> + Prop` —
+  probe determines the cheapest elaboration for `SomeProp<Self::X> + Prop` —
   per-formation `Prop` impls vs blankets — and captures what `+ Prop` costs at the
   `AsTrait` blanket/judgement sites under F-T4-1 (E0210/E0119 risk at blanket sites).
 

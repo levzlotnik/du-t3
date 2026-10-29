@@ -546,7 +546,7 @@ derivation ever re-enters the loop.
 
 - [ ] Fold FINDINGS' rulings into a v3 delta against `dtt_design_rework.md`
 - [x] Decide the fate of the Pi's own `elim`/`conv` (§7d) under the phantom-key ruling —
-      **settled by §7e/T5**: the `zfn` subscription's match carries the elimination; the
+      **resolved by §7e/T5**: the `zfn` subscription's match carries the elimination; the
       decl emits no `elim`/`conv` of its own
 - [ ] Keep `tmp/` read-only as the artifact archive; corpus tests supersede it per slice
       (the golden `include_str!`s still bind the build to `tmp/` — fixtures move into the

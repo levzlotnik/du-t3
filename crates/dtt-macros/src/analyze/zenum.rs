@@ -9,7 +9,7 @@
 //!     `impl<I: Intro> AsTrait for I`, and the InferType blanket over
 //!     `AsTrait` members (`impl<L: AsTrait> InferType for L`) — the doc
 //!     form's supertrait + assumed bound was p04's *falsified* prediction; the
-//!     probes settled on plain (p02/p06/p07, machine-checked);
+//!     probes landed on plain (p02/p06/p07, machine-checked);
 //!   - **InferType policy** (law 5): a telescope (coords) ⇒ the domain-wide
 //!     blanket (abstract endpoints demand `X: TypeCheck<AsType<..>>`);
 //!     a fixed-level telescope-less domain ⇒ per-ctor implants (E0119

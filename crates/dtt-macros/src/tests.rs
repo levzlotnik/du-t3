@@ -98,7 +98,7 @@ zfn ConcatCongr: EqConcat<
     Eq::congr!(H_Eq: L1 = L2, Z => Concat::Apply<U, T, L, Z>)
 }"#;
 
-const THEOREM_APPENDNIL: &str = r#"
+const THEOREM_CONCATNIL: &str = r#"
 theorem ConcatNil<U: Universe, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
     Concat::Apply<U, T, L, List::Nil<U, T>> = L;"#;
 
@@ -475,7 +475,7 @@ fn zfn_concatcongr_parses() {
 
 #[test]
 fn theorem_parses() {
-    let Node::Theorem(def) = one_node(THEOREM_APPENDNIL) else {
+    let Node::Theorem(def) = one_node(THEOREM_CONCATNIL) else {
         panic!("not a theorem");
     };
     assert_eq!(id(&def.name), "ConcatNil");
@@ -519,7 +519,7 @@ fn proof_bodies_parse() {
 #[test]
 fn all_six_kinds_in_one_block() {
     let src = format!(
-        "{ZENUM_LIST} {ZSTRUCT_SCHEMA} {DECL_ZFN_LISTBINOP} {ZFN_CONCAT} {THEOREM_APPENDNIL} {PROOF_WITNESS}"
+        "{ZENUM_LIST} {ZSTRUCT_SCHEMA} {DECL_ZFN_LISTBINOP} {ZFN_CONCAT} {THEOREM_CONCATNIL} {PROOF_WITNESS}"
     );
     let block = parse_ok(&src);
     assert_eq!(block.nodes.len(), 6);
@@ -1642,12 +1642,12 @@ fn theorem_plan(src: &str) -> crate::plan::statement::TheoremPlan {
 // ── group 1: the round-trip (the ConcatNil flagship surface) ──
 
 #[test]
-fn appendnil_theorem_and_proof_round_trip() {
+fn concatnil_theorem_and_proof_round_trip() {
     // THE flagship surface (full_project §Background's reasoning-layer
     // pair): a statement (the `A = B` sugar over `Concat::Apply`) and an
     // induction proof inhabiting it — parsed into TheoremDef/ProofDef
     // with the interlocking shapes.
-    let src = format!("{THEOREM_APPENDNIL} {PROOF_INDUCTION}");
+    let src = format!("{THEOREM_CONCATNIL} {PROOF_INDUCTION}");
     let block = parse_ok(&src);
     assert_eq!(block.nodes.len(), 2);
     let (Node::Theorem(thm), Node::Proof(prf)) = (&block.nodes[0], &block.nodes[1]) else {
@@ -1759,7 +1759,7 @@ fn theorem_statement_eq_sugar_desugars_to_the_four_eq_coordinates() {
     // (the LHS's type — spelled `<LHS as dtt::InferType>::Type`; the
     // kernel has the OfTerm alias but not TypeOf), X = the LHS, Y = the
     // RHS. Both projections are carried by the LHS.
-    let plan = theorem_plan(THEOREM_APPENDNIL);
+    let plan = theorem_plan(THEOREM_CONCATNIL);
     assert_eq!(id(&plan.name), "ConcatNil");
     assert_eq!(
         plan.telescope_names

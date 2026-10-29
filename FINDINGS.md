@@ -66,19 +66,19 @@ clean before anything was added). All spellings in this document read `LSucc`/`L
 ## 2. zenum (p02, p03, p05, p06, p07)
 
 - Emission (validated shape): `mod sealed { pub trait Seal {} }` **at the domain root**
-  (TODO 5 settled — no E0603); formation: `Gate: sealed::Seal`, `AsTrait: Gate` with coord
+  (TODO 5 resolved — no E0603); formation: `Gate: sealed::Seal`, `AsTrait: Gate` with coord
   ATBs (`type U: Univ; type T: Type<Self::U>;`), `AsType<coords>` + `Type<W>` + `InferUniv`;
   intro: `Intro: Gate + SealIntro` (its own `mod sealed` inside intro) with coord ATBs,
   per-ctor Seal/Gate/SealIntro/Intro implants; promotion blanket
   `impl<I: Intro> AsTrait for I { type U = <I as Intro>::U; .. }`.
 - **Closure is machine-checked** (p03): downstream `impl AsTrait for Rogue` → E0277
   (first unmet supertrait `Gate`; rustc 1.91 emits a dedicated "sealed trait" note that
-  *enumerates the legal impls*); naming the seal → E0603. TODO 1 settled.
+  *enumerates the legal impls*); naming the seal → E0603. TODO 1 resolved.
 - **Promotion blanket**: plain form (no TypeCheck supertrait) compiles (p02); the doc form
   `AsTrait: Gate + TypeCheck<AsType<Self::U, Self::T>>` compiles **with the assumed bound**
   `where I: TypeCheck<AsType<<I as Intro>::U, <I as Intro>::T>>` (p04 — prediction
   falsified; rustc normalizes the supertrait obligation through the blanket's own ATB
-  assignments). TODO 6 settled: under-specified, not broken.
+  assignments). TODO 6 resolved: under-specified, not broken.
 - **InferType policy** (p06 + p07): List needs a *promotion blanket*
   `impl<L: List::AsTrait> InferType for L { type Univ = <L as List::AsTrait>::U;
   type Type = List::AsType<..>; }` because abstract endpoints demand
@@ -97,7 +97,7 @@ clean before anything was added). All spellings in this document read `LSucc`/`L
 
 ## 3. Eq::congr — delegation regime (p06)
 
-Validated end-to-end (TODO 11 settled). Shape:
+Validated end-to-end (TODO 11 resolved). Shape:
 
 ```rust
 pub trait CTrait<U, T, H, A, B, H_Eq: Eq::AsTrait<U = U, T = T, X = A, Y = B>>:
@@ -133,7 +133,7 @@ pub type Apply<..> = <Ind<H_Eq> as CTrait<..>>::Out;
   abstract, discharged by cascading selection at ctor-shaped points); fixed args are carried by
   `Ind` (Concat's `L2`); double projection (`<Branch<..> as Family<Ctor>>::Out`);
   lazy `Apply` alias. `double 2 ↝ 4`, `Concat ↝ [3,3]`, sanity teeth fail on wrong
-  values. **TODO 12 settled.**
+  values. **TODO 12 resolved.**
 - **Motive style** (rework; p13 validated WITH TWO MANDATORY FIXES):
 
 ```rust
@@ -167,7 +167,7 @@ where Ind<M, N>: Family<N> {                                              // ←
   (`Type: Type<OutU>` — large elimination), and for parameterized functions (p13
   extra-params: Concat-in-Motive-style == p07's Concat).
 
-## 5. zstruct (p10) — TODO 2, 7, 8 settled
+## 5. zstruct (p10) — TODO 2, 7, 8 resolved
 
 - Rework's emission compiles **verbatim, no extra bounds**: `Data<I: Interface>` with Seal+Gate
   implants (mandatory when AsTrait carries Gate — neg3 E0277; Gate itself is optional API
@@ -310,7 +310,7 @@ pub mod ListBinOp {
   `AsTrait: Gate + TypeCheck<AsType<Self::U>>` — is verbatim-correct. Teeth: β
   `Apply<Lambda<I0>, D0>` ↝ the right-projection body (non-vacuous — the flipped tooth
   fails E0277); promotion positively testable (`f::<AsType<L0>>()` at `f<X: Type<L1>>`);
-  passable-Π at abstract F re-validated with **zero extra bounds** (U5) — TODO 3 settled.
+  passable-Π at abstract F re-validated with **zero extra bounds** (U5) — TODO 3 resolved.
 - **Negatives (p14)**: cap — `Interface for I2 { type U = L2 }` is *accepted*, but
   `g::<Lambda<I2>>()` at `AsTrait` fails E0277 `L2: LSucc` (the bound refuses it);
   under-level control — `PinnedAsType<L0>: Type<L1>` fails E0277 ("expected `L0`, found
@@ -389,7 +389,7 @@ pub mod conv {
 
 ### 7e. The Pi, third design (p16-validated) — coord scheme + witness-in-record
 
-Three rulings (the some_thoughts design + the settled subscription):
+Three rulings (the some_thoughts design + the validated subscription):
 
 1. **`T` is a coordinate, not a bound binder**: universe-relevant args (`U: Univ`,
    `T: Type<U>`) are carried by `AsTrait`/`Interface` as ATBs and `AsType<U, T>` as params —
@@ -500,7 +500,7 @@ blanket sites re-derived — `pos.rs`'s congr).
   hook — a Type-sorted domain mints BOTH family images per the tiering law; the Prop
   fiber is guarded `type Prop: Prop`) is the E0046 exhaustiveness witness with constant
   `P0` fibers (p16's constant-fiber analog; unconsumed).
-- **The Cons arm is assumption-heavy — the honest ledger** (all assumed at the arm/TMD impl,
+- **The Cons arm is assumption-heavy — the explicit ledger** (all assumed at the arm/TMD impl,
   discharged at the teeth): the ConcatNil recursion clause (the IH source); **Concat's
   own recursion clause** (the statement-X normalization — a Prop-tier proof inheriting
   a Type-tier recursion assumption); the F-T4-1 judgement bound on `Tail`; the
@@ -699,12 +699,12 @@ lines); the golden test pins the substitution.
 
 | TODO | status |
 |---|---|
-| 1 hiddenness, 5 seal path, 6 promotion, 11 diagonal binder, 12 Concat emission | **settled** (p03–p07) |
-| 2 zstruct open questions, 7 Data implants, 8 const GENERATOR | **settled** (p10) |
-| 4 LProp semantics / large-elim guard | **settled** (p05 + p11: Prop decoupled; guard at the output ATB) |
-| 3 passable Π | **settled** (p16 §7e: witness-in-record — the §8a wall is dead; concrete + abstract-F application, zero extra bounds) |
+| 1 hiddenness, 5 seal path, 6 promotion, 11 diagonal binder, 12 Concat emission | **resolved** (p03–p07) |
+| 2 zstruct open questions, 7 Data implants, 8 const GENERATOR | **resolved** (p10) |
+| 4 LProp semantics / large-elim guard | **resolved** (p05 + p11: Prop decoupled; guard at the output ATB) |
+| 3 passable Π | **resolved** (p16 §7e: witness-in-record — the §8a wall is dead; concrete + abstract-F application, zero extra bounds) |
 | 9 ToSchema arms, 10 nested congr! naming | open (surface-level) |
-| Pi emission (rework §Pi) | **settled** (§7c p14-validated; sole amendment = the LSucc bound on the Lambda-AsTrait blanket) |
+| Pi emission (rework §Pi) | **resolved** (§7c p14-validated; sole amendment = the LSucc bound on the Lambda-AsTrait blanket) |
 
 ## 11. Next steps
 

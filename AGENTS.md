@@ -106,3 +106,14 @@ with the dependency graph and the status table) — never here. Protocol from
   `#![allow(type_alias_bounds)]` and `#![allow(non_camel_case_types)]` on
   purpose: golden/probe spellings win over the lints — reinstate both
   allows when the crate is re-created.
+
+## Banned vocabulary and commands
+
+The following words (and their derivatives) are banned from usage in both the codebase and in chat:
+- Honesty
+- Settled
+
+The following shell commands are banned from usage (enforced via `opencode.json` permissions):
+- echo
+- sed
+- printf
