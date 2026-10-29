@@ -101,4 +101,7 @@ The following shell commands are banned from usage (enforced via `opencode.json`
 - printf
 - awk
 
+`git add -A` is banned (2026-10-28 author ruling, after it swept an untracked
+file into a commit): `git add` takes explicit paths only.
+
 File reading, searching, writing, and editing must use the opencode `Read`/`Grep`/`Write`/`Edit` tools only — never shell commands.
