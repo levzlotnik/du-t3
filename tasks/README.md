@@ -43,7 +43,7 @@ Nat/ListBinOp/Concat) now; theorem-level diagnostics want T9.
 | T5 | `T5-decl-zfn.md` | T4 | **done** — `ddd3583` (DeviationsButOk; latent defect: multi-universe telescopes E0412 at the `Lambda` blankets — refused/re-spell decision open, see Housekeeping) |
 | T6 | `T6-zfn-emitter.md` | T5 | **done** — `88da51c` (DeviationsButOk) |
 | T7 | `T7-theorem-proof-syntax.md` | T6 | **done** — `6594d9c` (audit: Success) — parse + desugar; emission deferred |
-| T8 | `T8-prop-subscription-probe.md` | user-called | **done** — 2026-10-27 (audit: DeviationsButOk) — Forall + Exists + `AppendNil` end-to-end under 1.99.1; artifacts = T9's golden (`tmp/probe-17/`, §7f); central finding: the statement is carried by the ctor-keyed arms + teeth, not the ATB bounds |
+| T8 | `T8-prop-subscription-probe.md` | user-called | **done** — 2026-10-27 (audit: DeviationsButOk) — Forall + Exists + `ConcatNil` end-to-end under 1.99.1; artifacts = T9's golden (`tmp/probe-17/`, §7f); central finding: the statement is carried by the ctor-keyed arms + teeth, not the ATB bounds |
 | T9 | `T9-theorem-proof-emitters.md` | T7 + T8b | **unblocked, awaiting golden** — spec carries the §7f + trait-split rulings; golden = T8b's artifacts (`tmp/probe-17b/`) |
 | T8b | `T8b-prop-sort-bound-probe.md` | T8 (done) | **pending — user-called** — the `+ InferProp` sort-bound amendment probe (the trait-split ruling 2026-10-27; supersedes `tmp/probe-17/` as T9's golden) |
 | T10 | — (probe: `tmp/driver-explore/`) | — | **done** — driver-stage exploration + skeleton prototype; C1–C4 proven, re-proven on 1.99.1 (`EXPLORE.md`, `PROTO.md`, `runs/`) |

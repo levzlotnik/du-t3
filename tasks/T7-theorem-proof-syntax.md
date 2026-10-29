@@ -43,7 +43,7 @@ desugar.
 
 ### Unit tests
 
-- Round-trip: the AppendNil surface (from `full_project.md` §Background) parses into
+- Round-trip: the ConcatNil surface (from `full_project.md` §Background) parses into
   `TheoremDef`/`ProofDef` with the right shapes.
 - The desugar on a worked example: `Concat::Apply<U, T, L, Nil<U, T>> = L` produces
   exactly the four coordinates above.

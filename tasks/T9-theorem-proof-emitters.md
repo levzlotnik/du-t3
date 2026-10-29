@@ -2,7 +2,7 @@
 
 **Depends on:** T7 + T8. **Writes:** `crates/dtt-macros/src/{analyze/statement.rs
 (extend), plan/{theorem,proof}.rs, emit/{theorem,proof}.rs, emit/shared.rs (extend)}`;
-`crates/dtt-corpus/` (the AppendNil flagship); trybuild negatives.
+`crates/dtt-corpus/` (the ConcatNil flagship); trybuild negatives.
 
 ## Canon (read first)
 
@@ -54,7 +54,7 @@ artifacts (`tmp/probe-17b/`, superseding `tmp/probe-17/`).
 
 ### Corpus — the flagship
 
-`theorem AppendNil` + `proof AppendNil` (induction on L; Nil arm a Refl witness; Cons arm
+`theorem ConcatNil` + `proof ConcatNil` (induction on L; Nil arm a Refl witness; Cons arm
 a congr step over the IH) — compiled via the macro, with normalization teeth at ctor
 points and the passability tooth at Prop.
 

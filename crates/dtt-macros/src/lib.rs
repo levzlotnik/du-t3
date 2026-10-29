@@ -37,7 +37,7 @@
 //!
 //! ```compile_fail
 //! dtt_macros::dtt! {
-//!     theorem AppendNil<U: Universe, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
+//!     theorem ConcatNil<U: Universe, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
 //!         Concat::Apply<U, T, L, List::Nil<U, T>> = L;
 //! }
 //! ```
@@ -105,9 +105,9 @@
 //!                 List::Cons<U, T, Head, Concat::Apply<Tail, L2>>,
 //!         }
 //!     }
-//!     theorem AppendNil<U: Universe, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
+//!     theorem ConcatNil<U: Universe, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
 //!         Concat::Apply<U, T, L, List::Nil<U, T>> = L;
-//!     proof AppendNil {
+//!     proof ConcatNil {
 //!         Eq::Refl<U, T, List::Nil<U, T>>
 //!     }
 //! }

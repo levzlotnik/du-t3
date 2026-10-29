@@ -502,7 +502,7 @@ derivation ever re-enters the loop.
       `+ Prop` sort bound on the ATB, `intro::Data` → `intro::Exists`, per-tier projection
       filter (Prop mints `prop`-marked only), family hooks per the tiering law — **T9;
       golden = T8**
-- [ ] Corpus: `AppendNil` (induction + congr step) — the flagship proof *(T9)*
+- [ ] Corpus: `ConcatNil` (induction + congr step) — the flagship proof *(T9)*
 - [ ] trybuild: no-large-elimination guard negatives (p11) *(T9)*
 
 ### Iterative language features (use-case driven)

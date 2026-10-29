@@ -99,17 +99,17 @@ zfn ConcatCongr: EqConcat<
 }"#;
 
 const THEOREM_APPENDNIL: &str = r#"
-theorem AppendNil<U: Universe, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
+theorem ConcatNil<U: Universe, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
     Concat::Apply<U, T, L, List::Nil<U, T>> = L;"#;
 
 const PROOF_WITNESS: &str = r#"
-proof AppendNil { Eq::Refl<U, T, List::Nil<U, T>> }"#;
+proof ConcatNil { Eq::Refl<U, T, List::Nil<U, T>> }"#;
 
 const PROOF_APPEAL: &str = r#"
-proof AppendNil { AppendNil::Apply<U, T, L> }"#;
+proof ConcatNil { ConcatNil::Apply<U, T, L> }"#;
 
 const PROOF_INDUCTION: &str = r#"
-proof AppendNil {
+proof ConcatNil {
     match L as List::AsTrait<U = U, T = T> {
         List::Nil<U, T> => Eq::Refl<U, T, List::Nil<U, T>>,
         List::Cons<U, T, Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> => Eq::Refl<U, T, Tail>,
@@ -478,7 +478,7 @@ fn theorem_parses() {
     let Node::Theorem(def) = one_node(THEOREM_APPENDNIL) else {
         panic!("not a theorem");
     };
-    assert_eq!(id(&def.name), "AppendNil");
+    assert_eq!(id(&def.name), "ConcatNil");
     assert_eq!(def.telescope.bounds.len(), 3);
     match &def.statement {
         Codomain::EqSugar(lhs, rhs) => {
@@ -494,7 +494,7 @@ fn proof_bodies_parse() {
     let Node::Proof(witness) = one_node(PROOF_WITNESS) else {
         panic!("not a proof");
     };
-    assert_eq!(id(&witness.target), "AppendNil");
+    assert_eq!(id(&witness.target), "ConcatNil");
     assert!(matches!(witness.body, crate::syntax::proof::ProofBody::Witness(_)));
 
     let Node::Proof(appeal) = one_node(PROOF_APPEAL) else {
@@ -1636,7 +1636,7 @@ fn theorem_plan(src: &str) -> crate::plan::statement::TheoremPlan {
     crate::analyze::statement::plan_theorem(def).expect("the fixture theorem analyzes")
 }
 
-// ── group 1: the round-trip (the AppendNil flagship surface) ──
+// ── group 1: the round-trip (the ConcatNil flagship surface) ──
 
 #[test]
 fn appendnil_theorem_and_proof_round_trip() {
@@ -1651,7 +1651,7 @@ fn appendnil_theorem_and_proof_round_trip() {
         panic!("expected a theorem then a proof");
     };
     // the theorem: the name, the 3-bound telescope, the Eq-sugar statement.
-    assert_eq!(id(&thm.name), "AppendNil");
+    assert_eq!(id(&thm.name), "ConcatNil");
     assert_eq!(thm.telescope.bounds.len(), 3);
     let Codomain::EqSugar(lhs, rhs) = &thm.statement else {
         panic!("the statement should be EqSugar, got {:?}", thm.statement);
@@ -1665,7 +1665,7 @@ fn appendnil_theorem_and_proof_round_trip() {
     assert_eq!(expr_ident_str(rhs), "L");
     // the proof: names the theorem as its target, eliminates on the
     // telescope's `L`, both arms direct Refl witnesses.
-    assert_eq!(id(&prf.target), "AppendNil");
+    assert_eq!(id(&prf.target), "ConcatNil");
     let ProofBody::Induction(m) = &prf.body else {
         panic!("expected an induction body");
     };
@@ -1686,10 +1686,10 @@ fn proof_by_appeal_parses_as_the_call_surface() {
     // `{Theorem}::Apply<{args}>` expr — ONE appeal representation
     // (full_project §Roadmap's gloss: "by-appeals (`Apply` of another
     // theorem)").
-    let Node::Proof(p) = one_node("proof AppendNil { by ConcatCongr<U, T, L> }") else {
+    let Node::Proof(p) = one_node("proof ConcatNil { by ConcatCongr<U, T, L> }") else {
         panic!("not a proof");
     };
-    assert_eq!(id(&p.target), "AppendNil");
+    assert_eq!(id(&p.target), "ConcatNil");
     let ProofBody::Appeal(Expr::Apply { path, args, .. }) = &p.body else {
         panic!("the by-form should be an appeal, got {:?}", p.body);
     };
@@ -1714,7 +1714,7 @@ fn proof_congr_body_parses_with_the_ret_annotation() {
     // The delegation tactic in proof-body position, with the optional ret
     // annotation (`Z => F<.., Z>: T`, dtt_design's congr BNF).
     let src = r#"
-        proof AppendNil {
+        proof ConcatNil {
             Eq::congr!(H: Concat::Apply<U, T, List::Nil<U, T>, L> = L,
                        Z => Concat::Apply<U, T, L, Z>: List::AsType<U, T>)
         }"#;
@@ -1757,7 +1757,7 @@ fn theorem_statement_eq_sugar_desugars_to_the_four_eq_coordinates() {
     // kernel has the OfTerm alias but not TypeOf), X = the LHS, Y = the
     // RHS. Both projections are carried by the LHS.
     let plan = theorem_plan(THEOREM_APPENDNIL);
-    assert_eq!(id(&plan.name), "AppendNil");
+    assert_eq!(id(&plan.name), "ConcatNil");
     assert_eq!(
         plan.telescope_names
             .iter()

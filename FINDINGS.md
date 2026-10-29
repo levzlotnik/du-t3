@@ -450,7 +450,7 @@ type Compute<Input: ..> = <<Input as TMD<U, T, M>>::TypeInd as TypeFamily<U, T, 
    needed on the Cons **TMD impl** too, not just the Cons arm's family impl — the ATB
    bound check cascades; rustc suggests exactly the clause.
 
-### 7f. The Prop-tier subscription (p17-validated) — Forall, Exists, AppendNil
+### 7f. The Prop-tier subscription (p17-validated) — Forall, Exists, ConcatNil
 
 **Toolchain note**: p17 is the FIRST probe validated under the pin (rustc **1.99.1**,
 edition 2024) — its captures are **T9's golden** (the p01–p16 artifacts stay 1.91.1
@@ -469,7 +469,7 @@ List::AsType<..>>` judgement bounds at every abstract Eq::AsTrait endpoint (the 
 blanket sites re-derived — `pos.rs`'s congr).
 
 **The Forall formation** (the Prop image of `decl zfn`, validated end-to-end as the
-`AppendNil` theorem — `tmp/probe-17/pos.rs`, CLEAN):
+`ConcatNil` theorem — `tmp/probe-17/pos.rs`, CLEAN):
 
 - `AsProp<U, T>: Prop` — **no level params** (p11); the coord scheme survives (U, T as
   ATB coords, L carried by the `Domain` record). `AsTrait: Gate + PropCheck<AsProp<Self::U,
@@ -501,7 +501,7 @@ blanket sites re-derived — `pos.rs`'s congr).
   fiber is guarded `type Prop: Prop`) is the E0046 exhaustiveness witness with constant
   `P0` fibers (p16's constant-fiber analog; unconsumed).
 - **The Cons arm is assumption-heavy — the honest ledger** (all assumed at the arm/TMD impl,
-  discharged at the teeth): the AppendNil recursion clause (the IH source); **Concat's
+  discharged at the teeth): the ConcatNil recursion clause (the IH source); **Concat's
   own recursion clause** (the statement-X normalization — a Prop-tier proof inheriting
   a Type-tier recursion assumption); the F-T4-1 judgement bound on `Tail`; the
   stuck-`Concat::Apply<Tail, Nil>: InferType<Type = ..>` assumption (per-ctor implants cannot
@@ -747,5 +747,5 @@ lines); the golden test pins the substitution.
 | `tmp/probe-14/` | corrected Pi (§7c) validated: pos (clean), pos-specform (verbatim capture → the one bound), wrongtooth (non-vacuous β), neg1 cap / neg2 under-level / neg3 monomorphism (E0271), mixed + mixed-neg (two bounds: direction + relocation) |
 | `tmp/probe-15/` | four-module Pi: open-intro elim/conv (pos clean), motive GAT-param fix, rename sweep (base.rs), subscription refutation (pos-concat-sub E0277 + neg-catchall E0119 + wrongtooth disagreement), Eval dropped (neg-eval E0119 + t-eval-two-ds silent half), abstract-F gap (neg-abstract E0277), hook-where requirement (neg-hook-nowhere), fold-alias normalization tooth |
 | `tmp/probe-16/` | **current baseline** — idempotent kernel + coord-scheme Pi + witness-in-record Concat (pos clean, §8a dead); formation-oldkernel (E0277 `U: LMax<U>` — the motivating capture), spelling1 (E0277 at the GAT value — law 18), neg-keep-rows (E0119), neg-cap (E0277 — cap survives), neg-missing-arm (E0046), neg-rogue-tmd (E0119 — determinism pin), wrongtooth (non-vacuity, prints normalized values), t-nesting (strict levels), t-oldkernel-idem (blanket load-bearing), err-pos-pass1-specform (the two forced deviations) |
-| `tmp/probe-17/` | **Prop-tier subscription (1.99.1 — T9's golden)** — Forall + Exists + AppendNil end-to-end (pos/exists clean; the Cons-arm bounds ledger); the statement-cannot-be-carried-by-the-bounds WF cascade (err-pos-pass1, 14 errs — §8a at the WF level; E0782/E0404 the alias); wrongtooth (non-vacuity: E0277 + E0271, prints the full β cascade); t-pmd-sized (law 19 REAPPEARS at Prop — E0277 size-for-Self); t-prop-bound (the `+ Prop` blanket cost — E0277 ×2); t-proj-filter (E0425 — the filter holds); neg-tier-mismatch (E0277 at the ATB site), neg-no-large-elim (E0277 at the output ATB — the p11 guard), neg-missing-arm (E0046 at the Prop motive), neg-tier-coherence (E0277 + cross-domain note); t-ambient-leak (NON-diagnostic — the X-leak + the ambient-minted TypeFamily; AsWitness capture-don't-build) |
+| `tmp/probe-17/` | **Prop-tier subscription (1.99.1 — T9's golden)** — Forall + Exists + ConcatNil end-to-end (pos/exists clean; the Cons-arm bounds ledger); the statement-cannot-be-carried-by-the-bounds WF cascade (err-pos-pass1, 14 errs — §8a at the WF level; E0782/E0404 the alias); wrongtooth (non-vacuity: E0277 + E0271, prints the full β cascade); t-pmd-sized (law 19 REAPPEARS at Prop — E0277 size-for-Self); t-prop-bound (the `+ Prop` blanket cost — E0277 ×2); t-proj-filter (E0425 — the filter holds); neg-tier-mismatch (E0277 at the ATB site), neg-no-large-elim (E0277 at the output ATB — the p11 guard), neg-missing-arm (E0046 at the Prop motive), neg-tier-coherence (E0277 + cross-domain note); t-ambient-leak (NON-diagnostic — the X-leak + the ambient-minted TypeFamily; AsWitness capture-don't-build) |
 | `tmp/lean-verify/` | Lean 4.35.0 Pi-rule proofs: `verify.lean` (clean), `wrong.lean` (E: Type (u+1) vs Type u) |

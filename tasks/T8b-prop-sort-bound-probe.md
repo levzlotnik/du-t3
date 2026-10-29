@@ -80,7 +80,7 @@ under the pin. Material:
    need an explicit sort bound on `MyProp` under `+ InferProp` (B)? Under S?
    Measure both.
 
-The `Forall`/`AppendNil` material is **out of scope** — T8 validated it
+The `Forall`/`ConcatNil` material is **out of scope** — T8 validated it
 independently of the sort-bound spelling (the statement carries its own bounds;
 `Eq::AsTrait` is not `+ Prop`-bound anywhere in `pos.rs`).
 

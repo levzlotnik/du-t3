@@ -97,7 +97,7 @@ zstruct MyExists: Prop {
 
 ### 3. A proof end-to-end
 
-`theorem AppendNil<U: Univ, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
+`theorem ConcatNil<U: Univ, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
 Concat::Apply<U, T, L, List::Nil<U, T>> = L`, proved by match on `L`:
 
 - **Nil arm**: a `Refl` witness — requires β through `Concat`'s Nil arm to normalize
@@ -165,4 +165,4 @@ have; under `+ Prop`, Eq's own `Refl` could never discharge a `prop` slot
 re-validated under the corrected bound by **T8b**
 (`tasks/T8b-prop-sort-bound-probe.md`, `tmp/probe-17b/`) — its artifacts supersede
 `tmp/probe-17/` as **T9's golden**. The rest of the probe (the projection filter,
-`Exists`, the PropFamily-only hooks, the `AppendNil` proof) is unaffected.
+`Exists`, the PropFamily-only hooks, the `ConcatNil` proof) is unaffected.
