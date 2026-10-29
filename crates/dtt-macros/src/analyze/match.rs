@@ -72,8 +72,6 @@ fn kernel_path(name: &str, span: Span) -> Vec<Ident> {
     ]
 }
 
-// ── the in-scope name table ──
-
 /// The in-scope names at a resolution site (the telescope names minus the
 /// scrutinee, plus the arm's fresh bindings). Every in-scope name prints
 /// PLAINLY at the zfn sites (they are param sites).
@@ -153,9 +151,6 @@ fn site_to_rhs(s: SiteExpr) -> ZfnRhs {
             args: args.into_iter().map(site_to_rhs).collect(),
             span,
         },
-        // the interface/projection spellings never occur at the zfn sites
-        // (resolve_site rejects their surface forms); the shapes keep their
-        // plain printings for completeness.
         SiteExpr::SelfMention { member, span } => ZfnRhs::Path {
             segments: vec![convention::ident("Self", span), member],
             args: Vec::new(),
@@ -178,9 +173,6 @@ fn site_to_rhs(s: SiteExpr) -> ZfnRhs {
                 span,
             }
         }
-        // the zfn analysis never mints the trait projection (resolve_site
-        // only produces plain paths; the form is the statement desugar's
-        // coordinate spelling, T7's) — an internal invariant, kept loud.
         SiteExpr::TraitProj { .. } => {
             unreachable!("the zfn analysis never mints trait projections")
         }
@@ -191,7 +183,6 @@ fn site_to_rhs(s: SiteExpr) -> ZfnRhs {
 /// re-spelled for the zfn sites), the scrutinee, the arms (bindings + RHS +
 /// clauses) — the plan that decides the entire probe-16 Concat emission.
 pub fn plan_zfn(def: &ZfnDef) -> Result<ZfnPlan, Error> {
-    // ── the body: a match, top-level (nested matches + tactics are future). ──
     let m: &Match = match &def.body {
         ZfnBody::Match(m) => m,
         ZfnBody::Expr(e) => {
@@ -211,12 +202,10 @@ pub fn plan_zfn(def: &ZfnDef) -> Result<ZfnPlan, Error> {
         }
     };
 
-    // ── the restated telescope: the shared coord-scheme classification. ──
     let tel = classify_pi_telescope(&def.restated_telescope)?;
     let coords = tel.coords;
     let coord_names: Vec<String> = coords.iter().map(|c| c.name.to_string()).collect();
 
-    // ── the scrutinee: a term arg carrying a `D::AsTrait` membership. ──
     let scrutinee_name = m.scrutinee.to_string();
     let scrutinee_bound = tel
         .fields
@@ -255,8 +244,6 @@ pub fn plan_zfn(def: &ZfnDef) -> Result<ZfnPlan, Error> {
         ));
     }
 
-    // ── the fields, re-spelled for the zfn sites (2-segment membership
-    //    bounds — the emission imports the domains). ──
     let telescope_names: Vec<String> = coord_names
         .iter()
         .cloned()
@@ -268,7 +255,7 @@ pub fn plan_zfn(def: &ZfnDef) -> Result<ZfnPlan, Error> {
     let mut fields: Vec<ZfnField> = Vec::new();
     for b in &def.restated_telescope.bounds {
         if matches!(b.rhs, BoundRhs::Universe { .. } | BoundRhs::Type(_)) {
-            continue; // a coordinate (classified already)
+            continue;
         }
         fields.push(ZfnField {
             name: b.ident.clone(),
@@ -278,8 +265,6 @@ pub fn plan_zfn(def: &ZfnDef) -> Result<ZfnPlan, Error> {
         });
     }
 
-    // ── the scrutinee's coord VALUES (a coordinated spelling carries the
-    //    domain's leading coord — the level the arms' kernel hooks carry). ──
     if m.scrutinee_ty.args.is_empty() {
         return Err(analyze_err(
             format!(
@@ -300,7 +285,6 @@ pub fn plan_zfn(def: &ZfnDef) -> Result<ZfnPlan, Error> {
         coord_values.push(site_to_rhs(resolve_site(e, &base_scope)?));
     }
 
-    // ── the arms. ──
     let arm_base = Scope {
         names: coord_names
             .iter()
@@ -331,8 +315,6 @@ pub fn plan_zfn(def: &ZfnDef) -> Result<ZfnPlan, Error> {
         arms.push(arm_plan);
     }
 
-    // ── the emission's domain imports: the scrutinee's domain, the decl,
-    //    and every other domain a bound or the RHS mentions (deduped). ──
     let mut import_domains: Vec<Ident> = vec![scrutinee_domain.clone(), def.decl.clone()];
     for f in &fields {
         collect_bound_domains(&f.bound, &mut import_domains);
@@ -369,8 +351,6 @@ pub fn plan_zfn(def: &ZfnDef) -> Result<ZfnPlan, Error> {
         arms,
     })
 }
-
-// ── the fields ──
 
 /// One term-arg bound, re-spelled for the zfn sites: a `D::AsTrait<..>`
 /// membership prints 2-segment (`{D}::AsTrait<..>` — the emission imports
@@ -418,8 +398,6 @@ fn as_trait_bound(r: &crate::syntax::expr::AsTraitRef, scope: &Scope) -> Result<
     })
 }
 
-// ── the arms ──
-
 /// The per-arm resolution context: the scope (the telescope names minus the
 /// scrutinee + the arm's bindings), the direct-form classification tables,
 /// and the clause accumulator (the absorbers).
@@ -449,8 +427,6 @@ fn plan_arm(
     scrutinee_domain: &Ident,
     base: &Scope,
 ) -> Result<ZfnArm, Error> {
-    // the pattern's domain prefix (optional at the surface) must name the
-    // scrutinee's domain.
     if let Some(d) = &arm.pattern.domain {
         if d.to_string() != scrutinee_domain.to_string() {
             return Err(analyze_err(
@@ -463,9 +439,6 @@ fn plan_arm(
         }
     }
 
-    // ── the pattern args: a prefix of coordinate re-instantiations (each
-    //    must equal the scrutinee's corresponding coord VALUE — the ctor
-    //    point inherits the scrutinee's coords), then the fresh bindings. ──
     let mut bindings: Vec<ZfnBinding> = Vec::new();
     let mut scope = base.clone();
     let mut seen_coords = 0usize;
@@ -509,8 +482,6 @@ fn plan_arm(
                 seen_coords += 1;
             }
             CtorArg::Binding(b) => {
-                // name hygiene: no fixed-name collisions, no telescope
-                // shadowing, pairwise distinct in the arm.
                 check_pi_fixed(&b.ident)?;
                 if scope.contains(&b.ident) {
                     return Err(analyze_err(
@@ -534,7 +505,6 @@ fn plan_arm(
         }
     }
 
-    // ── the RHS: an expr (nested matches + tactics are future slices). ──
     let rhs_expr = match &arm.rhs {
         ZfnBody::Expr(e) => e,
         ZfnBody::Match(inner) => {
@@ -553,7 +523,6 @@ fn plan_arm(
         }
     };
 
-    // ── the RHS resolution: the IH detection + the clause minting. ──
     let n_fields = def
         .restated_telescope
         .bounds
@@ -684,8 +653,6 @@ impl ArmCtx {
         let record_args: &[Expr] = if args.len() == self.n_fields {
             args
         } else if args.len() == n_coords + self.n_fields {
-            // the fully explicit form: the coord prefix must name the
-            // ambient coordinates, in order.
             for (i, a) in args[..n_coords].iter().enumerate() {
                 let ok = matches!(a, Expr::Ident(id) if id.to_string() == self.coord_names[i]);
                 if !ok {
@@ -722,16 +689,11 @@ impl ArmCtx {
             ));
         };
 
-        // resolve (nested calls allowed — each mints its own clause).
         let resolved = record_args
             .iter()
             .map(|a| self.resolve(a))
             .collect::<Result<Vec<_>, _>>()?;
 
-        // the classification: DIRECT-FORM iff every record arg is a bare
-        // in-scope BINDING or CAPTURE ident (the per-binding absorber
-        // clause's own coordinates); any synthesized arg is MODIFIED-ARGS
-        // (the per-call-site clause keyed by the actual coordinates).
         let direct_form = resolved.iter().all(|r| {
             r.plain_ident()
                 .map(|id| {
@@ -741,7 +703,6 @@ impl ArmCtx {
                 .unwrap_or(false)
         });
 
-        // the clause (the absorber), deduped by the canonical coordinates.
         let key = resolved.iter().map(|r| r.key()).collect::<Vec<_>>().join(", ");
         if !self.clauses.iter().any(|c| c.key == key) {
             self.clauses.push(ZfnClause {
@@ -758,8 +719,6 @@ impl ArmCtx {
         })))
     }
 }
-
-// ── the domain import collection ──
 
 /// The multi-segment path heads a resolved bound mentions — the domains the
 /// emission imports (`use crate::{..}`) for the verbatim spellings. The

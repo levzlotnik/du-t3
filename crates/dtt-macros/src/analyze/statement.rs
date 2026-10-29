@@ -56,7 +56,6 @@ fn analyze_err(msg: impl Into<String>, span: Span) -> Error {
 /// module tree are T9's, after the T8 probe's ruling); only the names are
 /// collected, as the statement's scope table.
 pub fn plan_theorem(def: &TheoremDef) -> Result<TheoremPlan, Error> {
-    // ── the telescope: pairwise-distinct names, in order (the scope). ──
     let mut telescope_names: Vec<Ident> = Vec::new();
     for b in &def.telescope.bounds {
         let name = b.ident.to_string();
@@ -70,13 +69,10 @@ pub fn plan_theorem(def: &TheoremDef) -> Result<TheoremPlan, Error> {
     }
     let scope: Vec<String> = telescope_names.iter().map(|n| n.to_string()).collect();
 
-    // ── the statement desugar / pass-through. ──
     let statement = match &def.statement {
         Codomain::EqSugar(lhs, rhs) => {
             let x = resolve(lhs, &scope)?;
             let y = resolve(rhs, &scope)?;
-            // U — the level of the equated terms' type: `dtt::OfTerm<A>`
-            // (the kernel alias; dtt_design_rework: `univ::OfTerm<Expr1>`).
             let span = lhs.span();
             let u = SiteExpr::Path {
                 segments: vec![
@@ -86,8 +82,6 @@ pub fn plan_theorem(def: &TheoremDef) -> Result<TheoremPlan, Error> {
                 args: vec![x.clone()],
                 span,
             };
-            // T — the equated terms' type: `<A as dtt::InferType>::Type`
-            // (the rework's `TypeOf<A>`; the kernel spells the expansion).
             let t = SiteExpr::TraitProj {
                 of: Box::new(x.clone()),
                 path: vec![
@@ -113,13 +107,6 @@ pub fn plan_theorem(def: &TheoremDef) -> Result<TheoremPlan, Error> {
                     }),
                 })
                 .collect::<Result<Vec<_>, Error>>()?;
-            // The kernel Eq domain is `dtt::`-rooted — the desugar target's
-            // own domain (the same spelling the T5 EqSugar refusal reports;
-            // convention::kernel::EQ, a reserved name — `check_pi_fixed`
-            // bars it as a telescope param). Every other domain is
-            // user-crate-rooted (the decl zfn codomain's rule: the
-            // convention places the emitted domains at the user crate's
-            // root).
             let root = if r.domain.to_string() == convention::kernel::EQ {
                 convention::kernel::CRATE
             } else {

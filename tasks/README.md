@@ -17,7 +17,7 @@ needs nothing else from the conversation. Canon (all on disk, read-only for suba
   `tmp/probe-*/` artifacts remain 1.91.1-validated). `cargo build` / `cargo test` at
   the workspace root — plain cargo resolves to the pin inside the repo.
 - The delegating agent verifies each result before reporting back: re-runs the build/tests,
-  checks the touched-file set, spot-checks the golden comparison.
+  checks the touched-file set.
 
 ## Dependency graph
 

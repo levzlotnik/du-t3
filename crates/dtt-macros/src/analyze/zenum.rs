@@ -4,12 +4,10 @@
 //! decides EVERYTHING; emit is a pure printer).
 //!
 //! The rulings encoded (FINDINGS §2, §9):
-//!   - the golden's promotion machinery is the **plain form**: `AsTrait:
-//!     Gate` (no `TypeCheck` supertrait), the plain promotion blanket
-//!     `impl<I: Intro> AsTrait for I`, and the InferType blanket over
-//!     `AsTrait` members (`impl<L: AsTrait> InferType for L`) — the doc
-//!     form's supertrait + assumed bound was p04's *falsified* prediction; the
-//!     probes landed on plain (p02/p06/p07, machine-checked);
+//!   - `AsTrait: Gate + TypeCheck<AsType<Self coords>>` — the exact typing
+//!     judgement as a supertrait of every emitted `::AsTrait` (the axiom,
+//!     dtt_design §domain); the promotion blanket carries the
+//!     corresponding assumed `TypeCheck` bound (p04-validated);
 //!   - **InferType policy** (law 5): a telescope (coords) ⇒ the domain-wide
 //!     blanket (abstract endpoints demand `X: TypeCheck<AsType<..>>`);
 //!     a fixed-level telescope-less domain ⇒ per-ctor implants (E0119
@@ -55,8 +53,6 @@ fn analyze_err(msg: impl Into<String>, span: Span) -> Error {
 /// recursive-ctor detection, the level, the InferType policy — the plan that
 /// decides the entire emission.
 pub fn plan_zenum(def: &ZenumDef) -> Result<ZenumPlan, Error> {
-    // ── name hygiene: the coords + ctors must be pairwise distinct and
-    //    must not collide with the fixed names of the emitted module tree.
     let mut names: HashSet<String> = HashSet::new();
     for b in &def.telescope.bounds {
         check_fixed(&b.ident)?;
@@ -74,8 +70,6 @@ pub fn plan_zenum(def: &ZenumDef) -> Result<ZenumPlan, Error> {
         }
     }
 
-    // ── the telescope → coords (Universe | Type<..> | TypeCheck<..> only;
-    //    self- and cross-domain membership is the CTOR args' form here).
     let mut coords: Vec<ZCoord> = Vec::new();
     let coord_names: Vec<String> = def
         .telescope
@@ -87,24 +81,10 @@ pub fn plan_zenum(def: &ZenumDef) -> Result<ZenumPlan, Error> {
         coords.push(coord_plan(b, &coord_names)?);
     }
 
-    // ── the declared level.
     let level = level_plan(&def.level, &def.telescope.bounds)?;
 
-    // ── the InferType policy (law 5). The probes' ruling was coords ⇒ the
-    //    domain-wide blanket (abstract endpoints demand
-    //    `X: TypeCheck<AsType<..>>`); **[T4 rustc finding — E0210]** the
-    //    crate split orphan-blocks that blanket in the user crate (a
-    //    foreign trait over a generic Self has no local type in covered
-    //    position; it was legal in the single-file probes only because
-    //    `InferType` was local there). Every user-crate zenum uses the
-    //    p07 Nat fallback — per-ctor implants (concrete-headed, always
-    //    orphan-legal); an abstract member needing the judgement carries
-    //    `+ dtt::InferType<Type = ..>` explicitly (rustc's suggested
-    //    spelling, probe-06's err-noblanket capture).
     let infer_type = InferTypePolicy::PerCtor;
 
-    // ── the ctors: coord re-instantiations + fresh bindings; recursion
-    //    detection on self-domain AsTrait bounds.
     let ctors = def
         .ctors
         .iter()
@@ -120,8 +100,6 @@ pub fn plan_zenum(def: &ZenumDef) -> Result<ZenumPlan, Error> {
         infer_type,
     })
 }
-
-// ── the telescope ──
 
 /// One telescope bound → a plan coord (the AsType param + the ATB decl,
 /// resolved for their two sites).
@@ -186,8 +164,6 @@ fn coord_plan(b: &Bound, coord_names: &[String]) -> Result<ZCoord, Error> {
     })
 }
 
-// ── the level ──
-
 fn level_plan(level: &LevelExpr, bounds: &[Bound]) -> Result<ZLevel, Error> {
     match level {
         LevelExpr::Const { level, span } => match level.kind {
@@ -238,8 +214,6 @@ fn level_plan(level: &LevelExpr, bounds: &[Bound]) -> Result<ZLevel, Error> {
     }
 }
 
-// ── the ctors ──
-
 fn ctor_plan(c: &Ctor, def: &ZenumDef, coord_names: &[String]) -> Result<ZCtor, Error> {
     if let Some(target) = &c.target {
         return Err(analyze_err(
@@ -252,8 +226,6 @@ fn ctor_plan(c: &Ctor, def: &ZenumDef, coord_names: &[String]) -> Result<ZCtor, 
         ));
     }
 
-    // the leading plain args re-instantiate the coords, in telescope order;
-    // everything after is a fresh binding.
     let mut args: Vec<ZArg> = Vec::new();
     let mut seen_coords = 0usize;
     for a in &c.args {
@@ -325,7 +297,6 @@ fn ctor_plan(c: &Ctor, def: &ZenumDef, coord_names: &[String]) -> Result<ZCtor, 
         ));
     }
 
-    // distinct binding names within the ctor.
     let mut seen: HashSet<String> = HashSet::new();
     for a in &args {
         if let ZArg::Binding { name, span, .. } = a {
@@ -362,10 +333,6 @@ fn binding_bound(
         BoundRhs::AsTrait(r) => {
             let recursive = r.domain.to_string() == def.name.to_string();
             let args = as_trait_args(r, coord_names, span)?;
-            // the implant site: `crate::{Domain}::AsTrait<..>` — the
-            // p02/p07 golden's self-domain spelling (the emitted module is
-            // rooted at the user crate); cross-domain membership is
-            // crate-rooted at both sites.
             let implant = SiteBound {
                 chain: vec![vec![
                     convention::ident(convention::user::CRATE, span),
@@ -375,9 +342,6 @@ fn binding_bound(
                 args: args.clone(),
                 span,
             };
-            // the motive-GAT/conv site: self-domain membership spells
-            // `super::AsTrait<..>` (p16:168 — elim and conv are children of
-            // the domain module).
             let gat = SiteBound {
                 chain: if recursive {
                     vec![vec![
@@ -539,22 +503,18 @@ fn resolve_level(
     }
 }
 
-// ── the fixed-name guard ──
-
 /// A surface name that would collide with a fixed name of the emission —
 /// the module tree's items, the minted params, the kernel traits the
 /// emission imports unqualified, and the level constants (they parse as
 /// level constants and can never name a coordinate) — is rejected.
 fn check_fixed(id: &Ident) -> Result<(), Error> {
     const FIXED: &[&str] = &[
-        // the module tree
         convention::modules::FORMATION,
         convention::modules::INTRO,
         convention::modules::ELIM,
         convention::modules::CONV,
         convention::members::SEALED,
         convention::members::SEAL,
-        // the emitted traits / carriers
         convention::traits::GATE,
         convention::traits::AS_TRAIT,
         convention::traits::AS_TYPE,
@@ -566,19 +526,16 @@ fn check_fixed(id: &Ident) -> Result<(), Error> {
         convention::traits::PROP_MOTIVE,
         convention::traits::TYPE_IND,
         convention::traits::PROP_IND,
-        // the minted params
         convention::minted::INTRO_PARAM,
         convention::minted::BLANKET_PARAM,
         convention::minted::POINT_PARAM,
         convention::minted::MOTIVE_PARAM,
-        // the kernel traits the emission imports unqualified
         convention::kernel::UNIV,
         convention::kernel::TYPE,
         convention::kernel::TYPE_CHECK,
         convention::kernel::INFER_UNIV,
         convention::kernel::INFER_TYPE,
         convention::kernel::PROP_ATB,
-        // the level constants (they lex as level constants, never as names)
         convention::kernel::L0,
         convention::kernel::L1,
         convention::kernel::L2,
@@ -601,8 +558,6 @@ fn check_fixed(id: &Ident) -> Result<(), Error> {
         Ok(())
     }
 }
-
-// ── the small stamps ──
 
 /// A kernel path segment pair: `dtt::{name}`.
 fn kernel_path(name: &str, span: Span) -> Vec<Ident> {

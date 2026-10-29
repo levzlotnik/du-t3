@@ -85,7 +85,6 @@ enum TaggedBound<'a> {
 /// resolved per site, the p10 laws checked — the plan that decides the
 /// entire emission.
 pub fn plan_zstruct(def: &ZstructDef) -> Result<ZstructPlan, Error> {
-    // ── pass 1: tag the telescope (the coords) ──
     let mut tagged: Vec<(&Bound, TaggedBound)> = Vec::new();
     for b in &def.telescope.bounds {
         let tag = match &b.rhs {
@@ -112,10 +111,6 @@ pub fn plan_zstruct(def: &ZstructDef) -> Result<ZstructPlan, Error> {
         tagged.push((b, tag));
     }
 
-    // ── name hygiene: the coords + members must be pairwise distinct and
-    //    must not collide with the fixed names of the emitted module tree
-    //    (an ATB or alias minted from a colliding surface name would
-    //    shadow the convention's items — E0428/E0659 downstream).
     let mut names: HashSet<String> = HashSet::new();
     for (b, _) in &tagged {
         check_fixed(&b.ident)?;
@@ -134,11 +129,8 @@ pub fn plan_zstruct(def: &ZstructDef) -> Result<ZstructPlan, Error> {
         }
     }
 
-    // ── the declared level (the AsType `Type<{level}>` / Data's Univ /
-    //    the elim hook's InU) ──
     let level = level_plan(&def.level, &tagged)?;
 
-    // ── pass 2: resolve every bound and expr per site ──
     let coords = tagged
         .iter()
         .map(|(b, tag)| coord_plan(b, tag, &names))
@@ -199,8 +191,6 @@ fn check_fixed(id: &Ident) -> Result<(), Error> {
         Ok(())
     }
 }
-
-// ── the level ──
 
 /// The declared level, resolved for its three sites: a constant prints
 /// `dtt::Lx` at every site (the p10 `crate::univ::L0` spelling, routed
@@ -269,8 +259,6 @@ fn kernel_level_site(name: &str, span: Span) -> SiteExpr {
     }
 }
 
-// ── the coords ──
-
 /// One telescope bound → a plan coord: the AsType param spelling, the
 /// ATB-decl spelling of its bound, and the mod-root alias (the coord's own
 /// ident — minted uniformly, the 2026-10-26 author ruling).
@@ -325,8 +313,6 @@ fn coord_plan(
     })
 }
 
-// ── the members ──
-
 fn member_plan(m: &SurfaceMember, names: &HashSet<String>) -> Result<Member, Error> {
     match m {
         SurfaceMember::TypeField { name, bound, span } => Ok(Member::Field {
@@ -366,10 +352,6 @@ fn member_plan(m: &SurfaceMember, names: &HashSet<String>) -> Result<Member, Err
             bound,
             span,
         } => {
-            // p10 law 7: GAT bounds are ATB mentions — a bare `Self`
-            // argument detonates E0277 twice (the Interface-Self ≠
-            // Data-Self transport + a Sized failure; FINDINGS §5). Reject
-            // it at the surface, where the fix is visible.
             for arg in &bound.args {
                 let e = match arg {
                     AsArg::Expr(e) => e,
@@ -412,8 +394,6 @@ fn resolve_sites(e: &Expr, names: &HashSet<String>) -> SiteExprs {
         proj: resolve_expr(e, names, Site::Proj),
     }
 }
-
-// ── the re-spelling table ──
 
 /// A level expr at a site: constants print as kernel paths (`dtt::L0`);
 /// parameters must name a coordinate (plain at Param, `Self::`-mentioned
@@ -494,8 +474,6 @@ fn mention(member: Ident, site: Site) -> SiteExpr {
     }
 }
 
-// ── bounds ──
-
 /// Resolve a surface trait bound for one site. Trait names are user-crate
 /// traits — `crate::`-prefixed (the p10 spelling, pos.rs:615) — and the
 /// args re-spell per the site. The `?Sized` relaxation is dropped (p10 law
@@ -539,10 +517,6 @@ fn kernel_bound(name: &str, span: Span) -> SiteBound {
         span,
     }
 }
-
-// ══════════════════════════════════════════════════════════════════════════
-// T5 — the decl zfn slice: the coord-scheme Pi (probe-16's ListBinOp)
-// ══════════════════════════════════════════════════════════════════════════
 
 /// The two re-spelling sites of the Pi's telescope: plain at the param
 /// positions (`AsType`/`Domain`/`TypeFamily`/`TypeMotiveDomain` params, the
@@ -590,8 +564,6 @@ pub(crate) struct PiTelescope {
 pub(crate) fn classify_pi_telescope(
     telescope: &crate::syntax::telescope::Telescope,
 ) -> Result<PiTelescope, Error> {
-    // ── name hygiene: coords + fields pairwise distinct, no fixed-name
-    //    collisions with the emitted module tree.
     let mut names: HashSet<String> = HashSet::new();
     for b in &telescope.bounds {
         check_pi_fixed(&b.ident)?;
@@ -603,7 +575,6 @@ pub(crate) fn classify_pi_telescope(
         }
     }
 
-    // ── pass 1: tag the telescope (coords vs term args). ──
     let mut tagged: Vec<(&Bound, PiTag)> = Vec::new();
     for b in &telescope.bounds {
         let tag = match &b.rhs {
@@ -640,7 +611,6 @@ pub(crate) fn classify_pi_telescope(
         .collect();
     let coord_names: Vec<String> = tagged.iter().map(|(b, _)| b.ident.to_string()).collect();
 
-    // ── pass 2: resolve — the coords, the record fields, the level pieces. ──
     let mut coords: Vec<PiCoord> = Vec::new();
     let mut fields: Vec<PiField> = Vec::new();
     let mut pieces: Vec<LevelTree> = Vec::new();
@@ -654,7 +624,6 @@ pub(crate) fn classify_pi_telescope(
                     param_bound: kernel_bound(convention::kernel::UNIV, span),
                     atb_bound: kernel_bound(convention::kernel::UNIV, span),
                 });
-                // the parse rule: `x: Univ` → contributes x.
                 pieces.push(LevelTree::Param {
                     name: b.ident.clone(),
                     span: b.ident.span(),
@@ -677,8 +646,6 @@ pub(crate) fn classify_pi_telescope(
                     param_bound: param,
                     atb_bound: atb,
                 });
-                // the COORD rule: `x: Type<W>` → contributes W (the old
-                // bound-binder `Succ<W>` rule is DEAD — p16 ruling 1).
                 pieces.push(pi_level_leaf(level, &univ_coords)?);
             }
             PiTag::Member(r) => {
@@ -687,7 +654,6 @@ pub(crate) fn classify_pi_telescope(
                     span,
                     bound: pi_as_trait_bound(r, &coord_names, PiSite::Param)?,
                 });
-                // the parse rule: `x: D::AsTrait<..>` → OfType<D::AsType<..>>.
                 pieces.push(LevelTree::OfType {
                     inner: pi_as_type_expr(r, &coord_names)?,
                     span: r.span,
@@ -703,7 +669,6 @@ pub(crate) fn classify_pi_telescope(
                         span,
                     },
                 });
-                // the parse rule: `x: TypeCheck<Expr>` → OfType<Expr>.
                 pieces.push(LevelTree::OfType {
                     inner: pi_resolve_expr(ty, &coord_names, PiSite::Param)?,
                     span: ty.span(),
@@ -724,14 +689,11 @@ pub(crate) fn classify_pi_telescope(
 /// per-site, the level fold + its bounds ledger — the plan that decides the
 /// entire probe-16 ListBinOp emission.
 pub fn plan_decl_zfn(def: &DeclZfnDef) -> Result<DeclZfnPlan, Error> {
-    // ── the shared coord-scheme classification (name hygiene, coords,
-    //    fields, the fold pieces) — T6's restated zfn telescope shares it.
     let tel = classify_pi_telescope(&def.telescope)?;
     let coords = tel.coords;
     let fields = tel.fields;
     let coord_names = tel.coord_names;
 
-    // ── the codomain — per-site resolved; the return piece joins the fold. ──
     let mut pieces = tel.pieces;
     let codomain = match &def.codomain {
         Codomain::AsTrait(r) => {
@@ -746,11 +708,6 @@ pub fn plan_decl_zfn(def: &DeclZfnDef) -> Result<DeclZfnPlan, Error> {
             }
         }
         Codomain::EqSugar(lhs, rhs) => {
-            // The DESUGAR (the spec's site): `A = B` ↝
-            // `dtt::Eq::AsTrait<X = A, Y = B>` — the kernel's Eq domain,
-            // with the value coordinates spelled from the sugar's sides.
-            // The Prop-tier Pi itself (the impredicative Forall, p11) is a
-            // later slice — report the desugared spelling with the refusal.
             let x = pi_resolve_expr(lhs, &coord_names, PiSite::Param)?;
             let y = pi_resolve_expr(rhs, &coord_names, PiSite::Param)?;
             return Err(analyze_err(
@@ -766,7 +723,6 @@ pub fn plan_decl_zfn(def: &DeclZfnDef) -> Result<DeclZfnPlan, Error> {
         }
     };
 
-    // ── the level fold: dedup, the raw tree, the bounds ledger. ──
     if pieces.is_empty() {
         return Err(analyze_err(
             "the level fold is empty — a Type-tier Pi must contribute at least one level \
@@ -776,9 +732,6 @@ pub fn plan_decl_zfn(def: &DeclZfnDef) -> Result<DeclZfnPlan, Error> {
     }
     let fold = level_fold::fold(pieces);
 
-    // ── emission law 4: every InU alias parameter must appear in the alias
-    //    body (E0091) — the coord scheme expects each type coordinate to be
-    //    carried by some OfType piece.
     let mut mentioned: Vec<String> = Vec::new();
     fold.tree.mentions(&mut mentioned);
     for c in &coords {
@@ -805,8 +758,6 @@ pub fn plan_decl_zfn(def: &DeclZfnDef) -> Result<DeclZfnPlan, Error> {
         fold,
     })
 }
-
-// ── the decl zfn site table ──
 
 /// Resolve one surface expr at a Pi site: a telescope coordinate becomes
 /// the site's mention (plain at params, `Self::` at the AsTrait/Interface
@@ -1011,22 +962,18 @@ fn pi_as_type_expr(r: &AsTraitRef, coord_names: &[String]) -> Result<SiteExpr, E
     })
 }
 
-// ── the fixed-name guard (the Pi's module tree) ──
-
 /// A surface name that would collide with a fixed name of the Pi's emission
 /// — the module tree's items, the minted ATB/param names, and the kernel
 /// traits the emission imports unqualified — is rejected. (Shared with the
 /// zfn slice's pattern bindings — T6.)
 pub(crate) fn check_pi_fixed(id: &Ident) -> Result<(), Error> {
     const FIXED: &[&str] = &[
-        // the module tree
         convention::modules::FORMATION,
         convention::modules::INTRO,
         convention::modules::ELIM,
         convention::modules::CONV,
         convention::members::SEALED,
         convention::members::SEAL,
-        // the emitted traits / carriers / aliases
         convention::traits::GATE,
         convention::traits::AS_TRAIT,
         convention::traits::AS_TYPE,
@@ -1039,12 +986,10 @@ pub(crate) fn check_pi_fixed(id: &Ident) -> Result<(), Error> {
         convention::traits::TYPE_MOTIVE_DOMAIN,
         convention::minted::IN_U,
         convention::minted::APPLY,
-        // the minted params / ATBs
         convention::minted::M,
         convention::minted::INPUT,
         convention::minted::APPLY_F,
         convention::minted::IFACE_PARAM,
-        // the kernel traits the emission imports unqualified
         convention::kernel::UNIV,
         convention::kernel::TYPE,
         convention::kernel::TYPE_CHECK,
@@ -1056,11 +1001,6 @@ pub(crate) fn check_pi_fixed(id: &Ident) -> Result<(), Error> {
         convention::kernel::LSUCC,
         convention::kernel::SUCC,
         convention::kernel::EQ,
-        // NOTE: the level constants (`L0`/`L1`/`L2`) are NOT guarded here —
-        // unlike the zenum slice, this emission never imports them
-        // unqualified (a `Const` fold leaf prints `dtt::Lx`, fully
-        // qualified), so the golden's own `L1`/`L2` term-arg names are
-        // legal surface (p16:279's telescope).
         "dtt",
         "crate",
         "super",

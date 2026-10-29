@@ -23,8 +23,6 @@
 
 pub mod univ;
 
-// `Eq` is the kernel's domain-module spelling (`Eq::AsTrait`, `Eq::Refl`, …
-// downstream); the file layout spells the file lowercase.
 #[path = "eq.rs"]
 #[allow(non_snake_case)]
 pub mod Eq;

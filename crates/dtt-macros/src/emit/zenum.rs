@@ -58,18 +58,12 @@ pub(crate) fn emit(plan: &ZenumPlan) -> TokenStream {
     let type_ind = convention::ident(traits::TYPE_IND, span);
     let prop_ind = convention::ident(traits::PROP_IND, span);
 
-    // the re-exports: the golden's ctor list is sorted (p07:152
-    // `pub use intro::{Cons, Nil};`), the elim list is p15:451's.
     let mut ctor_names: Vec<Ident> = plan.ctors.iter().map(|c| c.name.clone()).collect();
     ctor_names.sort_by_key(|i| i.to_string());
 
     spans::item(
         span,
         quote_spanned! { span =>
-            // Domain modules are PascalCase (the convention: `List`, `Nat`)
-            // — the kernel's own `Eq` module carries the same allow
-            // (crates/dtt/src/lib.rs); the probes ran under file-level
-            // allows.
             #[allow(non_snake_case)]
             pub mod #name {
                 #sealed
@@ -86,8 +80,6 @@ pub(crate) fn emit(plan: &ZenumPlan) -> TokenStream {
         },
     )
 }
-
-// ── the shared site printers ──
 
 /// Print a resolved site expr. `unqual` strips a leading `dtt::` from
 /// kernel paths — the modules import exactly the names they spell
@@ -108,9 +100,6 @@ fn expr_tokens(e: &SiteExpr, unqual: bool) -> TokenStream {
         SiteExpr::SelfMention { member, .. } => {
             quote_spanned! { span => Self :: #member }
         }
-        // the zenum analysis never mints these (no interface, no mod-root
-        // projection sites; the trait projection is the statement
-        // desugar's coordinate form — T7/T9's, never a zenum site's).
         SiteExpr::InterfaceProj { .. } | SiteExpr::AsTraitProj { .. } | SiteExpr::TraitProj { .. } => {
             quote_spanned! { span => compile_error!("zenum: unresolvable site expr") }
         }
@@ -219,8 +208,6 @@ fn dtt_use(names: &BTreeSet<String>, span: Span) -> TokenStream {
     quote_spanned! { span => use #dtt::{#(#idents),*}; }
 }
 
-// ── the small plan stamps ──
-
 /// The ctor's binding args (the motive-GAT params + the IH sources).
 fn bindings(c: &ZCtor) -> impl Iterator<Item = (Ident, Span, &ZBound)> {
     c.args.iter().filter_map(|a| match a {
@@ -296,8 +283,6 @@ fn motive_head(sort_motive: &Ident, coords: &[ZCoord], span: Span) -> TokenStrea
     }
 }
 
-// ── formation ──
-
 fn formation_mod(plan: &ZenumPlan) -> TokenStream {
     let span = plan.span;
     let m = convention::ident(modules::FORMATION, span);
@@ -322,11 +307,9 @@ fn formation_body(plan: &ZenumPlan) -> TokenStream {
     let core = convention::ident(carrier::CORE, span);
     let marker = convention::ident(carrier::MARKER, span);
 
-    // the imports: the golden's unqualified style — the module uses exactly
-    // the kernel names its bounds and impls spell unqualified.
     let mut used: BTreeSet<String> = BTreeSet::new();
-    used.insert(kernel::INFER_UNIV.to_string()); // the InferUniv impl (both goldens)
-    used.insert(kernel::TYPE_CHECK.to_string()); // the AsTrait judgement supertrait
+    used.insert(kernel::INFER_UNIV.to_string());
+    used.insert(kernel::TYPE_CHECK.to_string());
     scan_bounds(&mut used, plan.coords.iter().map(|c| &c.param_bound));
     scan_bounds(&mut used, plan.coords.iter().map(|c| &c.atb_bound));
     let dtt_use = dtt_use(&used, span);
@@ -337,7 +320,6 @@ fn formation_body(plan: &ZenumPlan) -> TokenStream {
 
     let gate = shared::gate(span);
 
-    // AsType: the coords as bounded params, the fn-pointer carrier.
     let as_type = convention::ident(traits::AS_TYPE, span);
     let param_list = plan
         .coords
@@ -362,10 +344,6 @@ fn formation_body(plan: &ZenumPlan) -> TokenStream {
         },
     );
 
-    // the `Type<{level}>` impl and InferUniv — the golden's two spellings:
-    // a constant level prints `impl dtt::Type<dtt::Lx> for AsType {}`
-    // (p07:334, fully qualified); a parameter level prints
-    // `impl<..> Type<{coord}> for AsType<..>` (p07:105, imported).
     let (type_impl, infer_univ_impl) = match &plan.level {
         ZLevel::Const { name, span: lspan } => {
             let lx = convention::ident(name, *lspan);
@@ -409,8 +387,6 @@ fn formation_body(plan: &ZenumPlan) -> TokenStream {
         }
     };
 
-    // AsTrait: the seal, the term's exact typing judgement, and the coords
-    // as ATBs (the design convention; dtt_design_rework §zenum).
     let as_trait = convention::ident(traits::AS_TRAIT, span);
     let gate_i = convention::ident(traits::GATE, span);
     let type_check = convention::ident(kernel::TYPE_CHECK, span);
@@ -446,8 +422,6 @@ fn formation_body(plan: &ZenumPlan) -> TokenStream {
     }
 }
 
-// ── intro ──
-
 fn intro_mod(plan: &ZenumPlan) -> TokenStream {
     let span = plan.span;
     let m = convention::ident(modules::INTRO, span);
@@ -468,10 +442,6 @@ fn intro_body(plan: &ZenumPlan) -> TokenStream {
     let marker = convention::ident(carrier::MARKER, span);
     let phantom = convention::ident(carrier::PHANTOM_DATA, span);
 
-    // the imports: the kernel names the module spells unqualified — the
-    // coords' two bound spellings and the ctor bindings' implant bounds.
-    // A telescope-less domain whose bounds are all membership bounds
-    // (p07's Nat) imports nothing but the carrier.
     let mut used: BTreeSet<String> = BTreeSet::new();
     scan_bounds(&mut used, plan.coords.iter().map(|c| &c.param_bound));
     scan_bounds(&mut used, plan.coords.iter().map(|c| &c.atb_bound));
@@ -484,8 +454,6 @@ fn intro_body(plan: &ZenumPlan) -> TokenStream {
         #dtt_use
     };
 
-    // the intro-local seal (emission law 1: `sealed` at the domain root is
-    // the AsTrait gate's; the Intro trait carries its own).
     let sealed = convention::ident(members::SEALED, span);
     let seal_intro = convention::ident(traits::SEAL_INTRO, span);
     let sealed_mod = spans::item(
@@ -497,7 +465,6 @@ fn intro_body(plan: &ZenumPlan) -> TokenStream {
         },
     );
 
-    // Intro: the formation Gate + the intro-local seal, the coords as ATBs.
     let intro_t = convention::ident(traits::INTRO, span);
     let formation_m = convention::ident(modules::FORMATION, span);
     let gate = convention::ident(traits::GATE, span);
@@ -519,8 +486,6 @@ fn intro_body(plan: &ZenumPlan) -> TokenStream {
         },
     );
 
-    // the ctors: the golden's layout — every carrier struct first, then
-    // each ctor's implant group (p07:125-150).
     let structs = plan
         .ctors
         .iter()
@@ -548,7 +513,6 @@ fn ctor_struct(plan: &ZenumPlan, c: &ZCtor) -> TokenStream {
     let args = arg_names(c);
     let carrier = carrier_ty(&args, span);
     let params = if plan.coords.is_empty() {
-        // the telescope-less shape: each arg carries its bound.
         let pieces = c
             .args
             .iter()
@@ -566,7 +530,6 @@ fn ctor_struct(plan: &ZenumPlan, c: &ZCtor) -> TokenStream {
             quote_spanned! { span => <#(#pieces),*> }
         }
     } else {
-        // the coordinated shape: bound-free params.
         if args.is_empty() {
             TokenStream::new()
         } else {
@@ -590,7 +553,6 @@ fn ctor_implants(plan: &ZenumPlan, c: &ZCtor) -> TokenStream {
     let intro_t = convention::ident(traits::INTRO, span);
     let formation_m = convention::ident(modules::FORMATION, span);
 
-    // the implant generics: the coords (bounded) then the bindings.
     let mut gens: Vec<TokenStream> = plan
         .coords
         .iter()
@@ -645,8 +607,6 @@ fn ctor_implants(plan: &ZenumPlan, c: &ZCtor) -> TokenStream {
     }
 }
 
-// ── the mod root: the promotion blanket + the InferType policy ──
-
 /// `impl<I: intro::Intro> AsTrait for I` — the promotion blanket, carrying
 /// the `TypeCheck<AsType<..>>` bound required by AsTrait's judgement
 /// supertrait (p04). Per-ctor InferType impls discharge it at intro points;
@@ -695,21 +655,11 @@ fn promotion_blanket(plan: &ZenumPlan) -> TokenStream {
 
 fn infer_type_items(plan: &ZenumPlan) -> TokenStream {
     match plan.infer_type {
-        // [T4 rustc finding — E0210] unreachable in the user crate: the
-        // blanket is orphan-blocked post-split (foreign trait over a
-        // generic Self); `analyze` plans PerCtor for every user-crate
-        // zenum. Kept for the driver era (a domain emitted where
-        // `InferType` is local) — the p06-validated spelling, verbatim.
         InferTypePolicy::DomainBlanket => domain_blanket(plan),
         InferTypePolicy::PerCtor => per_ctor_implants(plan),
     }
 }
 
-/// `impl<L: AsTrait> dtt::InferType for L { .. }` — the historical p06
-/// promotion blanket over AsTrait members, retained for the driver era.
-/// Abstract endpoints now obtain the same judgement from AsTrait's
-/// TypeCheck supertrait. **Not emittable in the user crate** (E0210, the
-/// T4 finding — see `plan::zenum::InferTypePolicy`).
 #[allow(dead_code)]
 fn domain_blanket(plan: &ZenumPlan) -> TokenStream {
     let span = plan.span;
@@ -720,8 +670,6 @@ fn domain_blanket(plan: &ZenumPlan) -> TokenStream {
     let univ_atb = convention::ident(kernel::UNIV_ATB, span);
     let type_atb = convention::ident(kernel::TYPE_ATB, span);
 
-    // `type Univ = <L as AsTrait>::{coord}` (the level parameter) or the
-    // constant — the level is carried by the blanket through the projection.
     let univ = match &plan.level {
         ZLevel::Const { name, span: lspan } => {
             let lx = convention::ident(name, *lspan);
@@ -732,7 +680,6 @@ fn domain_blanket(plan: &ZenumPlan) -> TokenStream {
             quote_spanned! { name.span() => <#l as #as_trait> :: #name }
         }
     };
-    // `type Type = AsType<..>` — every coordinate projected off the blanket.
     let coord_args: Vec<TokenStream> = plan
         .coords
         .iter()
@@ -783,9 +730,6 @@ fn per_ctor_implants(plan: &ZenumPlan) -> TokenStream {
         .collect();
     let ty = as_type_app(&coord_args, span);
 
-    // a coordinated domain's implant generics spell kernel names at the
-    // domain root — the root import the golden carried (p07:88's
-    // `use crate::univ::{Type, TypeCheck, Univ};`, live here).
     let mut used: BTreeSet<String> = BTreeSet::new();
     scan_bounds(&mut used, plan.coords.iter().map(|c| &c.param_bound));
     for c in &plan.ctors {
@@ -797,7 +741,6 @@ fn per_ctor_implants(plan: &ZenumPlan) -> TokenStream {
     out.extend(root_use);
     for c in &plan.ctors {
         let c_span = c.span;
-        // the implant generics: the coords (bounded) then the bindings.
         let mut gens: Vec<TokenStream> = plan
             .coords
             .iter()
@@ -830,8 +773,6 @@ fn per_ctor_implants(plan: &ZenumPlan) -> TokenStream {
     out
 }
 
-// ── elim ──
-
 fn elim_mod(plan: &ZenumPlan) -> TokenStream {
     let span = plan.span;
     let m = convention::ident(modules::ELIM, span);
@@ -852,8 +793,6 @@ fn elim_body(plan: &ZenumPlan) -> TokenStream {
     let marker = convention::ident(carrier::MARKER, span);
     let phantom = convention::ident(carrier::PHANTOM_DATA, span);
 
-    // the imports: the fiber ATBs (`Type<Self::OutU>` / `Prop`) + the
-    // motive params + the GAT arg bounds.
     let mut used: BTreeSet<String> = BTreeSet::new();
     used.insert(kernel::TYPE.to_string());
     used.insert(kernel::PROP.to_string());
@@ -1030,7 +969,6 @@ fn motive_trait(plan: &ZenumPlan, sort: Sort) -> TokenStream {
 
     let mut gats = TokenStream::new();
     for c in &plan.ctors {
-        // the GAT args: the ctor's bindings + the IH params.
         let mut gat_args: Vec<TokenStream> = bindings(c)
             .map(|(name, bspan, b)| {
                 let bt = bound_tokens(&b.gat, true);
@@ -1058,9 +996,6 @@ fn motive_trait(plan: &ZenumPlan, sort: Sort) -> TokenStream {
     spans::item(
         span,
         quote_spanned! { span =>
-            // the `IH_{arg}` params are the convention's fixed rule
-            // (minted::IH — p13:582/p16:168); the lint disagrees with the
-            // probes' spelling — the golden wins.
             #[allow(non_camel_case_types)]
             pub trait #motive_t #generics {
                 #gats
@@ -1148,8 +1083,6 @@ fn type_ind_hook_items(plan: &ZenumPlan) -> TokenStream {
     let mut out = TokenStream::new();
     for c in &plan.ctors {
         let c_span = c.span;
-        // the generics: M + the coords + the ctor's bindings (the GAT
-        // instantiation's own bounds).
         let mut gens: Vec<TokenStream> = Vec::new();
         if plan.coords.is_empty() {
             gens.push(quote_spanned! { span => #m : #type_motive });
@@ -1167,7 +1100,6 @@ fn type_ind_hook_items(plan: &ZenumPlan) -> TokenStream {
         }
         let generics = quote_spanned! { c_span => <#(#gens),*> };
 
-        // the recursion clauses (one per recursive arg — p13:598's shape).
         let clauses = recursion_clauses(c, span, Sort::Type);
         let where_clause = if clauses.is_empty() {
             TokenStream::new()
@@ -1175,8 +1107,6 @@ fn type_ind_hook_items(plan: &ZenumPlan) -> TokenStream {
             quote_spanned! { c_span => where #clauses }
         };
 
-        // InU takes the ctor point's level; OutU projects through the
-        // motive GAT instantiated with the Ind at each recursive arg.
         let inu = match &plan.level {
             ZLevel::Const { name, span: lspan } => {
                 let lx = convention::ident(name, *lspan);
@@ -1240,8 +1170,6 @@ fn recursion_clauses(c: &ZCtor, span: Span, sort: Sort) -> TokenStream {
     }
 }
 
-// ── conv ──
-
 fn conv_mod(plan: &ZenumPlan) -> TokenStream {
     let span = plan.span;
     let m = convention::ident(modules::CONV, span);
@@ -1270,7 +1198,6 @@ fn conv_body(plan: &ZenumPlan) -> TokenStream {
         use #sup :: #elim_m::{#prop_family, #prop_ind, #prop_motive, #type_family, #type_ind, #type_motive};
     };
 
-    // the imports: the kernel names the routing generics spell unqualified.
     let mut used: BTreeSet<String> = BTreeSet::new();
     scan_bounds(&mut used, plan.coords.iter().map(|c| &c.param_bound));
     for c in &plan.ctors {
@@ -1304,7 +1231,6 @@ fn routing_impls(plan: &ZenumPlan, sort: Sort) -> TokenStream {
     let mut out = TokenStream::new();
     for c in &plan.ctors {
         let c_span = c.span;
-        // the generics: M + the coords + the ctor's bindings.
         let mut gens: Vec<TokenStream> = Vec::new();
         if plan.coords.is_empty() {
             gens.push(quote_spanned! { span => #m : #motive_t });
@@ -1333,7 +1259,6 @@ fn routing_impls(plan: &ZenumPlan, sort: Sort) -> TokenStream {
         let trait_ref = quote_spanned! { c_span => #family <#point> };
         let self_ty = quote_spanned! { c_span => #ind <#m, #point> };
 
-        // the motive GAT, instantiated with the Ind at each recursive arg.
         let ctor_name = &c.name;
         let mut gat_args: Vec<TokenStream> = bindings(c)
             .map(|(name, bspan, _)| quote_spanned! { bspan => #name })
@@ -1346,7 +1271,6 @@ fn routing_impls(plan: &ZenumPlan, sort: Sort) -> TokenStream {
         } else {
             quote_spanned! { c_span => <#m as #motive_head> :: #ctor_name <#(#gat_args),*> }
         };
-        // the double projection — the fixed conv routing (p13 fix 1).
         let value = quote_spanned! { c_span => <#gat as #family <#point>> :: #fiber };
 
         out.extend(spans::item(

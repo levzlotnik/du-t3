@@ -10,7 +10,7 @@
 //! names: `conv` and `PropMotive` — the four-layer Pi's conversion layer and
 //! the Prop-tier motive — were validated in probe-15 (probe-16 restructured
 //! the Pi and dropped the layers); the names stay pinned for the emitter.
-#![allow(dead_code)] // consumed by emit/ from T3 onward; unit tests verify below.
+#![allow(dead_code)]
 
 use proc_macro2::{Ident, Span};
 

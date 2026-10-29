@@ -56,15 +56,11 @@ pub(crate) fn emit(plan: &DeclZfnPlan) -> TokenStream {
     let interface = convention::ident(traits::INTERFACE, span);
     let lambda = convention::ident(traits::LAMBDA, span);
 
-    // the root imports: exactly the kernel names the root's traits spell
-    // unqualified (the golden's style, p16:251's set trimmed to its users).
     let root_use = dtt_use(&[kernel::TYPE, kernel::UNIV], span);
 
     spans::item(
         span,
         quote_spanned! { span =>
-            // Domain modules are PascalCase (the convention: `ListBinOp`) —
-            // the probes ran under file-level allows.
             #[allow(non_snake_case)]
             pub mod #name {
                 #root_use
@@ -81,8 +77,6 @@ pub(crate) fn emit(plan: &DeclZfnPlan) -> TokenStream {
         },
     )
 }
-
-// ── the small stamps ──
 
 /// `use dtt::{A, B};` — the golden's unqualified style (the module imports
 /// exactly the kernel names it spells unqualified) — the shared stamp.
@@ -178,8 +172,6 @@ fn formation_app(
     }
 }
 
-// ── the root items ──
-
 /// `pub trait TypeMotive {}` — the phantom key, OPEN (bodies mint their
 /// own; the Pi has one intro form → no motive ceremony, the zstruct
 /// no-Motive ruling inherited).
@@ -196,7 +188,6 @@ fn type_family_trait(plan: &DeclZfnPlan) -> TokenStream {
     let family = convention::ident(traits::TYPE_FAMILY, span);
     let out = convention::ident(traits::OUT, span);
     let input = convention::ident(minted::INPUT, span);
-    // ONE generics list: the coords, then the Domain point param.
     let mut params: Vec<TokenStream> = plan
         .coords
         .iter()
@@ -271,8 +262,6 @@ fn type_motive_domain_trait(plan: &DeclZfnPlan) -> TokenStream {
     )
 }
 
-// ── formation ──
-
 fn formation_mod(plan: &DeclZfnPlan) -> TokenStream {
     let span = plan.span;
     let m = convention::ident(modules::FORMATION, span);
@@ -295,15 +284,11 @@ fn formation_body(plan: &DeclZfnPlan) -> TokenStream {
     let uses = quote_spanned! { span =>
         use #core::#marker::#phantom;
     };
-    // InferUniv (its impl), Type (the Domain/AsType params and the Type
-    // impl), TypeCheck (the AsTrait supertrait), Univ (the params).
     let dtt_imports = dtt_use(
         &[kernel::INFER_UNIV, kernel::TYPE, kernel::TYPE_CHECK, kernel::UNIV],
         span,
     );
 
-    // the term telescope — the record: the coords as trait params, the term
-    // args as ATBs (the golden's layout, p16:284-287).
     let domain = convention::ident(traits::DOMAIN, span);
     let domain_params = coord_params(&plan.coords, |c| &c.param_bound);
     let field_atbs = plan
@@ -324,10 +309,6 @@ fn formation_body(plan: &DeclZfnPlan) -> TokenStream {
         },
     );
 
-    // the RAW macro-syntactic fold — NEVER normalized by the macro; rustc
-    // reduces it (the reflexive `LMax` blanket is load-bearing, FINDINGS
-    // §1). Fully-qualified kernel heads — the golden's alias-body spelling
-    // (p16:293's `crate::univ::Max<..>`, `crate::univ::OfType<..>`).
     let in_u = convention::ident(minted::IN_U, span);
     let tree = shared::level_tree(&plan.fold.tree);
     let in_u_alias = spans::item(
@@ -337,8 +318,6 @@ fn formation_body(plan: &DeclZfnPlan) -> TokenStream {
         },
     );
 
-    // AsType: the coords as bounded params, the fn-pointer carrier
-    // (emission law 14 — no `?Sized` hazards).
     let as_type = convention::ident(traits::AS_TYPE, span);
     let coords = coord_names(&plan.coords);
     let carrier_ty = shared::carrier_ty(&coords, span);
@@ -349,8 +328,6 @@ fn formation_body(plan: &DeclZfnPlan) -> TokenStream {
         },
     );
 
-    // InferUniv + the Type impl — both at the RAW fold, both carrying the
-    // bounds ledger (empty for the coord-scheme folds — zero where-clauses).
     let infer_univ = convention::ident(kernel::INFER_UNIV, span);
     let type_t = convention::ident(kernel::TYPE, span);
     let univ_atb = convention::ident(kernel::UNIV_ATB, span);
@@ -376,8 +353,6 @@ fn formation_body(plan: &DeclZfnPlan) -> TokenStream {
         },
     );
 
-    // Gate + AsTrait: the coords as ATBs (`Self::`-mentions) + the minted
-    // `M`, the TypeCheck supertrait, and `Compute` (the elimination GAT).
     let gate = shared::gate(span);
     let as_trait = convention::ident(traits::AS_TRAIT, span);
     let gate_i = convention::ident(traits::GATE, span);
@@ -403,7 +378,6 @@ fn formation_body(plan: &DeclZfnPlan) -> TokenStream {
     ));
     let atbs = atbs.into_iter().collect::<TokenStream>();
 
-    // the TypeCheck supertrait's argument: `AsType<Self::U, Self::T>`.
     let coord_selves: Vec<TokenStream> = plan
         .coords
         .iter()
@@ -448,8 +422,6 @@ fn formation_body(plan: &DeclZfnPlan) -> TokenStream {
     }
 }
 
-// ── intro ──
-
 fn intro_mod(plan: &DeclZfnPlan) -> TokenStream {
     let span = plan.span;
     let m = convention::ident(modules::INTRO, span);
@@ -472,7 +444,6 @@ fn intro_body(plan: &DeclZfnPlan) -> TokenStream {
     let uses = quote_spanned! { span =>
         use #core::#marker::#phantom;
     };
-    // InferType (the blanket), Type/Univ (the Interface ATB bounds).
     let dtt_imports = dtt_use(&[kernel::INFER_TYPE, kernel::TYPE, kernel::UNIV], span);
 
     let sup = convention::ident(convention::user::SUPER, span);
@@ -494,8 +465,6 @@ fn intro_body(plan: &DeclZfnPlan) -> TokenStream {
     let m = convention::ident(minted::M, span);
     let type_motive = convention::ident(traits::TYPE_MOTIVE, span);
 
-    // Interface — mirroring AsTrait: the coord ATBs + the minted `M` +
-    // Compute (no gate, no TypeCheck — open membership is the door).
     let mut iface_atbs: Vec<TokenStream> = plan
         .coords
         .iter()
@@ -522,8 +491,6 @@ fn intro_body(plan: &DeclZfnPlan) -> TokenStream {
         },
     );
 
-    // Lambda — CLOSED, never argument-indexed (p16:324); the fn-pointer
-    // carrier (law 14).
     let lambda_ty = quote_spanned! { span => #lambda < #lambda_i > };
     let lambda_struct = spans::item(
         span,
@@ -532,17 +499,12 @@ fn intro_body(plan: &DeclZfnPlan) -> TokenStream {
         },
     );
 
-    // the Interface projections: `<I as Interface>::{coord}` — the fold and
-    // the blanket are carried through them.
     let proj = |name: &Ident| {
         let nspan = name.span();
         quote_spanned! { nspan => < #lambda_i as #interface > :: #name }
     };
     let coord_projs: Vec<TokenStream> = plan.coords.iter().map(|c| proj(&c.name)).collect();
 
-    // the four implants — Seal, Gate, InferType, the AsTrait blanket.
-    // ZERO where-clauses beyond the ledger (empty for coord-scheme folds:
-    // no Succ node in the coord fold, the p14 LSucc bound is DEAD).
     let bounds = bounds_where(plan, span);
     let seal_impl = spans::item(
         span,
@@ -570,8 +532,6 @@ fn intro_body(plan: &DeclZfnPlan) -> TokenStream {
         },
     );
 
-    // the blanket: forwards U/T/M + Compute — the sole AsTrait member
-    // (Λ), zero bounds.
     let m_proj = proj(&m);
     let mut blanket_atbs: Vec<TokenStream> = plan
         .coords

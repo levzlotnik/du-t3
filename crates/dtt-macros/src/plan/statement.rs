@@ -32,9 +32,7 @@
 //! §Roadmap) is T9's, per the T8 probe's ruling; the plan carries the
 //! telescope's NAMES only (the scope the statement resolved against).
 
-#![allow(dead_code)] // consumed by emit/ from T9 (the Forall + proof-body
-                     // emitters); the T7 unit tests read the shapes via
-                     // the desugar, like convention.rs's constants pre-T3.
+#![allow(dead_code)]
 
 use proc_macro2::{Ident, Span};
 

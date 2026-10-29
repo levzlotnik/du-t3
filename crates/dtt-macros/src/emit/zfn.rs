@@ -50,9 +50,6 @@ pub(crate) fn emit(plan: &ZfnPlan) -> TokenStream {
     let span = plan.span;
     let name = &plan.name;
 
-    // the imports: the carrier, the kernel names the bounds spell
-    // unqualified, the domains (the scrutinee's, the decl, every domain a
-    // binding or the RHS mentions — the analysis's import set).
     let core = convention::ident(carrier::CORE, span);
     let marker = convention::ident(carrier::MARKER, span);
     let phantom = convention::ident(carrier::PHANTOM_DATA, span);
@@ -78,9 +75,6 @@ pub(crate) fn emit(plan: &ZfnPlan) -> TokenStream {
     spans::item(
         span,
         quote_spanned! { span =>
-            // Domain modules are PascalCase (the convention: `Concat`) and
-            // the minted handler (`Arm__Nil`) / `IH_` names keep the probes'
-            // spellings — the probes ran under file-level allows.
             #[allow(non_snake_case)]
             #[allow(non_camel_case_types)]
             pub mod #name {
@@ -97,8 +91,6 @@ pub(crate) fn emit(plan: &ZfnPlan) -> TokenStream {
         },
     )
 }
-
-// ── the small stamps ──
 
 /// The plain coord names — `U, T` (the generics/param sites).
 fn coord_names(plan: &ZfnPlan) -> Vec<Ident> {
@@ -267,8 +259,6 @@ fn param_tokens(params: &[Ident]) -> Vec<TokenStream> {
         .collect()
 }
 
-// ── the RHS printer (the plan's resolved tree) ──
-
 /// Print a resolved RHS node — the `type Out` value and every nested expr.
 pub(crate) fn rhs_tokens(r: &ZfnRhs, plan: &ZfnPlan) -> TokenStream {
     let span = r.span();
@@ -282,9 +272,6 @@ pub(crate) fn rhs_tokens(r: &ZfnRhs, plan: &ZfnPlan) -> TokenStream {
                 quote_spanned! { span => #p <#(#args),*> }
             }
         }
-        // the recursive fiber — the double projection over the call's
-        // `InputRec` application (p16:414-416): total by construction (the
-        // clause carries `InputRec<{args}>: TMD<..>`, assumed abstract).
         ZfnRhs::Ih(ih) => {
             let decl = &plan.decl;
             let tmd = convention::ident(traits::TYPE_MOTIVE_DOMAIN, span);
@@ -305,8 +292,6 @@ pub(crate) fn rhs_tokens(r: &ZfnRhs, plan: &ZfnPlan) -> TokenStream {
         }
     }
 }
-
-// ── the kernel import scan ──
 
 /// The kernel names the module's bounds spell UNQUALIFIED (the bound
 /// CHAIN heads — `Univ`, `Type`, `TypeCheck`), sorted (the golden's import
@@ -335,8 +320,6 @@ fn scan_bound(b: &SiteBound, out: &mut BTreeSet<String>) {
         }
     }
 }
-
-// ── the items ──
 
 /// `pub struct M; impl {Decl}::TypeMotive for M {}` — the body-minted
 /// motive key (the phantom key's witness for THIS body, p16:357).
@@ -370,8 +353,6 @@ fn record_items(plan: &ZfnPlan) -> TokenStream {
         },
     );
 
-    // the Domain impl: the coords then the fields, all bounded, the ATBs
-    // forwarding each field (`type L1 = L1;`).
     let decl = &plan.decl;
     let formation_m = convention::ident(modules::FORMATION, span);
     let domain = convention::ident(traits::DOMAIN, span);
@@ -427,8 +408,6 @@ fn arm_item(plan: &ZfnPlan, arm: &ZfnArm) -> TokenStream {
         },
     );
 
-    // the kernel hook: `dtt::TypeFamily for Arm__{Ctor}` with InU/OutU at
-    // the scrutinee's level (p16:371/391 — the ctor's bindings BARE here).
     let dtt = convention::ident(kernel::CRATE, span);
     let kfamily = convention::ident(kernel::TYPE_FAMILY, span);
     let in_u = convention::ident(kernel::IN_U, span);
@@ -445,9 +424,6 @@ fn arm_item(plan: &ZfnPlan, arm: &ZfnArm) -> TokenStream {
         },
     );
 
-    // the domain hook: `{Domain}::elim::TypeFamily<{ctor point}>` with the
-    // total-space fiber (some_thoughts step (b); the motive GAT bounds
-    // demand it — p16:378/398).
     let domain = &plan.scrutinee.domain;
     let elim_m = convention::ident(modules::ELIM, span);
     let hook_family = convention::ident(traits::TYPE_FAMILY, span);
@@ -475,8 +451,6 @@ fn arm_item(plan: &ZfnPlan, arm: &ZfnArm) -> TokenStream {
         },
     );
 
-    // the decl family: the RHS lives HERE (`type Out`), the recursion
-    // clauses acting as the absorbers (p16:384/407).
     let decl = &plan.decl;
     let decl_family = convention::ident(traits::TYPE_FAMILY, span);
     let out = convention::ident(traits::OUT, span);
@@ -557,8 +531,6 @@ fn witness_items(plan: &ZfnPlan) -> TokenStream {
     let cap_motive = convention::ident(minted::CAP_MOTIVE, span);
     let cap_param = convention::ident(minted::CAP_PARAM, span);
 
-    // Capture<{coords ++ captures}> — the FIXED coords are carried by it (the
-    // scrutinee is bound by the match and does not, p16:440).
     let capture_params: Vec<Ident> = plan.captures();
     let capture_carrier = shared::carrier_ty(&capture_params, span);
     let capture_generics = bare_generics(&capture_params);
@@ -569,7 +541,6 @@ fn witness_items(plan: &ZfnPlan) -> TokenStream {
         },
     );
 
-    // CapMotive<C> — the wrapper (the motive's own param).
     let cap_item = spans::item(
         span,
         quote_spanned! { span =>
@@ -579,9 +550,6 @@ fn witness_items(plan: &ZfnPlan) -> TokenStream {
         },
     );
 
-    // the motive impl: the coords + captures as generics (bounded), the
-    // motive head over the scrutinee's coord values, one GAT per arm —
-    // the bindings + `IH_{binding}` as GAT params, the values at the arms.
     let domain = &plan.scrutinee.domain;
     let elim_m = convention::ident(modules::ELIM, span);
     let motive = convention::ident(traits::TYPE_MOTIVE, span);
@@ -605,8 +573,6 @@ fn witness_items(plan: &ZfnPlan) -> TokenStream {
     for arm in &plan.arms {
         let a_span = arm.span;
         let gat_name = &arm.ctor;
-        // the GAT params: the ctor's bindings + `IH_{binding}` per recursive
-        // binding (law 5 — the domain motive machinery's param shape).
         let mut gat_params: Vec<TokenStream> = arm
             .bindings
             .iter()
@@ -627,7 +593,6 @@ fn witness_items(plan: &ZfnPlan) -> TokenStream {
         } else {
             quote_spanned! { a_span => <#(#gat_params),*> }
         };
-        // the GAT value: the arm handler at (coords ++ captures ++ bindings).
         let arm_name = convention::minted::arm(&arm.ctor.to_string(), a_span);
         let arm_app = applied(&arm_name, &param_tokens(&arm_params(plan, arm)), a_span);
         gats.extend(spans::item(
@@ -636,8 +601,6 @@ fn witness_items(plan: &ZfnPlan) -> TokenStream {
         ));
     }
 
-    // the `IH_` params are the convention's fixed rule (minted::IH); the
-    // lint disagrees with the probes' spelling — the golden wins.
     let any_ih = plan
         .arms
         .iter()
@@ -674,8 +637,6 @@ fn subscription_items(plan: &ZfnPlan) -> TokenStream {
     let coords = coord_names(plan);
     let coord_tokens = param_tokens(&coords);
 
-    // Body<{coords}> — the interface carrier (the golden's bounded param
-    // list, p16:454: `pub struct Body<U: Univ, T: Type<U>>`).
     let body_carrier = shared::carrier_ty(&coords, span);
     let body_struct_generics = {
         let entries: Vec<TokenStream> = plan
@@ -693,8 +654,6 @@ fn subscription_items(plan: &ZfnPlan) -> TokenStream {
         },
     );
 
-    // impl {Decl}::Interface for Body<{coords}> — the coords forwarded, the
-    // minted M, and Compute the double projection.
     let interface = convention::ident(traits::INTERFACE, span);
     let m = convention::ident(minted::M, span);
     let compute = convention::ident(traits::COMPUTE, span);
@@ -733,7 +692,6 @@ fn subscription_items(plan: &ZfnPlan) -> TokenStream {
         },
     );
 
-    // Fn<{coords}> = {Decl}::Lambda<Body<{coords}>> — the passable alias.
     let fn_name = convention::ident(minted::FN, span);
     let lambda = convention::ident(traits::LAMBDA, span);
     let body_in_lambda = applied(&body, &coord_tokens, span);
@@ -744,8 +702,6 @@ fn subscription_items(plan: &ZfnPlan) -> TokenStream {
         },
     );
 
-    // Apply<{coords}, {fields}> — β (the E0091-safe spelling through the
-    // record): `<Fn<{coords}> as {Decl}::AsTrait>::Compute<InputRec<{fields}>>`.
     let apply = convention::ident(minted::APPLY, span);
     let as_trait = convention::ident(traits::AS_TRAIT, span);
     let input_rec = convention::ident(minted::INPUT_REC, span);

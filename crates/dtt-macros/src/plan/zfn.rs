@@ -232,7 +232,7 @@ impl ZfnPlan {
     }
 
     /// The in-scope telescope names at an arm RHS (the scrutinee excluded).
-    #[allow(dead_code)] // the driver-era ledger (analyze holds the live copy)
+    #[allow(dead_code)]
     pub fn telescope_scope(&self) -> Vec<String> {
         self.coords
             .iter()

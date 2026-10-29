@@ -24,7 +24,6 @@ pub fn parse(cur: &mut Cursor) -> Result<ZstructDef, Error> {
     cur.expect_punct('>')?;
     let group = cur.expect_group(Delimiter::Brace)?;
     let mut inner = Cursor::new(group.stream());
-    // Members are `;`-terminated, not comma-separated.
     let mut members = Vec::new();
     while !inner.is_empty() {
         members.push(parse_member(&mut inner)?);
@@ -45,9 +44,6 @@ pub fn parse_member(cur: &mut Cursor) -> Result<Member, Error> {
     let start = cur.next_span();
     if cur.eat_keyword("type").is_some() {
         let name = cur.expect_ident()?;
-        // `<gat_arg_list>` present ⇒ a method-as-GAT, absent ⇒ a plain field.
-        // The GAT args are trait bounds (`X: XBound`), not the five bound
-        // forms (dtt_design's SomeGAT is the ruling example).
         let args = if cur.peek_punct('<') {
             cur.expect_punct('<')?;
             let args = comma_list_until_punct(cur, '>', parse_gat_arg)?;

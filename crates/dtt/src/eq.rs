@@ -1,19 +1,21 @@
-// ── Eq emission (renamed baseline, verbatim) ──
-// The foundational zenum, hand-written per `dtt_design.md` ("foundational
-// zenum"): Prop-tier formation (`AsProp`), `Refl` with the UIP implant
-// (`type Y = X`) — a ctor implant, consumed by projection, never assumed —
-// the promotion path, and the `PropFamily` elim hook. Ported verbatim
-// (spellings unchanged) from `tmp/probe-16/base.rs` / `tmp/probe-15/pos.rs`.
+//! Eq — the foundational zenum, hand-written (never macro-emitted).
+//!
+//! Prop-tier formation (`AsProp`), `Refl` with the UIP implant (`type Y = X`
+//! — a ctor implant, consumed by projection, never assumed), the promotion
+//! blanket with its assumed judgement bound, and the `PropFamily` elim
+//! hook. Per the AsTrait supertrait axiom (`dtt_design_rework.md` §Eq):
+//! `AsTrait` carries the exact typing judgement
+//! `PropCheck<AsProp<Self::U, Self::T, Self::X, Self::Y>>` as a supertrait.
 
 mod sealed { pub trait Seal {} }
 
 pub mod formation {
     use core::marker::PhantomData;
-    use crate::univ::{InferUniv, Prop, Type, TypeCheck, Univ};
+    use crate::univ::{InferUniv, Prop, PropCheck, Type, TypeCheck, Univ};
 
     pub trait Gate: super::sealed::Seal {}
 
-    pub trait AsTrait: Gate {
+    pub trait AsTrait: Gate + PropCheck<AsProp<Self::U, Self::T, Self::X, Self::Y>> {
         type U: Univ;
         type T: Type<Self::U>;
         type X: TypeCheck<Self::T>;
@@ -51,7 +53,7 @@ pub mod intro {
         type U = U;
         type T = T;
         type X = X;
-        type Y = X;                       // ← the UIP implant
+        type Y = X;
     }
 
     impl<U: Univ, T: Type<U>, X: TypeCheck<T>> crate::univ::InferProp for Refl<U, T, X> {
@@ -60,8 +62,17 @@ pub mod intro {
 }
 pub use intro::Refl;
 
-// promotion blanket — p02 form
-impl<I: intro::Intro> AsTrait for I {
+impl<I: intro::Intro> AsTrait for I
+where
+    I: crate::univ::PropCheck<
+        AsProp<
+            <I as intro::Intro>::U,
+            <I as intro::Intro>::T,
+            <I as intro::Intro>::X,
+            <I as intro::Intro>::Y,
+        >,
+    >,
+{
     type U = <I as intro::Intro>::U;
     type T = <I as intro::Intro>::T;
     type X = <I as intro::Intro>::X;

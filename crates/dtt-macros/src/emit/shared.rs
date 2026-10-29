@@ -140,8 +140,6 @@ pub fn site_expr(e: &SiteExpr) -> TokenStream {
             }
         }
         SiteExpr::TraitProj { of, path: tr, member, .. } => {
-            // the desugar-minted coordinate form: `<{of} as {tr}>::{member}`
-            // (the `A = B` sugar's T coordinate — `<A as dtt::InferType>::Type`).
             let t = path(&tr, span);
             let o = site_expr(of);
             quote_spanned! { span => <#o as #t> :: #member }
@@ -180,8 +178,6 @@ pub(crate) fn site_arg(a: &SiteArg) -> TokenStream {
         }
     }
 }
-
-// ── T5: the level-fold printers (the raw tree + the bounds ledger) ──
 
 /// Print the RAW fold tree — the `InU` alias body. Never pre-normalized
 /// (p16: rustc reduces it; the reflexive `LMax` blanket is load-bearing).

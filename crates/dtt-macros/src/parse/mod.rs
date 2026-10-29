@@ -88,7 +88,7 @@ pub fn comma_list_until_end<T>(
             return Ok(items);
         }
         if cur.is_empty() {
-            return Ok(items); // trailing comma
+            return Ok(items);
         }
     }
 }
@@ -102,7 +102,7 @@ pub fn comma_list_until_punct<T>(
 ) -> Result<Vec<T>, Error> {
     let mut items = Vec::new();
     if cur.peek_punct(terminator) {
-        return Ok(items); // empty list
+        return Ok(items);
     }
     loop {
         items.push(item(cur)?);
@@ -110,7 +110,7 @@ pub fn comma_list_until_punct<T>(
             return Ok(items);
         }
         if cur.peek_punct(terminator) {
-            return Ok(items); // trailing comma
+            return Ok(items);
         }
     }
 }

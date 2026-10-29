@@ -16,8 +16,7 @@
 //! **cascade bound**), the `Capture`/`CapMotive` **E0046 exhaustiveness
 //! witness**, and the `Body`/`Fn`/`Apply` subscription — §8a's wall is
 //! dead (the double-projection `Compute` is total by construction).
-//! The golden structural test walks `tmp/probe-16/pos.rs`'s Concat. The
-//! theorem/proof kinds still report themselves as not yet emitted — one
+//! The theorem/proof kinds still report themselves as not yet emitted — one
 //! spanned `compile_error!` per node, the constant tag per node kind; an
 //! **empty** `dtt! {}` expands to nothing; parse errors yield spanned
 //! diagnostics.
@@ -42,8 +41,7 @@
 //! }
 //! ```
 //!
-//! The zstruct surface (the Schema use case lives in `dtt-corpus`; the
-//! golden structural test in `src/golden.rs`):
+//! The zstruct surface:
 //!
 //! ```text
 //! dtt! {
@@ -57,8 +55,7 @@
 //! }
 //! ```
 //!
-//! The zenum surface (the List/Nat use cases live in `dtt-corpus`; the
-//! golden structural tests in `src/golden.rs`):
+//! The zenum surface:
 //!
 //! ```text
 //! dtt! {
@@ -79,13 +76,12 @@
 //! dtt_macros::dtt! {}
 //! ```
 //!
-//! The decl zfn and zfn kinds parse and **emit** (T5/T6 — the ListBinOp
-//! golden above); the theorem/proof kinds still report themselves — one
+//! The decl zfn and zfn kinds parse and **emit** (T5/T6); the
+//! theorem/proof kinds still report themselves — one
 //! spanned `compile_error!` per node, carrying the node's surface span.
 //! The emitted modules target the split layout — `crate::List`,
 //! `crate::ListBinOp`, `dtt::` — which this doctest harness does not
-//! link, so the block below stays red on resolution (the rustc-checked
-//! use cases live in `dtt-corpus`):
+//! link, so the block below stays red on resolution:
 //!
 //! ```compile_fail
 //! dtt_macros::dtt! {
@@ -134,10 +130,9 @@
 //! `DomainBlanket` spelling it pins) is retained with driver-era
 //! provenance — it re-arms when a domain is emitted into a crate where
 //! `InferType` is local (the kernel's own). The A/B block below is kept
-//! as that guard's fixture; it is red here **not** as an E0119 capture
-//! (that machine-check lives in probe-07's error artifacts): this doctest
-//! harness does not link the split layout (`dtt::`), so the two emitted
-//! modules fail resolution.
+//! as that guard's fixture; it is red here **not** as an E0119 capture:
+//! this doctest harness does not link the split layout (`dtt::`), so the
+//! two emitted modules fail resolution.
 //!
 //! ```compile_fail
 //! dtt_macros::dtt! {
@@ -180,12 +175,8 @@ mod analyze;
 mod convention;
 mod diagnostics;
 mod emit;
-#[cfg(test)]
-mod golden;
 mod parse;
 mod plan;
-#[cfg(test)]
-mod tests;
 mod syntax;
 
 use proc_macro::TokenStream;

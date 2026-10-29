@@ -26,10 +26,10 @@ pub enum ErrorKind {
     /// zstruct slice's p10 rulings); `msg` names the law and the artifact.
     Analyze { msg: String },
     /// The plan IR — T5+.
-    #[allow(dead_code)] // pinned for the phase structure; constructed from T5
+    #[allow(dead_code)]
     Plan,
     /// PHASE 3 — plan → TokenStream — T3+.
-    #[allow(dead_code)] // pinned for the phase structure; constructed from T3
+    #[allow(dead_code)]
     Emit,
 }
 

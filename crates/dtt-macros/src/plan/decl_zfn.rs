@@ -12,8 +12,6 @@ use proc_macro2::{Ident, Span};
 
 use super::zstruct::{SiteBound, SiteExpr};
 
-// ── the level fold ──
-
 /// The raw `Max`/`Succ` fold tree — the `InU` alias body. **SYNTACTIC ONLY**:
 /// the macro never normalizes the emitted fold (p16 §7e ruling 1 — rustc
 /// reduces it; the reflexive `LMax` blanket is load-bearing, FINDINGS §1).
@@ -125,8 +123,6 @@ pub struct LevelFold {
     pub bounds: Vec<LevelBound>,
 }
 
-// ── the telescope ──
-
 /// One coordinate of the Pi — a `U: Universe` or `T: Type<U>` binder (p16
 /// §7e ruling 1: universe-relevant args are carried by `AsTrait`/`Interface` as ATBs
 /// and `AsType` as params, exactly like `List<U, T>`). `param_bound` is the
@@ -185,8 +181,6 @@ pub struct DeclZfnPlan {
     pub fold: LevelFold,
 }
 
-// ── the structural keys (dedup + test identity; render-independent) ──
-
 /// The canonical key of a resolved site expr — the OfType piece's inner
 /// identity (a shared private helper of the fold).
 pub(crate) fn site_key(e: &SiteExpr) -> String {
@@ -226,8 +220,6 @@ pub(crate) fn site_key(e: &SiteExpr) -> String {
 fn site_mentions(e: &SiteExpr, out: &mut Vec<String>) {
     match e {
         SiteExpr::Path { segments, args, .. } => {
-            // a single-segment path is a coordinate/plain mention; the
-            // segments of qualified paths (`crate::List::AsType`) are not.
             if segments.len() == 1 {
                 let n = segments[0].to_string();
                 if !out.contains(&n) {
@@ -250,10 +242,6 @@ fn site_mentions(e: &SiteExpr, out: &mut Vec<String>) {
                 out.push(n);
             }
         }
-        // the trait path is a fixed kernel head (`dtt::InferType` — never
-        // a coordinate) and the member is a guarded fixed name
-        // (`check_pi_fixed` bars `Type`/`Univ` as telescope names), so only
-        // the subject's mentions count.
         SiteExpr::TraitProj { of, .. } => site_mentions(of, out),
     }
 }

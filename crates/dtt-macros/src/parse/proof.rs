@@ -50,7 +50,7 @@ pub fn parse_proof(cur: &mut Cursor) -> Result<ProofDef, Error> {
     let mut inner = Cursor::new(group.stream());
     let body = parse_proof_body(&mut inner)?;
     expect_end(&mut inner)?;
-    cur.eat_punct(';'); // optional
+    cur.eat_punct(';');
     Ok(ProofDef {
         target,
         body,

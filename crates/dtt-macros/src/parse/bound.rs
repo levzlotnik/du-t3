@@ -73,7 +73,6 @@ pub fn parse_bound_rhs(cur: &mut Cursor) -> Result<BoundRhs, Error> {
         cur.expect_punct('>')?;
         return Ok(BoundRhs::Type(level));
     }
-    // `Domain::AsTrait<..>` — membership in our own type.
     if cur.peek_ident(0).is_some()
         && cur.peek_punct_at(1, ':')
         && cur.peek_punct_at(2, ':')
@@ -84,8 +83,6 @@ pub fn parse_bound_rhs(cur: &mut Cursor) -> Result<BoundRhs, Error> {
     if cur.peek_ident(0).is_none() {
         return Err(cur.error(ParseErrorKind::ExpectedBound));
     }
-    // Fall-through: `expr = expr` (the Eq sugar) or a plain user-trait
-    // bound (the zstruct telescope's coordinates, dtt_design §zstruct BNF).
     let start = cur.next_span();
     let first = parse_expr(cur)?;
     if cur.peek_punct('=') {

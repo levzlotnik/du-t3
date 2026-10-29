@@ -1,26 +1,26 @@
-// The kernel's `univ` module — the judgement machinery of the Rust-as-DTT
-// emulation, ported verbatim (spellings unchanged) from `tmp/probe-16/base.rs`
-// and reorganized per `full_project.md` §`dtt`: the level algebra
-// (`LSucc`/`LMax`, the seals' blanket, `Max`/`Succ`, `OfTerm`/`OfType`) lives in
-// `algebra`; everything else stays here. The p16 rulings this module encodes
-// (FINDINGS §1):
-//   - `Univ` is sealed: `U` ranges over {L0, L1, L2} exactly.
-//   - `LSucc` has NO impl for `L2` — the Girard cap (prevention by
-//     unprovability; the `LSucc` analog of the LMax reflexive blanket must
-//     NOT be added — it would break the cap).
-//   - `LMax` carries the reflexive blanket `impl<U: Univ> LMax<U> for U`
-//     (idempotence, a ⊔ a = a) — load-bearing: raw macro-emitted folds
-//     normalize at abstract points to `U: LMax<U>`, which only the blanket
-//     discharges.
-//   - `PropFamily` has NO output ATB — the no-large-elimination guard is by
-//     construction (p11).
+//! The kernel's `univ` module — the judgement machinery of the Rust-as-DTT
+//! emulation, ported verbatim (spellings unchanged) from `tmp/probe-16/base.rs`
+//! and reorganized per `full_project.md` §`dtt`: the level algebra
+//! (`LSucc`/`LMax`, the seals' blanket, `Max`/`Succ`, `OfTerm`/`OfType`) lives in
+//! `algebra`; everything else stays here. The p16 rulings this module encodes
+//! (FINDINGS §1):
+//!   - `Univ` is sealed: `U` ranges over {L0, L1, L2} exactly.
+//!   - `LSucc` has NO impl for `L2` — the Girard cap (prevention by
+//!     unprovability; the `LSucc` analog of the LMax reflexive blanket must
+//!     NOT be added — it would break the cap).
+//!   - `LMax` carries the reflexive blanket `impl<U: Univ> LMax<U> for U`
+//!     (idempotence, a ⊔ a = a) — load-bearing: raw macro-emitted folds
+//!     normalize at abstract points to `U: LMax<U>`, which only the blanket
+//!     discharges.
+//!   - `PropFamily` has NO output ATB — the no-large-elimination guard is by
+//!     construction (p11).
 
 pub mod algebra;
 pub use algebra::{LMax, LSucc, Max, OfTerm, OfType, Succ};
 
 mod seal {
     pub trait SealUniv {}
-    pub trait SealedLMax {} // [p16] minted — the p15 baseline had no LMax seal (FINDINGS §1)
+    pub trait SealedLMax {}
 }
 pub trait Univ: seal::SealUniv {}
 impl seal::SealUniv for L0 {}

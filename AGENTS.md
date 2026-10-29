@@ -16,7 +16,6 @@ Design canon (read before nontrivial work): `full_project.md` (the design),
 ## Commands
 
 - `cargo build` / `cargo test` at the workspace root.
-- Single test: `cargo test -p dtt-macros zenum_emission_matches_probe7_list_golden`.
 
 **Toolchain pin: rustc 1.99.1, edition 2024** — pinned by the repo-root
 `rust-toolchain.toml` (`channel = "1.99.1"`), so plain `cargo`/`rustc` inside
@@ -32,16 +31,6 @@ record of reference) — with them listed, `rustup` installs everything on
 trybuild suite was removed together with `crates/dtt-corpus`. The `tmp/probe-*/` artifacts
 remain 1.91.1-validated history — never re-bless or "fix" them to match a
 newer rustc.
-
-## Critical gotcha: `tmp/` is gitignored but build-required
-
-`tmp/` is in `.gitignore` yet `crates/dtt-macros/src/golden.rs` pulls the
-golden baselines from it via `include_str!` (`tmp/probe-07/pos.rs`,
-`tmp/probe-10/pos.rs`, `tmp/probe-16/pos.rs`). Consequences:
-
-- A fresh clone **cannot run `cargo test`** (golden tests fail to compile).
-- **Never delete or reorganize `tmp/probe-*/`** — it is the artifact archive
-  the whole test suite is anchored to.
 
 ## Crate layout (dependency order)
 
@@ -61,26 +50,19 @@ golden baselines from it via `include_str!` (`tmp/probe-07/pos.rs`,
 - `crates/dtt-corpus` — **temporarily removed** (2026-10-28): the crate and
   its trybuild suite were deleted; it is to be re-created from validated
   material only (the plan stays in `full_project.md` §`dtt-corpus`). Until
-  it returns, the use-case `dtt!` surfaces live inline in
-  `dtt-macros/src/{tests,golden}.rs` and the kernel teeth in
-  `dtt/src/teeth.rs`.
+  it returns, the use-case `dtt!` surfaces live in the `dtt-macros`
+  doctests and the kernel teeth in `dtt/src/teeth.rs`.
 
 ## Testing structure
 
-- `dtt-macros/src/tests.rs` — unit tests over the internal pipeline; run
-  under the proc-macro2 fallback tokenizer, where all spans compare equal.
-- `dtt-macros/src/golden.rs` — golden **structural** tests: item-inventory
-  equality (modules/traits/structs/impl heads, in nesting) against the probe
-  baselines, not byte equality. Known deviations are *pinned* via masks
-  (`mask_zenum_t4_additions`, `drop_impl_by_head`, verbatim token pins). When
-  emission output changes deliberately, update these pins deliberately — a
-  golden failure may be a mask needing a pinned addition, not a bug.
-- `dtt-macros/src/lib.rs` doctests include `compile_fail` cases that pin
-  diagnostics and current limitations.
-- The use-case `dtt!` surfaces live inline in `tests.rs`/`golden.rs`
-  (`dtt-corpus` is temporarily removed — see Crate layout). When that crate
-  is re-created, its `lib.rs` `dtt!` blocks must stay in lockstep with those
-  inline fixtures.
+- The `dtt-macros` crate has **no unit/golden test modules** (author
+  ruling 2026-10-28): `tests.rs` and `golden.rs` were removed. Its only
+  tests are the `lib.rs` doctests (`compile_fail` cases pin diagnostics
+  and current limitations).
+- Semantic coverage is **E2E, once `dtt-driver` lands** — not
+  syntax-pipeline unit tests inside the macro crate.
+- `dtt/src/teeth.rs` — the kernel regression teeth (compile-time
+  assertions + the crate's two unit tests).
 
 ## Working protocol (tasks/)
 
@@ -92,7 +74,7 @@ with the dependency graph and the status table) — never here. Protocol from
 - Subagents write **only** what the task doc's "Writes" section lists.
 - `tmp/` is read-only for product tasks.
 - The delegating agent verifies results: re-runs build/tests, checks the
-  touched-file set, spot-checks the golden comparison.
+  touched-file set.
 
 ## Conventions that are easy to get wrong
 

@@ -55,10 +55,6 @@ pub(crate) fn emit(plan: &ZstructPlan) -> TokenStream {
     spans::item(
         span,
         quote_spanned! { span =>
-            // Domain modules are PascalCase (the convention: `List`,
-            // `Eq`, `Schema`) — the kernel's own `Eq` module carries the
-            // same allow (crates/dtt/src/lib.rs); the probes ran under
-            // file-level allows.
             #[allow(non_snake_case)]
             pub mod #name {
                 #sealed
@@ -73,8 +69,6 @@ pub(crate) fn emit(plan: &ZstructPlan) -> TokenStream {
         },
     )
 }
-
-// ── formation ──
 
 fn formation_mod(plan: &ZstructPlan) -> TokenStream {
     let span = plan.span;
@@ -92,10 +86,6 @@ fn formation_mod(plan: &ZstructPlan) -> TokenStream {
 
 fn formation_body(plan: &ZstructPlan) -> TokenStream {
     let span = plan.span;
-    // The golden's imports (pos.rs:603-604), minus the probe's dead `Type`
-    // entry (the file ran under `allow(unused_imports)`; the emission is
-    // warning-clean): `use core::marker::PhantomData;` and the two the
-    // module actually spells unqualified.
     let core = convention::ident(carrier::CORE, span);
     let marker = convention::ident(carrier::MARKER, span);
     let phantom = convention::ident(carrier::PHANTOM_DATA, span);
@@ -109,7 +99,6 @@ fn formation_body(plan: &ZstructPlan) -> TokenStream {
 
     let gate = shared::gate(span);
 
-    // AsType: the coords as bounded params, the fn-pointer carrier.
     let as_type = convention::ident(traits::AS_TYPE, span);
     let params = coord_params(plan);
     let generics = if plan.coords.is_empty() {
@@ -130,7 +119,6 @@ fn formation_body(plan: &ZstructPlan) -> TokenStream {
         },
     );
 
-    // The level, the AsType `Type<{level}>` impl and its InferUniv.
     let type_trait = convention::ident(kernel::TYPE, span);
     let level = shared::site_expr(&plan.level.as_type);
     let univ_atb = convention::ident(kernel::UNIV_ATB, span);
@@ -168,7 +156,6 @@ fn as_trait_item(plan: &ZstructPlan) -> TokenStream {
     let type_check = convention::ident(kernel::TYPE_CHECK, span);
     let as_type = convention::ident(traits::AS_TYPE, span);
 
-    // The supertrait's carrier args: `AsType<Self::E, Self::V>`.
     let self_args: Vec<TokenStream> = plan
         .coords
         .iter()
@@ -239,8 +226,6 @@ fn member_atb_decl(m: &Member) -> TokenStream {
     }
 }
 
-// ── intro ──
-
 fn intro_mod(plan: &ZstructPlan) -> TokenStream {
     let span = plan.span;
     let intro_m = convention::ident(modules::INTRO, span);
@@ -257,7 +242,6 @@ fn intro_mod(plan: &ZstructPlan) -> TokenStream {
 
 fn intro_body(plan: &ZstructPlan) -> TokenStream {
     let span = plan.span;
-    // The golden's imports (pos.rs:627-629).
     let core = convention::ident(carrier::CORE, span);
     let marker = convention::ident(carrier::MARKER, span);
     let phantom = convention::ident(carrier::PHANTOM_DATA, span);
@@ -275,7 +259,6 @@ fn intro_body(plan: &ZstructPlan) -> TokenStream {
         use super::#formation_m::{#as_trait, #as_type};
     };
 
-    // Interface — the ATB mirror (the downstream impl target).
     let atbs = atb_decls(plan);
     let interface_trait = spans::item(
         span,
@@ -286,8 +269,6 @@ fn intro_body(plan: &ZstructPlan) -> TokenStream {
         },
     );
 
-    // The carrier + its Seal/Gate implants (mandatory when AsTrait carries
-    // Gate — p10 neg3: E0277 without them).
     let data_struct = spans::item(
         span,
         quote_spanned! { span =>
@@ -310,8 +291,6 @@ fn intro_body(plan: &ZstructPlan) -> TokenStream {
         },
     );
 
-    // Data's own InferType blanket (p10's blanket-form question, no extra bound): the index is
-    // recovered from the instance.
     let univ_atb = convention::ident(kernel::UNIV_ATB, span);
     let type_atb = convention::ident(kernel::TYPE_ATB, span);
     let level_data = shared::site_expr(&plan.level.data_univ);
@@ -340,10 +319,8 @@ fn intro_body(plan: &ZstructPlan) -> TokenStream {
         },
     );
 
-    // The promotion blanket — projections are forwarding to the Interface.
     let blanket = blanket_impl(plan);
 
-    // Inherent forwarders — the value-level surface (consts, fns).
     let inherent = inherent_impl(plan);
 
     quote_spanned! { span =>
@@ -483,8 +460,6 @@ fn inherent_impl(plan: &ZstructPlan) -> TokenStream {
     )
 }
 
-// ── elim ──
-
 fn elim_mod(plan: &ZstructPlan) -> TokenStream {
     let span = plan.span;
     let elim_m = convention::ident(modules::ELIM, span);
@@ -507,8 +482,6 @@ fn elim_mod(plan: &ZstructPlan) -> TokenStream {
         },
     )
 }
-
-// ── the mod root: projection aliases + the free fns ──
 
 /// The golden's root tail (pos.rs:675-680): every type-level projection as
 /// an alias first — the coords' aliases (minted uniformly from the coord
@@ -582,8 +555,6 @@ fn root_items(plan: &ZstructPlan) -> TokenStream {
 
     quote_spanned! { span => #aliases #fns }
 }
-
-// ── the small stamps ──
 
 /// Which site a fn signature prints at.
 #[derive(Copy, Clone)]

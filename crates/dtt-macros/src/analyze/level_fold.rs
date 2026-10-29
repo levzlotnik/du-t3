@@ -68,7 +68,6 @@ pub fn fold(pieces: Vec<LevelTree>) -> LevelFold {
         0 => unreachable!("the analysis rejects an empty fold before this point"),
         1 => deduped.into_iter().next().unwrap(),
         _ => {
-            // right-leaning fold: Max<p0, Max<p1, ..>>
             let mut iter = deduped.into_iter().rev();
             let mut acc = iter.next().unwrap();
             for p in iter {
@@ -90,18 +89,14 @@ pub fn normalize(tree: &LevelTree) -> LevelTree {
         LevelTree::Max(a, b) => {
             let a = normalize(a);
             let b = normalize(b);
-            // idempotence: a ⊔ a = a
             if a.key() == b.key() {
                 return a;
             }
             match (&a, &b) {
-                // distribution: Succ<A> ⊔ Succ<B> ↝ Succ<Max<A, B>>
                 (LevelTree::Succ(x), LevelTree::Succ(y)) => {
                     let inner = normalize(&LevelTree::Max(x.clone(), y.clone()));
                     LevelTree::Succ(Box::new(inner))
                 }
-                // subsumption: a ⊔ lsuc a = lsuc a (both orders — the
-                // lsuc side survives)
                 (LevelTree::Succ(x), _) if x.key() == b.key() => a,
                 (_, LevelTree::Succ(y)) if a.key() == y.key() => b,
                 _ => LevelTree::Max(Box::new(a), Box::new(b)),
@@ -130,10 +125,6 @@ fn walk(tree: &LevelTree, out: &mut Vec<LevelBound>) {
             walk(b, out);
         }
         LevelTree::Succ(of) => match &**of {
-            // the mixed two-bound form (`Succ<Max<U, V>>`, p14): the inner
-            // Max node's own projection bound FIRST (the artifact's order,
-            // mixed.rs:75), then the **assumed** Succ evidence
-            // (`Max<U, V>: LSucc`, mixed.rs:76).
             LevelTree::Max(a, b) => {
                 push_max_bound(a, b, out);
                 out.push(LevelBound::LSucc {
@@ -141,10 +132,7 @@ fn walk(tree: &LevelTree, out: &mut Vec<LevelBound>) {
                     span: of.span(),
                 });
             }
-            // a concrete child discharges through the LSucc rows (and L2
-            // refuses — the Girard cap, correctly); no bound.
             LevelTree::Const { .. } => {}
-            // an abstract child: the assumed evidence bound.
             other => out.push(LevelBound::LSucc {
                 of: other.clone(),
                 span: other.span(),
