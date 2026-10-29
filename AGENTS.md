@@ -17,7 +17,6 @@ Design canon (read before nontrivial work): `full_project.md` (the design),
 
 - `cargo build` / `cargo test` at the workspace root.
 - Single test: `cargo test -p dtt-macros zenum_emission_matches_probe7_list_golden`.
-- Refresh blessed trybuild `.stderr` files: `TRYBUILD=overwrite cargo test -p dtt-corpus`.
 
 **Toolchain pin: rustc 1.99.1, edition 2024** — pinned by the repo-root
 `rust-toolchain.toml` (`channel = "1.99.1"`), so plain `cargo`/`rustc` inside
@@ -30,7 +29,7 @@ build against `rustc_private` and need `rustc-dev` (compiler rmeta +
 record of reference) — with them listed, `rustup` installs everything on
 `cd` into the repo; the main workspace alone would not need them. The
 `.stderr` blessings are 1.99.x-rendered (re-blessed 2026-10-26); a
-different rustc will break the trybuild suite. The `tmp/probe-*/` artifacts
+trybuild suite was removed together with `crates/dtt-corpus`. The `tmp/probe-*/` artifacts
 remain 1.91.1-validated history — never re-bless or "fix" them to match a
 newer rustc.
 
@@ -59,8 +58,12 @@ golden baselines from it via `include_str!` (`tmp/probe-07/pos.rs`,
   §`dtt-driver`; mode↔rustc-code tracker: `DIAGNOSTICS.md`. Prototype:
   `tmp/driver-explore/proto/` (read-only canon — productization is a future
   task; see `tasks/README.md` for current status).
-- `crates/dtt-corpus` — validated `dtt!` use cases, compile-time teeth, and
-  the trybuild negative suite (`tests/ui/*.rs` + blessed `.stderr`).
+- `crates/dtt-corpus` — **temporarily removed** (2026-10-28): the crate and
+  its trybuild suite were deleted; it is to be re-created from validated
+  material only (the plan stays in `full_project.md` §`dtt-corpus`). Until
+  it returns, the use-case `dtt!` surfaces live inline in
+  `dtt-macros/src/{tests,golden}.rs` and the kernel teeth in
+  `dtt/src/teeth.rs`.
 
 ## Testing structure
 
@@ -74,8 +77,10 @@ golden baselines from it via `include_str!` (`tmp/probe-07/pos.rs`,
   golden failure may be a mask needing a pinned addition, not a bug.
 - `dtt-macros/src/lib.rs` doctests include `compile_fail` cases that pin
   diagnostics and current limitations.
-- The fixture surfaces in `golden.rs` must stay in lockstep with
-  `crates/dtt-corpus/src/lib.rs`'s `dtt!` blocks.
+- The use-case `dtt!` surfaces live inline in `tests.rs`/`golden.rs`
+  (`dtt-corpus` is temporarily removed — see Crate layout). When that crate
+  is re-created, its `lib.rs` `dtt!` blocks must stay in lockstep with those
+  inline fixtures.
 
 ## Working protocol (tasks/)
 
@@ -97,6 +102,7 @@ with the dependency graph and the status table) — never here. Protocol from
 - Not-yet-emitted node kinds (currently `theorem`/`proof` bodies) expand to
   exactly one spanned `compile_error!` per node; an empty `dtt! {}` expands
   to nothing. Keep those properties when touching `emit/`.
-- `dtt-corpus` carries crate-level `#![allow(type_alias_bounds)]` and
-  `#![allow(non_camel_case_types)]` on purpose: golden/probe spellings win
-  over the lints.
+- The (currently removed) `dtt-corpus` carried crate-level
+  `#![allow(type_alias_bounds)]` and `#![allow(non_camel_case_types)]` on
+  purpose: golden/probe spellings win over the lints — reinstate both
+  allows when the crate is re-created.

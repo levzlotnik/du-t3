@@ -7,8 +7,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
-# Emitter/driver/corpus dependencies (used later; declared here so all crates
+# Emitter/driver dependencies (used later; declared here so all crates
 # resolve one set of versions):
 proc-macro2 = "1"
 quote = "1"
-trybuild = "1"

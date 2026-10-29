@@ -1,8 +1,0 @@
-error[E0046]: not all trait items implemented, missing: `Nil`, `Cons`
-  --> tests/ui/missing_motive_arm.rs:14:1
-   |
-14 | impl List::TypeMotive<dtt::L0, TInt> for M {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `Nil`, `Cons` in implementation
-   |
-   = help: implement the missing item: `type Nil = /* Type */;`
-   = help: implement the missing item: `type Cons<Head, Tail: dtt_corpus::List::AsTrait<U = L0, T = TInt>, IH_Tail> = /* Type */ where Head: TypeCheck, IH_Tail: dtt_corpus::List::TypeFamily;`
