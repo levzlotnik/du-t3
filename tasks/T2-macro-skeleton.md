@@ -7,7 +7,7 @@ in `full_project.md` §`dtt-macros`. Nothing else.
 
 - `full_project.md` §`dtt-macros` — the module layout, the phase pipeline, the principles.
 - `tmp/probe-16/pos.rs` — the source of the fixed-name inventory for `convention.rs`.
-- `tmp/probe-07/pos.rs` — zenum-side names (Intro, promotion blanket, elim hooks).
+- The zenum-side names (Intro, promotion blanket, elim hooks) — per `FINDINGS.md` §2.
 - `dtt_design.md` — the surface grammar BNF (node productions, bounds, coords).
 - `some_thoughts.md` — the argument parse rules (needed for the `BoundRhs` shape only;
   the fold itself is T5).

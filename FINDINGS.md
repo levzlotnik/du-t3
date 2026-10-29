@@ -7,13 +7,12 @@ or on disk under `tmp/`. Toolchains: **rustc 1.99.1 (edition 2024)** (repo-root
 `tmp/driver-explore/runs/1.91.1/` captures remain 1.91.1-validated; the corpus trybuild
 blessings were re-blessed under 1.99.1), **Lean 4.35.0** (nix).
 
-Working agreements: experiments live ONLY under `./tmp/` (`tmp/probes/pXX.rs` for p01–p02,
-`tmp/probe-{03..15}/` for subagent-run probes, each with verbatim `err-*.txt` captures;
+Working agreements: experiments live ONLY under `./tmp/` (`tmp/probe-{03..15}/`
+for subagent-run probes, each with verbatim `err-*.txt` captures;
 `tmp/lean-verify/` for the Lean checks). Protocol: one experiment at a time, dispatched as a
 single `general` subagent, identified in chat first, reported back in prose + code. The user
 grants per-probe permission; never touch anything outside `./tmp/` without asking.
-Validated Rust baseline (kernel + all emissions, compiles clean): `tmp/probe-07/pos.rs`;
-Motive machinery on top of it: `tmp/probe-13/pos.rs`; corrected Pi emission:
+Motive machinery validated: `tmp/probe-13/pos.rs`; corrected Pi emission:
 `tmp/probe-14/pos.rs`; four-module Pi + renamed kernel: `tmp/probe-15/pos.rs`;
 **current baseline — idempotent kernel + coord-scheme Pi + witness-in-record Concat**:
 `tmp/probe-16/pos.rs`.
@@ -63,22 +62,23 @@ clean before anything was added). All spellings in this document read `LSucc`/`L
   mirror `InferProp`/`PropCheck`. `TypeFamily { type InU: Univ; type OutU: Univ; }`,
   `PropFamily { type InU: Univ; }` (no output ATB — the guard).
 
-## 2. zenum (p02, p03, p05, p06, p07)
+## 2. zenum (p03, p05, p06, p07)
 
 - Emission (validated shape): `mod sealed { pub trait Seal {} }` **at the domain root**
-  (TODO 5 resolved — no E0603); formation: `Gate: sealed::Seal`, `AsTrait: Gate` with coord
-  ATBs (`type U: Univ; type T: Type<Self::U>;`), `AsType<coords>` + `Type<W>` + `InferUniv`;
-  intro: `Intro: Gate + SealIntro` (its own `mod sealed` inside intro) with coord ATBs,
-  per-ctor Seal/Gate/SealIntro/Intro implants; promotion blanket
-  `impl<I: Intro> AsTrait for I { type U = <I as Intro>::U; .. }`.
+  (TODO 5 resolved — no E0603); formation: `Gate: sealed::Seal`, `AsTrait: Gate +
+  TypeCheck<AsType<Self coords>>` (the exact typing judgement as a supertrait — the
+  axiom) with coord ATBs (`type U: Univ; type T: Type<Self::U>;`), `AsType<coords>` +
+  `Type<W>` + `InferUniv`; intro: `Intro: Gate + SealIntro` (its own `mod sealed` inside
+  intro) with coord ATBs, per-ctor Seal/Gate/SealIntro/Intro implants; promotion blanket
+  `impl<I: Intro> AsTrait for I where I: TypeCheck<AsType<<I as Intro>::U,
+  <I as Intro>::T>> { type U = <I as Intro>::U; .. }` — the assumed bound, discharged
+  at intro points by the per-ctor `InferType` implants.
 - **Closure is machine-checked** (p03): downstream `impl AsTrait for Rogue` → E0277
   (first unmet supertrait `Gate`; rustc 1.91 emits a dedicated "sealed trait" note that
   *enumerates the legal impls*); naming the seal → E0603. TODO 1 resolved.
-- **Promotion blanket**: plain form (no TypeCheck supertrait) compiles (p02); the doc form
-  `AsTrait: Gate + TypeCheck<AsType<Self::U, Self::T>>` compiles **with the assumed bound**
-  `where I: TypeCheck<AsType<<I as Intro>::U, <I as Intro>::T>>` (p04 — prediction
-  falsified; rustc normalizes the supertrait obligation through the blanket's own ATB
-  assignments). TODO 6 resolved: under-specified, not broken.
+- **The judgement supertrait discharges through the blanket** (p04): rustc normalizes
+  the `TypeCheck<AsType<..>>` supertrait obligation through the blanket's own ATB
+  assignments, given the assumed bound. TODO 6 resolved.
 - **InferType policy** (p06 + p07): List needs a *promotion blanket*
   `impl<L: List::AsTrait> InferType for L { type Univ = <L as List::AsTrait>::U;
   type Type = List::AsType<..>; }` because abstract endpoints demand
@@ -174,7 +174,7 @@ where Ind<M, N>: Family<N> {                                              // ←
   discipline — "Interface is the only door" — neg4 clean), `Data`'s own InferType blanket
   (`type Univ = L0; type Type = AsType<I::E, I::V>;`) which discharges the
   `TypeCheck<AsType<Self::E, Self::V>>` supertrait through our own blanket (p10's blanket-form question —
-  contrast p04's `for I`-form which needs the extra bound).
+  contrast the `for I`-form which needs the extra bound).
 - Associated consts typed by `Self` ATBs work (`const GENERATOR: Self::Generator`,
   forwarded in the blanket + an inherent forwarder; both access paths usable at value
   level). GAT/fn forwarding, mod-root projection aliases, index recoverability
@@ -474,7 +474,7 @@ blanket sites re-derived — `pos.rs`'s congr).
 - `AsProp<U, T>: Prop` — **no level params** (p11); the coord scheme survives (U, T as
   ATB coords, L carried by the `Domain` record). `AsTrait: Gate + PropCheck<AsProp<Self::U,
   Self::T>>` (NOT TypeCheck) — the passability route is the Lambda carrier blanket's OWN
-  `InferProp` impl (p04 carrier form) with **ZERO extra bounds** (open question 2: trivially
+  `InferProp` impl (the carrier form) with **ZERO extra bounds** (open question 2: trivially
   yes — at Prop there are no levels to carry).
 - **[the central finding] the STATEMENT cannot be carried by the ATB bounds.** The statement
   `Eq(Concat(L, Nil), L)` has a GAT-projection X endpoint (`Concat::Apply<L, Nil>`)
@@ -730,14 +730,6 @@ lines); the golden test pins the substitution.
 
 | dir | contents |
 |---|---|
-| `tmp/probes/p01.rs` | kernel+algebra positive (compiles) |
-| `tmp/probes/p01n.rs` | cap + LSucc-classifier negatives (E0277) |
-| `tmp/probes/p02.rs` | zenum List end-to-end (compiles) |
-| `tmp/probe-03/` | closure negatives (E0277/E0603 + sealed-trait note) |
-| `tmp/probe-04/` | promotion forms: doc-form E0277, doc-form+bound CLEAN (prediction falsified) |
-| `tmp/probe-05/` | Eq Prop tier + UIP implant (clean) |
-| `tmp/probe-06/` | congr delegation (pos-fixed is the kernel-revised baseline: List InferType blanket) |
-| `tmp/probe-07/` | **validated Rust baseline** — double/Concat induction + totality negatives |
 | `tmp/probe-08/` | absorber isolation + the syntactic-match trap |
 | `tmp/probe-09/` | Pi dissected: E0207/E0091/assumption clauses; Form B (3 mixed bounds) + Form C (LSup); β via GAT |
 | `tmp/probe-10/` | zstruct verbatim (no extra bound) + GAT-transport + ?Sized negatives |

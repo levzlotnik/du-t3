@@ -14,9 +14,10 @@ become **T9's golden** (superseding `tmp/probe-17/`).
 - `tmp/probe-17/` — the T8 artifacts (the material being re-validated; read-only —
   copy conventions from it, do not edit it).
 - `crates/dtt/src/eq.rs` — **the Eq precedent for the corrected bound**: the
-  formation impls the marker (`AsProp: Prop`, line ~26); the ctor implants the
-  inference trait (`Refl: InferProp<Prop = AsProp<U,T,X,X>>`, line ~57); `AsTrait`
-  is `Gate`-only (no `PropCheck` supertrait today).
+  formation impls the marker (`AsProp: Prop`); the ctor implants the
+  inference trait (`Refl: InferProp<Prop = AsProp<U,T,X,X>>`); `AsTrait`
+  carries `Gate + PropCheck<AsProp<Self::U, Self::T, Self::X, Self::Y>>`
+  with the blanket assuming the bound.
 - `crates/dtt/src/univ/mod.rs` — `Prop`, `InferProp { type Prop: Prop; }`,
   `PropCheck<P>: InferProp<Prop = P>` + the kernel blanket
   `impl<P: InferProp> PropCheck<<P as InferProp>::Prop> for P`.
@@ -68,14 +69,14 @@ under the pin. Material:
    Eq::AsTrait<U = L0, T = Self::X, X = Self::X, Y = Self::X>; }` with
    `Refl<L0, .., X>` in the slot. This is the regression test that the corrected
    bound composes with the *kernel's own* Prop family.
-6. **The S variant (supertrait elaboration — a candidate convention, NOT
-   ratified; capture, don't adopt)**: `SomeProp::AsTrait: Gate +
-   PropCheck<AsProp<Self::X>>` — the sort *elaborates* from the family bound, so
-   the explicit `+ InferProp` carriage at the ATBs should drop. Measure: (a) does
-   the double-site cost vanish? (b) what does the supertrait cost at generic
-   `AsTrait` consumer sites (every consumer inherits the `PropCheck` obligation)?
-   (c) Eq uniformity — Eq's `AsTrait` is `Gate`-only today; note (do not make)
-   the kernel amendment this would imply.
+6. **The S variant (supertrait elaboration)**: `SomeProp::AsTrait: Gate +
+    PropCheck<AsProp<Self::X>>` is the mandated form; the sort *elaborates*
+    from the family bound, so the explicit `+ InferProp` carriage at the
+    ATBs should drop. Measure: (a) does the double-site cost vanish? (b)
+    what does the supertrait cost at generic `AsTrait` consumer sites
+    (every consumer inherits the `PropCheck` obligation)? (c) Eq uniformity
+    now holds — the kernel Eq carries the mandated supertrait; capture the
+    cost picture under it.
 7. **The formation-impl bound question**: does `AsProp<X, MyProp>: Prop` still
    need an explicit sort bound on `MyProp` under `+ InferProp` (B)? Under S?
    Measure both.

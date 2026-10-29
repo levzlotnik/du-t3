@@ -10,7 +10,7 @@
   FINDINGS §7f entry first).
 - `tasks/T7-theorem-proof-syntax.md` — the pinned grammar + desugar.
 - `FINDINGS.md` §3 (the delegation regime — congr! lowering), §2 (Eq), §1 (the guard).
-- `tmp/probe-06/pos-fixed.rs` — the congr delegation spellings.
+- The congr delegation spellings (`CTrait`/`AuxC`/`aux_seal`) — per the §3 record.
 
 ## Spec
 

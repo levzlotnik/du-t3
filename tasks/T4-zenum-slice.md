@@ -7,12 +7,10 @@ negatives).
 
 ## Canon (read first)
 
-- `tmp/probe-07/pos.rs` — **the golden**: List, Nat, the promotion machinery, double/Concat
-  (the Concat part is NOT in scope — T5/T6; use it only as a consumer reference).
 - `dtt_design_rework.md` §zenum — the emission template incl. `{Type,Prop}Motive`/`Ind`.
 - `FINDINGS.md` §2 (zenum rulings), §4 (the two p13 Motive fixes), §9 laws 1, 2, 5, 6, 11.
 - `tmp/probe-13/pos.rs` — the motive machinery spellings (double projection, coords as
-  trait params) if probe-07's layout lacks them.
+  trait params).
 
 ## Spec
 
@@ -39,7 +37,7 @@ Per the rework's zenum template + the validated fixes:
   (intro-local `mod sealed`); **the promotion blanket**
   `impl<I: Intro> AsTrait for I { coords := <I as Intro>::coords }` — with the
   **TypeCheck supertrait's assumed bound** `where I: TypeCheck<AsType<{<I as Intro>::coords}>>`
-  (p04 finding; use probe-06/07's exact spelling); per-ctor `InferType` impls.
+  (p04 finding); per-ctor `InferType` impls.
 - **InferType policy** (law 5): at most ONE domain-wide `InferType` promotion blanket —
   encode the analyzer rule: `List` uses the domain blanket (abstract endpoints demand
   `TypeCheck<AsType<..>>`); `Nat` uses per-ctor implants; the plan flags any two
@@ -70,10 +68,9 @@ Set up `crates/dtt-corpus/tests/ui/` with `trybuild`:
 - `cargo build` + `cargo test` green; trybuild suite green (the negatives FAIL with the
   expected codes — trybuild asserts the diagnostics).
 - Corpus List/Nat compile via the macro; teeth pass.
-- Structural golden vs probe-07's List/Nat emission (same mechanism as T3's test).
 - `tmp/` untouched.
 
 ## Report
 
-Golden inventory diff vs probe-07; the InferType-policy decisions; trybuild fixture list
+The InferType-policy decisions; trybuild fixture list
 with captured diagnostics; deviations.

@@ -23,12 +23,12 @@ the current pin — they become **T9's golden**.
   spellings, validated at Prop.
 - `FINDINGS.md` §7e (the witness-in-record design), §1 (Prop decoupling + the guard),
   §2 (Eq/UIP), §3 (the delegation regime).
-- `tmp/probe-06/pos-fixed.rs` — the congr delegation machinery (`CTrait`/`AuxC`/
+- The congr delegation machinery (`CTrait`/`AuxC`/
   `aux_seal`). **F-T4-1 (2026-10-26): the domain-wide `InferType` blanket is
   E0210-blocked in user crates — per-ctor implants everywhere; explicit
-  `L: AsTrait<..> + InferType<Type = AsType<..>>` at abstract judgement points (plain
-  `+ InferType` is E0271). Re-derive the p06 blanket sites under this policy; do not
-  copy verbatim.**
+  `L: AsTrait<..> + InferType<Type = AsType<..>>` at abstract judgement points (bare
+  `+ InferType` is E0271). Derive the blanket sites under this policy; do not
+  copy any probe spelling verbatim.**
 - `dtt_design_rework.md` — the `Forall` note and the Eq zenum emission.
 
 ## The tiering law (ruled 2026-10-27; this probe validates its Prop side)

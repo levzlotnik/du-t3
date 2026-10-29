@@ -423,11 +423,11 @@ for the macro ("throw use cases at it").
                   # the cap, spelling-1, missing-arm, rogue-TMD, …)
 ```
 
-The iteration loop: **use case → emit → golden-compare against the probe artifact → compile
-→ run teeth → fix.** The hand-written probes are the reference implementations
-(`tmp/probe-07/pos.rs` for zenum, `tmp/probe-10/pos.rs` for zstruct, `tmp/probe-16/pos.rs`
-for decl zfn + zfn) — the macro's emissions must be structurally identical, so no design
-derivation ever re-enters the loop.
+The iteration loop: **use case → emit → compile → run teeth → fix.** The design
+canon (`dtt_design.md`, `dtt_design_rework.md`, `FINDINGS.md`) is the reference —
+the macro's emissions must match it, so no design derivation ever re-enters the
+loop. (The historical golden-vs-probe comparison layer was removed 2026-10-28 —
+see §Roadmap.)
 
 ---
 
@@ -472,7 +472,9 @@ derivation ever re-enters the loop.
 - [x] Corpus: `List`, `Nat` *(T4)*
 - [x] trybuild negatives: rogue `AsTrait` impl (E0277 + sealed-trait note), seal naming (E0603),
       missing motive arm (E0046) *(T4)*
-- [x] Golden test vs `tmp/probe-07/pos.rs` *(T4, pinned E0210 substitution)*
+- [x] Golden test vs the probe-07 baseline *(T4, pinned E0210 substitution)* — **removed
+      2026-10-28** (author ruling: no test modules in the macro crate; the baseline
+      artifact deleted with it)
 
 ### `decl zfn` + `zfn` emitters
 
