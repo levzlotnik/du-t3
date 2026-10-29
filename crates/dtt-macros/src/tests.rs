@@ -722,10 +722,11 @@ fn zenum_list_emits_the_probe7_module_tree() {
         "pub mod List",
         "mod sealed",
         "pub trait Gate : super :: sealed :: Seal",
-        "pub trait AsTrait : Gate",
+        "pub trait AsTrait : Gate + TypeCheck < AsType < Self :: U , Self :: T > >",
         "pub struct AsType < U : Univ , T : Type < U > >",
-        // the plain promotion blanket (FINDINGS §2's settled form):
+        // the promotion blanket assumes the judgement its supertrait requires:
         "impl < I : intro :: Intro > AsTrait for I",
+        "where I : dtt :: TypeCheck < AsType < < I as intro :: Intro > :: U , < I as intro :: Intro > :: T > >",
         // [T4 E0210 finding] per-ctor InferType implants stand in for the
         // orphan-blocked domain blanket:
         "impl < U : Univ , T : Type < U > > dtt :: InferType for Nil < U , T >",
@@ -750,6 +751,8 @@ fn zenum_nat_emits_the_probe7_module_tree() {
     for expected in [
         "pub mod Nat",
         "impl dtt :: Type < dtt :: L1 > for AsType { }",
+        "pub trait AsTrait : Gate + TypeCheck < AsType >",
+        "where I : dtt :: TypeCheck < AsType >",
         // the per-ctor InferType implants (the golden's shape):
         "impl dtt :: InferType for Zero",
         "impl < N : crate :: Nat :: AsTrait > dtt :: InferType for Succ < N >",

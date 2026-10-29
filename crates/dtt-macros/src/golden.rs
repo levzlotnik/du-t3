@@ -13,11 +13,12 @@
 //! also mandates the elim/conv motive machinery, which probe-07's
 //! domain trees lack entirely — those additions are PINNED by the test's
 //! mask (`mask_zenum_t4_additions`: the conv module; the Prop mirror,
-//! the motives, the Ind terms and their kernel hooks inside elim; and
-//! the p16 total-space fiber ATB on the TypeFamily hook). Everything
+//! the motives, the Ind terms and their kernel hooks inside elim; the
+//! p16 total-space fiber ATB on the TypeFamily hook; and the documented
+//! AsTrait judgement supertrait absent from the old probe). Everything
 //! else — every module, trait, struct, impl head, and ATB, in nesting
 //! order — must match the golden exactly; any shape drift outside the
-//! pinned additions fails the comparison.
+//! pinned deviations fails the comparison.
 
 use std::str::FromStr;
 
@@ -403,12 +404,34 @@ const ZENUM_NAT_SURFACE: &str = r#"
 /// - inside `elim`: the `{Type,Prop}Motive`/`PropFamily` traits, the
 ///   `{Type,Prop}Ind` terms, and the Inds' kernel hook impls (p13/p15/p16);
 /// - the p16 total-space fiber ATB (`type Type: Type<Self::OutU>`) on the
-///   `TypeFamily` hook — probe-07's hook is bare; p16 extended it.
+///   `TypeFamily` hook — probe-07's hook is bare; p16 extended it;
+/// - the design-mandated `AsTrait: TypeCheck<AsType<Self coords>>`
+///   supertrait — probe-07 predates it, so exactly the two known heads are
+///   normalized back to the golden's bare `Gate` head for this comparison.
 fn mask_zenum_t4_additions(items: Vec<Item>) -> Vec<Item> {
     items
         .into_iter()
         .filter_map(|it| match it {
             Item::Mod { name, .. } if name == "conv" => None,
+            Item::Mod { name, items } if name == "formation" => Some(Item::Mod {
+                name,
+                items: items
+                    .into_iter()
+                    .map(|it| match it {
+                        Item::Trait { name, head, items } if name == "AsTrait" => {
+                            let head = match head.as_str() {
+                                ":Gate+TypeCheck<AsType>"
+                                | ":Gate+TypeCheck<AsType<Self::U,Self::T>>" => {
+                                    ":Gate".to_string()
+                                }
+                                other => panic!("unpinned zenum AsTrait head: {other}"),
+                            };
+                            Item::Trait { name, head, items }
+                        }
+                        other => other,
+                    })
+                    .collect(),
+            }),
             Item::Mod { name, items } if name == "elim" => Some(Item::Mod {
                 name,
                 items: items

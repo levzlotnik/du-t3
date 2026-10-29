@@ -3,10 +3,10 @@
 //! elim/conv machinery the rework's §zenum template mandates at the
 //! validated spellings:
 //!
-//! - formation/intro/the promotion blanket/the InferType policy — p02/p06/
-//!   p07 (the plain form; FINDINGS §2: the doc form's `TypeCheck`
-//!   supertrait + assumed bound was p04's falsified prediction, the probes settled
-//!   on plain);
+//! - formation/intro/the promotion blanket/the InferType policy — the design's
+//!   `AsTrait: Gate + TypeCheck<AsType<Self coords>>` and the promotion
+//!   blanket's corresponding assumed `TypeCheck` bound (p04), with p06/p07's
+//!   per-ctor `InferType` policy;
 //! - the elim hooks — p16's List extension (`type Type: Type<Self::OutU>`,
 //!   the total-space ATB) + the Prop mirror (`type Prop: Prop` — the p11
 //!   no-large-elimination guard, p15:386);
@@ -326,6 +326,7 @@ fn formation_body(plan: &ZenumPlan) -> TokenStream {
     // the kernel names its bounds and impls spell unqualified.
     let mut used: BTreeSet<String> = BTreeSet::new();
     used.insert(kernel::INFER_UNIV.to_string()); // the InferUniv impl (both goldens)
+    used.insert(kernel::TYPE_CHECK.to_string()); // the AsTrait judgement supertrait
     scan_bounds(&mut used, plan.coords.iter().map(|c| &c.param_bound));
     scan_bounds(&mut used, plan.coords.iter().map(|c| &c.atb_bound));
     let dtt_use = dtt_use(&used, span);
@@ -408,9 +409,20 @@ fn formation_body(plan: &ZenumPlan) -> TokenStream {
         }
     };
 
-    // AsTrait: `Gate` + the coords as ATBs (the plain form — FINDINGS §2).
+    // AsTrait: the seal, the term's exact typing judgement, and the coords
+    // as ATBs (the design convention; dtt_design_rework §zenum).
     let as_trait = convention::ident(traits::AS_TRAIT, span);
     let gate_i = convention::ident(traits::GATE, span);
+    let type_check = convention::ident(kernel::TYPE_CHECK, span);
+    let self_args: Vec<TokenStream> = plan
+        .coords
+        .iter()
+        .map(|c| {
+            let n = &c.name;
+            quote_spanned! { c.span => Self :: #n }
+        })
+        .collect();
+    let self_as_type = as_type_app(&self_args, span);
     let atbs = plan
         .coords
         .iter()
@@ -423,7 +435,7 @@ fn formation_body(plan: &ZenumPlan) -> TokenStream {
     let as_trait_item = spans::item(
         span,
         quote_spanned! { span =>
-            pub trait #as_trait : #gate_i {
+            pub trait #as_trait : #gate_i + #type_check <#self_as_type> {
                 #atbs
             }
         },
@@ -635,16 +647,28 @@ fn ctor_implants(plan: &ZenumPlan, c: &ZCtor) -> TokenStream {
 
 // ── the mod root: the promotion blanket + the InferType policy ──
 
-/// `impl<I: intro::Intro> AsTrait for I` — the plain promotion blanket
-/// (p07:155; no TypeCheck supertrait to discharge — FINDINGS §2's settled
-/// plain form).
+/// `impl<I: intro::Intro> AsTrait for I` — the promotion blanket, carrying
+/// the `TypeCheck<AsType<..>>` bound required by AsTrait's judgement
+/// supertrait (p04). Per-ctor InferType impls discharge it at intro points;
+/// abstract AsTrait terms receive the judgement from the supertrait itself.
 fn promotion_blanket(plan: &ZenumPlan) -> TokenStream {
     let span = plan.span;
     let i = convention::ident(minted::INTRO_PARAM, span);
     let intro_m = convention::ident(modules::INTRO, span);
     let intro_t = convention::ident(traits::INTRO, span);
     let as_trait = convention::ident(traits::AS_TRAIT, span);
+    let dtt = convention::ident(kernel::CRATE, span);
+    let type_check = convention::ident(kernel::TYPE_CHECK, span);
     let generics = quote_spanned! { span => <#i : #intro_m :: #intro_t> };
+    let coord_args: Vec<TokenStream> = plan
+        .coords
+        .iter()
+        .map(|c| {
+            let n = &c.name;
+            quote_spanned! { c.span => <#i as #intro_m :: #intro_t> :: #n }
+        })
+        .collect();
+    let intro_as_type = as_type_app(&coord_args, span);
     let forwards = plan
         .coords
         .iter()
@@ -659,7 +683,10 @@ fn promotion_blanket(plan: &ZenumPlan) -> TokenStream {
     spans::item(
         span,
         quote_spanned! { span =>
-            impl #generics #as_trait for #i {
+            impl #generics #as_trait for #i
+            where
+                #i: #dtt::#type_check<#intro_as_type>,
+            {
                 #forwards
             }
         },
@@ -678,10 +705,10 @@ fn infer_type_items(plan: &ZenumPlan) -> TokenStream {
     }
 }
 
-/// `impl<L: AsTrait> dtt::InferType for L { .. }` — the p06-validated
-/// promotion blanket over AsTrait members (the only form that discharges
-/// abstract endpoints `X: TypeCheck<AsType<..>>`); the single-file probes'
-/// List form (p07:161). **Not emittable in the user crate** (E0210, the
+/// `impl<L: AsTrait> dtt::InferType for L { .. }` — the historical p06
+/// promotion blanket over AsTrait members, retained for the driver era.
+/// Abstract endpoints now obtain the same judgement from AsTrait's
+/// TypeCheck supertrait. **Not emittable in the user crate** (E0210, the
 /// T4 finding — see `plan::zenum::InferTypePolicy`).
 #[allow(dead_code)]
 fn domain_blanket(plan: &ZenumPlan) -> TokenStream {
