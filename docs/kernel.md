@@ -13,33 +13,37 @@ separate type-checking kernel.
 
 ## 1. Foundational Choices
 
-1. **Universe-free, definitional equality only.**
+1. **Universe-free, definitional equality in the kernel.**
    Rust trait bounds express *definitional* equality (`T: AssertEq<U>` via a
-   single reflexive impl), not propositional equality. There is no `Prop`, no
-   `Eq` domain, no `Univ` hierarchy, and no `theorem`/`proof` syntax. Every type
-   former inhabits the single open sort `Type`.
+   single reflexive impl). There is no `Prop`, no `Univ` hierarchy, and no
+   `theorem`/`proof` tactic language — every type former inhabits the single
+   open sort `Type`. (User code can still define indexed propositional equality
+   `zenum Eq<T: Type>: <A: TypeCheck<T>, B: TypeCheck<T>> -> Type` as a regular
+   ATB-indexed GADT!)
 2. **One uniform domain contract.**
-   Every domain — the kernel's `Unit`, every `zenum`, every `zstruct`, and every
-   `decl zfn` — lowers into the exact same four-position module layout
+   Every domain — the kernel's `Unit` and `Void`, every `zenum`, every `zstruct`,
+   and every `decl zfn` — lowers into the exact same four-position module layout
    (`formation`, `intro`, `elim`, `conv`) plus a root `AsTrait`.
 3. **The `AsTrait` supertrait axiom.**
-   `{Dom}::AsTrait<TArgs...>` **always** carries `TypeCheck<{Dom}::AsType<TArgs...>>`
-   as a supertrait alongside `Gate` and `HasElim<TArgs...>`. Any term bound by
-   `Dom::AsTrait<...>` therefore automatically satisfies `TypeCheck<Dom::AsType<...>>`
-   and `InferType<Type = Dom::AsType<...>>`.
-4. **Generic `Type` parameters on telescopes.**
-   All `: Type` parameters appear as generic trait parameters on `AsType`,
-   `AsTrait`, `Motive`, `Matcher`, `HasElim`, `Domain`, `Eval`, `Capture`, and
-   `ComputeBlock` — never as associated types on `Domain`. This keeps recursive
-   polymorphic functions checking at fixed element types and prevents solver
-   overflow (`E0275`).
+   `{Dom}::AsTrait<Params...>` **always** carries
+   `TypeCheck<{Dom}::AsType<Params..., Self::Idx...>>` as a supertrait alongside
+   `formation::Gate`, `HasElim<Params...>`, and `Dtt::IsDttTerm<Kind>`. Any term
+   bound by `Dom::AsTrait<...>` therefore automatically satisfies
+   `TypeCheck<Dom::AsType<...>>` and `InferType<Type = Dom::AsType<...>>`.
+4. **All function arguments as generic parameters on `Eval`.**
+   Every `zfn` and `decl zfn` uses the `Body: Eval<AllArgs...>` ABI: all input
+   parameters live directly in `Eval<AllArgs...>`'s generic list rather than as
+   associated types on a `Domain` trait. This eliminates unnormalized `Self::Arg`
+   projections in dependent return bounds (preventing `E0275` solver overflow
+   across recursive indexed functions like `VecAppend` and `VecZip`).
 
 ---
 
 ## 2. The Minimal Kernel (`crates/dtt`)
 
 `crates/dtt` has zero dependencies and is never macro-emitted. It defines four
-judgement traits, one canonical `Unit` domain, and a `prelude` module:
+judgement traits, two canonical domains (`Unit` and `Void`), the self-hosted
+`Dtt` meta-domain, and a `prelude` module:
 
 ```rust
 #![allow(non_snake_case)]
@@ -65,31 +69,34 @@ pub trait AssertEq<Rhs> {}
 impl<T> AssertEq<T> for T {}
 ```
 
-### The kernel `Unit` domain
+### The kernel `Unit` and `Void` domains
 
-Rather than special-casing a bare `struct Unit;` and `struct Tt;`, `crates/dtt`
-hosts `pub mod Unit` using the exact expanded `zenum Unit { Tt }` ABI:
+Rather than special-casing bare marker structs, `crates/dtt` hosts both
+`pub mod Unit` (`zenum Unit { Tt }`) and `pub mod Void` (`zenum Void {}`) using
+the exact expanded `zenum` ABI:
 
-- `Unit::formation::{seal::Sealed, Gate, AsType}` (`impl Type for AsType {}`)
-- `Unit::intro::Tt` (`Sealed`, `Gate`, `InferType<Type = AsType>`)
-- `Unit::elim::{Motive, Matcher, HasElim}`
-- `Unit::AsTrait: Gate + TypeCheck<AsType> + HasElim` + blanket impl
-- `Unit::conv` (`impl HasElim for Tt { type Elim<M: Matcher> = M::Tt; }`)
-
-Match-exhaustiveness witnesses inside every user `zfn` therefore spell
-`Unit::AsType` and `Unit::Tt` through the exact same domain contract as any
-user-defined `zenum`.
+- **`Unit`**:
+  - `Unit::formation::{seal::Sealed, Gate, AsType}` (`impl Type`, `Dtt::IsDtt<Zenum>`)
+  - `Unit::intro::Tt` (`Sealed`, `Gate`, `Dtt::IsDttTerm<Zenum>`, `InferType<Type = AsType>`)
+  - `Unit::elim::{Motive, Matcher, HasElim}`
+  - `Unit::AsTrait: Gate + TypeCheck<AsType> + HasElim + Dtt::IsDttTerm<Zenum>` + blanket impl
+  - `Unit::conv` (`impl HasElim for Tt { type Elim<M: Matcher> = M::Tt; }`)
+- **`Void`**:
+  - Empty `intro` and `conv`; zero-arm `Matcher` (`type Motive: Motive;`).
+  - Ex falso quodlibet via `HasElim`:
+    `pub type Absurd<T: Type, V: AsTrait> = <V as elim::HasElim>::Elim<AbsurdMatcher<T>>;`
+    which satisfies `TypeCheck<T>` for any `T: Type` and any abstract `V: Void::AsTrait`.
 
 ### The kernel `prelude`
 
 ```rust
 pub mod prelude {
-    pub use crate::{AssertEq, InferType, Type, TypeCheck, Unit};
+    pub use crate::{AssertEq, Dtt, InferType, Type, TypeCheck, Unit, Void};
 }
 ```
 
 Every emitted module begins with `use super::*;`, so importing
-`use dtt::prelude::*;` at the enclosing module scope makes the five kernel names
+`use dtt::prelude::*;` at the enclosing module scope makes all kernel names
 visible throughout every emitted submodule without hardcoding crate paths.
 
 ---
@@ -205,7 +212,7 @@ skeleton verbatim; they differ only in their canonical introductions (`intro`),
 | `AsTrait` body | Empty | Re-declares every `type`, `const`, and `fn` item of the record | Empty |
 | `AsTrait` impl | Blanket `impl<..., Term: Gate + TypeCheck<AsType<...>> + HasElim<...>> AsTrait<...> for Term` | Carrier impl on `Data<TArgs..., I>` forwarding all items to `I::` | Carrier impl on `Lambda<TArgs..., I>` |
 | `conv` impl | One `impl HasElim` per constructor calling `M::Ctor<fields..., IHs...>` | `impl HasElim` for `Data<..., I>` calling `M::Data<I>` | `impl HasElim` for `Lambda<..., I>` calling `M::Lambda<I>` |
-| Extra module-root ABI | None | Top-level type-field projection aliases `pub type Field<TArgs..., D: AsTrait<TArgs...>>` | Application ABI: `Domain<TArgs...>`, `Ind<AllArgs...>`, `Eval<TArgs..., Input>`, `Lambda` forwarding blanket, `Apply<TArgs..., F, TermArgs...>` |
+| Extra module-root ABI | None (ATB indices live on `HasElim`/`Motive` and `AsType`) | Top-level type-field projection aliases `pub type Field<Params..., D: AsTrait<Params...>>` | Application ABI: `Eval<AllArgs...>`, `Lambda` forwarding blanket, `Apply<TArgs..., F, TermArgs...>` |
 
 ### `zstruct` in pure Rust (summary)
 
@@ -267,32 +274,19 @@ pub mod ListBinOp {
     use super::*;
     /* Standard formation, intro::{Interface<T>, Lambda<T, I>}, elim, AsTrait<T>, conv */
 
-    pub trait Domain<T: Type> {
-        type L1: List::AsTrait<T>;
-        type L2: List::AsTrait<T>;
-    }
-
-    pub struct Ind<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>(
-        ::core::marker::PhantomData<fn() -> (T, L1, L2)>,
-    );
-
-    impl<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>> Domain<T> for Ind<T, L1, L2> {
-        type L1 = L1;
-        type L2 = L2;
-    }
-
     /// Implemented by each `zfn as ListBinOp` on its local `Body` type
     /// (RFC 2451 orphan-safe in any downstream crate).
-    pub trait Eval<T: Type, Input: Domain<T>> {
+    pub trait Eval<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>> {
         type Out: List::AsTrait<T>;
     }
 
     /// Forwarding blanket: applying a `Lambda<T, I>` delegates to `I: Eval`.
-    impl<T: Type, I: Interface<T>, Input: Domain<T>> Eval<T, Input> for Lambda<T, I>
+    impl<T: Type, I: Interface<T>, L1: List::AsTrait<T>, L2: List::AsTrait<T>>
+        Eval<T, L1, L2> for Lambda<T, I>
     where
-        I: Eval<T, Input>,
+        I: Eval<T, L1, L2>,
     {
-        type Out = <I as Eval<T, Input>>::Out;
+        type Out = <I as Eval<T, L1, L2>>::Out;
     }
 
     /// Higher-order application alias.
@@ -301,54 +295,45 @@ pub mod ListBinOp {
         F: AsTrait<T>,
         L1: List::AsTrait<T>,
         L2: List::AsTrait<T>,
-    > = <F as Eval<T, Ind<T, L1, L2>>>::Out;
+    > = <F as Eval<T, L1, L2>>::Out;
 }
 ```
 
 ---
 
-## 5. The `zfn` Module Structure in Pure Rust
+## 5. The `zfn` Module Structure in Pure Rust (`Body: Eval<AllArgs...>`)
 
 ### 5.1 Standalone `zfn`
 
-A standalone `zfn` owns its own input telescope `Domain<TArgs...>`, evaluation
-judgement `Eval<TArgs...>`, canonical input record `Ind<AllArgs...>`, and
-calling alias `Call<AllArgs...>`:
+A standalone `zfn` defines a zero-sized `Body` marker (registered with
+`Dtt::IsDtt<Dtt::MetaKind::Zfn>`), an `Eval<AllArgs...>` trait carrying all
+arguments directly as generic parameters, and the public `Call<AllArgs...>`
+alias:
 
 ```rust
 pub mod Add {
     use super::*;
-    use Nat::*;
+    use Nat::intro::*;
 
-    pub trait Domain {
-        type A: Nat::AsTrait;
-        type B: Nat::AsTrait;
-    }
+    pub struct Body;
+    impl Dtt::Meta::Interface for Body { type Kind = Dtt::MetaKind::Zfn; }
+    impl Dtt::IsDtt<Dtt::MetaKind::Zfn> for Body {}
 
-    pub trait Eval: Domain {
+    pub trait Eval<A: Nat::AsTrait, B: Nat::AsTrait> {
         type Out: Nat::AsTrait;
     }
 
-    pub struct Ind<A: Nat::AsTrait, B: Nat::AsTrait>(
-        ::core::marker::PhantomData<fn() -> (A, B)>,
-    );
-
-    impl<A: Nat::AsTrait, B: Nat::AsTrait> Domain for Ind<A, B> {
-        type A = A;
-        type B = B;
-    }
-
-    pub type Call<A: Nat::AsTrait, B: Nat::AsTrait> = <Ind<A, B> as Eval>::Out;
+    pub type Call<A: Nat::AsTrait, B: Nat::AsTrait> = <Body as Eval<A, B>>::Out;
 
     /* Private exhaustiveness witness `_match_0_check` (when body is a match). */
 
-    /* One `impl Eval` clause per match arm (or one direct clause). */
-    impl<B: Nat::AsTrait> Eval for Ind<Zero, B> {
+    /* One `impl Eval<...> for Body` clause per match arm (or one direct clause). */
+    impl<B: Nat::AsTrait> Eval<Zero, B> for Body {
         type Out = B;
     }
-    impl<K: Nat::AsTrait, B: Nat::AsTrait> Eval for Ind<Succ<K>, B>
+    impl<K: Nat::AsTrait, B: Nat::AsTrait> Eval<Succ<K>, B> for Body
     where
-        Add::Ind<K, B>: Add::Eval,
+        Add::Body: Add::Eval<K, B>,
     {
         type Out = Succ<Add::Call<K, B>>;
     }
@@ -357,51 +342,32 @@ pub mod Add {
 
 ### 5.2 Signature-implementing `zfn as Sig`
 
-A `zfn as Sig` creates a local marker struct `Body`, implements
-`Sig::Interface<TArgs...>` and `Sig::Eval<TArgs..., Sig::Ind<...>>` for `Body`
-(legal in **any** downstream crate by RFC 2451 because `Body` is local), exposes
-`AsTerm<TArgs...> = Sig::Lambda<TArgs..., Body>`, and bridges direct calls onto
-the exact same `Name::Ind<AllArgs...>: Name::Eval<TArgs...>` convention:
+A `zfn as Sig` creates a local `Body` struct, implements
+`Sig::Interface<TArgs...>` and `Sig::Eval<AllArgs...>` for `Body` (legal in
+**any** downstream crate by RFC 2451 because `Body` is local), exposes
+`AsTerm<TArgs...> = Sig::Lambda<TArgs..., Body>`, and re-exports `Sig::Eval`
+directly so `Callee::Body: Callee::Eval<Args...>` works identically for both
+standalone `zfn` and `zfn as Sig`:
 
 ```rust
 pub mod Concat {
     use super::*;
-    use List::*;
+    use List::intro::*;
 
     pub struct Body;
+    impl Dtt::Meta::Interface for Body { type Kind = Dtt::MetaKind::Zfn; }
+    impl Dtt::IsDtt<Dtt::MetaKind::Zfn> for Body {}
+
     impl<T: Type> ListBinOp::Interface<T> for Body {}
-
     pub type AsTerm<T: Type> = ListBinOp::Lambda<T, Body>;
-    pub use ListBinOp::Ind;
-
-    /// Local direct-call bridge: keeps `Call`'s WF obligation identical to
-    /// standalone `zfn` (`Concat::Ind<T, L1, L2>: Concat::Eval<T>`).
-    pub trait Eval<T: Type>: ListBinOp::Domain<T> {
-        type Out: List::AsTrait<T>;
-    }
-
-    impl<T: Type, Input: ListBinOp::Domain<T>> Eval<T> for Input
-    where
-        Body: ListBinOp::Eval<T, Input>,
-    {
-        type Out = <Body as ListBinOp::Eval<T, Input>>::Out;
-    }
+    pub use ListBinOp::Eval;
 
     pub type Call<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>> =
-        <ListBinOp::Ind<T, L1, L2> as Eval<T>>::Out;
+        <Body as ListBinOp::Eval<T, L1, L2>>::Out;
 
     /* Private `_match_0_check` witness + `impl ListBinOp::Eval<T, ...> for Body` clauses. */
 }
 ```
-
-**Why `Call` routes through the local bridge `Eval` instead of `Sig::Apply`:**
-If `Call` were defined directly as `Sig::Apply<T, AsTerm<T>, L1, L2>`, then a
-recursive call's WF obligation would chain through `Lambda`'s blanket to
-`Body: Sig::Eval<T, Sig::Ind<T, Tail, L2>>`, which does not match the uniform
-call-site obligation `Callee::Ind<Args...>: Callee::Eval<TArgs...>`. Routing
-`Call` through the local bridge aligns `Call`'s WF obligation verbatim with the
-minted `where`-clause while remaining definitionally equal to
-`Sig::Apply<T, AsTerm<T>, L1, L2>` at every concrete instantiation.
 
 ---
 
@@ -411,9 +377,9 @@ All fixed emitted names are pinned in `crates/dtt-macros/src/convention.rs`:
 
 | Category | Names |
 |---|---|
-| Kernel (`dtt::prelude`) | `Type`, `InferType`, `TypeCheck`, `AssertEq`, `Unit`, `Unit::Tt` |
+| Kernel (`dtt::prelude`) | `Type`, `InferType`, `TypeCheck`, `AssertEq`, `Unit`, `Unit::Tt`, `Void`, `Void::Absurd`, `Dtt` |
 | Domain submodules | `formation`, `formation::seal`, `intro`, `elim`, `conv` |
 | Domain traits / types | `Sealed`, `Gate`, `AsType`, `AsTrait`, `Motive`, `At`, `Matcher`, `HasElim`, `Elim`, `IH_` |
 | Record / signature intro | `Interface`, `Data`, `Lambda` |
-| Clause-function ABI | `Domain`, `Ind`, `Eval`, `Out`, `Call`, `Apply`, `Body`, `AsTerm` |
+| Clause-function ABI | `Body`, `Eval`, `Out`, `Call`, `Apply`, `AsTerm` |
 | Helper child modules | `_match_k`, `_match_k_check`, `_block_k` (`Capture`, `ComputeBlock`, `LocalCapture`, `__Return`), `_struct_k` (`Carrier`) |

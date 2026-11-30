@@ -23,8 +23,11 @@ body       ::= match_expr
              | struct_lit
              | expr_tokens
 
-match_expr ::= "match" scrut_expr "as" Dom_path "::" "AsTrait" ("<" args ">")?
+match_expr ::= "match" scrut_expr "as" Dom_path "::" "AsTrait" ("<" scrut_args ">")?
                "{" arm ("," arm)* ","? "}"
+scrut_args ::= scrut_arg ("," scrut_arg)* ","?
+scrut_arg  ::= type_tokens                     (* positional domain parameter *)
+             | Ident (":" bound)? "=" type_tokens (* ATB index binding *)
 arm        ::= doc_attr* ctor_path ("<" pat_args ">")? "=>" body
 
 let_block  ::= "{" let_stmt* expr_tokens "}"
@@ -57,42 +60,36 @@ lit_item   ::= doc_attr* (
 
 ---
 
-## 2. What `zfn` and `decl zfn` Emit
+## 2. What `zfn` and `decl zfn` Emit (`Body: Eval<AllArgs...>`)
 
 ### 2.1 `decl zfn`
 
-`decl zfn Sig<TArgs..., TermArgs...>: Ret;` emits a full first-class domain
+`decl zfn Sig<Args...>: Ret;` emits a full first-class domain
 (`formation`, `intro::{Interface, Lambda}`, `elim`, `AsTrait`, `conv`) plus:
-- `pub trait Domain<TArgs...>` (non-`Type` args as associated types, with
-  earlier term args rewritten to `Self::Arg`),
-- `pub struct Ind<AllArgs...>` + `impl Domain<TArgs...> for Ind<AllArgs...>`,
-- `pub trait Eval<TArgs..., Input: Domain<TArgs...>> { type Out: Ret; }`,
-- Forwarding blanket `impl<..., I: Interface<TArgs...>, Input: Domain<TArgs...>> Eval<TArgs..., Input> for Lambda<TArgs..., I> where I: Eval<TArgs..., Input>`,
-- `pub type Apply<TArgs..., F: AsTrait<TArgs...>, TermArgs...> = <F as Eval<TArgs..., Ind<AllArgs...>>>::Out;`.
+- `pub trait Eval<AllArgs...> where <sig_obligs> { type Out: Ret; }`,
+- Forwarding blanket `impl<TArgs..., I: Interface<TArgs...>, TermArgs...> Eval<AllArgs...> for Lambda<TArgs..., I> where I: Eval<AllArgs...>, <sig_obligs>`,
+- `pub type Apply<TArgs..., F: AsTrait<TArgs...>, TermArgs...> where <sig_obligs> = <F as Eval<AllArgs...>>::Out;`.
 
 ### 2.2 Standalone `zfn`
 
 `zfn Name<Args...>: Ret { ... }` emits `pub mod Name` containing:
-- `pub trait Domain<TArgs...>`
-- `pub trait Eval<TArgs...>: Domain<TArgs...> { type Out: Ret[Self]; }`
-- `pub struct Ind<AllArgs...>` + `impl Domain<TArgs...> for Ind<AllArgs...>`
-- `pub type Call<AllArgs...> = <Ind<AllArgs...> as Eval<TArgs...>>::Out;`
+- `pub struct Body;` (registered with `Dtt::Meta::Interface` + `Dtt::IsDtt<Dtt::MetaKind::Zfn>`)
+- `pub trait Eval<AllArgs...> where <sig_obligs> { type Out: Ret; }`
+- `pub type Call<AllArgs...> where <sig_obligs> = <Body as Eval<AllArgs...>>::Out;`
 - Zero or one `_match_0_check` witness (when the body is a top-level direct
   parameter match)
-- One `impl Eval<TArgs...> for Ind<...>` clause per arm (or one direct clause)
+- One `impl Eval<...> for Body` clause per arm (or one direct clause)
 - Any minted child modules (`_match_k`, `_block_k`, `_struct_k`).
 
 ### 2.3 Signature-implementing `zfn as Sig`
 
 `zfn as Sig Name<Args...>: Ret { ... }` emits `pub mod Name` containing:
-- `pub struct Body;` + `impl<TArgs...> Sig::Interface<TArgs...> for Body {}`
+- `pub struct Body;` (registered with `Dtt::Meta::Interface` + `Dtt::IsDtt<Dtt::MetaKind::Zfn>`) + `impl<TArgs...> Sig::Interface<TArgs...> for Body {}`
 - `pub type AsTerm<TArgs...> = Sig::Lambda<TArgs..., Body>;`
-- `pub use Sig::Ind;`
-- Local direct-call bridge `pub trait Eval<TArgs...>: Sig::Domain<TArgs...> { type Out: Ret[Self]; }` + blanket forwarding from `Body: Sig::Eval<TArgs..., Input>`
-- `pub type Call<AllArgs...> = <Sig::Ind<AllArgs...> as Eval<TArgs...>>::Out;`
+- `pub use Sig::Eval;` (directly re-exporting `Sig::Eval` — no local bridge trait needed!)
+- `pub type Call<AllArgs...> where <sig_obligs> = <Body as Sig::Eval<AllArgs...>>::Out;`
 - `_match_0_check` witness (if top-level direct match)
-- One `impl Sig::Eval<TArgs..., Sig::Ind<...>> for Body` per arm (or one direct
-  clause)
+- One `impl Sig::Eval<...> for Body` per arm (or one direct clause)
 - Any minted child modules (`_match_k`, `_block_k`, `_struct_k`).
 
 Because `Body` is local to the defining crate, **`zfn as Sig` is RFC 2451
@@ -107,20 +104,19 @@ Inside `dtt!`, functions are invoked in two forms:
 
 | Form | Surface spelling | Minted `where`-clause obligation |
 |---|---|---|
-| Direct call (`zfn` or `zfn as Sig`) | `Callee::Call<Args...>` | `Callee::Ind<Args...>: Callee::Eval<TypeArgs...>` |
-| Higher-order call (`decl zfn`) | `Sig::Apply<TArgs..., F, TermArgs...>` | `F: Sig::Eval<TArgs..., Sig::Ind<TArgs..., TermArgs...>>` |
+| Direct call (`zfn` or `zfn as Sig`) | `Callee::Call<Args...>` | `Callee::Body: Callee::Eval<Args...>` |
+| Higher-order call (`decl zfn`) | `Sig::Apply<TArgs..., F, TermArgs...>` | `F: Sig::Eval<TArgs..., TermArgs...>` |
 
 Both forms support multi-segment qualified paths (e.g., `my_mod::Double::Call<N>`).
+Because all arguments live directly on `Eval<AllArgs...>`, direct calls need no
+syntactic `TypeArgs` guessing. For `Sig::Apply<TArgs..., F, TermArgs...>`, `: Type`
+arguments preceding `F` are still detected syntactically (`Type`-bound scope
+ident or path ending in `AsType`).
 
-### Syntactic `TypeArgs` detection
-
-Because `dtt!` is purely local and never inspects the callee's AST, it detects
-which arguments of `Call`/`Apply` are `: Type` arguments syntactically:
-
-An argument `a` is classified as a type argument iff:
-1. `a` is a single identifier in scope whose parameter bound is `Type`, **or**
-2. `a` is a path whose final segment (ignoring any trailing `<...>`) is `AsType`
-   (e.g., `Nat::AsType`, `List::AsType<Nat::AsType>`, `Unit::AsType`).
+Signature calls appearing in a `zfn`'s own parameter bounds or return bound
+(such as `Add::Call<V1::N, V2::N>` in `VecAppend` or `IfSuccOr::Call<T, V::N>`
+in `VecHeadHelper`) are minted onto `trait Eval` and `pub type Call`, and
+instantiated automatically at recursive self-call sites.
 
 ### Bottom-up ordering
 
@@ -130,32 +126,34 @@ outer call's obligation. For `DoubleConcat`'s body
 
 ```rust
 where
-    Concat::Ind<T, L1, L2>: Concat::Eval<T>,
-    Concat::Ind<T, Concat::Call<T, L1, L2>, L3>: Concat::Eval<T>,
+    Concat::Body: Concat::Eval<T, L1, L2>,
+    Concat::Body: Concat::Eval<T, Concat::Call<T, L1, L2>, L3>,
 ```
 
 ---
 
 ## 4. `match` Inside `zfn`
 
-`match <scrut_expr> as Dom::AsTrait<TArgs...> { ... }` lowers in one of two ways:
+`match <scrut_expr> as Dom::AsTrait<Params..., Idx [: Bound] = Expr, ...> { ... }`
+lowers in one of two ways:
 
 1. **Direct parameter match (top-level `zfn` body, `<scrut_expr>` is a `zfn`
    parameter):**
-   Each arm becomes an `impl Eval` directly on `Name` with the scrutinee slot
-   substituted by the arm's `Ctor<...>`, plus `mod _match_0_check`.
+   Each arm becomes an `impl Eval<..., Ctor<...>, ...> for Body` directly on
+   `Name` (qualifying `Scrut::Idx` projections in remaining parameter bounds as
+   `<Ctor<...> as Dom::HasElim<Params...>>::Idx`), plus `mod _match_0_check`.
 2. **Expression scrutinee or nested match (including inside `zfn as Sig`):**
-   Mints a standalone child module `_match_k` (`k >= 1`) with its own `Domain`,
-   `Eval`, `Ind`, `Call`, clauses, and `_match_k_check`:
+   Mints a standalone child module `_match_k` (`k >= 1`) with its own `Body`,
+   `Eval`, `Call`, clauses, and `_match_k_check`:
    - If `<scrut_expr>` is an ambient identifier, `_match_k` captures the
      transitive closure of ambient variables mentioned by the match and
      dispatches on that variable's slot.
    - If `<scrut_expr>` is a compound expression (e.g., `Double::Call<N>` or
      `Config::Tag<C>`), `_match_k` captures the ambient variables needed by the
-     arms/type/return and appends a fresh `__Scrut: Dom::AsTrait<TArgs...>`
-     slot. The enclosing clause mints the scrutinee's call obligations first,
-     followed by `_match_k::Ind<caps..., scrut_expr>: _match_k::Eval<targs...>`,
-     and outputs `_match_k::Call<caps..., scrut_expr>`.
+     arms/type/return and appends a fresh `__Scrut: Dom::AsTrait<...>` slot.
+     The enclosing clause mints the scrutinee's call obligations first,
+     followed by `_match_k::Body: _match_k::Eval<caps..., scrut_expr>`, and
+     outputs `_match_k::Call<caps..., scrut_expr>`.
 
 ---
 
@@ -209,14 +207,14 @@ dtt! {
 
 Emitted clauses + carriers:
 ```rust
-impl Eval for Ind<Fast>
+impl Eval<Fast> for Body
 where
     _struct_0::Carrier: Config::Interface,
 {
     type Out = Config::Data<_struct_0::Carrier>;
 }
 
-impl Eval for Ind<Safe>
+impl Eval<Safe> for Body
 where
     _struct_1::Carrier: Config::Interface,
 {
@@ -247,7 +245,7 @@ dtt! {
     decl zfn NatOp<N: Nat::AsTrait>: Nat::AsTrait;
 
     zfn as NatOp Double<N: Nat::AsTrait>: Nat::AsTrait {
-        use Nat::*;
+        use Nat::intro::*;
         match N as Nat::AsTrait {
             Zero => Zero,
             Succ<K: Nat::AsTrait> => Succ<Succ<Double::Call<K>>>,
@@ -260,24 +258,17 @@ dtt! {
 ```rust
 pub mod Double {
     use super::*;
-    use Nat::*;
+    use Nat::intro::*;
 
     pub struct Body;
+    impl Dtt::Meta::Interface for Body { type Kind = Dtt::MetaKind::Zfn; }
+    impl Dtt::IsDtt<Dtt::MetaKind::Zfn> for Body {}
+
     impl NatOp::Interface for Body {}
     pub type AsTerm = NatOp::Lambda<Body>;
-    pub use NatOp::Ind;
+    pub use NatOp::Eval;
 
-    pub trait Eval: NatOp::Domain {
-        type Out: Nat::AsTrait;
-    }
-    impl<Input: NatOp::Domain> Eval for Input
-    where
-        Body: NatOp::Eval<Input>,
-    {
-        type Out = <Body as NatOp::Eval<Input>>::Out;
-    }
-
-    pub type Call<N: Nat::AsTrait> = <NatOp::Ind<N> as Eval>::Out;
+    pub type Call<N: Nat::AsTrait> = <Body as NatOp::Eval<N>>::Out;
 
     #[allow(dead_code)]
     mod _match_0_check {
@@ -292,13 +283,13 @@ pub mod Double {
         }
     }
 
-    impl NatOp::Eval<NatOp::Ind<Zero>> for Body {
+    impl NatOp::Eval<Zero> for Body {
         type Out = Zero;
     }
 
-    impl<K: Nat::AsTrait> NatOp::Eval<NatOp::Ind<Succ<K>>> for Body
+    impl<K: Nat::AsTrait> NatOp::Eval<Succ<K>> for Body
     where
-        Double::Ind<K>: Double::Eval,
+        Double::Body: Double::Eval<K>,
     {
         type Out = Succ<Succ<Double::Call<K>>>;
     }
@@ -310,7 +301,7 @@ pub mod Double {
 ```rust
 dtt! {
     zfn as ListBinOp Concat<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T> {
-        use List::*;
+        use List::intro::*;
         match L1 as List::AsTrait<T> {
             Nil<T> => L2,
             Cons<T, Head: TypeCheck<T>, Tail: List::AsTrait<T>> =>
@@ -320,16 +311,16 @@ dtt! {
 }
 ```
 
-**Key emitted clauses (notice `T` as generic param on `Eval<T, ...>`):**
+**Key emitted clauses:**
 ```rust
-impl<T: Type, L2: List::AsTrait<T>> ListBinOp::Eval<T, ListBinOp::Ind<T, Nil<T>, L2>> for Body {
+impl<T: Type, L2: List::AsTrait<T>> ListBinOp::Eval<T, Nil<T>, L2> for Body {
     type Out = L2;
 }
 
 impl<Head: TypeCheck<T>, Tail: List::AsTrait<T>, T: Type, L2: List::AsTrait<T>>
-    ListBinOp::Eval<T, ListBinOp::Ind<T, Cons<T, Head, Tail>, L2>> for Body
+    ListBinOp::Eval<T, Cons<T, Head, Tail>, L2> for Body
 where
-    Concat::Ind<T, Tail, L2>: Concat::Eval<T>,
+    Concat::Body: Concat::Eval<T, Tail, L2>,
 {
     type Out = Cons<T, Head, Concat::Call<T, Tail, L2>>;
 }
@@ -350,7 +341,7 @@ dtt! {
 
 **Emitted clause + `_block_0`:**
 ```rust
-impl<A: Nat::AsTrait, B: Nat::AsTrait> Eval for Ind<A, B>
+impl<A: Nat::AsTrait, B: Nat::AsTrait> Eval<A, B> for Body
 where
     _block_0::LocalCapture<A, B>: _block_0::ComputeBlock,
 {
@@ -382,9 +373,8 @@ pub mod _block_0 {
 
     impl<A: Nat::AsTrait, B: Nat::AsTrait> ComputeBlock for LocalCapture<A, B>
     where
-        Add::Ind<A, B>: Add::Eval,
-        Add::Ind<A, B>: Add::Eval,
-        Double::Ind<Add::Call<A, B>>: Double::Eval,
+        Add::Body: Add::Eval<A, B>,
+        Double::Body: Double::Eval<Add::Call<A, B>>,
     {
         type Sum = Add::Call<A, B>;
         type __Return = Double::Call<Self::Sum>;
@@ -397,7 +387,7 @@ pub mod _block_0 {
 ```rust
 dtt! {
     zfn MapNat<F: NatOp::AsTrait, L: List::AsTrait<Nat::AsType>>: List::AsTrait<Nat::AsType> {
-        use List::*;
+        use List::intro::*;
         match L as List::AsTrait<Nat::AsType> {
             Nil<Nat::AsType> => Nil<Nat::AsType>,
             Cons<Nat::AsType, Head: Nat::AsTrait, Tail: List::AsTrait<Nat::AsType>> =>
@@ -409,11 +399,11 @@ dtt! {
 
 **Emitted `Cons` clause (notice the minted `Apply` obligation on `F`):**
 ```rust
-impl<Head: Nat::AsTrait, Tail: List::AsTrait<Nat::AsType>, F: NatOp::AsTrait> Eval
-    for Ind<F, Cons<Nat::AsType, Head, Tail>>
+impl<Head: Nat::AsTrait, Tail: List::AsTrait<Nat::AsType>, F: NatOp::AsTrait>
+    Eval<F, Cons<Nat::AsType, Head, Tail>> for Body
 where
-    F: NatOp::Eval<NatOp::Ind<Head>>,
-    MapNat::Ind<F, Tail>: MapNat::Eval,
+    F: NatOp::Eval<Head>,
+    MapNat::Body: MapNat::Eval<F, Tail>,
 {
     type Out = Cons<Nat::AsType, NatOp::Apply<F, Head>, MapNat::Call<F, Tail>>;
 }
@@ -424,7 +414,7 @@ where
 ```rust
 dtt! {
     zfn as ListBinOp SmartConcat<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T> {
-        use List::*;
+        use List::intro::*;
         match L1 as List::AsTrait<T> {
             Nil<T> => L2,
             Cons<T, Head: TypeCheck<T>, Tail: List::AsTrait<T>> => match L2 as List::AsTrait<T> {
@@ -439,7 +429,7 @@ dtt! {
 
 The `Cons` arm lowers the inner `match L2` into a standalone child module
 `_match_1` capturing `(T, L2, Head, Tail)` with `scrut_slot = 1` (`L2`) and
-mints `_match_1::Ind<T, L2, Head, Tail>: _match_1::Eval<T>` on `Body`'s `Cons`
+mints `_match_1::Body: _match_1::Eval<T, L2, Head, Tail>` on `Body`'s `Cons`
 clause.
 
 ### 7.6 `IsDoubleZero` (expression scrutinee)
@@ -447,7 +437,7 @@ clause.
 ```rust
 dtt! {
     zfn IsDoubleZero<N: Nat::AsTrait>: Mode::AsTrait {
-        use Nat::*;
+        use Nat::intro::*;
         match Double::Call<N> as Nat::AsTrait {
             Zero => Mode::Fast,
             Succ<K: Nat::AsTrait> => Mode::Safe,
@@ -461,11 +451,52 @@ to a single forwarding clause delegating to child module `_match_1` (whose sole
 parameter is `__Scrut: Nat::AsTrait`):
 
 ```rust
-impl<N: Nat::AsTrait> Eval for Ind<N>
+impl<N: Nat::AsTrait> Eval<N> for Body
 where
-    Double::Ind<N>: Double::Eval,
-    _match_1::Ind<Double::Call<N>>: _match_1::Eval,
+    Double::Body: Double::Eval<N>,
+    _match_1::Body: _match_1::Eval<Double::Call<N>>,
 {
     type Out = _match_1::Call<Double::Call<N>>;
+}
+```
+
+### 7.7 `VecAppend` and constructive `VecHead` (ATB-indexed GADTs + large elimination)
+
+```rust
+dtt! {
+    zfn VecAppend<T: Type, V1: Vec::AsTrait<T>, V2: Vec::AsTrait<T>>:
+        Vec::AsTrait<T, N = Add::Call<V1::N, V2::N>>
+    {
+        use super::Vec::intro::*;
+        match V1 as Vec::AsTrait<T, N: Nat::AsTrait = V1::N> {
+            VNil<T> => V2,
+            VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> =>
+                VCons<T, Head, VecAppend::Call<T, Tail, V2>>,
+        }
+    }
+
+    zfn IfSuccOr<P: Type, M: Nat::AsTrait>: Type {
+        use Nat::intro::*;
+        match M as Nat::AsTrait {
+            Zero => P,
+            Succ<K: Nat::AsTrait> => Unit::AsType,
+        }
+    }
+
+    zfn VecHeadHelper<
+        T: Type,
+        V: Vec::AsTrait<T>,
+        H: TypeCheck<IfSuccOr::Call<T, V::N>>,
+    >: TypeCheck<T> {
+        use super::Vec::intro::*;
+        match V as Vec::AsTrait<T, N: Nat::AsTrait = V::N> {
+            VNil<T> => H,
+            VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> => Head,
+        }
+    }
+
+    zfn VecHead<T: Type, K: Nat::AsTrait, V: Vec::AsTrait<T, N = Nat::Succ<K>>>: TypeCheck<T> {
+        VecHeadHelper::Call<T, V, Unit::Tt>
+    }
 }
 ```

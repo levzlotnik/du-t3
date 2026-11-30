@@ -264,7 +264,7 @@ pub mod _struct_0 {
     }
 }
 
-impl<T1: Type, T2: Type, P: Pair::AsTrait<T1, T2>> Eval<T1, T2> for Ind<T1, T2, P>
+impl<T1: Type, T2: Type, P: Pair::AsTrait<T1, T2>> Eval<T1, T2, P> for Body
 where
     _struct_0::Carrier<T1, T2, P>: Pair::Interface<T2, T1>,
 {

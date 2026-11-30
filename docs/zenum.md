@@ -8,20 +8,38 @@ constructors inhabit the type level and support exhaustive pattern matching.
 ## 1. Abstract Syntax
 
 ```ebnf
-zenum      ::= doc_attr* "zenum" Ident type_params? "{" ctor_list? "}"
+zenum      ::= doc_attr* "zenum" Ident type_params? (":" type_params "->" "Type")? "{" ctor_list? "}"
 type_params ::= "<" param ("," param)* ","? ">"
 param      ::= Ident ":" bound
 ctor_list  ::= ctor ("," ctor)* ","?
 ctor       ::= doc_attr* Ident ("<" arg ("," arg)* ","? ">")? ("=>" ret_type)?
-arg        ::= Ident ":" bound          (* typed field or type coordinate *)
+arg        ::= Ident ":" bound          (* typed field or parameter coordinate *)
              | type_tokens              (* bare domain param coordinate, e.g. `T` *)
-ret_type   ::= Dom "::" "AsTrait" ("<" type_tokens ("," type_tokens)* ">")?
+ret_type   ::= Dom "::" "AsTrait" ("<" ret_arg ("," ret_arg)* ">")?
+ret_arg    ::= type_tokens              (* positional parameter coordinate *)
+             | Ident "=" type_tokens    (* ATB index assignment, e.g. `N = Nat::Zero` *)
 ```
 
 ### Rules & shorthands
 
-- **Parameters**: Domain parameters are declared `<T: Type, ...>`. Every `zenum`
-  targets `: Type` implicitly (no sort annotation is written).
+- **Uniform parameters vs. ATB indices**:
+  - Uniform parameters `<Params...>` (left of `:`) may carry **any** bound
+    (`T: Type`, `M: Mode::AsTrait`, etc.) and remain fixed across all
+    constructors; they live on `AsType`, `AsTrait`, `HasElim`, `Motive`, and
+    `Matcher`.
+  - Varying indices `: <Indices...> -> Type` (right of `:`) vary per
+    constructor via `=> Dom::AsTrait<Params..., Idx = Expr, ...>`. They live as
+    generic parameters on `AsType<Params..., Indices...>`, as associated types
+    on `HasElim<Params...>` and `Motive<Params...>`, and as GAT parameters on
+    `Matcher<Params...>::Motive<Indices...>`.
+- **Fresh index-binder sugar**:
+  Inside a constructor field bound like
+  `Tail: Vec::AsTrait<T, N = NPrev>`, if `NPrev` is a fresh single identifier
+  not already declared on the constructor or domain, `dtt!` strips `N = NPrev`
+  from `Tail`'s bound (`Tail: super::AsTrait<T>`) and substitutes
+  `NPrev ↦ Tail::N` in subsequent field bounds and the constructor's `=>`
+  clause (so `VCons` needs no redundant `K: Nat::AsTrait` parameter!). Concrete
+  index constraints such as `L: Expr::AsTrait<T = Nat::AsType>` stay verbatim.
 - **Bare vs. typed coordinates**:
   - Writing `Nil<T>` inside `zenum List<T: Type>` reuses `T`'s bound (`Type`)
     from the domain header automatically.
@@ -98,10 +116,11 @@ mod _match_0_check {
 | Error in surface `match` | Where rustc catches it | Rustc code |
 |---|---|---|
 | Missing constructor arm | `impl Dom::Matcher for Matcher` in `_match_k_check` | `E0046` (`missing: \`Ctor\``) |
-| Unknown constructor name | `impl Dom::Matcher for Matcher` + `Ind<Ctor>` | `E0437` + `E0277` |
+| Unknown constructor name | `impl Dom::Matcher for Matcher` + `Eval<..., Ctor, ...>` | `E0437` + `E0277` |
 | Wrong field bound (e.g. `Head: Nat::AsTrait` on polymorphic `List::AsTrait<T>`) | GAT bound check on `Matcher::Cons` | `E0271` (+ `E0284`) |
-| Duplicate / overlapping arm | Trait coherence on `impl Eval for Ind<Ctor, ...>` | `E0119` |
-| Arm RHS returns wrong type | `type Out: Ret;` on `impl Eval` | `E0277` |
+| Duplicate / overlapping arm | Trait coherence on `impl Eval<..., Ctor, ...> for Body` | `E0119` |
+| Arm RHS returns wrong type | `type Out: Ret;` on `impl Eval` | `E0277` / `E0271` |
+| False ATB index binding on indexed `match` | `_scrut_atb_check` in `_match_k_check` | `E0271` |
 | Downstream rogue `impl Dom::Gate` | Sealed `formation::seal::Sealed` | `E0277` (or `E0603` if naming `seal`) |
 
 ### Polymorphic witnesses and `Unit::AsType`
@@ -361,6 +380,105 @@ impl<T: Type, Left: super::AsTrait<T>, Right: super::AsTrait<T>> HasElim<T>
 }
 ```
 
+### 4.5 `Vec<T: Type>: <N: Nat::AsTrait> -> Type` (ATB-indexed GADT)
+
+**Surface syntax:**
+```rust
+dtt! {
+    zenum Vec<T: Type>: <N: Nat::AsTrait> -> Type {
+        VNil<T> => Vec::AsTrait<T, N = Nat::Zero>,
+        VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T, N = NPrev>>
+            => Vec::AsTrait<T, N = Nat::Succ<NPrev>>,
+    }
+}
+```
+
+**Emitted Rust (key sections):**
+```rust
+pub mod Vec {
+    use super::*;
+
+    pub mod formation {
+        use super::*;
+        pub(super) mod seal { pub trait Sealed {} }
+        pub trait Gate: seal::Sealed {}
+        pub struct AsType<T: Type, N: Nat::AsTrait>(
+            ::core::marker::PhantomData<fn() -> (T, N)>,
+        );
+        impl<T: Type, N: Nat::AsTrait> Type for AsType<T, N> {}
+    }
+    pub use formation::AsType;
+
+    pub mod intro {
+        use super::formation::{seal, Gate};
+        use super::*;
+
+        pub struct VNil<T: Type>(::core::marker::PhantomData<fn() -> T>);
+        impl<T: Type> InferType for VNil<T> { type Type = AsType<T, Nat::Zero>; }
+
+        /// `NPrev` desugars to `Tail::N`; no redundant `K` param needed.
+        pub struct VCons<T: Type, Head: TypeCheck<T>, Tail: super::AsTrait<T>>(
+            ::core::marker::PhantomData<fn() -> (T, Head, Tail)>,
+        );
+        impl<T: Type, Head: TypeCheck<T>, Tail: super::AsTrait<T>> InferType
+            for VCons<T, Head, Tail>
+        {
+            type Type = AsType<T, Nat::Succ<Tail::N>>;
+        }
+    }
+    pub use intro::{VNil, VCons};
+
+    pub mod elim {
+        use super::*;
+
+        pub trait Motive<T: Type> {
+            type N: Nat::AsTrait;
+            type At<P: HasElim<T, N = Self::N>>: Type;
+        }
+
+        pub trait Matcher<T: Type> {
+            type Motive<N: Nat::AsTrait>: Motive<T, N = N>;
+            type VNil: TypeCheck<<Self::Motive<Nat::Zero> as Motive<T>>::At<VNil<T>>>;
+            type VCons<
+                Head: TypeCheck<T>,
+                Tail: super::AsTrait<T>,
+                IH_Tail: TypeCheck<<Self::Motive<Tail::N> as Motive<T>>::At<Tail>>,
+            >: TypeCheck<<Self::Motive<Nat::Succ<Tail::N>> as Motive<T>>::At<VCons<T, Head, Tail>>>;
+        }
+
+        pub trait HasElim<T: Type>: Sized {
+            type N: Nat::AsTrait;
+            type Elim<__M: Matcher<T>>: TypeCheck<<__M::Motive<Self::N> as Motive<T>>::At<Self>>;
+        }
+    }
+    pub use elim::{HasElim, Matcher, Motive};
+
+    pub trait AsTrait<T: Type>:
+        formation::Gate + HasElim<T> + TypeCheck<AsType<T, Self::N>> + Dtt::IsDttTerm<Dtt::MetaKind::Zenum>
+    {}
+    impl<
+        T: Type,
+        Term: formation::Gate + HasElim<T> + TypeCheck<AsType<T, Term::N>> + Dtt::IsDttTerm<Dtt::MetaKind::Zenum>,
+    > AsTrait<T> for Term {}
+
+    pub mod conv {
+        use super::*;
+
+        impl<T: Type> HasElim<T> for VNil<T> {
+            type N = Nat::Zero;
+            type Elim<__M: Matcher<T>> = __M::VNil;
+        }
+
+        impl<T: Type, Head: TypeCheck<T>, Tail: super::AsTrait<T>> HasElim<T>
+            for VCons<T, Head, Tail>
+        {
+            type N = Nat::Succ<Tail::N>;
+            type Elim<__M: Matcher<T>> = __M::VCons<Head, Tail, <Tail as HasElim<T>>::Elim<__M>>;
+        }
+    }
+}
+```
+
 ---
 
 ## 5. Using a `zenum` in `match`
@@ -398,8 +516,23 @@ dtt! {
             Succ<K: Nat::AsTrait> => Mode::Safe,
         }
     }
+    /// Match on an ATB-indexed `zenum` (`Vec<T>: <N: Nat::AsTrait> -> Type`):
+    zfn VecAppend<T: Type, V1: Vec::AsTrait<T>, V2: Vec::AsTrait<T>>:
+        Vec::AsTrait<T, N = Add::Call<V1::N, V2::N>>
+    {
+        use super::Vec::intro::*;
+        match V1 as Vec::AsTrait<T, N: Nat::AsTrait = V1::N> {
+            VNil<T> => V2,
+            VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> =>
+                VCons<T, Head, VecAppend::Call<T, Tail, V2>>,
+        }
+    }
 }
 ```
 
 Pattern constructors may be written unqualified (`Zero`, `Cons`, when brought
 into scope via `use Nat::*;`) or qualified (`Nat::Zero`, `List::Cons`).
+When matching an ATB-indexed `zenum` inside `dtt!`, every declared index must
+be bound via `Idx [: Bound] = Expr` (`: Bound` may be omitted when inferable
+from an in-scope variable or `...::AsType`); `dtt-driver` enforces this rule in
+Phase 2A.

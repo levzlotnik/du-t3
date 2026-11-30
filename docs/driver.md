@@ -71,11 +71,11 @@ discovery never relies on module-name string heuristics:
 - **`Dtt::IsDtt<Kind: MetaKind::AsTrait>: Meta::Interface<Kind = Kind>`**:
   - `zenum Dom` / `zstruct Dom` / `decl zfn Sig` implement `IsDtt<Kind>` on
     `formation::AsType<...>`.
-  - Standalone `zfn F` implements `IsDtt<Zfn>` on `F::Ind<...>`.
-  - `zfn as Sig F` implements `IsDtt<Zfn>` on `F::Body`.
-  - `dtt::Unit` implements `IsDtt<Zenum>` on `Unit::AsType` (so `Unit` is
-    discovered uniformly). `MetaKind` and `Meta` themselves omit `IsDtt` to
-    avoid circularity.
+  - Both standalone `zfn F` and `zfn as Sig F` implement `IsDtt<Zfn>` on
+    `F::Body`.
+  - `dtt::Unit` and `dtt::Void` implement `IsDtt<Zenum>` on `AsType` (so both
+    kernel domains are discovered uniformly). `MetaKind` and `Meta` themselves
+    omit `IsDtt` to avoid circularity.
 - **`Dtt::IsDttTerm<Kind: MetaKind::AsTrait>`**: carried as a supertrait on
   every `{Dom}::AsTrait<...>` and implemented on every canonical introduction
   (`Ctor`, `Data`, `Lambda`).
@@ -127,11 +127,12 @@ toolchain.
 
 ### Phase 2A — Structural Cross-Checks
 
-1. **Exhaustiveness & duplicate arms (`checks/exhaustiveness.rs`)** —
+1. **Exhaustiveness, explicit ATB index bindings & duplicate arms (`checks/exhaustiveness.rs`)** —
    preempts `E0046` on `_match_k_check` and `E0119` on conflicting `Eval`
    clauses. Emits missing constructors with paste-ready arm skeletons (derived
-   from each constructor's canonical `InferType` impl) and points at both arm
-   spans for duplicates.
+   from each constructor's canonical `InferType` impl), points at both arm
+   spans for duplicates, and rejects any `match` on an ATB-indexed `zenum`
+   inside `dtt!` that omits an explicit `Idx = ...` binding.
 2. **Constructor validity & strict arm bounds (`checks/arm_bounds.rs`)** —
    preempts `E0271`/`E0284` and closes the partial-arm gap (`_match_k_check`
    strips extra bounds like `+ SneakyExtra` on `TypeCheck<T>`). Permits only

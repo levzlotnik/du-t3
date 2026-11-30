@@ -59,8 +59,8 @@ crates/dtt-macros/src/
                       │  emit::expand(&[Item])
                       │    │
                       │    ├── Item::Zenum(Zenum)
-                      │    │     ├── analyze::ctor_view ──▶ CtorView { generics, coords, ret_coords, sigma, fields }
-                      │    │     ├── analyze::{rewrite_self, apply_sigma, is_self_astrait}
+                      │    │     ├── analyze::ctor_view ──▶ CtorView { generics, coords, ret_coords, ret_indices, sigma, fields }
+                      │    │     ├── analyze::{rewrite_self, apply_sigma, is_self_astrait, subst_idents}
                       │    │     └── emit::zenum::emit_zenum ──▶ pub mod Dom { formation, intro, elim, AsTrait, conv }
                       │    │
                       │    ├── Item::Zstruct(Zstruct)
@@ -68,18 +68,18 @@ crates/dtt-macros/src/
                       │    │     └── emit::zstruct::emit_zstruct ──▶ pub mod Dom { ..., Interface, Data, projections }
                       │    │
                       │    ├── Item::DeclZfn(DeclZfn)
-                      │    │     ├── analyze::{is_type_bound, rewrite_scope}
-                      │    │     └── emit::decl_zfn::emit_decl_zfn ──▶ pub mod Sig { ..., Lambda, Domain, Ind, Eval, Apply }
+                      │    │     ├── analyze::{is_type_bound, collect_calls}
+                      │    │     └── emit::decl_zfn::emit_decl_zfn ──▶ pub mod Sig { ..., Lambda, Eval<AllArgs...>, Apply }
                       │    │
                       │    └── Item::Zfn(Zfn)
-                      │          ├── FnKind { sig, telescope, ret } + St { block_counter, match_counter, struct_counter }
-                      │          ├── analyze::{detect_targs, collect_calls, capture_closure, subst_lets, rewrite_scope}
+                      │          ├── FnKind { sig, telescope, ret, sig_obligs, self_sig } + St { block_counter, match_counter, struct_counter }
+                      │          ├── analyze::{collect_calls, collect_self_call_args, capture_closure, subst_param, subst_lets, rewrite_scope}
                       │          └── emit::zfn::emit_zfn
-                      │                ├── Direct param match ──▶ Eval clauses + _match_0_check
+                      │                ├── Direct param match ──▶ Body: Eval<...> clauses + _match_0_check
                       │                ├── Expr/nested match  ──▶ _match_k (standalone child module) + _match_k_check
                       │                ├── Body::Lets         ──▶ _block_k (Capture, ComputeBlock, LocalCapture)
                       │                ├── Body::StructLit    ──▶ _struct_k (Carrier + Dom::Interface impl)
-                      │                └── Body::Expr         ──▶ direct Eval clause
+                      │                └── Body::Expr         ──▶ direct Body: Eval<...> clause
                       ▼
   proc_macro2::TokenStream
             │
@@ -94,7 +94,7 @@ crates/dtt-macros/src/
 
 ```text
 Item
- ├── Zenum   { name: Ident, params: Vec<Param>, ctors: Vec<Ctor> }
+ ├── Zenum   { name: Ident, params: Vec<Param>, indices: Vec<Param>, ctors: Vec<Ctor> }
  │            └── Ctor { name: Ident, args: Vec<Arg>, ret: Option<TokenStream> }
  ├── Zstruct { name: Ident, params: Vec<Param>, items: Vec<StructItem> }
  │            └── StructItem::{ Type{name,bound} | Const{name,ty} | Fn{name,sig} }
@@ -149,13 +149,14 @@ All analysis functions are pure, local transformations over AST nodes and
 
 | Function | Input → Output | Purpose |
 |---|---|---|
-| `ctor_view` | `(&Zenum, &Ctor) → Option<CtorView>` | Separates constructor type coordinates from fields, computes coordinate substitution `sigma`, and rewrites `Dom::*` self-references to `super::*`. |
-| `is_type_arg` / `detect_targs` | `(&[TokenStream], scope) → Vec<TokenStream>` | Syntactically identifies `: Type` arguments at call sites: either an in-scope `Type`-bound identifier or a path ending in `::AsType`. |
-| `collect_calls` | `(&TokenStream, scope) → Vec<Oblig>` | Bottom-up (inner-first) scan finding every `Path::Call<...>` and `Path::Apply<...>` occurrence and rendering its `where`-clause predicate. |
+| `ctor_view` | `(&Zenum, &Ctor) → Option<CtorView>` | Separates uniform parameter coordinates from fields, desugars fresh index binders (`Tail: Vec::AsTrait<T, N = NPrev>` → `NPrev ↦ Tail::N`), resolves `ret_indices`, computes `sigma`, and rewrites `Dom::*` self-references to `super::*`. |
+| `is_type_arg` / `detect_targs` | `(&[TokenStream], scope) → Vec<TokenStream>` | Syntactically identifies `: Type` arguments for `Sig::Apply` and `_block_k::ComputeBlock`: either an in-scope `Type`-bound identifier or a path ending in `::AsType`. |
+| `collect_calls` / `collect_self_call_args` | `(&TokenStream, scope) → Vec<Oblig>` | Bottom-up (inner-first) scan finding every `Path::Call<...>` (`Callee::Body: Callee::Eval<...>`) and `Path::Apply<...>` (`F: Sig::Eval<...>`) occurrence, plus self-call argument extraction for instantiating signature obligations. |
 | `capture_closure` | `(&TokenStream, ambient) → Vec<(Ident, TokenStream)>` | Fixed-point transitive closure of ambient variables mentioned in a scan (including variables referenced inside bounds of captured variables), preserving declaration order. |
-| `rewrite_scope` | `(&TokenStream, &[Ident]) → TokenStream` | Rewrites in-scope term names to `Self::Name` inside `Domain`, `Capture`, and `ComputeBlock` trait definitions. |
+| `subst_param` / `subst_idents` | `(&TokenStream, ...) → TokenStream` | Substitutes matched parameter `Param` with `Ctor<...>` and qualifies `Param::Idx` projections as `<Ctor<...> as Dom::HasElim<Params...>>::Idx` in remaining bounds. |
+| `rewrite_scope` | `(&TokenStream, &[Ident]) → TokenStream` | Rewrites in-scope term names to `Self::Name` inside `_block_k`'s `Capture` and `ComputeBlock` trait definitions. |
 | `subst_lets` | `(&TokenStream, &[Let]) → TokenStream` | Transitively substitutes earlier `let` identifiers with their right-hand sides for `ComputeBlock`'s `where`-clause (avoiding `E0275` on `Self::LetVar`). |
-| `split_scrut_type` | `&TokenStream → Option<(Vec<Ident>, Vec<TokenStream>)>` | Splits `Path::AsTrait<TArgs...>` into its domain path and type arguments. |
+| `split_scrut_type` | `&TokenStream → Option<ScrutType>` | Splits `Path::AsTrait<Params..., Idx [: Bound] = Value, ...>` into its domain path, positional params, and ATB index bindings. |
 | `fn_param_names` | `&TokenStream → Result<Vec<TokenStream>, String>` | Extracts parameter identifiers from a `zstruct` runtime `fn` signature for `AsTrait` → `Interface` forwarding. |
 
 ---
@@ -164,11 +165,11 @@ All analysis functions are pure, local transformations over AST nodes and
 
 - **Shared formation builder (`emit::emit_formation_mod`)**: `zenum`, `zstruct`,
   and `decl zfn` all invoke the same helper to emit `pub mod formation`
-  (`seal::Sealed`, `Gate`, `AsType`, `impl Type`), guaranteeing identical
-  formation layout across all domains.
+  (`seal::Sealed`, `Gate`, `AsType`, `impl Type`, `Dtt::IsDtt`), guaranteeing
+  identical formation layout across all domains.
 - **Unified `zfn` / `zfn as Sig` lowering (`emit/zfn.rs`)**:
-  - `FnKind { sig, telescope, ret }` abstracts the header and clause head
-    (`impl Eval for Ind<...>` vs. `impl Sig::Eval<..., Sig::Ind<...>> for Body`),
+  - `FnKind { sig, telescope, ret, sig_obligs, self_sig }` abstracts the header
+    and clause head (`impl Eval<...> for Body` vs. `impl Sig::Eval<...> for Body`),
     while `lower_body`, `lower_nested_match`, `lower_block`, `lower_struct_lit`,
     and `emit_witness` are shared identically across both forms.
   - Per-module counter state `St` guarantees collision-free child module names

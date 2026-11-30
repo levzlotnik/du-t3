@@ -39,10 +39,10 @@ Plain `cargo`/`rustc` inside the repo resolve to 1.99.1 with no overrides.
 ## Crate layout (dependency order)
 
 - `crates/dtt` — the minimal hand-written kernel (`Type`, `InferType`,
-  `TypeCheck<T>`, `AssertEq<Rhs>`, uniform `pub mod Unit`, self-hosted
-  `pub mod Dtt` (`MetaKind`, `Meta`, `IsDtt`, `IsDttTerm`), `pub mod prelude`,
-  and regression teeth in `src/teeth.rs`). Never macro-emitted; zero
-  dependencies.
+  `TypeCheck<T>`, `AssertEq<Rhs>`, uniform `pub mod Unit` and `pub mod Void`
+  (`Void::Absurd`), self-hosted `pub mod Dtt` (`MetaKind`, `Meta`, `IsDtt`,
+  `IsDttTerm`), `pub mod prelude`, and regression teeth in `src/teeth.rs`).
+  Never macro-emitted; zero dependencies.
 - `crates/dtt-macros` — the `dtt!` proc-macro. Modular pipeline: `parse/`
   (tokens → `syntax/`) → `analyze/` + `emit/` (AST → tokens); `convention.rs`
   pins the ABI vocabulary, `diagnostics.rs` emits spanned `compile_error!`s.
@@ -73,7 +73,7 @@ Plain `cargo`/`rustc` inside the repo resolve to 1.99.1 with no overrides.
 - `crates/dtt-macros`: thin `lib.rs` doctests (empty invocation, smoke test,
   and parse `compile_fail` cases) — no internal unit/golden test modules.
 - `crates/dtt-corpus`: full end-to-end passing suite (`tests/pass.rs`) and
-  15-fixture failing suite (`tests/fail.rs` + `tests/ui/*.rs`).
+  21-fixture failing suite (`tests/fail.rs` + `tests/ui/*.rs`).
 
 ## Conventions that are easy to get wrong
 
@@ -90,9 +90,9 @@ Plain `cargo`/`rustc` inside the repo resolve to 1.99.1 with no overrides.
   `#![allow(non_snake_case, non_camel_case_types, type_alias_bounds)]` on
   purpose so DTT spellings win cleanly over Rust naming/alias lints.
 - **Match scrutinees are expressions**, not restricted to bare identifiers:
-  top-level parameter matches dispatch directly on `Ind`, while expression
-  scrutinees and nested matches (in both `zfn` and `zfn as Sig`) lower through
-  `_match_k` child modules.
+  top-level parameter matches dispatch directly on `Eval<...> for Body`, while
+  expression scrutinees and nested matches (in both `zfn` and `zfn as Sig`)
+  lower through `_match_k` child modules.
 
 ## Banned vocabulary and commands
 

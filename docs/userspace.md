@@ -87,7 +87,7 @@ impl Connection<ConnState::Connected> {
 /// Generic method guarded by a type-level DTT computation (`AssertEq`).
 impl<S: ConnState::AsTrait> Connection<S>
 where
-    QueryPermission::Ind<S>: QueryPermission::Eval,
+    QueryPermission::Body: QueryPermission::Eval<S>,
     QueryPermission::Call<S>: AssertEq<CanQuery::Allowed>,
 {
     pub fn execute_query(&self, sql: &str) -> String {
