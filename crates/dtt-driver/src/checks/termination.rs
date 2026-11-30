@@ -194,20 +194,10 @@ fn extract_edges<'tcx>(
 
         let target: Option<(DefId, &'tcx [GenericArg<'tcx>])> = match tr_name.as_str() {
             "Eval" => {
-                if node_arity.contains_key(&tr_parent) {
-                    match tp.self_ty().kind() {
-                        TyKind::Adt(_, args) => Some((tr_parent, args.as_slice())),
-                        _ => None,
-                    }
-                } else if let TyKind::Adt(body_adt, _) = tp.self_ty().kind() {
+                if let TyKind::Adt(body_adt, _) = tp.self_ty().kind() {
                     let fn_mod = tcx.parent(body_adt.did());
-                    if node_arity.contains_key(&fn_mod) {
-                        tp.trait_ref.args.types().last().and_then(|last| {
-                            match last.kind() {
-                                TyKind::Adt(_, args) => Some((fn_mod, args.as_slice())),
-                                _ => None,
-                            }
-                        })
+                    if node_arity.contains_key(&fn_mod) && tp.trait_ref.args.len() > 1 {
+                        Some((fn_mod, &tp.trait_ref.args.as_slice()[1..]))
                     } else {
                         None
                     }
@@ -288,7 +278,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
             continue;
         };
         if let Some(first) = zfn.clauses.first() {
-            node_arity.insert(fn_id, first.ind_args.len());
+            node_arity.insert(fn_id, first.eval_args.len());
             node_span.insert(fn_id, zfn.span);
             node_order.push(fn_id);
         }
@@ -328,7 +318,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
             continue;
         };
         for c in &zfn.clauses {
-            for e in extract_edges(tcx, prog, fn_id, c.impl_def_id, c.ind_args, &node_arity) {
+            for e in extract_edges(tcx, prog, fn_id, c.impl_def_id, c.eval_args, &node_arity) {
                 push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
             }
         }

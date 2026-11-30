@@ -98,6 +98,17 @@ const _: () = {
         Unit::Tt: Dtt::IsDttTerm<Dtt::MetaKind::Zenum>,
     {
     }
+
+    /// `Void::AsType` is a `Type` registered as `Zenum`, and `Void::Absurd<T, V>`
+    /// checks at any target type `T: Type` for any `V: Void::AsTrait`.
+    fn void_checks<T: Type, V: Void::AsTrait>()
+    where
+        Void::AsType: Type
+            + Dtt::Meta::Interface<Kind = Dtt::MetaKind::Zenum>
+            + Dtt::IsDtt<Dtt::MetaKind::Zenum>,
+        Void::Absurd<T, V>: TypeCheck<T>,
+    {
+    }
 };
 
 #[cfg(test)]
@@ -108,7 +119,8 @@ mod tests {
     fn unit_markers_are_zero_sized_and_instantiable() {
         assert_eq!(core::mem::size_of::<Unit::AsType>(), 0);
         assert_eq!(core::mem::size_of::<Unit::Tt>(), 0);
-        let (_ty, _tt) = (Unit::AsType, Unit::Tt);
+        assert_eq!(core::mem::size_of::<Void::AsType>(), 0);
+        let (_ty, _tt, _v) = (Unit::AsType, Unit::Tt, Void::AsType);
     }
 
     #[test]

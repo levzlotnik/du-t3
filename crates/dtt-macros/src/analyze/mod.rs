@@ -53,15 +53,6 @@ pub fn single_ident(ts: &TokenStream) -> Option<Ident> {
     }
 }
 
-/// Return the names of all `Type`-bound entries in a telescope, in order.
-pub fn targ_names(telescope: &[(Ident, TokenStream)]) -> Vec<TokenStream> {
-    telescope
-        .iter()
-        .filter(|(_, b)| is_type_bound(b))
-        .map(|(n, _)| quote! { #n })
-        .collect()
-}
-
 /// Whether a parameter bound is the kernel sort `Type`.
 pub fn is_type_bound(bound: &TokenStream) -> bool {
     single_ident(bound).is_some_and(|id| id == names::TYPE)
@@ -319,8 +310,53 @@ pub fn capture_closure(
         .collect()
 }
 
+/// One associated-type index binding inside `Dom::AsTrait<Params..., Idx [: Bound] = Value>`.
+#[derive(Clone)]
+pub struct ScrutAtb {
+    /// The index associated-type name (e.g. `N`).
+    pub name: Ident,
+    /// Optional explicit index trait bound (`: Nat::AsTrait`) written in a
+    /// `match` scrutinee type.
+    pub bound: Option<TokenStream>,
+    /// The bound index expression (`Nat::Zero`, `V1::N`, `NPrev`, etc.).
+    pub value: TokenStream,
+}
+
+/// Parsed view of `Dom::AsTrait<Params..., Idx [: Bound] = Value, ...>`.
+#[derive(Clone)]
+pub struct ScrutType {
+    /// Domain path segments preceding `AsTrait`.
+    pub dom: Vec<Ident>,
+    /// Positional domain parameter arguments (arguments without top-level `=`).
+    pub params: Vec<TokenStream>,
+    /// Associated-type index bindings (`Idx [: Bound] = Value`).
+    pub atbs: Vec<ScrutAtb>,
+}
+
+/// Render a `ScrutType` as valid Rust `Dom::AsTrait<Params..., Idx = Value, ...>`
+/// with any `: Bound` annotations on ATBs stripped.
+pub fn strip_scrut_atb_bounds(st: &ScrutType) -> TokenStream {
+    let dom = path_ts(&st.dom);
+    let mut args: Vec<TokenStream> = st.params.clone();
+    for a in &st.atbs {
+        let n = &a.name;
+        let v = &a.value;
+        args.push(quote! { #n = #v });
+    }
+    app(quote! { #dom::AsTrait }, &args)
+}
+
+/// Render a `ScrutType`'s base eliminator `Dom::HasElim<Params...>` without
+/// index ATBs (used to qualify associated index projections like
+/// `<Ctor as Dom::HasElim<Params...>>::N`).
+pub fn scrut_has_elim_no_atbs(st: &ScrutType) -> TokenStream {
+    let dom = path_ts(&st.dom);
+    app(quote! { #dom::HasElim }, &st.params)
+}
+
 /// Collect every `Path::Call<Args...>` and `Path::Apply<TArgs..., F,
-/// TermArgs...>` obligation bottom-up (inner calls first).
+/// TermArgs...>` obligation bottom-up (inner calls first) under the
+/// `Body: Eval<AllArgs...>` ABI.
 pub fn collect_calls(ts: &TokenStream, scope: &[(Ident, TokenStream)]) -> Vec<Oblig> {
     let toks: Vec<TokenTree> = ts.clone().into_iter().collect();
     let mut out = Vec::new();
@@ -367,11 +403,9 @@ pub fn collect_calls(ts: &TokenStream, scope: &[(Ident, TokenStream)]) -> Vec<Ob
                         let args = split_commas(&inner);
                         let callee = path_ts(&segs[..segs.len() - 1]);
                         if is_call {
-                            let ind = app(quote! { #callee::Ind }, &args);
-                            let targs = detect_targs(&args, scope);
-                            let ev = app(quote! { #callee::Eval }, &targs);
+                            let ev = app(quote! { #callee::Eval }, &args);
                             out.push(Oblig {
-                                pred: quote! { #ind: #ev },
+                                pred: quote! { #callee::Body: #ev },
                             });
                         } else {
                             let mut targs: Vec<TokenStream> = Vec::new();
@@ -389,16 +423,10 @@ pub fn collect_calls(ts: &TokenStream, scope: &[(Ident, TokenStream)]) -> Vec<Ob
                                 }
                             }
                             if let Some(f) = f_arg {
-                                let ind_args: Vec<TokenStream> = targs
-                                    .iter()
-                                    .cloned()
-                                    .chain(term_args.iter().cloned())
-                                    .collect();
-                                let ind = app(quote! { #callee::Ind }, &ind_args);
                                 let ev_args: Vec<TokenStream> = targs
                                     .iter()
                                     .cloned()
-                                    .chain(std::iter::once(ind))
+                                    .chain(term_args.iter().cloned())
                                     .collect();
                                 let ev = app(quote! { #callee::Eval }, &ev_args);
                                 out.push(Oblig {
@@ -415,12 +443,222 @@ pub fn collect_calls(ts: &TokenStream, scope: &[(Ident, TokenStream)]) -> Vec<Ob
             _ => i += 1,
         }
     }
+    dedup_obligs(out)
+}
+
+/// Deduplicate obligations while preserving first-seen order.
+pub fn dedup_obligs(obligs: Vec<Oblig>) -> Vec<Oblig> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for o in obligs {
+        let key = o.pred.to_string();
+        if !seen.contains(&key) {
+            seen.push(key);
+            out.push(o);
+        }
+    }
     out
 }
 
-/// Split a scrutinee type `Path::AsTrait<TArgs...>` into its domain path
-/// segments and type-argument list.
-pub fn split_scrut_type(ty: &TokenStream) -> Option<(Vec<Ident>, Vec<TokenStream>)> {
+/// Collect the argument lists of every recursive self-call `SelfName::Call<Args...>`
+/// (or unqualified `Call<Args...>`) appearing inside `ts`, bottom-up.
+pub fn collect_self_call_args(ts: &TokenStream, self_name: &str) -> Vec<Vec<TokenStream>> {
+    let toks: Vec<TokenTree> = ts.clone().into_iter().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        match &toks[i] {
+            TokenTree::Group(g) => {
+                out.extend(collect_self_call_args(&g.stream(), self_name));
+                i += 1;
+            }
+            TokenTree::Ident(first) => {
+                let mut segs: Vec<Ident> = vec![first.clone()];
+                let mut end = i + 1;
+                while end + 2 < toks.len()
+                    && matches!(&toks[end], TokenTree::Punct(p) if p.as_char() == ':')
+                    && matches!(&toks[end + 1], TokenTree::Punct(p) if p.as_char() == ':')
+                {
+                    if let TokenTree::Ident(next_id) = &toks[end + 2] {
+                        segs.push(next_id.clone());
+                        end += 3;
+                    } else {
+                        break;
+                    }
+                }
+                let is_self_call = segs.len() >= 2
+                    && segs.last().is_some_and(|s| s == names::CALL)
+                    && segs[segs.len() - 2] == self_name;
+                if is_self_call
+                    && end < toks.len()
+                    && matches!(&toks[end], TokenTree::Punct(p) if p.as_char() == '<')
+                {
+                    let mut depth = 1usize;
+                    let mut j = end + 1;
+                    while j < toks.len() && depth > 0 {
+                        match &toks[j] {
+                            TokenTree::Punct(p) if p.as_char() == '<' => depth += 1,
+                            TokenTree::Punct(p) if p.as_char() == '>' => depth -= 1,
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                    if depth == 0 {
+                        let inner: TokenStream = toks[end + 1..j - 1].to_vec().into_iter().collect();
+                        out.extend(collect_self_call_args(&inner, self_name));
+                        out.push(split_commas(&inner));
+                        i = j;
+                        continue;
+                    }
+                }
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
+/// Substitute identifiers according to `map`, recursing into delimited groups
+/// and skipping identifiers that immediately follow `::`.
+pub fn subst_idents(ts: &TokenStream, map: &[(String, TokenStream)]) -> TokenStream {
+    if map.is_empty() {
+        return ts.clone();
+    }
+    let toks: Vec<TokenTree> = ts.clone().into_iter().collect();
+    let mut out: Vec<TokenTree> = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        let prev_colon_colon = i >= 2
+            && matches!(&toks[i - 2], TokenTree::Punct(p) if p.as_char() == ':')
+            && matches!(&toks[i - 1], TokenTree::Punct(p) if p.as_char() == ':');
+        match &toks[i] {
+            TokenTree::Ident(id) if !prev_colon_colon => {
+                if let Some((_, repl)) = map.iter().find(|(k, _)| *k == id.to_string()) {
+                    out.extend(repl.clone());
+                } else {
+                    out.push(toks[i].clone());
+                }
+                i += 1;
+            }
+            TokenTree::Group(g) => {
+                let inner = subst_idents(&g.stream(), map);
+                let mut outer = TokenTree::Group(Group::new(g.delimiter(), inner));
+                outer.set_span(g.span());
+                out.push(outer);
+                i += 1;
+            }
+            _ => {
+                out.push(toks[i].clone());
+                i += 1;
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Substitute occurrences of parameter `param` with `repl`:
+/// - `param::Assoc` becomes `repl::Assoc` when `repl` is a bare identifier,
+///   or `<repl as qual_trait>::Assoc` when `repl` is a compound type and
+///   `qual_trait` is provided.
+/// - Bare `param` becomes `repl`.
+pub fn subst_param(
+    ts: &TokenStream,
+    param: &str,
+    repl: &TokenStream,
+    qual_trait: Option<&TokenStream>,
+) -> TokenStream {
+    let toks: Vec<TokenTree> = ts.clone().into_iter().collect();
+    let repl_is_ident = single_ident(repl).is_some();
+    let mut out: Vec<TokenTree> = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        let prev_colon_colon = i >= 2
+            && matches!(&toks[i - 2], TokenTree::Punct(p) if p.as_char() == ':')
+            && matches!(&toks[i - 1], TokenTree::Punct(p) if p.as_char() == ':');
+        match &toks[i] {
+            TokenTree::Ident(id) if !prev_colon_colon && id == param => {
+                let has_assoc = i + 3 < toks.len()
+                    && matches!(&toks[i + 1], TokenTree::Punct(p) if p.as_char() == ':')
+                    && matches!(&toks[i + 2], TokenTree::Punct(p) if p.as_char() == ':')
+                    && matches!(&toks[i + 3], TokenTree::Ident(_));
+                if has_assoc {
+                    let assoc = &toks[i + 3];
+                    if repl_is_ident {
+                        out.extend(quote! { #repl::#assoc });
+                    } else if let Some(qt) = qual_trait {
+                        out.extend(quote! { <#repl as #qt>::#assoc });
+                    } else {
+                        out.extend(quote! { #repl::#assoc });
+                    }
+                    i += 4;
+                } else {
+                    out.extend(repl.clone());
+                    i += 1;
+                }
+            }
+            TokenTree::Group(g) => {
+                let inner = subst_param(&g.stream(), param, repl, qual_trait);
+                let mut outer = TokenTree::Group(Group::new(g.delimiter(), inner));
+                outer.set_span(g.span());
+                out.push(outer);
+                i += 1;
+            }
+            _ => {
+                out.push(toks[i].clone());
+                i += 1;
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Parse one angle-bracket argument inside `Dom::AsTrait<...>` as an ATB
+/// (`Idx [: Bound] = Value`) if it contains a top-level `=`, else `None`.
+fn parse_scrut_atb(frag: &TokenStream) -> Option<ScrutAtb> {
+    let toks: Vec<TokenTree> = frag.clone().into_iter().collect();
+    let mut depth = 0usize;
+    let mut eq_pos: Option<usize> = None;
+    for (i, t) in toks.iter().enumerate() {
+        match t {
+            TokenTree::Punct(p) if p.as_char() == '<' => depth += 1,
+            TokenTree::Punct(p) if p.as_char() == '>' && depth > 0 => depth -= 1,
+            TokenTree::Punct(p) if p.as_char() == '=' && depth == 0 => {
+                eq_pos = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let eq_idx = eq_pos?;
+    let lhs = &toks[..eq_idx];
+    let rhs: TokenStream = toks[eq_idx + 1..].to_vec().into_iter().collect();
+    if lhs.is_empty() || rhs.is_empty() {
+        return None;
+    }
+    let TokenTree::Ident(name) = &lhs[0] else {
+        return None;
+    };
+    let bound = if lhs.len() == 1 {
+        None
+    } else if lhs.len() >= 3
+        && matches!(&lhs[1], TokenTree::Punct(p) if p.as_char() == ':')
+        && !matches!(&lhs[2], TokenTree::Punct(p) if p.as_char() == ':')
+    {
+        Some(lhs[2..].to_vec().into_iter().collect())
+    } else {
+        return None;
+    };
+    Some(ScrutAtb {
+        name: name.clone(),
+        bound,
+        value: rhs,
+    })
+}
+
+/// Split a scrutinee type `Path::AsTrait<Params..., Idx [: Bound] = Value, ...>`
+/// into its domain path segments, positional params, and ATB index bindings.
+pub fn split_scrut_type(ty: &TokenStream) -> Option<ScrutType> {
     let toks: Vec<TokenTree> = ty.clone().into_iter().collect();
     if toks.is_empty() {
         return None;
@@ -448,9 +686,16 @@ pub fn split_scrut_type(ty: &TokenStream) -> Option<(Vec<Ident>, Vec<TokenStream
         return None;
     }
     segs.pop();
-    let targs = if idx == toks.len() {
-        Vec::new()
-    } else if idx + 2 <= toks.len()
+    let mut params = Vec::new();
+    let mut atbs = Vec::new();
+    if idx == toks.len() {
+        return Some(ScrutType {
+            dom: segs,
+            params,
+            atbs,
+        });
+    }
+    if idx + 2 <= toks.len()
         && matches!(&toks[idx], TokenTree::Punct(p) if p.as_char() == '<')
         && matches!(&toks[toks.len() - 1], TokenTree::Punct(p) if p.as_char() == '>')
     {
@@ -458,11 +703,21 @@ pub fn split_scrut_type(ty: &TokenStream) -> Option<(Vec<Ident>, Vec<TokenStream
             .to_vec()
             .into_iter()
             .collect();
-        split_commas(&inner)
+        for frag in split_commas(&inner) {
+            if let Some(atb) = parse_scrut_atb(&frag) {
+                atbs.push(atb);
+            } else {
+                params.push(frag);
+            }
+        }
+        Some(ScrutType {
+            dom: segs,
+            params,
+            atbs,
+        })
     } else {
-        return None;
-    };
-    Some((segs, targs))
+        None
+    }
 }
 
 /// Whether a bound starts with `Dom::AsTrait`.
@@ -657,57 +912,159 @@ pub struct CtorView {
     /// Every constructor arg as `(name, rewritten bound)` for the struct and
     /// impl generic lists.
     pub generics: Vec<(Ident, TokenStream)>,
-    /// Type-coordinate parameter names, in order.
+    /// Uniform domain-parameter coordinate names, in order.
     pub coords: Vec<Ident>,
-    /// Coordinate expressions written in the result type (`HasElim` args).
+    /// Coordinate expressions written in the result type (`HasElim` param args).
     pub ret_coords: Vec<TokenStream>,
+    /// Index expressions in `z.indices` declaration order (`(idx_name, expr)`).
+    pub ret_indices: Vec<(Ident, TokenStream)>,
     /// Substitution mapping constructor coordinate names to domain param names.
     pub sigma: Vec<(String, Ident)>,
-    /// Non-coordinate fields as `(name, raw bound)`.
+    /// Non-coordinate fields as `(name, cleaned raw bound)`.
     pub fields: Vec<(Ident, TokenStream)>,
+}
+
+/// Strip fresh index-binder ATBs (`Idx = FreshIdent`) from a constructor field
+/// bound `Dom::AsTrait<Params..., Idx = Val, ...>`, recording
+/// `FreshIdent ↦ field::Idx` in `binder_map`.
+fn desugar_field_binders(
+    field_name: &Ident,
+    bound: &TokenStream,
+    declared_names: &[String],
+    binder_map: &mut Vec<(String, TokenStream)>,
+) -> TokenStream {
+    let Some(st) = split_scrut_type(bound) else {
+        return subst_idents(bound, binder_map);
+    };
+    if st.atbs.is_empty() {
+        return subst_idents(bound, binder_map);
+    }
+    let dom = path_ts(&st.dom);
+    let mut kept_args: Vec<TokenStream> = st
+        .params
+        .iter()
+        .map(|p| subst_idents(p, binder_map))
+        .collect();
+    for a in &st.atbs {
+        let is_fresh_binder = a.bound.is_none()
+            && single_ident(&a.value).is_some_and(|id| {
+                let s = id.to_string();
+                !declared_names.contains(&s) && !binder_map.iter().any(|(k, _)| *k == s)
+            });
+        if is_fresh_binder {
+            let fresh = single_ident(&a.value).expect("checked single ident");
+            let idx_name = &a.name;
+            binder_map.push((fresh.to_string(), quote! { #field_name::#idx_name }));
+        } else {
+            let idx_name = &a.name;
+            let val = subst_idents(&a.value, binder_map);
+            kept_args.push(quote! { #idx_name = #val });
+        }
+    }
+    app(quote! { #dom::AsTrait }, &kept_args)
 }
 
 /// Build the emit-facing view of a `zenum` constructor.
 pub fn ctor_view(z: &Zenum, c: &Ctor) -> Option<CtorView> {
     let dom = z.name.to_string();
+    let mut declared_names: Vec<String> = z.params.iter().map(|p| p.name.to_string()).collect();
+    for arg in &c.args {
+        match arg {
+            Arg::Typed { name, .. } => declared_names.push(name.to_string()),
+            Arg::Bare { tokens } => {
+                if let Some(id) = single_ident(tokens) {
+                    declared_names.push(id.to_string());
+                }
+            }
+        }
+    }
+
+    let ret_parsed = match &c.ret {
+        Some(ret) => {
+            let st = split_scrut_type(ret)?;
+            if st.dom.len() != 1 || st.dom[0] != dom {
+                return None;
+            }
+            Some(st)
+        }
+        None => None,
+    };
+
+    let ret_param_idents: Vec<String> = ret_parsed
+        .as_ref()
+        .map(|st| {
+            st.params
+                .iter()
+                .filter_map(|p| single_ident(p).map(|id| id.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+
     let mut generics = Vec::new();
     let mut coords: Vec<Ident> = Vec::new();
     let mut fields = Vec::new();
+    let mut binder_map: Vec<(String, TokenStream)> = Vec::new();
+    let mut coord_slots_left = z.params.len();
+
     for arg in &c.args {
         match arg {
             Arg::Typed { name, bound } => {
-                let rewritten = rewrite_self(bound, &dom);
-                if is_type_bound(bound) {
-                    coords.push(name.clone());
+                let is_coord = if ret_parsed.is_some() {
+                    ret_param_idents.contains(&name.to_string()) && coords.len() < z.params.len()
                 } else {
-                    fields.push((name.clone(), bound.clone()));
+                    coord_slots_left > 0 && is_type_bound(bound)
+                };
+                if is_coord {
+                    let clean_bound = subst_idents(bound, &binder_map);
+                    let rewritten = rewrite_self(&clean_bound, &dom);
+                    coords.push(name.clone());
+                    coord_slots_left = coord_slots_left.saturating_sub(1);
+                    generics.push((name.clone(), rewritten));
+                } else {
+                    let clean_bound =
+                        desugar_field_binders(name, bound, &declared_names, &mut binder_map);
+                    let rewritten = rewrite_self(&clean_bound, &dom);
+                    fields.push((name.clone(), clean_bound));
+                    generics.push((name.clone(), rewritten));
                 }
-                generics.push((name.clone(), rewritten));
             }
             Arg::Bare { tokens } => {
                 let name = single_ident(tokens)?;
                 let param = z.params.iter().find(|p| p.name == name)?;
                 coords.push(name.clone());
-                generics.push((name, param.bound.clone()));
+                coord_slots_left = coord_slots_left.saturating_sub(1);
+                let rewritten = rewrite_self(&param.bound, &dom);
+                generics.push((name, rewritten));
             }
         }
     }
+
     let mut sigma = Vec::new();
     let ret_coords: Vec<TokenStream>;
-    match &c.ret {
-        Some(ret) => {
-            let (ret_dom, ret_args) = split_scrut_type(ret)?;
-            if ret_dom.len() != 1 || ret_dom[0] != dom {
+    let mut ret_indices: Vec<(Ident, TokenStream)> = Vec::new();
+
+    match ret_parsed {
+        Some(st) => {
+            if st.params.len() != z.params.len() {
                 return None;
             }
-            ret_coords = ret_args.clone();
-            for (arg, param) in ret_args.iter().zip(z.params.iter()) {
+            ret_coords = st
+                .params
+                .iter()
+                .map(|p| subst_idents(p, &binder_map))
+                .collect();
+            for (arg, param) in st.params.iter().zip(z.params.iter()) {
                 let k = single_ident(arg)?.to_string();
                 sigma.push((k, param.name.clone()));
             }
+            for idx_param in &z.indices {
+                let matching = st.atbs.iter().find(|a| a.name == idx_param.name)?;
+                let val = subst_idents(&matching.value, &binder_map);
+                ret_indices.push((idx_param.name.clone(), val));
+            }
         }
         None => {
-            if coords.len() != z.params.len() {
+            if !z.indices.is_empty() || coords.len() != z.params.len() {
                 return None;
             }
             for (coord, param) in coords.iter().zip(z.params.iter()) {
@@ -716,10 +1073,12 @@ pub fn ctor_view(z: &Zenum, c: &Ctor) -> Option<CtorView> {
             ret_coords = coords.iter().map(|c| quote! { #c }).collect();
         }
     }
+
     Some(CtorView {
         generics,
         coords,
         ret_coords,
+        ret_indices,
         sigma,
         fields,
     })

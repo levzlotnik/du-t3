@@ -219,3 +219,104 @@ fn expression_scrutinees() {
     assert_defeq::<InvertConfigMode::Call<MakeConfig::Call<Mode::Fast>>, Mode::Safe>();
     assert_defeq::<InvertConfigMode::Call<MakeConfig::Call<Mode::Safe>>, Mode::Fast>();
 }
+
+type VNilNat = dtt_corpus::Vec::VNil<Nat::AsType>;
+type Vec1 = dtt_corpus::Vec::VCons<Nat::AsType, One, VNilNat>;
+type Vec2 = dtt_corpus::Vec::VCons<Nat::AsType, Two, VNilNat>;
+type Vec12 = dtt_corpus::Vec::VCons<Nat::AsType, One, Vec2>;
+type Vec34 = dtt_corpus::Vec::VCons<
+    Nat::AsType,
+    Three,
+    dtt_corpus::Vec::VCons<Nat::AsType, Four, VNilNat>,
+>;
+type Vec1234 = dtt_corpus::Vec::VCons<
+    Nat::AsType,
+    One,
+    dtt_corpus::Vec::VCons<
+        Nat::AsType,
+        Two,
+        dtt_corpus::Vec::VCons<
+            Nat::AsType,
+            Three,
+            dtt_corpus::Vec::VCons<Nat::AsType, Four, VNilNat>,
+        >,
+    >,
+>;
+type Vec012 = dtt_corpus::Vec::VCons<Nat::AsType, Zero, Vec12>;
+type Vec024 = dtt_corpus::Vec::VCons<
+    Nat::AsType,
+    Zero,
+    dtt_corpus::Vec::VCons<Nat::AsType, Two, dtt_corpus::Vec::VCons<Nat::AsType, Four, VNilNat>>,
+>;
+
+#[test]
+fn indexed_vec_operations_and_noconfusion() {
+    assert_defeq::<VecDoubleAll::Call<Vec012>, Vec024>();
+    assert_defeq::<VecSum::Call<Vec12>, Three>();
+    assert_defeq::<VecAppend::Call<Nat::AsType, Vec12, Vec34>, Vec1234>();
+    assert_defeq::<DoubleVecAppend::Call<Nat::AsType, Vec1, Vec2, Vec34>, Vec1234>();
+
+    /// Parametric identity: `VecAppend<T, VNil<T>, V2> == V2`.
+    fn check_vec_append_nil<T: Type, V2: dtt_corpus::Vec::AsTrait<T>>()
+    where
+        VecAppend::Call<T, dtt_corpus::Vec::VNil<T>, V2>: AssertEq<V2>,
+    {
+    }
+    check_vec_append_nil::<Nat::AsType, Vec34>();
+
+    assert_defeq::<VecHead::Call<Nat::AsType, One, Vec12>, One>();
+    assert_defeq::<VecTail::Call<Nat::AsType, One, Vec12>, Vec2>();
+
+    type Zipped = VecZip::Call<Nat::AsType, Nat::AsType, Vec12, Vec34>;
+    type ZHead = VecHead::Call<Pair::AsType<Nat::AsType, Nat::AsType>, One, Zipped>;
+    type ZTail = VecTail::Call<Pair::AsType<Nat::AsType, Nat::AsType>, One, Zipped>;
+    type ZTailHead = VecHead::Call<Pair::AsType<Nat::AsType, Nat::AsType>, Zero, ZTail>;
+    assert_defeq::<Pair::Fst<Nat::AsType, Nat::AsType, ZHead>, One>();
+    assert_defeq::<Pair::Snd<Nat::AsType, Nat::AsType, ZHead>, Three>();
+    assert_defeq::<Pair::Fst<Nat::AsType, Nat::AsType, ZTailHead>, Two>();
+    assert_defeq::<Pair::Snd<Nat::AsType, Nat::AsType, ZTailHead>, Four>();
+
+    type ListOfVec2 = List::Cons<
+        dtt_corpus::Vec::AsType<Nat::AsType, Two>,
+        Vec12,
+        List::Nil<dtt_corpus::Vec::AsType<Nat::AsType, Two>>,
+    >;
+    fn check_vec_list<L: List::AsTrait<dtt_corpus::Vec::AsType<Nat::AsType, Two>>>() {}
+    check_vec_list::<ListOfVec2>();
+}
+
+#[test]
+fn indexed_fin_eq_expr_and_void() {
+    fn check_fin2<I: Fin::AsTrait<N = Two>>() {}
+    check_fin2::<Fin::FZero<One>>();
+    check_fin2::<Fin::FSucc<Fin::FZero<Zero>>>();
+
+    type Refl2 = dtt_corpus::Eq::Refl<Nat::AsType, Two>;
+    assert_defeq::<EqSym::Call<Nat::AsType, Refl2>, Refl2>();
+    assert_defeq::<EqTrans::Call<Nat::AsType, Refl2, Refl2>, Refl2>();
+
+    fn check_eq_parametric<
+        T: Type,
+        X: TypeCheck<T>,
+        P2: dtt_corpus::Eq::AsTrait<T, A = X>,
+    >()
+    where
+        EqSym::Call<T, dtt_corpus::Eq::Refl<T, X>>: AssertEq<dtt_corpus::Eq::Refl<T, X>>,
+        EqTrans::Call<T, dtt_corpus::Eq::Refl<T, X>, P2>: AssertEq<P2>,
+    {
+    }
+    check_eq_parametric::<Nat::AsType, Two, Refl2>();
+
+    fn check_nat_expr<E: Expr::AsTrait<T = Nat::AsType>>() {}
+    fn check_mode_expr<E: Expr::AsTrait<T = Mode::AsType>>() {}
+    check_nat_expr::<Expr::AddExpr<Expr::LitNat<Two>, Expr::LitNat<Three>>>();
+    check_mode_expr::<Expr::LitMode<Mode::Fast>>();
+
+    #[allow(dead_code)]
+    fn check_void<T: Type, V: Void::AsTrait>()
+    where
+        FromVoid::Call<T, V>: TypeCheck<T>,
+        Void::Absurd<T, V>: TypeCheck<T>,
+    {
+    }
+}

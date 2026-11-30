@@ -76,11 +76,21 @@ fn parse_ctor(mut c: Cur) -> Result<Ctor, Error> {
     Ok(Ctor { name, args, ret })
 }
 
-/// Parse one `zenum` domain.
+/// Parse one `zenum` domain, with optional uniform `<Params...>` and optional
+/// indexed `: <Indices...> -> Type` signature.
 pub fn parse_zenum(c: &mut Cur) -> Result<Zenum, Error> {
     let name = c.expect_next_ident("expected zenum name")?;
     let params = if c.peek_punct('<') {
         parse_params(c)?
+    } else {
+        Vec::new()
+    };
+    let indices = if c.eat_punct(':') {
+        let idx = parse_params(c)?;
+        c.expect_punct('-', "for `-> Type` after zenum index list")?;
+        c.expect_punct('>', "for `-> Type` after zenum index list")?;
+        c.expect_ident("Type", "after `->` in indexed zenum header")?;
+        idx
     } else {
         Vec::new()
     };
@@ -97,6 +107,7 @@ pub fn parse_zenum(c: &mut Cur) -> Result<Zenum, Error> {
     Ok(Zenum {
         name,
         params,
+        indices,
         ctors,
     })
 }

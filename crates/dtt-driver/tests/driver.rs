@@ -153,6 +153,11 @@ fn proactive_phase2_preempts_ui_fixtures() {
             &["E0046", "_match_1_check"],
         ),
         (
+            "missing_arm_vec.rs",
+            &["[dtt] non-exhaustive match", "missing `VNil`", "VNil<T>"],
+            &["E0046", "_match_0_check"],
+        ),
+        (
             "duplicate_arm_determinism.rs",
             &["[dtt] duplicate match arm for `Zero`", "first `Zero` arm defined here"],
             &["E0119"],
@@ -333,6 +338,34 @@ dtt! {
         stderr.contains("[dtt] return expression")
             && stderr.contains("Nat::AsTrait")
             && stderr.contains("Mode::AsType"),
+        "unexpected stderr:\n{stderr}"
+    );
+
+    let missing_vec_atb = r#"
+#![allow(non_snake_case, non_camel_case_types, type_alias_bounds)]
+use dtt::prelude::*;
+use dtt_corpus::Nat;
+use dtt_macros::dtt;
+
+dtt! {
+    zfn MissingIndexAtb<T: Type, V: dtt_corpus::Vec::AsTrait<T>>: Nat::AsTrait {
+        use dtt_corpus::Vec::intro::*;
+        match V as dtt_corpus::Vec::AsTrait<T> {
+            VNil<T> => Nat::Zero,
+            VCons<T, Head: TypeCheck<T>, Tail: dtt_corpus::Vec::AsTrait<T>> => Nat::Zero,
+        }
+    }
+}
+"#;
+    let out = env.compile_inline("cw_missing_vec_atb", missing_vec_atb, true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "omitting `N = ...` ATB on indexed Vec match should fail under dtt-driver"
+    );
+    assert!(
+        stderr.contains("[dtt] match on indexed domain")
+            && stderr.contains("must explicitly bind index `N`"),
         "unexpected stderr:\n{stderr}"
     );
 }

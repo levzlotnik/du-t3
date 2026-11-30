@@ -62,6 +62,10 @@ fn expected_as_type<'tcx>(
     }
     if let Some(&dom_id) = prog.as_trait_to_domain.get(&bound_tr.def_id) {
         let dom = prog.domains.get(&dom_id)?;
+        let expected_arity = tcx.generics_of(dom.as_type()).own_params.len();
+        if bound_tr.args.len().saturating_sub(1) != expected_arity {
+            return None;
+        }
         let as_type_adt = tcx.adt_def(dom.as_type());
         let args = tcx.mk_args_from_iter(bound_tr.args.iter().skip(1));
         return Some(Ty::new_adt(tcx, as_type_adt, args));
@@ -141,6 +145,27 @@ fn check_rhs_against_bound<'tcx>(
     }
 }
 
+/// Whether `ty` contains a projection of `assoc_def_id` anywhere inside it
+/// (e.g. an elaborated `AsTrait` supertrait `TypeCheck<AsType<T, Self::N>>`
+/// referencing the associated type `Out` currently being checked).
+fn ty_mentions_assoc<'tcx>(ty: Ty<'tcx>, assoc_def_id: DefId) -> bool {
+    if let Some((did, self_ty)) = compat::as_projection(ty) {
+        if did == assoc_def_id {
+            return true;
+        }
+        if ty_mentions_assoc(self_ty, assoc_def_id) {
+            return true;
+        }
+    }
+    match ty.kind() {
+        TyKind::Adt(_, args) | TyKind::Alias(_, ty::AliasTy { args, .. }) => args
+            .types()
+            .any(|t| ty_mentions_assoc(t, assoc_def_id)),
+        TyKind::Tuple(tys) => tys.iter().any(|t| ty_mentions_assoc(t, assoc_def_id)),
+        _ => false,
+    }
+}
+
 /// Extract trait bounds declared on an associated type `assoc_def_id` on a
 /// trait, instantiated with `trait_args` (substituting `Self` and trait type
 /// params).
@@ -159,6 +184,15 @@ fn assoc_type_bounds<'tcx>(
             continue;
         }
         if matches!(compat::as_projection(tp.self_ty()), Some((did, _)) if did == assoc_def_id) {
+            if tp
+                .trait_ref
+                .args
+                .types()
+                .skip(1)
+                .any(|t| ty_mentions_assoc(t, assoc_def_id))
+            {
+                continue;
+            }
             out.push(tp.trait_ref);
         }
     }
@@ -251,8 +285,8 @@ fn check_expr_scrutinees<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
         else {
             continue;
         };
-        let (Some(slot), Some(scrut_dom_id), Some(child_ind_did)) =
-            (zfn.scrut_slot, zfn.scrut_dom, zfn.ind_struct)
+        let (Some(slot), Some(scrut_dom_id), Some(child_eval_did)) =
+            (zfn.scrut_slot, zfn.scrut_dom, zfn.eval_trait)
         else {
             continue;
         };
@@ -268,22 +302,17 @@ fn check_expr_scrutinees<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
                 let ty::ClauseKind::Trait(tp) = pred_clause.kind().skip_binder() else {
                     continue;
                 };
-                if Some(tp.def_id()) != zfn.eval_trait {
+                if tp.def_id() != child_eval_did {
                     continue;
                 }
-                let TyKind::Adt(ind_adt, ind_args) = tp.self_ty().kind() else {
-                    continue;
-                };
-                if ind_adt.did() != child_ind_did {
-                    continue;
-                }
-                let Some(scrut_ty) = ind_args.get(slot).and_then(|a| a.as_type()) else {
+                let eval_args = tp.trait_ref.args;
+                let Some(scrut_ty) = eval_args.get(slot + 1).and_then(|a| a.as_type()) else {
                     continue;
                 };
 
                 let mut checked = false;
-                for (ind_pred, _) in compat::predicates_of(tcx, child_ind_did) {
-                    let inst = compat::instantiate_clause(tcx, ind_pred, ind_args);
+                for (ev_pred, _) in compat::predicates_of(tcx, child_eval_did) {
+                    let inst = compat::instantiate_clause(tcx, ev_pred, eval_args);
                     let ty::ClauseKind::Trait(ind_tp) = inst.kind().skip_binder() else {
                         continue;
                     };

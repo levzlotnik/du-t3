@@ -45,10 +45,12 @@ Zero dependencies, hand-written, never macro-emitted:
   `impl<T> AssertEq<T> for T {}` — definitional equality.
 - `pub mod Unit` — full expanded `zenum Unit { Tt }` domain (no bare-struct
   special case), used as the motive of match-exhaustiveness witnesses.
+- `pub mod Void` — full expanded `zenum Void {}` empty domain (zero
+  constructors) plus `Void::Absurd<T, V>` (ex falso quodlibet via `HasElim`).
 - `pub mod Dtt` — self-hosted meta-domain (`MetaKind`, `Meta`, `IsDtt<Kind>`,
   `IsDttTerm<Kind>`) for O(1) cross-crate discovery in `dtt-driver`.
 - `pub mod prelude` — re-exports `AssertEq`, `Dtt`, `InferType`, `Type`,
-  `TypeCheck`, and `Unit`.
+  `TypeCheck`, `Unit`, and `Void`.
 
 ---
 
@@ -64,20 +66,38 @@ Every domain module `pub mod Dom` begins with `use super::*;` and exposes:
 | `AsTrait<TArgs...>` | **AsTrait supertrait axiom**: always carries `formation::Gate + TypeCheck<AsType<TArgs...>> + HasElim<TArgs...> + Dtt::IsDttTerm<Kind>`. |
 | `conv` | `HasElim<TArgs...>` impls on each canonical introduction reducing `Elim<M>` to the matching `M::{Ctor}` GAT. |
 
-### 3.1 `zenum`
+### 3.1 `zenum` (uniform ADTs and ATB-indexed GADTs)
 
 ```text
 zenum List<T: Type> {
     Nil<T>,
     Cons<T, Head: TypeCheck<T>, Tail: List::AsTrait<T>>,
 }
+
+zenum Vec<T: Type>: <N: Nat::AsTrait> -> Type {
+    VNil<T> => Vec::AsTrait<T, N = Nat::Zero>,
+    VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T, N = NPrev>>
+        => Vec::AsTrait<T, N = Nat::Succ<NPrev>>,
+}
 ```
 
-- `intro` defines one struct per constructor (`Nil<T>`, `Cons<T, Head, Tail>`).
-- `Matcher<T>` carries one GAT arm per constructor with all fields first, then
-  one `IH_{field}: TypeCheck<<Self::Motive as Motive<T>>::At<field>>` per
-  recursive field (exact order matched by `conv`).
-- `AsTrait<T>` has a blanket impl for all `Term: Gate + TypeCheck<AsType<T>> + HasElim<T>`.
+- Uniform domain parameters (`<Params...>`) may carry any bound (not only
+  `: Type`) and live on `AsType`, `AsTrait`, `HasElim`, `Motive`, and `Matcher`.
+- Varying indices (`: <Indices...> -> Type`) live as generic parameters on
+  `AsType<Params..., Indices...>` and as associated types on `HasElim<Params...>`
+  and `Motive<Params...>`, while `Matcher<Params...>` carries the GAT
+  `type Motive<Indices...>: Motive<Params..., Idx = Idx, ...>;`.
+- `AsTrait<Params...>` always carries `formation::Gate + HasElim<Params...> + TypeCheck<AsType<Params..., Self::Idx, ...>> + Dtt::IsDttTerm<Dtt::MetaKind::Zenum>`.
+- Fresh binder sugar (`Tail: Vec::AsTrait<T, N = NPrev>`) desugars to
+  `Tail: super::AsTrait<T>` with `NPrev ↦ Tail::N` in the constructor's `=>`
+  result.
+- `intro` defines one struct per constructor (`Nil<T>`, `Cons<T, Head, Tail>`,
+  `VNil<T>`, `VCons<T, Head, Tail>`).
+- `Matcher<Params...>` carries one GAT arm per constructor with all fields
+  first, then one `IH_{field}` per recursive field (exact order matched by
+  `conv`).
+- `AsTrait<Params...>` has a blanket impl for all
+  `Term: Gate + HasElim<Params...> + TypeCheck<AsType<Params..., Term::Idx, ...>> + IsDttTerm<Zenum>`.
 
 ### 3.2 `zstruct`
 
@@ -107,70 +127,65 @@ decl zfn ListBinOp<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::A
 - Carries the full domain contract with `intro::Interface<TArgs...>` and
   `intro::Lambda<TArgs..., I: Interface<TArgs...>>` (so functions are
   first-class values that can inhabit `List`, `Pair`, etc.).
-- Adds the cross-crate orphan-safe application ABI:
-  - `pub trait Domain<TArgs...>` — non-`Type` arguments as associated types.
-  - `pub struct Ind<AllArgs...>` + `impl Domain<TArgs...> for Ind<AllArgs...>`.
-  - `pub trait Eval<TArgs..., Input: Domain<TArgs...>> { type Out: Ret; }` —
+- Uses the cross-crate orphan-safe **`Body: Eval<AllArgs...>`** application ABI:
+  - `pub trait Eval<AllArgs...> where <sig_obligs> { type Out: Ret; }` —
     implemented on a downstream `zfn as`'s local `Body` type (RFC 2451
     orphan-safe in any crate!).
-  - Forwarding blanket on `Lambda<TArgs..., I>` delegating to `I: Eval<...>`.
-  - `pub type Apply<TArgs..., F: AsTrait<TArgs...>, TermArgs...> = <F as Eval<TArgs..., Ind<AllArgs...>>>::Out;`.
+  - Forwarding blanket on `Lambda<TArgs..., I>` delegating to `I: Eval<AllArgs...>`.
+  - `pub type Apply<TArgs..., F: AsTrait<TArgs...>, TermArgs...> where <sig_obligs> = <F as Eval<AllArgs...>>::Out;`.
 
 ---
 
 ## 4. Clause-Functions (`zfn` and `zfn as Sig`)
 
-### 4.1 Standalone `zfn` vs `zfn as Sig`
+### 4.1 Standalone `zfn` vs `zfn as Sig` (`Body: Eval<AllArgs...>`)
 
-- **Standalone `zfn Name<Args...>: Ret`** emits `Domain<TArgs...>`,
-  `Eval<TArgs...>: Domain<TArgs...>`, `Ind<AllArgs...>`, and
-  `pub type Call<AllArgs...> = <Ind<AllArgs...> as Eval<TArgs...>>::Out;`.
+- **Standalone `zfn Name<Args...>: Ret`** emits `pub struct Body;` (registered
+  with `Dtt::IsDtt<Dtt::MetaKind::Zfn>`), `pub trait Eval<AllArgs...> where <sig_obligs> { type Out: Ret; }`,
+  and `pub type Call<AllArgs...> where <sig_obligs> = <Body as Eval<AllArgs...>>::Out;`.
 - **`zfn as Sig Name<Args...>: Ret`** emits:
-  - Local `pub struct Body;` + `impl<TArgs...> Sig::Interface<TArgs...> for Body {}`.
+  - Local `pub struct Body;` (registered with `Dtt::IsDtt<Dtt::MetaKind::Zfn>`)
+    + `impl<TArgs...> Sig::Interface<TArgs...> for Body {}`.
   - `pub type AsTerm<TArgs...> = Sig::Lambda<TArgs..., Body>;`.
-  - `pub use Sig::Ind;`.
-  - Local bridge `pub trait Eval<TArgs...>: Sig::Domain<TArgs...> { type Out: Ret; }`
-    with a forwarding blanket from `Body: Sig::Eval<TArgs..., Input>`.
-  - `pub type Call<AllArgs...> = <Sig::Ind<AllArgs...> as Eval<TArgs...>>::Out;`.
-  - **Call-alias / obligation WF-alignment invariant:** routing `Call` through
-    the local bridge `Eval` ensures the WF obligation of `Name::Call<Args...>`
-    is literally `Name::Ind<Args...>: Name::Eval<TArgs...>` — identical to
-    standalone `zfn`, while remaining definitionally equal to
-    `Sig::Apply<TArgs..., AsTerm<TArgs...>, TermArgs...>` at every
-    instantiation.
+  - `pub use Sig::Eval;` — directly re-exporting `Sig::Eval` (no bridge trait
+    or forwarding blanket needed!).
+  - `pub type Call<AllArgs...> where <sig_obligs> = <Body as Sig::Eval<AllArgs...>>::Out;`.
 
 ### 4.2 Call-site obligation minting
 
 Because `dtt!` is purely syntactic, it scans expressions bottom-up (inner calls
-first) and mints `where`-clause obligations:
+first) and mints `where`-clause obligations without guessing type arguments:
 
-- `Callee::Call<Args...>` → `Callee::Ind<Args...>: Callee::Eval<TypeArgs...>`.
-- `Sig::Apply<TArgs..., F, TermArgs...>` →
-  `F: Sig::Eval<TArgs..., Sig::Ind<TArgs..., TermArgs...>>`.
+- `Callee::Call<Args...>` → `Callee::Body: Callee::Eval<Args...>`.
+- `Sig::Apply<TArgs..., F, TermArgs...>` → `F: Sig::Eval<TArgs..., TermArgs...>`.
 
-`TypeArgs` are detected syntactically: an argument is a type iff it is an
-in-scope parameter bound by `Type` or a path whose final segment (ignoring
-trailing `<...>`) is `AsType` (covering `Unit::AsType` without any special
-case).
+Calls appearing in a `zfn`'s own parameter bounds or return bound (e.g.
+`Add::Call<V1::N, V2::N>`, `IfSuccOr::Call<T, V::N>`) are minted onto
+`trait Eval` and `pub type Call`, and instantiated at recursive self-call sites.
 
-### 4.3 Pattern matching, expression scrutinees, and witnesses
+### 4.3 Pattern matching, indexed ATBs, expression scrutinees, and witnesses
 
-Surface syntax: `match <scrut_expr> as <Dom::AsTrait<...>> { Ctor<...> => Body, ... }`.
+Surface syntax:
+`match <scrut_expr> as <Dom::AsTrait<Params..., Idx [: Bound] = Expr, ...>> { Ctor<...> => Body, ... }`.
 
 - **Direct parameter scrutinee:** when `<scrut_expr>` at the top level of a
   `zfn` is one of its own parameters, each arm emits an `Eval` clause impl
-  directly on `Ind<..., Ctor<...>, ...>`.
-- **Expression scrutinees & nested matches:** when `<scrut_expr>` is an
-  arbitrary expression (e.g. `Double::Call<N>`, `Config::Tag<C>`) or occurs
-  nested inside an arm (including inside `zfn as Sig`), it lowers to a
-  standalone child module `_match_k` capturing needed ambient variables (via
-  transitive capture closure) plus a `__Scrut: Dom::AsTrait<...>` slot when the
-  scrutinee is not a bare ambient identifier. The enclosing clause mints the
-  scrutinee's own call obligations followed by `_match_k::Ind<...>: _match_k::Eval<...>`.
+  directly on `Body` with the scrutinee slot substituted by `Ctor<...>` (and
+  associated index projections `Scrut::Idx` in remaining bounds qualified as
+  `<Ctor<...> as Dom::HasElim<Params...>>::Idx`).
+- **Indexed ATBs:** when matching an indexed `zenum` (like `Vec`, `Fin`, `Eq`,
+  `Expr`), users bind each index via `Idx [: Bound] = Expr` (`: Bound` may be
+  omitted when inferable from an in-scope variable or `...::AsType`).
+  `_match_k_check` checks the scrutinee against the written ATB via
+  `_scrut_atb_check`, and `dtt-driver` rejects indexed `zenum` matches inside
+  `dtt!` that omit any declared index binding.
+- **Expression scrutinees & nested matches:** lower to a standalone child module
+  `_match_k` capturing needed ambient variables plus a `__Scrut` slot when the
+  scrutinee is not a bare ambient identifier.
 - **Exhaustiveness witness (`_match_k_check`):** every match emits a private
-  `mod _match_k_check` implementing `Dom::Motive<...>` at `Unit::AsType` and
-  `Dom::Matcher<...>` with every arm returning `Unit::Tt`. A missing arm fails
-  here with `E0046`; a wrong field bound fails with `E0271`.
+  `mod _match_k_check` implementing `Dom::Motive<Params...>` at `Unit::AsType`
+  and `Dom::Matcher<Params...>` with every arm returning `Unit::Tt`. A missing
+  arm fails here with `E0046`; a wrong field bound fails with `E0271`.
 
 ### 4.4 Compute blocks (`{ let ...; expr }`)
 

@@ -132,6 +132,8 @@ pub struct ZenumDef {
     pub sealed: Option<DefId>,
     /// `intro` submodule.
     pub intro_mod: DefId,
+    /// Declared ATB index names from `HasElim` (empty for non-indexed `zenum`s).
+    pub indices: Vec<Symbol>,
     /// Constructors in declaration order.
     pub ctors: Vec<CtorDef>,
 }
@@ -199,10 +201,6 @@ pub struct DeclZfnDef {
     pub iface: DefId,
     /// `intro::Lambda`.
     pub lambda: DefId,
-    /// `Domain` trait.
-    pub domain_trait: Option<DefId>,
-    /// `Ind` struct.
-    pub ind: Option<DefId>,
     /// `Eval` trait.
     pub eval_trait: Option<DefId>,
     /// `Eval::Out` associated type.
@@ -230,12 +228,12 @@ pub enum ZfnKind {
 /// One lowered `Eval` clause impl of a local `ZfnDef`.
 #[derive(Clone, Debug)]
 pub struct ClauseDef<'tcx> {
-    /// `LocalDefId` of the `impl ... Eval ...` item.
+    /// `LocalDefId` of the `impl ... Eval<...> for Body` item.
     pub impl_def_id: LocalDefId,
     /// Surface span of the arm (or body for a direct clause).
     pub span: Span,
-    /// Generic args of `Ind<A_0, ..., A_{n-1}>` matched by this clause.
-    pub ind_args: &'tcx [GenericArg<'tcx>],
+    /// Generic args of `Eval<A_0, ..., A_{n-1}>` matched by this clause (excluding `Self`).
+    pub eval_args: &'tcx [GenericArg<'tcx>],
     /// `type Out = Rhs;` type and surface span, when present.
     pub out: Option<(Ty<'tcx>, Span)>,
 }
@@ -291,13 +289,15 @@ pub struct ZfnDef<'tcx> {
     pub is_local: bool,
     /// Standalone, `zfn as Sig`, or `_match_k`.
     pub kind: ZfnKind,
-    /// Index of the scrutinee slot in `Ind<...>` when this module owns a match.
+    /// Index of the scrutinee slot in `Eval<...>` when this module owns a match.
     pub scrut_slot: Option<usize>,
     /// Resolved scrutinee `Domain` module `DefId` when this module owns a match.
     pub scrut_dom: Option<DefId>,
-    /// `Ind` struct `DefId`.
-    pub ind_struct: Option<DefId>,
-    /// `Eval` trait `DefId` (local bridge for `zfn as Sig`, or standalone `Eval`).
+    /// ATB index names explicitly written in `match ... as Dom::AsTrait<..., Idx = ...>`.
+    pub match_atbs: Vec<Symbol>,
+    /// `Body` marker struct `DefId`.
+    pub body_struct: Option<DefId>,
+    /// `Eval` trait `DefId` (`Sig::Eval` for `zfn as Sig`, or local `Eval`).
     pub eval_trait: Option<DefId>,
     /// `Eval::Out` associated type `DefId`.
     pub out_assoc: Option<DefId>,
@@ -487,7 +487,13 @@ impl<'tcx> Program<'tcx> {
             } else if kind_did == kernel.kind_zfn {
                 let fn_mod = tcx.parent(self_did);
                 if tcx.def_kind(fn_mod) == DefKind::Mod {
-                    let is_as_sig = tcx.item_name(self_did).as_str() == "Body";
+                    let is_as_sig = if fn_mod.is_local() {
+                        compat::read_local_meta_const(tcx, fn_mod)
+                            .map(|s| MetaMap::parse(&s).get("kind") == Some("zfn_as"))
+                            .unwrap_or(false)
+                    } else {
+                        compat::find_child(tcx, fn_mod, "AsTerm").is_some()
+                    };
                     top_zfn_mods.push((fn_mod, is_as_sig));
                 }
             }
@@ -608,7 +614,7 @@ fn discover_kernel(tcx: TyCtxt<'_>) -> Option<KernelDefs> {
 /// Collect a `zenum` domain from its `formation::AsType` struct `DefId`.
 fn collect_zenum(
     tcx: TyCtxt<'_>,
-    kernel: &KernelDefs,
+    _kernel: &KernelDefs,
     as_type: DefId,
     ctor_infer_map: &HashMap<DefId, DefId>,
 ) -> Option<ZenumDef> {
@@ -616,9 +622,29 @@ fn collect_zenum(
     let mod_id = tcx.parent(formation_mod);
     let as_trait = compat::find_child(tcx, mod_id, "AsTrait")?.0;
     let intro_mod = compat::find_child_mod(tcx, mod_id, "intro")?;
+    let elim_mod = compat::find_child_mod(tcx, mod_id, "elim");
     let gate = compat::find_child(tcx, formation_mod, "Gate").map(|(d, _)| d);
     let sealed = compat::find_child_mod(tcx, formation_mod, "seal")
         .and_then(|s| compat::find_child(tcx, s, "Sealed").map(|(d, _)| d));
+
+    let indices: Vec<Symbol> = elim_mod
+        .and_then(|em| compat::find_child(tcx, em, "HasElim").map(|(d, _)| d))
+        .map(|he| {
+            compat::assoc_items(tcx, he)
+                .into_iter()
+                .filter(|(n, _, kind)| {
+                    matches!(kind, ty::AssocKind::Type { .. }) && n.as_str() != "Elim"
+                })
+                .map(|(n, _, _)| n)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let domain_param_count = tcx
+        .generics_of(as_trait)
+        .own_params
+        .len()
+        .saturating_sub(1);
 
     let mut ctors = Vec::new();
     for (name, did, kind) in compat::module_children(tcx, intro_mod) {
@@ -627,8 +653,7 @@ fn collect_zenum(
         }
         let infer_impl = ctor_infer_map.get(&did).copied();
         let param_count = tcx.generics_of(did).own_params.len();
-        let bounds_owner = infer_impl.unwrap_or(did);
-        let coord_count = count_type_coords(tcx, kernel, bounds_owner, param_count);
+        let coord_count = domain_param_count.min(param_count);
         ctors.push(CtorDef {
             name,
             def_id: did,
@@ -647,34 +672,9 @@ fn collect_zenum(
         gate,
         sealed,
         intro_mod,
+        indices,
         ctors,
     })
-}
-
-/// Count how many leading generic type parameters on a constructor's
-/// `InferType` impl carry a `dtt::Type` bound (these are domain coordinates,
-/// not term fields).
-fn count_type_coords(
-    tcx: TyCtxt<'_>,
-    kernel: &KernelDefs,
-    bounds_owner: DefId,
-    param_count: usize,
-) -> usize {
-    let mut type_param_indices = std::collections::HashSet::new();
-    for (clause, _) in compat::predicates_of(tcx, bounds_owner) {
-        if let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() {
-            if tp.def_id() == kernel.type_trait {
-                if let TyKind::Param(p) = tp.self_ty().kind() {
-                    type_param_indices.insert(p.index as usize);
-                }
-            }
-        }
-    }
-    let mut leading = 0;
-    while leading < param_count && type_param_indices.contains(&leading) {
-        leading += 1;
-    }
-    leading
 }
 
 /// Collect a `zstruct` domain from its `formation::AsType` struct `DefId`.
@@ -726,8 +726,6 @@ fn collect_decl_zfn(tcx: TyCtxt<'_>, as_type: DefId) -> Option<DeclZfnDef> {
         .and_then(|s| compat::find_child(tcx, s, "Sealed").map(|(d, _)| d));
     let iface = compat::find_child(tcx, intro_mod, "Interface")?.0;
     let lambda = compat::find_child(tcx, intro_mod, "Lambda")?.0;
-    let domain_trait = compat::find_child(tcx, mod_id, "Domain").map(|(d, _)| d);
-    let ind = compat::find_child(tcx, mod_id, "Ind").map(|(d, _)| d);
     let eval_trait = compat::find_child(tcx, mod_id, "Eval").map(|(d, _)| d);
     let out_assoc = eval_trait.and_then(|ev| {
         compat::assoc_items(tcx, ev)
@@ -747,8 +745,6 @@ fn collect_decl_zfn(tcx: TyCtxt<'_>, as_type: DefId) -> Option<DeclZfnDef> {
         intro_mod,
         iface,
         lambda,
-        domain_trait,
-        ind,
         eval_trait,
         out_assoc,
     })
@@ -779,15 +775,16 @@ fn collect_zfn_tree<'tcx>(
     let scrut_slot = meta
         .get("scrut_slot")
         .and_then(|v| v.parse::<usize>().ok());
+    let match_atbs: Vec<Symbol> = meta
+        .get("atbs")
+        .unwrap_or("")
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(Symbol::intern)
+        .collect();
 
-    let eval_trait = compat::find_child(tcx, mod_id, "Eval").map(|(d, _)| d);
-    let out_assoc = eval_trait.and_then(|ev| {
-        compat::assoc_items(tcx, ev)
-            .into_iter()
-            .find(|(n, _, _)| n.as_str() == "Out")
-            .map(|(_, d, _)| d)
-    });
-    let mut ind_struct = compat::find_child(tcx, mod_id, "Ind").map(|(d, _)| d);
+    let mut eval_trait = compat::find_child(tcx, mod_id, "Eval").map(|(d, _)| d);
+    let body_struct = compat::find_child(tcx, mod_id, "Body").map(|(d, _)| d);
 
     let mut sig_mod: Option<DefId> = None;
     let mut clauses = Vec::new();
@@ -808,8 +805,8 @@ fn collect_zfn_tree<'tcx>(
                 if let Some(&dom_id) = iface_to_domain.get(&tr_did) {
                     sig_mod = Some(dom_id);
                     if let Some(Domain::DeclZfn(d)) = domains.get(&dom_id) {
-                        if ind_struct.is_none() {
-                            ind_struct = d.ind;
+                        if eval_trait.is_none() {
+                            eval_trait = d.eval_trait;
                         }
                     }
                 }
@@ -820,23 +817,14 @@ fn collect_zfn_tree<'tcx>(
                 continue;
             }
 
-            if is_as_sig && Some(tr_did) == eval_trait {
-                continue;
+            if eval_trait.is_none() {
+                eval_trait = Some(tr_did);
             }
 
-            let ind_args = if is_as_sig {
-                let Some(last_ty) = trait_ref.args.types().last() else {
-                    continue;
-                };
-                match last_ty.kind() {
-                    TyKind::Adt(_, args) => args.as_slice(),
-                    _ => continue,
-                }
+            let eval_args = if trait_ref.args.len() > 1 {
+                &trait_ref.args.as_slice()[1..]
             } else {
-                match trait_ref.self_ty().kind() {
-                    TyKind::Adt(_, args) => args.as_slice(),
-                    _ => continue,
-                }
+                &[]
             };
 
             let out = compat::impl_assoc_type(tcx, impl_local.to_def_id(), "Out")
@@ -844,7 +832,7 @@ fn collect_zfn_tree<'tcx>(
             clauses.push(ClauseDef {
                 impl_def_id: impl_local,
                 span: tcx.def_span(impl_local),
-                ind_args,
+                eval_args,
                 out,
             });
         }
@@ -883,9 +871,16 @@ fn collect_zfn_tree<'tcx>(
         }
     }
 
+    let out_assoc = eval_trait.and_then(|ev| {
+        compat::assoc_items(tcx, ev)
+            .into_iter()
+            .find(|(n, _, _)| n.as_str() == "Out")
+            .map(|(_, d, _)| d)
+    });
+
     let scrut_dom = scrut_slot.and_then(|slot| {
-        let ind_did = ind_struct?;
-        resolve_slot_domain(tcx, ind_did, slot, as_type_to_domain, as_trait_to_domain)
+        let ev_did = eval_trait?;
+        resolve_slot_domain(tcx, ev_did, slot, as_type_to_domain, as_trait_to_domain)
     });
 
     let kind = match nested_parent {
@@ -912,7 +907,8 @@ fn collect_zfn_tree<'tcx>(
             kind,
             scrut_slot,
             scrut_dom,
-            ind_struct,
+            match_atbs,
+            body_struct,
             eval_trait,
             out_assoc,
             clauses,
@@ -923,22 +919,25 @@ fn collect_zfn_tree<'tcx>(
     );
 }
 
-/// Resolve the DTT domain module `DefId` of parameter `slot` on `Ind<...>`.
+/// Resolve the DTT domain module `DefId` of argument `slot` on `Eval<A0, ...>`
+/// (where `Self` is generic param index 0, so argument `slot` is param index
+/// `slot + 1`).
 fn resolve_slot_domain(
     tcx: TyCtxt<'_>,
-    ind_did: DefId,
+    eval_did: DefId,
     slot: usize,
     as_type_to_domain: &HashMap<DefId, DefId>,
     as_trait_to_domain: &HashMap<DefId, DefId>,
 ) -> Option<DefId> {
-    for (clause, _) in compat::predicates_of(tcx, ind_did) {
+    let target_param_idx = slot + 1;
+    for (clause, _) in compat::predicates_of(tcx, eval_did) {
         let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() else {
             continue;
         };
         let TyKind::Param(p) = tp.self_ty().kind() else {
             continue;
         };
-        if p.index as usize != slot {
+        if p.index as usize != target_param_idx {
             continue;
         }
         if let Some(&dom) = as_trait_to_domain.get(&tp.def_id()) {

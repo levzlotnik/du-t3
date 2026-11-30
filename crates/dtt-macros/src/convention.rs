@@ -39,6 +39,8 @@ pub mod names {
     pub const UNIT: &str = "Unit";
     /// Kernel unit constructor.
     pub const TT: &str = "Tt";
+    /// Kernel empty domain module.
+    pub const VOID: &str = "Void";
 
     /// Self-hosted DTT meta-domain module (`dtt::Dtt`).
     pub const DTT: &str = "Dtt";

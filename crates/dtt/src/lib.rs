@@ -151,6 +151,111 @@ pub mod Unit {
     }
 }
 
+/// The empty domain: full expanded `zenum Void {}` ABI plus ex falso
+/// quodlibet (`Void::Absurd<T, V>`). `intro` and `conv` are empty, `Matcher`
+/// and `Exhaustive` carry zero constructor arms, and `AsTrait` is sealed with
+/// zero inhabitants.
+pub mod Void {
+    use super::*;
+
+    /// The formation position: the seal, the gate, and the type former.
+    pub mod formation {
+        use super::*;
+
+        /// The domain seal — `AsTrait` points are exactly the constructors (none).
+        pub(super) mod seal {
+            /// The seal trait: implemented only by this domain's constructors (none).
+            pub trait Sealed {}
+        }
+
+        /// The pub+sealed gate: public to name, sealed to implement.
+        pub trait Gate: seal::Sealed {}
+
+        /// The void type former.
+        pub struct AsType;
+
+        /// The void type is a type.
+        impl Type for AsType {}
+
+        /// `Void` registers as a `zenum` in the `Dtt` meta-domain.
+        impl Dtt::Meta::Interface for AsType {
+            type Kind = Dtt::MetaKind::Zenum;
+        }
+
+        /// `Void` carries the uniform `IsDtt` marker for `Zenum`.
+        impl Dtt::IsDtt<Dtt::MetaKind::Zenum> for AsType {}
+    }
+
+    pub use formation::AsType;
+
+    /// The introduction position: empty — `zenum Void {}` has no constructors.
+    pub mod intro {}
+
+    /// The elimination position: the motive, the zero-arm matcher, the
+    /// eliminator, and the zero-arm exhaustiveness witness.
+    pub mod elim {
+        use super::*;
+
+        /// The motive family over void points.
+        pub trait Motive {
+            /// The motive's value at a point.
+            type At<P: HasElim>: Type;
+        }
+
+        /// The match arms record — zero constructor arms.
+        pub trait Matcher {
+            /// The matcher's motive.
+            type Motive: Motive;
+        }
+
+        /// The eliminator: every void point eliminates.
+        pub trait HasElim: Sized {
+            /// The eliminator's output, checked at the motive's value on
+            /// `Self`.
+            type Elim<M: Matcher>: TypeCheck<<M::Motive as Motive>::At<Self>>;
+        }
+    }
+
+    pub use elim::{HasElim, Matcher, Motive};
+
+    /// The point judgement: gate, checking judgement, eliminator, and `Dtt`
+    /// term marker together.
+    pub trait AsTrait:
+        formation::Gate + TypeCheck<AsType> + HasElim + Dtt::IsDttTerm<Dtt::MetaKind::Zenum>
+    {
+    }
+
+    /// The blanket witness of the point judgement (uninhabited).
+    impl<
+        Term: formation::Gate + TypeCheck<AsType> + HasElim + Dtt::IsDttTerm<Dtt::MetaKind::Zenum>,
+    > AsTrait for Term
+    {
+    }
+
+    /// The conversion position: empty — no constructors.
+    pub mod conv {}
+
+    /// The ex falso motive: any target type `T` at every void point.
+    pub struct AbsurdMotive<T: Type>(::core::marker::PhantomData<fn() -> T>);
+
+    /// `AbsurdMotive<T>` maps every void point to `T`.
+    impl<T: Type> elim::Motive for AbsurdMotive<T> {
+        type At<P: elim::HasElim> = T;
+    }
+
+    /// The ex falso matcher: pairs `AbsurdMotive<T>` into `Void::Matcher`.
+    pub struct AbsurdMatcher<T: Type>(::core::marker::PhantomData<fn() -> T>);
+
+    /// `AbsurdMatcher<T>` satisfies `Void::Matcher` vacuously (zero arms).
+    impl<T: Type> elim::Matcher for AbsurdMatcher<T> {
+        type Motive = AbsurdMotive<T>;
+    }
+
+    /// Ex falso quodlibet: eliminates any `V: Void::AsTrait` into a term
+    /// satisfying `TypeCheck<T>` for any `T: Type`.
+    pub type Absurd<T: Type, V: AsTrait> = <V as elim::HasElim>::Elim<AbsurdMatcher<T>>;
+}
+
 /// The self-hosted DTT meta-domain: hand-written `MetaKind` (`zenum`), `Meta`
 /// (`zstruct`), and the `IsDtt` / `IsDttTerm` discovery marker traits.
 ///
@@ -411,7 +516,7 @@ pub mod Dtt {
     /// - `zenum Dom`      → `impl<...> IsDtt<MetaKind::Zenum>   for Dom::AsType<...>`
     /// - `zstruct Dom`    → `impl<...> IsDtt<MetaKind::Zstruct> for Dom::AsType<...>`
     /// - `decl zfn Sig`   → `impl<...> IsDtt<MetaKind::DeclZfn> for Sig::AsType<...>`
-    /// - `zfn F`          → `impl<...> IsDtt<MetaKind::Zfn>     for F::Ind<...>`
+    /// - `zfn F`          → `impl      IsDtt<MetaKind::Zfn>     for F::Body`
     /// - `zfn as Sig F`   → `impl      IsDtt<MetaKind::Zfn>     for F::Body`
     pub trait IsDtt<Kind: MetaKind::AsTrait>: Meta::Interface<Kind = Kind> {}
 
@@ -423,7 +528,7 @@ pub mod Dtt {
 
 /// The kernel prelude: the single import every emitted module and user crate
 /// relies on, so emitted bounds spell the judgement names bare and match
-/// witnesses reach `Unit` and `Dtt`.
+/// witnesses reach `Unit`, `Void`, and `Dtt`.
 pub mod prelude {
-    pub use crate::{AssertEq, Dtt, InferType, Type, TypeCheck, Unit};
+    pub use crate::{AssertEq, Dtt, InferType, Type, TypeCheck, Unit, Void};
 }

@@ -1,7 +1,9 @@
 //! Bad `let` bound inside a `ComputeBlock` whose RHS is a recursive callee
-//! (`Double::Call<N>`): rustc's solver hits `E0275` overflow preemption before
-//! rendering the underlying `E0277` mismatch.
-//! EXPECT_ERROR: E0275
+//! (`Double::Call<N>`): under `Body: Eval<AllArgs...>`, rustc reports the exact
+//! `E0271` + `E0277` mismatch directly without `E0275` overflow.
+//! EXPECT_ERROR: E0271
+//! EXPECT_ERROR: E0277
+//! EXPECT_CONTAINS: Mode::AsType
 
 #![allow(non_snake_case, non_camel_case_types, type_alias_bounds)]
 

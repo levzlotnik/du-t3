@@ -52,6 +52,32 @@ dtt! {
 
     /// Unary natural-number operation signature.
     decl zfn NatOp<N: Nat::AsTrait>: Nat::AsTrait;
+
+    /// Length-indexed vectors (ATB-indexed GADT).
+    zenum Vec<T: Type>: <N: Nat::AsTrait> -> Type {
+        VNil<T> => Vec::AsTrait<T, N = Nat::Zero>,
+        VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T, N = NPrev>>
+            => Vec::AsTrait<T, N = Nat::Succ<NPrev>>,
+    }
+
+    /// Bounded natural numbers `0 .. N` (zero-parameter ATB-indexed GADT).
+    zenum Fin: <N: Nat::AsTrait> -> Type {
+        FZero<K: Nat::AsTrait> => Fin::AsTrait<N = Nat::Succ<K>>,
+        FSucc<I: Fin::AsTrait<N = K>> => Fin::AsTrait<N = Nat::Succ<K>>,
+    }
+
+    /// Propositional equality (multi-index ATB-indexed GADT).
+    zenum Eq<T: Type>: <A: TypeCheck<T>, B: TypeCheck<T>> -> Type {
+        Refl<T, X: TypeCheck<T>> => Eq::AsTrait<T, A = X, B = X>,
+    }
+
+    /// Typed expression GADT indexed by `: Type`.
+    zenum Expr: <T: Type> -> Type {
+        LitNat<N: Nat::AsTrait> => Expr::AsTrait<T = Nat::AsType>,
+        LitMode<M: Mode::AsTrait> => Expr::AsTrait<T = Mode::AsType>,
+        AddExpr<L: Expr::AsTrait<T = Nat::AsType>, R: Expr::AsTrait<T = Nat::AsType>>
+            => Expr::AsTrait<T = Nat::AsType>,
+    }
 }
 
 dtt! {
@@ -225,5 +251,160 @@ dtt! {
             Fast => Safe,
             Safe => Fast,
         }
+    }
+
+    /// Construct a `Pair` from two terms.
+    zfn MakePair<T1: Type, T2: Type, A: TypeCheck<T1>, B: TypeCheck<T2>>: Pair::AsTrait<T1, T2> {
+        Pair::AsTrait<T1, T2> {
+            type Fst = A;
+            type Snd = B;
+        }
+    }
+
+    /// Double every element of a `Vec<Nat; N>`, preserving length `V::N`.
+    zfn VecDoubleAll<V: Vec::AsTrait<Nat::AsType>>: Vec::AsTrait<Nat::AsType, N = V::N> {
+        use super::Vec::intro::*;
+        match V as Vec::AsTrait<Nat::AsType, N: Nat::AsTrait = V::N> {
+            VNil<Nat::AsType> => VNil<Nat::AsType>,
+            VCons<Nat::AsType, Head: Nat::AsTrait, Tail: Vec::AsTrait<Nat::AsType>> =>
+                VCons<Nat::AsType, Double::Call<Head>, VecDoubleAll::Call<Tail>>,
+        }
+    }
+
+    /// Sum all elements of a `Vec<Nat; N>`.
+    zfn VecSum<V: Vec::AsTrait<Nat::AsType>>: Nat::AsTrait {
+        use super::Vec::intro::*;
+        match V as Vec::AsTrait<Nat::AsType, N: Nat::AsTrait = V::N> {
+            VNil<Nat::AsType> => Nat::Zero,
+            VCons<Nat::AsType, Head: Nat::AsTrait, Tail: Vec::AsTrait<Nat::AsType>> =>
+                Add::Call<Head, VecSum::Call<Tail>>,
+        }
+    }
+
+    /// Length-preserving vector concatenation (`N = Add<V1::N, V2::N>`).
+    zfn VecAppend<T: Type, V1: Vec::AsTrait<T>, V2: Vec::AsTrait<T>>:
+        Vec::AsTrait<T, N = Add::Call<V1::N, V2::N>>
+    {
+        use super::Vec::intro::*;
+        match V1 as Vec::AsTrait<T, N: Nat::AsTrait = V1::N> {
+            VNil<T> => V2,
+            VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> =>
+                VCons<T, Head, VecAppend::Call<T, Tail, V2>>,
+        }
+    }
+
+    /// Chained vector concatenation (`N = Add<Add<V1::N, V2::N>, V3::N>`).
+    zfn DoubleVecAppend<
+        T: Type,
+        V1: Vec::AsTrait<T>,
+        V2: Vec::AsTrait<T>,
+        V3: Vec::AsTrait<T>,
+    >: Vec::AsTrait<T, N = Add::Call<Add::Call<V1::N, V2::N>, V3::N>> {
+        VecAppend::Call<T, VecAppend::Call<T, V1, V2>, V3>
+    }
+
+    /// Large-eliminating discriminator (`Zero => P`, `Succ<_> => Unit::AsType`)
+    /// for constructive `noConfusion`.
+    zfn IfSuccOr<P: Type, M: Nat::AsTrait>: Type {
+        use Nat::intro::*;
+        match M as Nat::AsTrait {
+            Zero => P,
+            Succ<K: Nat::AsTrait> => Unit::AsType,
+        }
+    }
+
+    /// Exhaustive helper for total `VecHead` via constructive `IfSuccOr`.
+    zfn VecHeadHelper<
+        T: Type,
+        V: Vec::AsTrait<T>,
+        H: TypeCheck<IfSuccOr::Call<T, V::N>>,
+    >: TypeCheck<T> {
+        use super::Vec::intro::*;
+        match V as Vec::AsTrait<T, N: Nat::AsTrait = V::N> {
+            VNil<T> => H,
+            VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> => Head,
+        }
+    }
+
+    /// Total head of a non-empty vector `Vec<T; Succ<K>>`.
+    zfn VecHead<T: Type, K: Nat::AsTrait, V: Vec::AsTrait<T, N = Nat::Succ<K>>>: TypeCheck<T> {
+        VecHeadHelper::Call<T, V, Unit::Tt>
+    }
+
+    /// Predecessor on `Nat`: `Zero => Zero`, `Succ<K> => K`.
+    zfn Pred<M: Nat::AsTrait>: Nat::AsTrait {
+        use Nat::intro::*;
+        match M as Nat::AsTrait {
+            Zero => Zero,
+            Succ<K: Nat::AsTrait> => K,
+        }
+    }
+
+    /// Exhaustive helper for `VecTail` (`N = Pred<V::N>`).
+    zfn VecTailHelper<T: Type, V: Vec::AsTrait<T>>: Vec::AsTrait<T, N = Pred::Call<V::N>> {
+        use super::Vec::intro::*;
+        match V as Vec::AsTrait<T, N: Nat::AsTrait = V::N> {
+            VNil<T> => VNil<T>,
+            VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> => Tail,
+        }
+    }
+
+    /// Total tail of a non-empty vector `Vec<T; Succ<K>>` returning `Vec<T; K>`.
+    zfn VecTail<T: Type, K: Nat::AsTrait, V: Vec::AsTrait<T, N = Nat::Succ<K>>>:
+        Vec::AsTrait<T, N = K>
+    {
+        VecTailHelper::Call<T, V>
+    }
+
+    /// Length-preserving zip of two same-length vectors.
+    zfn VecZip<
+        T1: Type,
+        T2: Type,
+        V1: Vec::AsTrait<T1>,
+        V2: Vec::AsTrait<T2, N = V1::N>,
+    >: Vec::AsTrait<Pair::AsType<T1, T2>, N = V1::N> {
+        use super::Vec::intro::*;
+        match V1 as Vec::AsTrait<T1, N: Nat::AsTrait = V1::N> {
+            VNil<T1> => VNil<Pair::AsType<T1, T2>>,
+            VCons<T1, H1: TypeCheck<T1>, T1s: Vec::AsTrait<T1>> => VCons<
+                Pair::AsType<T1, T2>,
+                MakePair::Call<T1, T2, H1, VecHead::Call<T2, T1s::N, V2>>,
+                VecZip::Call<T1, T2, T1s, VecTail::Call<T2, T1s::N, V2>>,
+            >,
+        }
+    }
+
+    /// Symmetry of propositional equality `Eq<T; A, B> -> Eq<T; B, A>`.
+    zfn EqSym<T: Type, P: Eq::AsTrait<T>>: Eq::AsTrait<T, A = P::B, B = P::A> {
+        use super::Eq::intro::*;
+        match P as Eq::AsTrait<T, A: TypeCheck<T> = P::A, B: TypeCheck<T> = P::B> {
+            Refl<T, X: TypeCheck<T>> => Refl<T, X>,
+        }
+    }
+
+    /// Transitivity of propositional equality `Eq<T; A, B> -> Eq<T; B, C> -> Eq<T; A, C>`.
+    zfn EqTrans<
+        T: Type,
+        P1: Eq::AsTrait<T>,
+        P2: Eq::AsTrait<T, A = P1::B>,
+    >: Eq::AsTrait<T, A = P1::A, B = P2::B> {
+        use super::Eq::intro::*;
+        match P1 as Eq::AsTrait<T, A: TypeCheck<T> = P1::A, B: TypeCheck<T> = P1::B> {
+            Refl<T, X: TypeCheck<T>> => P2,
+        }
+    }
+
+    /// Large-eliminating discriminator (`Zero => Unit::AsType`, `Succ<_> => P`).
+    zfn IfZeroOr<P: Type, M: Nat::AsTrait>: Type {
+        use Nat::intro::*;
+        match M as Nat::AsTrait {
+            Zero => Unit::AsType,
+            Succ<K: Nat::AsTrait> => P,
+        }
+    }
+
+    /// Ex falso quodlibet via kernel `Void::Absurd`.
+    zfn FromVoid<T: Type, V: Void::AsTrait>: TypeCheck<T> {
+        Void::Absurd<T, V>
     }
 }

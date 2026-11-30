@@ -16,12 +16,14 @@ pub enum Item {
     Zfn(Zfn),
 }
 
-/// An inductive domain.
+/// An inductive domain: `zenum Name<Params...> [: <Indices...> -> Type] { Ctors }`.
 pub struct Zenum {
     /// The domain name.
     pub name: Ident,
-    /// The domain type parameters.
+    /// Uniform domain parameters (`<T: Type, ...>`).
     pub params: Vec<Param>,
+    /// Varying ATB indices (`: <N: Nat::AsTrait, ...> -> Type`).
+    pub indices: Vec<Param>,
     /// The constructors, in declaration order.
     pub ctors: Vec<Ctor>,
 }

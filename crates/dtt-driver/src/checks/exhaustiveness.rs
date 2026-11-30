@@ -93,7 +93,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
 
         let mut seen: HashMap<DefId, Span> = HashMap::new();
         for clause in &zfn.clauses {
-            let Some(scrut_arg) = clause.ind_args.get(slot) else {
+            let Some(scrut_arg) = clause.eval_args.get(slot) else {
                 continue;
             };
             let Some(scrut_ty) = scrut_arg.as_type() else {
@@ -119,6 +119,34 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
 
         match dom {
             Domain::Zenum(z) => {
+                if !z.indices.is_empty() {
+                    let missing_atbs: Vec<String> = z
+                        .indices
+                        .iter()
+                        .filter(|idx| !zfn.match_atbs.contains(idx))
+                        .map(|idx| format!("`{idx}`"))
+                        .collect();
+                    if !missing_atbs.is_empty() {
+                        let example_atbs: Vec<String> = z
+                            .indices
+                            .iter()
+                            .map(|idx| format!("{idx} = ..."))
+                            .collect();
+                        let mut err = tcx.dcx().struct_span_err(
+                            zfn.span,
+                            format!(
+                                "[dtt] match on indexed domain `{dom_name}` in `{fn_name}` must explicitly bind index {} via `Idx = ...`",
+                                missing_atbs.join(", ")
+                            ),
+                        );
+                        err.help(format!(
+                            "write `{dom_name}::AsTrait<..., {}>` in the `match ... as ...` scrutinee type",
+                            example_atbs.join(", ")
+                        ));
+                        err.emit();
+                    }
+                }
+
                 let missing: Vec<&CtorDef> = z
                     .ctors
                     .iter()

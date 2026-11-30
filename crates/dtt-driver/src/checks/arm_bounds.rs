@@ -42,7 +42,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
         let scrut_dom_name = compat::clean_def_path(tcx, scrut_dom_id);
 
         for clause in &zfn.clauses {
-            let Some(scrut_arg) = clause.ind_args.get(slot) else {
+            let Some(scrut_arg) = clause.eval_args.get(slot) else {
                 continue;
             };
             let Some(scrut_ty) = scrut_arg.as_type() else {

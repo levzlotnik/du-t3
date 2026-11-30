@@ -1,14 +1,13 @@
 //! Emission for `decl zfn` first-class function signatures: uniform
 //! `{formation, intro, elim, conv}` domain contract plus the cross-crate
-//! orphan-safe application ABI (`Domain`, `Ind`, `Eval`, `Lambda` blanket,
-//! `Apply`).
+//! orphan-safe `Eval<AllArgs...>` / `Apply` application ABI.
 
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{quote, quote_spanned};
 
-use crate::analyze::{app, is_type_bound, rewrite_scope};
+use crate::analyze::{app, collect_calls, dedup_obligs, is_type_bound, Oblig};
 use crate::convention::names as abi;
-use crate::emit::{angle, emit_formation_mod, impl_head, phantom_tuple, ts_decls};
+use crate::emit::{angle, emit_formation_mod, impl_head, phantom_tuple, ts_decls, where_ts};
 use crate::syntax::DeclZfn;
 
 /// Emit one `decl zfn` module.
@@ -123,7 +122,7 @@ pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
             #[doc = "The eliminator: every point of the signature eliminates."]
             pub trait HasElim #targ_generics : Sized {
                 #[doc = "The eliminator's output, checked at the motive's value on Self."]
-                type Elim<M: #matcher>: TypeCheck<<M::Motive as #motive>::At<Self>>;
+                type Elim<__M: #matcher>: TypeCheck<<__M::Motive as #motive>::At<Self>>;
             }
         }
     };
@@ -144,64 +143,25 @@ pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
 
             #[doc = "The lambda eliminates to its arm at the interface witness."]
             #lam_head #has_elim for #lam_app {
-                type Elim<M: #matcher> = M::Lambda<#i_ident>;
+                type Elim<__M: #matcher> = __M::Lambda<#i_ident>;
             }
         }
     };
 
-    let other_names: Vec<Ident> = others.iter().map(|(n, _)| n.clone()).collect();
-    let domain_items: Vec<TokenStream> = others
-        .iter()
-        .enumerate()
-        .map(|(i, (n, b))| {
-            let earlier = &other_names[..i];
-            let b = rewrite_scope(b, earlier);
-            quote! { type #n: #b; }
-        })
-        .collect();
-    let domain_ref = app(quote! { Domain }, &targs);
-    let domain_trait = quote! {
-        #[doc = "The input telescope: the term args as associated types."]
-        pub trait Domain #targ_generics {
-            #(#domain_items)*
-        }
-    };
+    let mut sig_obligs: Vec<Oblig> = Vec::new();
+    for (_, b) in &telescope {
+        sig_obligs.extend(collect_calls(b, &telescope));
+    }
+    sig_obligs.extend(collect_calls(&d.ret, &telescope));
+    let sig_obligs = dedup_obligs(sig_obligs);
+    let sig_where = where_ts(&sig_obligs);
 
-    let ind_app = app(quote! { Ind }, &names);
-    let all_head = impl_head(&decl);
-    let domain_impl_items: Vec<TokenStream> = others
-        .iter()
-        .map(|(n, _)| quote! { type #n = #n; })
-        .collect();
-    let ind_struct = if telescope.is_empty() {
-        quote! {
-            #[doc = "The canonical input record."]
-            pub struct Ind;
-        }
-    } else {
-        let ind_tuple = phantom_tuple(&names);
-        quote! {
-            #[doc = "The canonical input record."]
-            pub struct Ind<#decl>(::core::marker::PhantomData<fn() -> #ind_tuple>);
-        }
-    };
-    let ind_impl = quote! {
-        #[doc = "The record is a substitution for the telescope."]
-        #all_head #domain_ref for #ind_app {
-            #(#domain_impl_items)*
-        }
-    };
-
-    let input_ident = Ident::new("Input", Span::call_site());
+    let eval_generics = angle(&decl);
+    let eval_applied = app(quote! { Eval }, &names);
     let ret = &d.ret;
-    let eval_def = if targ_idents.is_empty() {
-        quote! { pub trait Eval<#input_ident: #domain_ref> }
-    } else {
-        quote! { pub trait Eval<#targ_decl, #input_ident: #domain_ref> }
-    };
     let eval_trait = quote! {
-        #[doc = "The function-space judgement: application by input record."]
-        #eval_def {
+        #[doc = "The function-space judgement: evaluation over all arguments."]
+        pub trait Eval #eval_generics #sig_where {
             #[doc = "The output judgement."]
             type Out: #ret;
         }
@@ -211,23 +171,19 @@ pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
         .iter()
         .map(|n| (n.clone(), quote! { Type }))
         .chain(std::iter::once((i_ident.clone(), iface_ref.clone())))
-        .chain(std::iter::once((input_ident.clone(), domain_ref.clone())))
+        .chain(others.iter().cloned())
         .collect();
     let blanket_decl = ts_decls(&blanket_generics);
     let blanket_head = impl_head(&blanket_decl);
-    let ev_input_args: Vec<TokenStream> = targs
-        .iter()
-        .cloned()
-        .chain(std::iter::once(quote! { #input_ident }))
-        .collect();
-    let ev_input = app(quote! { Eval }, &ev_input_args);
+    let mut blanket_obligs = vec![Oblig {
+        pred: quote! { #i_ident: #eval_applied },
+    }];
+    blanket_obligs.extend(sig_obligs.iter().cloned());
+    let blanket_where = where_ts(&blanket_obligs);
     let blanket = quote! {
-        #[doc = "The lambda forwards application to the body's interface witness."]
-        #blanket_head #ev_input for #lam_app
-        where
-            #i_ident: #ev_input,
-        {
-            type Out = <#i_ident as #ev_input>::Out;
+        #[doc = "The lambda forwards evaluation to the body's interface witness."]
+        #blanket_head #eval_applied for #lam_app #blanket_where {
+            type Out = <#i_ident as #eval_applied>::Out;
         }
     };
 
@@ -239,15 +195,9 @@ pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
         .chain(others.iter().cloned())
         .collect();
     let apply_decl = ts_decls(&apply_generics);
-    let ev_f_args: Vec<TokenStream> = targs
-        .iter()
-        .cloned()
-        .chain(std::iter::once(ind_app.clone()))
-        .collect();
-    let ev_f = app(quote! { #f_ident as Eval }, &ev_f_args);
     let apply = quote! {
         #[doc = "The higher-order application alias."]
-        pub type Apply<#apply_decl> = <#ev_f>::Out;
+        pub type Apply<#apply_decl> #sig_where = <#f_ident as #eval_applied>::Out;
     };
 
     let decl_doc = format!(
@@ -275,12 +225,6 @@ pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
             #lambda_point
 
             #conv
-
-            #domain_trait
-
-            #ind_struct
-
-            #ind_impl
 
             #eval_trait
 

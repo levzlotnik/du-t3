@@ -1,4 +1,5 @@
-//! Emission for `zenum` inductive domains.
+//! Emission for `zenum` inductive domains (both uniform parameter-only domains
+//! and ATB-indexed GADTs `zenum Dom<Params...>: <Indices...> -> Type`).
 
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
@@ -19,13 +20,32 @@ pub fn emit_zenum(z: &Zenum) -> TokenStream {
         .iter()
         .map(|p| (p.name.clone(), p.bound.clone()))
         .collect();
+    let indices: Vec<(Ident, TokenStream)> = z
+        .indices
+        .iter()
+        .map(|p| (p.name.clone(), rewrite_self(&p.bound, &dom_str)))
+        .collect();
+    let all_formation_params: Vec<(Ident, TokenStream)> = params
+        .iter()
+        .cloned()
+        .chain(
+            z.indices
+                .iter()
+                .map(|p| (p.name.clone(), p.bound.clone())),
+        )
+        .collect();
+    let formation_decl = ts_decls(&all_formation_params);
+    let formation_names: Vec<TokenStream> = all_formation_params
+        .iter()
+        .map(|(n, _)| quote! { #n })
+        .collect();
+
     let decl = ts_decls(&params);
-    let names: Vec<TokenStream> = z.params.iter().map(|p| {
-        let n = &p.name;
-        quote! { #n }
-    }).collect();
+    let names: Vec<TokenStream> = params.iter().map(|(n, _)| quote! { #n }).collect();
+    let idx_decl = ts_decls(&indices);
+    let idx_names: Vec<TokenStream> = indices.iter().map(|(n, _)| quote! { #n }).collect();
+
     let generics = angle(&decl);
-    let as_type = app(quote! { AsType }, &names);
     let motive = app(quote! { Motive }, &names);
     let matcher = app(quote! { Matcher }, &names);
     let has_elim = app(quote! { HasElim }, &names);
@@ -35,8 +55,8 @@ pub fn emit_zenum(z: &Zenum) -> TokenStream {
         dom.span(),
         "constructors",
         abi::KIND_ZENUM,
-        &decl,
-        &names,
+        &formation_decl,
+        &formation_names,
     );
 
     let intro_items: Vec<TokenStream> = z.ctors.iter().map(|c| emit_intro_ctor(z, c)).collect();
@@ -56,6 +76,51 @@ pub fn emit_zenum(z: &Zenum) -> TokenStream {
         quote! { pub use intro::{#(#ctor_names),*}; }
     };
 
+    let idx_assoc_items: Vec<TokenStream> = indices
+        .iter()
+        .map(|(n, b)| {
+            let doc = format!("The `{n}` index associated type.");
+            quote! {
+                #[doc = #doc]
+                type #n: #b;
+            }
+        })
+        .collect();
+
+    let has_elim_at_self_idx: TokenStream = if indices.is_empty() {
+        has_elim.clone()
+    } else {
+        let mut args = names.clone();
+        for (n, _) in &indices {
+            args.push(quote! { #n = Self::#n });
+        }
+        app(quote! { HasElim }, &args)
+    };
+
+    let matcher_motive_assoc = if indices.is_empty() {
+        quote! {
+            #[doc = "The matcher's motive."]
+            type Motive: #motive;
+        }
+    } else {
+        let mut m_args = names.clone();
+        for (n, _) in &indices {
+            m_args.push(quote! { #n = #n });
+        }
+        let motive_bound = app(quote! { Motive }, &m_args);
+        quote! {
+            #[doc = "The matcher's index-parameterized motive family."]
+            type Motive<#idx_decl>: #motive_bound;
+        }
+    };
+
+    let elim_out_motive = if indices.is_empty() {
+        quote! { <__M::Motive as #motive>::At<Self> }
+    } else {
+        let self_idxs: Vec<TokenStream> = indices.iter().map(|(n, _)| quote! { Self::#n }).collect();
+        quote! { <__M::Motive<#(#self_idxs),*> as #motive>::At<Self> }
+    };
+
     let matcher_arms: Vec<TokenStream> = z.ctors.iter().map(|c| emit_matcher_arm(z, c)).collect();
     let elim = quote! {
         #[doc = "The elimination position: the motive, the matcher record with inlined arms, and the eliminator."]
@@ -64,38 +129,55 @@ pub fn emit_zenum(z: &Zenum) -> TokenStream {
 
             #[doc = "The motive family over points of the domain."]
             pub trait Motive #generics {
+                #(#idx_assoc_items)*
+
                 #[doc = "The motive's value at a point."]
-                type At<P: #has_elim>: Type;
+                type At<P: #has_elim_at_self_idx>: Type;
             }
 
             #[doc = "The match arms record — exhaustive iff all arms are present. Each arm carries the constructor's fields first, then its inductive hypotheses."]
             pub trait Matcher #generics {
-                #[doc = "The matcher's motive."]
-                type Motive: #motive;
+                #matcher_motive_assoc
 
                 #(#matcher_arms)*
             }
 
             #[doc = "The eliminator: every point of the domain eliminates."]
             pub trait HasElim #generics : Sized {
+                #(#idx_assoc_items)*
+
                 #[doc = "The eliminator's output, checked at the motive's value on Self."]
-                type Elim<M: #matcher>: TypeCheck<<M::Motive as #motive>::At<Self>>;
+                type Elim<__M: #matcher>: TypeCheck<#elim_out_motive>;
             }
         }
     };
 
+    let as_type_self_args: Vec<TokenStream> = names
+        .iter()
+        .cloned()
+        .chain(indices.iter().map(|(n, _)| quote! { Self::#n }))
+        .collect();
+    let as_type_self = app(quote! { AsType }, &as_type_self_args);
+
     let as_trait_decl = quote_spanned! { dom.span() =>
         #[doc = "The point judgement: gate, checking judgement, eliminator, and DTT term marker together."]
-        pub trait AsTrait #generics : formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::IsDttTerm<Dtt::MetaKind::Zenum> {}
+        pub trait AsTrait #generics : formation::Gate + #has_elim + TypeCheck<#as_type_self> + Dtt::IsDttTerm<Dtt::MetaKind::Zenum> {}
     };
+
     let term = Ident::new("Term", Span::call_site());
+    let as_type_term_args: Vec<TokenStream> = names
+        .iter()
+        .cloned()
+        .chain(indices.iter().map(|(n, _)| quote! { #term::#n }))
+        .collect();
+    let as_type_term = app(quote! { AsType }, &as_type_term_args);
     let blanket_decl = ts_decls(
         &params
             .iter()
             .cloned()
             .chain(std::iter::once((
                 term.clone(),
-                quote! { formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::IsDttTerm<Dtt::MetaKind::Zenum> },
+                quote! { formation::Gate + #has_elim + TypeCheck<#as_type_term> + Dtt::IsDttTerm<Dtt::MetaKind::Zenum> },
             )))
             .collect::<Vec<_>>(),
     );
@@ -115,6 +197,7 @@ pub fn emit_zenum(z: &Zenum) -> TokenStream {
         }
     };
 
+    let _ = idx_names;
     let zenum_doc = format!(
         "The {dom_str} domain: formation, introduction, elimination, conversion, and the point judgement that ties them together."
     );
@@ -145,12 +228,13 @@ pub fn emit_zenum(z: &Zenum) -> TokenStream {
 }
 
 /// Emit one constructor's introduction items (`struct`, `Sealed`, `Gate`,
-/// `InferType`).
+/// `IsDttTerm`, `InferType`).
 fn emit_intro_ctor(z: &Zenum, c: &Ctor) -> TokenStream {
     let view = match ctor_view(z, c) {
         Some(v) => v,
         None => return compile_error(c.name.span(), "dtt!: unsupported zenum constructor shape"),
     };
+    let dom = z.name.to_string();
     let cname = &c.name;
     let decl = ts_decls(&view.generics);
     let names: Vec<TokenStream> = view.generics.iter().map(|(n, _)| quote! { #n }).collect();
@@ -162,8 +246,17 @@ fn emit_intro_ctor(z: &Zenum, c: &Ctor) -> TokenStream {
         let tuple = phantom_tuple(&names);
         quote! { (::core::marker::PhantomData<fn() -> #tuple>) }
     };
-    let infer_target = app(quote! { AsType }, &view.ret_coords);
-    let dom = z.name.to_string();
+    let infer_args: Vec<TokenStream> = view
+        .ret_coords
+        .iter()
+        .cloned()
+        .chain(
+            view.ret_indices
+                .iter()
+                .map(|(_, val)| rewrite_self(val, &dom)),
+        )
+        .collect();
+    let infer_target = app(quote! { AsType }, &infer_args);
     let ctor_doc = format!("The {cname} constructor.");
     let sealed_doc = format!("The {cname} constructor is sealed.");
     let gate_doc = format!("The {cname} constructor passes the gate.");
@@ -198,10 +291,14 @@ fn emit_matcher_arm(z: &Zenum, c: &Ctor) -> TokenStream {
     };
     let dom = z.name.to_string();
     let cname = &c.name;
-    let names: Vec<TokenStream> = z.params.iter().map(|p| {
-        let n = &p.name;
-        quote! { #n }
-    }).collect();
+    let names: Vec<TokenStream> = z
+        .params
+        .iter()
+        .map(|p| {
+            let n = &p.name;
+            quote! { #n }
+        })
+        .collect();
     let motive = app(quote! { Motive }, &names);
 
     let mut gat: Vec<TokenStream> = Vec::new();
@@ -213,7 +310,20 @@ fn emit_matcher_arm(z: &Zenum, c: &Ctor) -> TokenStream {
     for (fname, raw_bound) in &view.fields {
         if is_self_astrait(raw_bound, &dom) {
             let ih = format_ident!("IH_{}", fname);
-            gat.push(quote! { #ih: TypeCheck<<Self::Motive as #motive>::At<#fname>> });
+            let motive_app = if z.indices.is_empty() {
+                quote! { <Self::Motive as #motive>::At<#fname> }
+            } else {
+                let field_idxs: Vec<TokenStream> = z
+                    .indices
+                    .iter()
+                    .map(|idx| {
+                        let iname = &idx.name;
+                        quote! { #fname::#iname }
+                    })
+                    .collect();
+                quote! { <Self::Motive<#(#field_idxs),*> as #motive>::At<#fname> }
+            };
+            gat.push(quote! { #ih: TypeCheck<#motive_app> });
         }
     }
     let gat_decl = if gat.is_empty() {
@@ -243,7 +353,17 @@ fn emit_matcher_arm(z: &Zenum, c: &Ctor) -> TokenStream {
         ctor_args.push(quote! { #fname });
     }
     let ctor_app = app(quote! { #cname }, &ctor_args);
-    let out_bound = quote! { TypeCheck<<Self::Motive as #motive>::At<#ctor_app>> };
+    let out_motive = if z.indices.is_empty() {
+        quote! { <Self::Motive as #motive>::At<#ctor_app> }
+    } else {
+        let ret_idxs: Vec<TokenStream> = view
+            .ret_indices
+            .iter()
+            .map(|(_, val)| apply_sigma(&rewrite_self(val, &dom), &view.sigma))
+            .collect();
+        quote! { <Self::Motive<#(#ret_idxs),*> as #motive>::At<#ctor_app> }
+    };
+    let out_bound = quote! { TypeCheck<#out_motive> };
     let arm_doc = format!("The {cname} arm: constructor fields first, then inductive hypotheses.");
     quote! {
         #[doc = #arm_doc]
@@ -265,7 +385,16 @@ fn emit_conv_impl(z: &Zenum, c: &Ctor) -> TokenStream {
     let head = impl_head(&decl);
     let haselim = app(quote! { HasElim }, &view.ret_coords);
     let matcher = app(quote! { Matcher }, &view.ret_coords);
-    let m = Ident::new("M", Span::call_site());
+    let m = Ident::new("__M", Span::call_site());
+
+    let idx_impls: Vec<TokenStream> = view
+        .ret_indices
+        .iter()
+        .map(|(iname, val)| {
+            let val_rw = rewrite_self(val, &dom);
+            quote! { type #iname = #val_rw; }
+        })
+        .collect();
 
     let mut elim_args: Vec<TokenStream> = Vec::new();
     for (fname, _) in &view.fields {
@@ -276,11 +405,12 @@ fn emit_conv_impl(z: &Zenum, c: &Ctor) -> TokenStream {
             elim_args.push(quote! { <#fname as #haselim>::Elim<#m> });
         }
     }
-    let elim_rhs = app(quote! { M::#cname }, &elim_args);
+    let elim_rhs = app(quote! { #m::#cname }, &elim_args);
     let doc = format!("The eliminator on the {cname} constructor.");
     quote! {
         #[doc = #doc]
         #head #haselim for #applied {
+            #(#idx_impls)*
             type Elim<#m: #matcher> = #elim_rhs;
         }
     }

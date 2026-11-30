@@ -26,7 +26,11 @@ under `crates/dtt-corpus/tests/ui/`.
 | Naming private domain seal from downstream | `E0603` (`module \`seal\` is private`) | Phase 3 `DttEmitter` (`[dtt] domain seal privacy`) | `seal_path_private.rs` |
 | Higher-order signature mismatch (`Apply` / `AsTrait`) | `E0277` (`AsTrait` / `Eval` not satisfied) | Phase 3 `DttEmitter` (`[dtt] DTT call/signature mismatch`) | `wrong_signature_apply.rs` |
 | Ill-typed `let` binding in `ComputeBlock` (direct RHS) | `E0277` | Phase 2B preempts (`[dtt] let binding \`S\` ... expects ...`) | `bad_let_bound_direct.rs` |
-| Ill-typed `let` binding in `ComputeBlock` (recursive callee RHS) | `E0275` (overflow preempts `E0277`) | Phase 2B preempts cleanly (no `E0275`!) | `bad_let_bound_recursive_preemption.rs` |
-| Ill-typed expression scrutinee in `match` (recursive callee) | `E0275` (overflow preempts `E0277`) | Phase 2B preempts cleanly (`[dtt] match scrutinee ... expects ...`, no `E0275`) | `bad_scrutinee_expr_type.rs` |
+| Ill-typed `let` binding in `ComputeBlock` (recursive callee RHS) | `E0271` + `E0277` (direct mismatch under `Body: Eval<AllArgs...>`, no `E0275`) | Phase 2B preempts cleanly (`[dtt] let binding \`S\` ... expects ...`) | `bad_let_bound_recursive_preemption.rs` |
+| Ill-typed expression scrutinee in `match` (recursive callee) | `E0271` + `E0277` (direct mismatch under `Body: Eval<AllArgs...>`, no `E0275`) | Phase 2B preempts cleanly (`[dtt] match scrutinee ... expects ...`) | `bad_scrutinee_expr_type.rs` |
+| Non-exhaustive `match` on ATB-indexed `zenum` (`Vec`) | `E0046` (`missing: \`VNil\``) | Phase 2A preempts (`[dtt] non-exhaustive match` + arm skeleton) | `missing_arm_vec.rs` |
+| Missing `Idx = ...` ATB binding on indexed `zenum` `match` | *(open in plain rustc)* | Phase 2A closes (`[dtt] match on indexed domain ... must explicitly bind index`) | `crates/dtt-driver/tests/driver.rs` |
+| False ATB index binding on indexed `zenum` `match` | `E0271` (`_scrut_atb_check`) | Phase 3 `DttEmitter` | `bad_scrut_atb_vec.rs` |
+| Index mismatch at GADT call site (`VecHead` on `VNil`, `VecZip` mismatched lengths, `Vec` in `List`, `VecHeadHelper` on `VNil` + `Tt`) | `E0271` (expected vs found normalized index) | Phase 3 `DttEmitter` | `vec_head_on_vnil.rs`, `vec_zip_mismatched_lengths.rs`, `vec_wrong_len_in_list.rs`, `vec_head_helper_vnil_tt.rs` |
 | Ill-typed arm return RHS | `E0277` / `E0271` | Phase 2B preempts (`[dtt] return expression ... does not satisfy`) | `crates/dtt-driver/tests/driver.rs` |
 | Surface syntax / removed keyword error | spanned `compile_error!` | proc-macro expansion | `bad_syntax_unknown_keyword.rs` |
