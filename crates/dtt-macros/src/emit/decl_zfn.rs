@@ -1,596 +1,292 @@
-//! PHASE 4 (the decl zfn slice) — the plan printer. The probe-16 ListBinOp
-//! emission (the coord-scheme Pi, spelling 2 — the witness-in-record
-//! domain), stamped verbatim in shape:
-//!
-//! - the root: the phantom `TypeMotive` (open — the Pi has one intro form,
-//!   so no motive ceremony), the decl `TypeFamily` over `Domain` points
-//!   (open — bodies impl at ctor-keyed points), and `TypeMotiveDomain` —
-//!   **`+ Sized` is law 19, MANDATORY** (the ATB bound
-//!   `TypeFamily<U, T, Self>` mentions the trait's own `Self`;
-//!   tmp/probe-16/err-pos-pass1-specform.txt's rustc-suggested fix);
-//! - formation: the `Domain` record (the term-arg telescope as ATBs), the
-//!   **RAW** `InU` fold alias (never pre-normalized — rustc reduces it via
-//!   the reflexive `LMax` blanket), `AsType` with
-//!   `impl Type<InU<..>>` + `InferUniv{Univ = InU<..>}`, `Gate`/sealed,
-//!   `AsTrait: Gate + TypeCheck<AsType<Self::U, Self::T>>` with the
-//!   `{U, T, M}` ATBs and `Compute<Input:
-//!   TypeMotiveDomain<Self::U, Self::T, Self::M>>: {codomain}`;
-//! - intro: `Interface` (mirroring AsTrait), `Lambda<I>` with
-//!   `InferType{Univ = InU<..>; Type = AsType<..>}` and the `AsTrait`
-//!   blanket forwarding `Compute` — **ZERO where-clauses on either** (the
-//!   p14 bound is dead under the coord scheme; the bounds ledger is empty
-//!   for coord-scheme folds, and a non-empty ledger — the law-3 machinery
-//!   — attaches exactly its bounds);
-//! - the root `Apply` alias (β — the E0091-safe spelling).
-//!
-//! Every decision was made in `analyze/telescope.rs` +
-//! `analyze/level_fold.rs` and landed in the plan; this file only stamps
-//! the template (full_project §`dtt-macros`).
+//! Emission for `decl zfn` first-class function signatures: uniform
+//! `{formation, intro, elim, conv}` domain contract plus the cross-crate
+//! orphan-safe application ABI (`Domain`, `Ind`, `Eval`, `Lambda` blanket,
+//! `Apply`).
 
 use proc_macro2::{Ident, Span, TokenStream};
-use quote::quote_spanned;
+use quote::{quote, quote_spanned};
 
-use crate::convention::{self, carrier, kernel, members, minted, modules, traits};
-use crate::emit::shared;
-use crate::emit::spans;
-use crate::plan::decl_zfn::{DeclZfnPlan, PiCoord};
-use crate::plan::zstruct::SiteBound;
+use crate::analyze::{app, is_type_bound, rewrite_scope};
+use crate::convention::names as abi;
+use crate::emit::{angle, emit_formation_mod, impl_head, phantom_tuple, ts_decls};
+use crate::syntax::DeclZfn;
 
-/// The decl zfn emission — `plan -> TokenStream`, nothing else.
-pub(crate) fn emit(plan: &DeclZfnPlan) -> TokenStream {
-    let span = plan.span;
-    let name = &plan.name;
-
-    let sealed = shared::sealed_mod(span);
-    let type_motive = type_motive_trait(span);
-    let type_family = type_family_trait(plan);
-    let tmd = type_motive_domain_trait(plan);
-    let formation = formation_mod(plan);
-    let intro = intro_mod(plan);
-    let apply = apply_alias(span);
-
-    let formation_m = convention::ident(modules::FORMATION, span);
-    let intro_m = convention::ident(modules::INTRO, span);
-    let as_trait = convention::ident(traits::AS_TRAIT, span);
-    let as_type = convention::ident(traits::AS_TYPE, span);
-    let interface = convention::ident(traits::INTERFACE, span);
-    let lambda = convention::ident(traits::LAMBDA, span);
-
-    let root_use = dtt_use(&[kernel::TYPE, kernel::UNIV], span);
-
-    spans::item(
-        span,
-        quote_spanned! { span =>
-            #[allow(non_snake_case)]
-            pub mod #name {
-                #root_use
-                #sealed
-                #type_motive
-                #type_family
-                #tmd
-                #formation
-                pub use #formation_m::{#as_trait, #as_type};
-                #intro
-                pub use #intro_m::{#interface, #lambda};
-                #apply
-            }
-        },
-    )
-}
-
-/// `use dtt::{A, B};` — the golden's unqualified style (the module imports
-/// exactly the kernel names it spells unqualified) — the shared stamp.
-fn dtt_use(names: &[&str], span: Span) -> TokenStream {
-    shared::dtt_use(names, span)
-}
-
-/// `<U: Univ, T: Type<U>>` — the coords as trait/struct params.
-fn coord_params(coords: &[PiCoord], bound_of: impl Fn(&PiCoord) -> &SiteBound) -> TokenStream {
-    if coords.is_empty() {
-        return TokenStream::new();
-    }
-    let span = coords[0].span;
-    let params = coords.iter().map(|c| {
-        let n = &c.name;
-        let b = bound_tokens(bound_of(c));
-        quote_spanned! { c.span => #n : #b }
-    });
-    quote_spanned! { span => <#(#params),*> }
-}
-
-/// Print a resolved bound — the shared strip-`dtt::` printer (the module
-/// imports the kernel names it spells unqualified; the golden's style).
-fn bound_tokens(b: &SiteBound) -> TokenStream {
-    shared::bound_tokens(b)
-}
-
-/// The plain coord mentions — `U, T` (the Domain/TMD/TypeFamily param
-/// sites; the InU/AsType/Domain applications).
-fn coord_names(coords: &[PiCoord]) -> Vec<Ident> {
-    coords.iter().map(|c| c.name.clone()).collect()
-}
-
-/// `Self::U, Self::T, Self::M` — the coord ATB mentions plus the minted `M`
-/// (the Compute GAT's `TypeMotiveDomain<..>` bound).
-fn self_mentions(coords: &[PiCoord], span: Span) -> Vec<TokenStream> {
-    let mut out: Vec<TokenStream> = coords
+/// Emit one `decl zfn` module.
+pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
+    let dom = &d.name;
+    let dom_str = dom.to_string();
+    let telescope: Vec<(Ident, TokenStream)> = d
+        .args
         .iter()
-        .map(|c| {
-            let n = &c.name;
-            quote_spanned! { c.span => Self :: #n }
-        })
+        .map(|p| (p.name.clone(), p.bound.clone()))
         .collect();
-    let m = convention::ident(minted::M, span);
-    out.push(quote_spanned! { span => Self :: #m });
-    out
-}
-
-/// `super::TypeMotiveDomain<Self::U, Self::T, Self::M>` — the Compute GAT's
-/// Input bound (p16:306/321).
-fn tmd_input_bound(coords: &[PiCoord], span: Span) -> TokenStream {
-    let sup = convention::ident(convention::user::SUPER, span);
-    let tmd = convention::ident(traits::TYPE_MOTIVE_DOMAIN, span);
-    let args = self_mentions(coords, span);
-    quote_spanned! { span => #sup :: #tmd <#(#args),*> }
-}
-
-/// `{name}<{plain args}>` — an alias/former applied to the coords.
-fn applied(name: &Ident, coords: &[PiCoord], span: Span) -> TokenStream {
-    let args = coord_names(coords);
-    if args.is_empty() {
-        quote_spanned! { span => #name }
-    } else {
-        quote_spanned! { span => #name <#(#args),*> }
-    }
-}
-
-/// The bounds ledger as a where-clause — `where {bound}, {bound}`. Empty for
-/// the coord-scheme folds (the golden's zero where-clauses); the law-3
-/// machinery for the param-vs-param shapes.
-fn bounds_where(plan: &DeclZfnPlan, span: Span) -> TokenStream {
-    if plan.fold.bounds.is_empty() {
-        TokenStream::new()
-    } else {
-        let bounds = plan.fold.bounds.iter().map(|r| shared::bound(r));
-        quote_spanned! { span => where #(#bounds),* }
-    }
-}
-
-/// `InU<{args}>` at a qualified site — `super::formation::InU<..>` /
-/// `super::formation::AsType<..>`, the args projected off `I`.
-fn formation_app(
-    what: &Ident,
-    projs: &[TokenStream],
-    span: Span,
-) -> TokenStream {
-    let sup = convention::ident(convention::user::SUPER, span);
-    let formation_m = convention::ident(modules::FORMATION, span);
-    if projs.is_empty() {
-        quote_spanned! { span => #sup :: #formation_m :: #what }
-    } else {
-        quote_spanned! { span => #sup :: #formation_m :: #what <#(#projs),*> }
-    }
-}
-
-/// `pub trait TypeMotive {}` — the phantom key, OPEN (bodies mint their
-/// own; the Pi has one intro form → no motive ceremony, the zstruct
-/// no-Motive ruling inherited).
-fn type_motive_trait(span: Span) -> TokenStream {
-    let t = convention::ident(traits::TYPE_MOTIVE, span);
-    spans::item(span, quote_spanned! { span => pub trait #t {} })
-}
-
-/// `pub trait TypeFamily<U, T, Input: Domain<U, T>> { type Out: {codomain}; }`
-/// — the decl family over Domain points (open — bodies impl at ctor-keyed
-/// points; the arm RHS lives there, T6).
-fn type_family_trait(plan: &DeclZfnPlan) -> TokenStream {
-    let span = plan.span;
-    let family = convention::ident(traits::TYPE_FAMILY, span);
-    let out = convention::ident(traits::OUT, span);
-    let input = convention::ident(minted::INPUT, span);
-    let mut params: Vec<TokenStream> = plan
-        .coords
+    let targ_idents: Vec<Ident> = telescope
         .iter()
-        .map(|c| {
-            let n = &c.name;
-            let b = bound_tokens(&c.param_bound);
-            quote_spanned! { c.span => #n : #b }
-        })
+        .filter(|(_, b)| is_type_bound(b))
+        .map(|(n, _)| n.clone())
         .collect();
-    let domain = formation_domain_app(&plan.coords, span);
-    params.push(quote_spanned! { span => #input : #domain });
-    let codomain = bound_tokens(&plan.codomain.plain);
-    spans::item(
-        plan.codomain.span,
-        quote_spanned! { span =>
-            pub trait #family <#(#params),*> {
-                type #out : #codomain;
-            }
-        },
-    )
-}
-
-/// `formation::Domain<{coords}>` — the record's qualified mention.
-fn formation_domain_app(coords: &[PiCoord], span: Span) -> TokenStream {
-    let formation_m = convention::ident(modules::FORMATION, span);
-    let domain = convention::ident(traits::DOMAIN, span);
-    let names = coord_names(coords);
-    if names.is_empty() {
-        quote_spanned! { span => #formation_m :: #domain }
-    } else {
-        quote_spanned! { span => #formation_m :: #domain <#(#names),*> }
-    }
-}
-
-/// `pub trait TypeMotiveDomain<U, T, M: TypeMotive>: Domain<U, T> + Sized
-/// { type TypeInd: TypeFamily<U, T, Self>; }` — the witnessed domain
-/// (spelling 2: the ATB carries the per-point eliminator membership; ATB
-/// bounds are IMPLIED, law 18 — the Interface's Compute value, the double
-/// projection over this ATB, is total by construction). **The `+ Sized` is
-/// law 19 — mandatory** (the ATB bound's trait args mention the trait's
-/// own `Self`).
-fn type_motive_domain_trait(plan: &DeclZfnPlan) -> TokenStream {
-    let span = plan.span;
-    let tmd = convention::ident(traits::TYPE_MOTIVE_DOMAIN, span);
-    let type_ind = convention::ident(traits::TYPE_IND, span);
-    let type_motive = convention::ident(traits::TYPE_MOTIVE, span);
-    let family = convention::ident(traits::TYPE_FAMILY, span);
-    let m = convention::ident(minted::M, span);
-    let sized = convention::ident("Sized", span);
-
-    let mut params: Vec<TokenStream> = plan
-        .coords
+    let others: Vec<(Ident, TokenStream)> = telescope
         .iter()
-        .map(|c| {
-            let n = &c.name;
-            let b = bound_tokens(&c.param_bound);
-            quote_spanned! { c.span => #n : #b }
-        })
+        .filter(|(_, b)| !is_type_bound(b))
+        .cloned()
         .collect();
-    params.push(quote_spanned! { span => #m : #type_motive });
-    let domain = formation_domain_app(&plan.coords, span);
+    let targs: Vec<TokenStream> = targ_idents.iter().map(|n| quote! { #n }).collect();
+    let targ_decl = ts_decls(
+        &targ_idents
+            .iter()
+            .map(|n| (n.clone(), quote! { Type }))
+            .collect::<Vec<_>>(),
+    );
+    let targ_generics = angle(&targ_decl);
+    let decl = ts_decls(&telescope);
+    let names: Vec<TokenStream> = telescope.iter().map(|(n, _)| quote! { #n }).collect();
+    let as_type = app(quote! { AsType }, &targs);
+    let motive = app(quote! { Motive }, &targs);
+    let matcher = app(quote! { Matcher }, &targs);
+    let has_elim = app(quote! { HasElim }, &targs);
+    let as_trait = app(quote! { AsTrait }, &targs);
+    let iface_ref = app(quote! { Interface }, &targs);
 
-    let mut family_args = coord_names(&plan.coords);
-    family_args.push(convention::ident("Self", span));
-    spans::item(
-        span,
-        quote_spanned! { span =>
-            pub trait #tmd <#(#params),*> : #domain + #sized {
-                type #type_ind : #family <#(#family_args),*>;
+    let formation = emit_formation_mod(
+        &dom_str,
+        dom.span(),
+        "lambdas",
+        abi::KIND_DECL_ZFN,
+        &targ_decl,
+        &targs,
+    );
+
+    let i_ident = Ident::new("I", Span::call_site());
+    let lam_generics: Vec<(Ident, TokenStream)> = targ_idents
+        .iter()
+        .map(|n| (n.clone(), quote! { Type }))
+        .chain(std::iter::once((i_ident.clone(), iface_ref.clone())))
+        .collect();
+    let lam_decl = ts_decls(&lam_generics);
+    let lam_names: Vec<TokenStream> = targs
+        .iter()
+        .cloned()
+        .chain(std::iter::once(quote! { #i_ident }))
+        .collect();
+    let lam_app = app(quote! { Lambda }, &lam_names);
+    let lam_tuple = phantom_tuple(&lam_names);
+    let lam_head = impl_head(&lam_decl);
+
+    let intro = quote! {
+        #[doc = "The introduction position: the interface and the lambda carrier."]
+        pub mod intro {
+            use super::formation::{seal, Gate};
+            use super::*;
+
+            #[doc = "The interface every clause-function of this signature implements."]
+            pub trait Interface #targ_generics {}
+
+            #[doc = "The lambda carrier of a clause-function body."]
+            pub struct Lambda<#lam_decl>(::core::marker::PhantomData<fn() -> #lam_tuple>);
+
+            #[doc = "The lambda is sealed."]
+            #lam_head seal::Sealed for #lam_app {}
+
+            #[doc = "The lambda passes the gate."]
+            #lam_head Gate for #lam_app {}
+
+            #[doc = "The lambda is a canonical DeclZfn term."]
+            #lam_head Dtt::IsDttTerm<Dtt::MetaKind::DeclZfn> for #lam_app {}
+
+            #[doc = "The lambda infers the signature type."]
+            #lam_head InferType for #lam_app {
+                type Type = #as_type;
             }
-        },
-    )
-}
-
-fn formation_mod(plan: &DeclZfnPlan) -> TokenStream {
-    let span = plan.span;
-    let m = convention::ident(modules::FORMATION, span);
-    let body = formation_body(plan);
-    spans::item(
-        span,
-        quote_spanned! { span =>
-            pub mod #m {
-                #body
-            }
-        },
-    )
-}
-
-fn formation_body(plan: &DeclZfnPlan) -> TokenStream {
-    let span = plan.span;
-    let core = convention::ident(carrier::CORE, span);
-    let marker = convention::ident(carrier::MARKER, span);
-    let phantom = convention::ident(carrier::PHANTOM_DATA, span);
-    let uses = quote_spanned! { span =>
-        use #core::#marker::#phantom;
+        }
     };
-    let dtt_imports = dtt_use(
-        &[kernel::INFER_UNIV, kernel::TYPE, kernel::TYPE_CHECK, kernel::UNIV],
-        span,
-    );
 
-    let domain = convention::ident(traits::DOMAIN, span);
-    let domain_params = coord_params(&plan.coords, |c| &c.param_bound);
-    let field_atbs = plan
-        .fields
-        .iter()
-        .map(|f| {
-            let n = &f.name;
-            let b = bound_tokens(&f.bound);
-            spans::item(f.span, quote_spanned! { f.span => type #n : #b; })
-        })
-        .collect::<TokenStream>();
-    let domain_trait = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub trait #domain #domain_params {
-                #field_atbs
+    let elim = quote! {
+        #[doc = "The elimination position: the motive, the matcher record with the inlined lambda arm, and the eliminator."]
+        pub mod elim {
+            use super::*;
+
+            #[doc = "The motive family over points of the signature."]
+            pub trait Motive #targ_generics {
+                #[doc = "The motive's value at a point."]
+                type At<P: #has_elim>: Type;
             }
-        },
-    );
 
-    let in_u = convention::ident(minted::IN_U, span);
-    let tree = shared::level_tree(&plan.fold.tree);
-    let in_u_alias = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub type #in_u #domain_params = #tree;
-        },
-    );
+            #[doc = "The match arms record: the single lambda arm, at the interface witness."]
+            pub trait Matcher #targ_generics {
+                #[doc = "The matcher's motive."]
+                type Motive: #motive;
 
-    let as_type = convention::ident(traits::AS_TYPE, span);
-    let coords = coord_names(&plan.coords);
-    let carrier_ty = shared::carrier_ty(&coords, span);
-    let as_type_struct = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub struct #as_type #domain_params (#phantom <#carrier_ty>);
-        },
-    );
-
-    let infer_univ = convention::ident(kernel::INFER_UNIV, span);
-    let type_t = convention::ident(kernel::TYPE, span);
-    let univ_atb = convention::ident(kernel::UNIV_ATB, span);
-    let in_u_app = applied(&in_u, &plan.coords, span);
-    let as_type_app = applied(&as_type, &plan.coords, span);
-    let bounds = bounds_where(plan, span);
-    let infer_univ_impl = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl #domain_params #infer_univ for #as_type_app
-            #bounds
-            {
-                type #univ_atb = #in_u_app;
+                #[doc = "The lambda arm."]
+                type Lambda<#i_ident: #iface_ref>: TypeCheck<<Self::Motive as #motive>::At<#lam_app>>;
             }
-        },
-    );
-    let type_impl = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl #domain_params #type_t < #in_u_app > for #as_type_app
-            #bounds
-            {}
-        },
-    );
 
-    let gate = shared::gate(span);
-    let as_trait = convention::ident(traits::AS_TRAIT, span);
-    let gate_i = convention::ident(traits::GATE, span);
-    let type_check = convention::ident(kernel::TYPE_CHECK, span);
-    let compute = convention::ident(traits::COMPUTE, span);
-    let input = convention::ident(minted::INPUT, span);
-    let m = convention::ident(minted::M, span);
-    let type_motive = convention::ident(traits::TYPE_MOTIVE, span);
-    let sup = convention::ident(convention::user::SUPER, span);
+            #[doc = "The eliminator: every point of the signature eliminates."]
+            pub trait HasElim #targ_generics : Sized {
+                #[doc = "The eliminator's output, checked at the motive's value on Self."]
+                type Elim<M: #matcher>: TypeCheck<<M::Motive as #motive>::At<Self>>;
+            }
+        }
+    };
 
-    let mut atbs: Vec<TokenStream> = plan
-        .coords
+    let as_trait_decl = quote_spanned! { dom.span() =>
+        #[doc = "The point judgement: gate, checking judgement, eliminator, and DTT term marker together."]
+        pub trait AsTrait #targ_generics : formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::IsDttTerm<Dtt::MetaKind::DeclZfn> {}
+    };
+    let lambda_point = quote! {
+        #[doc = "The lambda of a body is the point."]
+        #lam_head #as_trait for #lam_app {}
+    };
+
+    let conv = quote! {
+        #[doc = "The conversion position: the eliminator on the lambda."]
+        pub mod conv {
+            use super::*;
+
+            #[doc = "The lambda eliminates to its arm at the interface witness."]
+            #lam_head #has_elim for #lam_app {
+                type Elim<M: #matcher> = M::Lambda<#i_ident>;
+            }
+        }
+    };
+
+    let other_names: Vec<Ident> = others.iter().map(|(n, _)| n.clone()).collect();
+    let domain_items: Vec<TokenStream> = others
         .iter()
-        .map(|c| {
-            let n = &c.name;
-            let b = bound_tokens(&c.atb_bound);
-            spans::item(c.span, quote_spanned! { c.span => type #n : #b; })
+        .enumerate()
+        .map(|(i, (n, b))| {
+            let earlier = &other_names[..i];
+            let b = rewrite_scope(b, earlier);
+            quote! { type #n: #b; }
         })
         .collect();
-    atbs.push(spans::item(
-        span,
-        quote_spanned! { span => type #m : #sup :: #type_motive; },
-    ));
-    let atbs = atbs.into_iter().collect::<TokenStream>();
+    let domain_ref = app(quote! { Domain }, &targs);
+    let domain_trait = quote! {
+        #[doc = "The input telescope: the term args as associated types."]
+        pub trait Domain #targ_generics {
+            #(#domain_items)*
+        }
+    };
 
-    let coord_selves: Vec<TokenStream> = plan
-        .coords
+    let ind_app = app(quote! { Ind }, &names);
+    let all_head = impl_head(&decl);
+    let domain_impl_items: Vec<TokenStream> = others
         .iter()
-        .map(|c| {
-            let n = &c.name;
-            quote_spanned! { c.span => Self :: #n }
-        })
+        .map(|(n, _)| quote! { type #n = #n; })
         .collect();
-    let as_type_self = if coord_selves.is_empty() {
-        quote_spanned! { span => #as_type }
+    let ind_struct = if telescope.is_empty() {
+        quote! {
+            #[doc = "The canonical input record."]
+            pub struct Ind;
+        }
     } else {
-        quote_spanned! { span => #as_type <#(#coord_selves),*> }
+        let ind_tuple = phantom_tuple(&names);
+        quote! {
+            #[doc = "The canonical input record."]
+            pub struct Ind<#decl>(::core::marker::PhantomData<fn() -> #ind_tuple>);
+        }
     };
-    let input_bound = tmd_input_bound(&plan.coords, span);
-    let codomain = bound_tokens(&plan.codomain.atb);
-    let compute_gat = spans::item(
-        plan.codomain.span,
-        quote_spanned! { span =>
-            type #compute < #input : #input_bound > : #codomain;
-        },
-    );
-    let as_trait_item = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub trait #as_trait : #gate_i + #type_check < #as_type_self > {
-                #atbs
-                #compute_gat
-            }
-        },
-    );
-
-    quote_spanned! { span =>
-        #uses
-        #dtt_imports
-        #domain_trait
-        #in_u_alias
-        #as_type_struct
-        #infer_univ_impl
-        #type_impl
-        #gate
-        #as_trait_item
-    }
-}
-
-fn intro_mod(plan: &DeclZfnPlan) -> TokenStream {
-    let span = plan.span;
-    let m = convention::ident(modules::INTRO, span);
-    let body = intro_body(plan);
-    spans::item(
-        span,
-        quote_spanned! { span =>
-            pub mod #m {
-                #body
-            }
-        },
-    )
-}
-
-fn intro_body(plan: &DeclZfnPlan) -> TokenStream {
-    let span = plan.span;
-    let core = convention::ident(carrier::CORE, span);
-    let marker = convention::ident(carrier::MARKER, span);
-    let phantom = convention::ident(carrier::PHANTOM_DATA, span);
-    let uses = quote_spanned! { span =>
-        use #core::#marker::#phantom;
+    let ind_impl = quote! {
+        #[doc = "The record is a substitution for the telescope."]
+        #all_head #domain_ref for #ind_app {
+            #(#domain_impl_items)*
+        }
     };
-    let dtt_imports = dtt_use(&[kernel::INFER_TYPE, kernel::TYPE, kernel::UNIV], span);
 
-    let sup = convention::ident(convention::user::SUPER, span);
-    let formation_m = convention::ident(modules::FORMATION, span);
-    let sealed = convention::ident(members::SEALED, span);
-    let seal = convention::ident(members::SEAL, span);
-    let gate = convention::ident(traits::GATE, span);
-    let as_trait = convention::ident(traits::AS_TRAIT, span);
-    let as_type = convention::ident(traits::AS_TYPE, span);
-    let in_u = convention::ident(minted::IN_U, span);
-    let interface = convention::ident(traits::INTERFACE, span);
-    let lambda = convention::ident(traits::LAMBDA, span);
-    let lambda_i = convention::ident(minted::IFACE_PARAM, span);
-    let infer_type = convention::ident(kernel::INFER_TYPE, span);
-    let univ_atb = convention::ident(kernel::UNIV_ATB, span);
-    let type_atb = convention::ident(kernel::TYPE_ATB, span);
-    let compute = convention::ident(traits::COMPUTE, span);
-    let input = convention::ident(minted::INPUT, span);
-    let m = convention::ident(minted::M, span);
-    let type_motive = convention::ident(traits::TYPE_MOTIVE, span);
+    let input_ident = Ident::new("Input", Span::call_site());
+    let ret = &d.ret;
+    let eval_def = if targ_idents.is_empty() {
+        quote! { pub trait Eval<#input_ident: #domain_ref> }
+    } else {
+        quote! { pub trait Eval<#targ_decl, #input_ident: #domain_ref> }
+    };
+    let eval_trait = quote! {
+        #[doc = "The function-space judgement: application by input record."]
+        #eval_def {
+            #[doc = "The output judgement."]
+            type Out: #ret;
+        }
+    };
 
-    let mut iface_atbs: Vec<TokenStream> = plan
-        .coords
+    let blanket_generics: Vec<(Ident, TokenStream)> = targ_idents
         .iter()
-        .map(|c| {
-            let n = &c.name;
-            let b = bound_tokens(&c.atb_bound);
-            spans::item(c.span, quote_spanned! { c.span => type #n : #b; })
-        })
+        .map(|n| (n.clone(), quote! { Type }))
+        .chain(std::iter::once((i_ident.clone(), iface_ref.clone())))
+        .chain(std::iter::once((input_ident.clone(), domain_ref.clone())))
         .collect();
-    iface_atbs.push(spans::item(
-        span,
-        quote_spanned! { span => type #m : #sup :: #type_motive; },
-    ));
-    let iface_atbs = iface_atbs.into_iter().collect::<TokenStream>();
-    let input_bound = tmd_input_bound(&plan.coords, span);
-    let codomain = bound_tokens(&plan.codomain.atb);
-    let interface_trait = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub trait #interface {
-                #iface_atbs
-                type #compute < #input : #input_bound > : #codomain;
-            }
-        },
-    );
-
-    let lambda_ty = quote_spanned! { span => #lambda < #lambda_i > };
-    let lambda_struct = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub struct #lambda < #lambda_i : #interface > (#phantom < fn (#lambda_i) >);
-        },
-    );
-
-    let proj = |name: &Ident| {
-        let nspan = name.span();
-        quote_spanned! { nspan => < #lambda_i as #interface > :: #name }
-    };
-    let coord_projs: Vec<TokenStream> = plan.coords.iter().map(|c| proj(&c.name)).collect();
-
-    let bounds = bounds_where(plan, span);
-    let seal_impl = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl < #lambda_i : #interface > #sup :: #sealed :: #seal for #lambda_ty {}
-        },
-    );
-    let gate_impl = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl < #lambda_i : #interface > #sup :: #formation_m :: #gate for #lambda_ty {}
-        },
-    );
-    let in_u_app = formation_app(&in_u, &coord_projs, span);
-    let as_type_app = formation_app(&as_type, &coord_projs, span);
-    let infer_type_impl = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl < #lambda_i : #interface > #infer_type for #lambda_ty
-            #bounds
-            {
-                type #univ_atb = #in_u_app;
-                type #type_atb = #as_type_app;
-            }
-        },
-    );
-
-    let m_proj = proj(&m);
-    let mut blanket_atbs: Vec<TokenStream> = plan
-        .coords
+    let blanket_decl = ts_decls(&blanket_generics);
+    let blanket_head = impl_head(&blanket_decl);
+    let ev_input_args: Vec<TokenStream> = targs
         .iter()
-        .map(|c| {
-            let n = &c.name;
-            let p = proj(&c.name);
-            spans::item(c.span, quote_spanned! { c.span => type #n = #p; })
-        })
+        .cloned()
+        .chain(std::iter::once(quote! { #input_ident }))
         .collect();
-    blanket_atbs.push(spans::item(
-        m.span(),
-        quote_spanned! { m.span() => type #m = #m_proj; },
-    ));
-    let blanket_atbs = blanket_atbs.into_iter().collect::<TokenStream>();
-    let compute_input_bound = tmd_input_bound(&plan.coords, span);
-    let compute_forward = spans::item(
-        span,
-        quote_spanned! { span =>
-            type #compute < #input : #compute_input_bound > =
-                < #lambda_i as #interface > :: #compute < #input >;
-        },
-    );
-    let blanket_impl = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl < #lambda_i : #interface > #sup :: #formation_m :: #as_trait for #lambda_ty
-            #bounds
-            {
-                #blanket_atbs
-                #compute_forward
-            }
-        },
-    );
+    let ev_input = app(quote! { Eval }, &ev_input_args);
+    let blanket = quote! {
+        #[doc = "The lambda forwards application to the body's interface witness."]
+        #blanket_head #ev_input for #lam_app
+        where
+            #i_ident: #ev_input,
+        {
+            type Out = <#i_ident as #ev_input>::Out;
+        }
+    };
 
-    quote_spanned! { span =>
-        #uses
-        #dtt_imports
-        #interface_trait
-        #lambda_struct
-        #seal_impl
-        #gate_impl
-        #infer_type_impl
-        #blanket_impl
+    let f_ident = Ident::new("F", Span::call_site());
+    let apply_generics: Vec<(Ident, TokenStream)> = targ_idents
+        .iter()
+        .map(|n| (n.clone(), quote! { Type }))
+        .chain(std::iter::once((f_ident.clone(), as_trait.clone())))
+        .chain(others.iter().cloned())
+        .collect();
+    let apply_decl = ts_decls(&apply_generics);
+    let ev_f_args: Vec<TokenStream> = targs
+        .iter()
+        .cloned()
+        .chain(std::iter::once(ind_app.clone()))
+        .collect();
+    let ev_f = app(quote! { #f_ident as Eval }, &ev_f_args);
+    let apply = quote! {
+        #[doc = "The higher-order application alias."]
+        pub type Apply<#apply_decl> = <#ev_f>::Out;
+    };
+
+    let decl_doc = format!(
+        "The {dom_str} signature: the domain contract plus the cross-crate orphan-safe application ABI."
+    );
+    quote! {
+        #[doc = #decl_doc]
+        pub mod #dom {
+            use super::*;
+
+            #formation
+
+            pub use formation::AsType;
+
+            #intro
+
+            pub use intro::{Interface, Lambda};
+
+            #elim
+
+            pub use elim::{HasElim, Matcher, Motive};
+
+            #as_trait_decl
+
+            #lambda_point
+
+            #conv
+
+            #domain_trait
+
+            #ind_struct
+
+            #ind_impl
+
+            #eval_trait
+
+            #blanket
+
+            #apply
+        }
     }
-}
-
-/// `pub type Apply<F, Input> = <F as AsTrait>::Compute<Input>;` — β (the
-/// E0091-safe spelling, p16:342).
-fn apply_alias(span: Span) -> TokenStream {
-    let apply = convention::ident(minted::APPLY, span);
-    let f = convention::ident(minted::APPLY_F, span);
-    let input = convention::ident(minted::INPUT, span);
-    let as_trait = convention::ident(traits::AS_TRAIT, span);
-    let compute = convention::ident(traits::COMPUTE, span);
-    spans::item(
-        span,
-        quote_spanned! { span =>
-            pub type #apply < #f , #input > = < #f as #as_trait > :: #compute < #input >;
-        },
-    )
 }

@@ -1,32 +1,32 @@
-# Diagnostics map — DTT failure modes × rustc codes
+# Diagnostics Map — DTT Failure Modes × Rustc Codes
 
-The correspondence between **high-level type-theoretic obligation failure modes** (our
-taxonomy — what the driver diagnoses) and the rustc errors that enforce them, per rustc
-version. Rows = failure modes (the stable vocabulary); columns = rustc versions (codes and
-renderings drift across versions; **acceptance stays rustc's in every column** — the
-obligations are real trait bounds, so nothing unsound compiles regardless).
+Correspondence between high-level DTT failure modes and the rustc diagnostics
+that enforce them under the uniform `{formation, intro, elim, conv}` ABI.
+Acceptance is always rustc's: every obligation is a real Rust trait bound or
+coherence/privacy rule.
 
-**Maintenance protocol:** every toolchain migration re-verifies the columns (the T11-style
-re-bless + re-audit); every new corpus fixture adds/updates a row with its capture. The
-driver's classifier does **not** key off this table at runtime — it infers modes from the
-obligation graph (`full_project.md` §`dtt-driver`, pipeline steps 1–5) — this doc is the
-human tracker, the Driver-B acceptance spec, and the briefing doc for agents translating
-Lean4 theorems into the eDSL (mode → what rustc will say → what fix discharges it).
+All rows below are live-verified on **rustc 1.99.1 (edition 2024)** by the
+failing corpus runner (`cargo test -p dtt-corpus --test fail`), with fixtures
+under `crates/dtt-corpus/tests/ui/`.
 
-| DTT failure mode | enforced in (rustc pass) | 1.91.1 — probe era | 1.99.1 — current pin, default solver mix | 1.99.1 — forced new solver |
-|---|---|---|---|---|
-| non-exhaustive match (missing arm) | WF check (`check_type_wf`) | E0046 ``missing: `Cons` `` | E0046 (same) | E0046 (same) |
-| rogue membership of a sealed domain (closure) | coherence / trait selection | E0277 + sealed-trait note | E0277 + spanned impl help | E0277 |
-| seal naming (`{Domain}::sealed::Seal` from downstream) | **resolution** (pre-driver-window — see §`dtt-driver`) | E0603 | E0603 (same) | E0603 (same) |
-| level monomorphism violation (Π instantiated at the wrong level) | typeck (projection unification) | E0271 | E0271 | **E0277** ← live-observed drift (2026-10-26 demo) — the reason the driver runs the default mix |
-| determinism (conflicting impls at a family point) | coherence | E0119 | E0119 | E0119 (next-solver coherence emits it — T11-verified) |
-| law-18 spelling (trait where-clause where an ATB bound is required) | typeck, at the GAT value | E0277 | E0277 | unmeasured |
-| wrong tooth value (non-vacuity control) | typeck | E0277 ×2 | E0277 ×2 (help-text drift: rustc dropped its `#48214` issue pointer) | unmeasured |
-| GAT bound as bare `Self` (law 7) | WF | E0277 ×2 | unmeasured (p10-validated on 1.91.1) | unmeasured |
-| Girard cap (`Succ<L2>` / `L2: LSucc`) | typeck | E0277 unmet obligation | unmeasured (p12/p14-validated on 1.91.1) | unmeasured |
-
-Cell provenance: corpus fixtures `crates/dtt-corpus/tests/ui/` (`missing_arm`,
-`missing_motive_arm`, `rogue_impl`, `seal_path`, `pi_monomorphism`, `rogue_tmd`,
-`spelling1`, `concat_wrongtooth`), probe artifacts under `tmp/probe-*/` (p10 law 7, p12/p14
-cap), and the 2026-10-26 driver demo (scratch, captured in chat) for the forced-new column.
-**unmeasured** = no capture yet — Driver-B's fixture suite fills those cells.
+| DTT failure mode | Plain `rustc 1.99.1` enforcement | `dtt-driver` (`after_expansion` / `DttEmitter`) | Corpus fixture (`crates/dtt-corpus/tests/ui/`) |
+|---|---|---|---|
+| Non-vacuity (false `AssertEq` after normalization) | `E0277` (`AssertEq` unsatisfied on normalized LHS vs RHS) | Phase 3 `DttEmitter` (`[dtt] definitional equality failed`) | `nonvacuity_wrong_assert_eq.rs` |
+| Non-exhaustive `match` on `zenum` (missing arm) | `E0046` (`missing: \`Cons\``) | Phase 2A preempts (`[dtt] non-exhaustive match` + arm skeleton) | `missing_arm_zenum.rs` |
+| Non-exhaustive `match` inside `zfn as Sig` | `E0046` (`missing: \`Nil\``) | Phase 2A preempts (`[dtt] non-exhaustive match` + arm skeleton) | `missing_arm_zfn_as.rs` |
+| Non-exhaustive `match` on expression scrutinee | `E0046` (`missing: \`Succ\``) | Phase 2A preempts (`[dtt] non-exhaustive match` + arm skeleton) | `missing_arm_expr_scrutinee.rs` |
+| Wrong field bound in match arm pattern | `E0271` (+ companion `E0284`) | Phase 2A preempts (`[dtt] match arm bound mismatch`) | `wrong_arm_field_bound.rs` |
+| Extra partial bound in match arm pattern (`+ ExtraTrait`) | *(open gap in plain rustc)* | Phase 2A closes (`[dtt] match arm bound mismatch`) | `crates/dtt-driver/tests/driver.rs` |
+| Determinism violation (overlapping match arms) | `E0119` (conflicting `Eval` impls) | Phase 2A preempts (`[dtt] duplicate match arm` with both spans) | `duplicate_arm_determinism.rs` |
+| Missing `zstruct` item in struct literal | `E0046` (`missing: \`MAX_RETRIES\``) | Phase 2A preempts (`[dtt] incomplete ... literal`) | `missing_zstruct_item.rs` |
+| Wrong field type in `zstruct` literal | `E0277` + `E0271` | Phase 2B preempts (`[dtt] field \`Tag\` of ... expects ...`) | `wrong_zstruct_field_type.rs` |
+| Cross-crate rogue membership (`zenum`, `zstruct`, `decl zfn`) | `E0277` (`Sealed` not implemented) | Phase 2A preempts (`[dtt] cannot implement sealed DTT domain`) | `rogue_gate_cross_crate.rs` |
+| Rogue `impl InferType` targeting a DTT domain | *(open gap in plain rustc)* | Phase 2A closes (`[dtt] rogue \`InferType\` impl`) | `crates/dtt-driver/tests/driver.rs` |
+| Non-terminating recursion (direct or mutual) | *(deferred until concrete call site)* | Phase 2A closes via SCT (`[dtt] potential non-termination`) | `crates/dtt-driver/tests/driver.rs` |
+| Naming private domain seal from downstream | `E0603` (`module \`seal\` is private`) | Phase 3 `DttEmitter` (`[dtt] domain seal privacy`) | `seal_path_private.rs` |
+| Higher-order signature mismatch (`Apply` / `AsTrait`) | `E0277` (`AsTrait` / `Eval` not satisfied) | Phase 3 `DttEmitter` (`[dtt] DTT call/signature mismatch`) | `wrong_signature_apply.rs` |
+| Ill-typed `let` binding in `ComputeBlock` (direct RHS) | `E0277` | Phase 2B preempts (`[dtt] let binding \`S\` ... expects ...`) | `bad_let_bound_direct.rs` |
+| Ill-typed `let` binding in `ComputeBlock` (recursive callee RHS) | `E0275` (overflow preempts `E0277`) | Phase 2B preempts cleanly (no `E0275`!) | `bad_let_bound_recursive_preemption.rs` |
+| Ill-typed expression scrutinee in `match` (recursive callee) | `E0275` (overflow preempts `E0277`) | Phase 2B preempts cleanly (`[dtt] match scrutinee ... expects ...`, no `E0275`) | `bad_scrutinee_expr_type.rs` |
+| Ill-typed arm return RHS | `E0277` / `E0271` | Phase 2B preempts (`[dtt] return expression ... does not satisfy`) | `crates/dtt-driver/tests/driver.rs` |
+| Surface syntax / removed keyword error | spanned `compile_error!` | proc-macro expansion | `bad_syntax_unknown_keyword.rs` |

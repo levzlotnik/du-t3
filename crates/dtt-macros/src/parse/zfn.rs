@@ -1,137 +1,260 @@
-//! The zfn productions: `zfn_def`, `body`, `match`, `arm`, `ctor_pattern`,
-//! `congr` (dtt_design §zfn BNF).
+//! Parsers for clause-functions (`zfn` and `zfn as Sig`), match expressions
+//! (with arbitrary scrutinee expressions), `let` compute blocks, and struct
+//! literals.
 
-use proc_macro2::Delimiter;
+use proc_macro2::{Ident, TokenStream};
 
+use crate::convention::names;
 use crate::diagnostics::Error;
-use crate::syntax::zfn::{Arm, CongrTactic, CtorPattern, Match, ZfnDef};
+use crate::parse::cursor::{parse_path, split_commas, Cur};
+use crate::parse::domain::{parse_arg, parse_params};
+use crate::syntax::{Arm, Body, Let, LitItem, Match, StructLit, Zfn};
 
-use super::bound::parse_telescope_opt;
-use super::cursor::{join, Cursor};
-use super::expr::{parse_as_trait_ref, parse_expr};
-use super::zenum::parse_ctor_arg;
-use super::{comma_list_until_end, comma_list_until_punct, expect_end, parse_body_item};
-
-/// `zfn_def ::= "zfn" ident ":" decl_path telescope? "{" body "}"`
-///
-/// The telescope is restated in full (the local-macro ruling); the decl is
-/// referenced by name → path only (the emitted module sits at the user
-/// crate's root — the convention's cross-item linking layer).
-pub fn parse(cur: &mut Cursor) -> Result<ZfnDef, Error> {
-    let start = cur.expect_keyword("zfn")?;
-    let name = cur.expect_ident()?;
-    cur.expect_punct(':')?;
-    let decl = cur.expect_ident()?;
-    let restated_telescope = parse_telescope_opt(cur)?;
-    let group = cur.expect_group(Delimiter::Brace)?;
-    let mut inner = Cursor::new(group.stream());
-    let body = parse_body_item(&mut inner)?;
-    expect_end(&mut inner)?;
-    Ok(ZfnDef {
-        name,
-        decl,
-        restated_telescope,
-        body,
-        span: join(start, cur.last_span()),
-    })
-}
-
-/// `match ::= "match" ident "as" as_trait_ref "{" arm ("," arm)* ","? "}"`
-pub fn parse_match(cur: &mut Cursor) -> Result<Match, Error> {
-    let start = cur.expect_keyword("match")?;
-    let scrutinee = cur.expect_ident()?;
-    cur.expect_keyword("as")?;
-    let scrutinee_ty = parse_as_trait_ref(cur)?;
-    let group = cur.expect_group(Delimiter::Brace)?;
-    let mut inner = Cursor::new(group.stream());
-    let arms = comma_list_until_end(&mut inner, parse_arm)?;
-    expect_end(&mut inner)?;
-    Ok(Match {
-        scrutinee,
-        scrutinee_ty,
-        arms,
-        span: join(start, cur.last_span()),
-    })
-}
-
-/// `arm ::= ctor_pattern "=>" arm_rhs ","?`
-pub fn parse_arm(cur: &mut Cursor) -> Result<Arm, Error> {
-    let start = cur.next_span();
-    let pattern = parse_ctor_pattern(cur)?;
-    cur.expect_punct('=')?;
-    cur.expect_punct('>')?;
-    let rhs = parse_body_item(cur)?;
-    Ok(Arm {
-        pattern,
-        rhs,
-        span: join(start, cur.last_span()),
-    })
-}
-
-/// `ctor_pattern ::= ident ("::" ident)? ("<" ctor_arg ("," ctor_arg)* ","? ">")?`
-///
-/// The domain prefix is optional at the surface (dtt_design writes
-/// `List::Nil<U, T>`; some_thoughts writes `Nil<U, T>`).
-pub fn parse_ctor_pattern(cur: &mut Cursor) -> Result<CtorPattern, Error> {
-    let start = cur.next_span();
-    let first = cur.expect_ident()?;
-    let (domain, name) = if cur.peek_punct(':') && cur.peek_punct_at(1, ':') {
-        cur.expect_punct(':')?;
-        cur.expect_punct(':')?;
-        let second = cur.expect_ident()?;
-        (Some(first), second)
-    } else {
-        (None, first)
-    };
-    let args = if cur.peek_punct('<') {
-        cur.expect_punct('<')?;
-        let args = comma_list_until_punct(cur, '>', parse_ctor_arg)?;
-        cur.expect_punct('>')?;
-        args
-    } else {
-        Vec::new()
-    };
-    Ok(CtorPattern {
-        domain,
-        name,
-        args,
-        span: join(start, cur.last_span()),
-    })
-}
-
-/// `congr ::= "Eq" "::" "congr" "!" "(" expr ":" expr "=" expr ","
-///            ident "=>" expr (":" expr)? ")"`
-pub fn parse_congr(cur: &mut Cursor) -> Result<CongrTactic, Error> {
-    let start = cur.expect_keyword("Eq")?;
-    cur.expect_punct(':')?;
-    cur.expect_punct(':')?;
-    cur.expect_keyword("congr")?;
-    cur.expect_punct('!')?;
-    let group = cur.expect_group(Delimiter::Parenthesis)?;
-    let mut inner = Cursor::new(group.stream());
-    let hyp = parse_expr(&mut inner)?;
-    inner.expect_punct(':')?;
-    let lhs = parse_expr(&mut inner)?;
-    inner.expect_punct('=')?;
-    let rhs = parse_expr(&mut inner)?;
-    inner.expect_punct(',')?;
-    let binder = inner.expect_ident()?;
-    inner.expect_punct('=')?;
-    inner.expect_punct('>')?;
-    let body = parse_expr(&mut inner)?;
-    let ret = if inner.eat_punct(':').is_some() {
-        Some(parse_expr(&mut inner)?)
+/// Parse one `zfn` or `zfn as Sig` item.
+pub fn parse_zfn(c: &mut Cur) -> Result<Zfn, Error> {
+    let sig = if c.eat_ident("as") {
+        Some(parse_path(c, "expected signature path after `as`")?)
     } else {
         None
     };
-    expect_end(&mut inner)?;
-    Ok(CongrTactic {
-        hyp,
-        lhs,
-        rhs,
-        binder,
-        body,
+    let name = c.expect_next_ident("expected zfn name")?;
+    if !c.peek_punct('<') {
+        return Err(Error::new(c.span(), "zfn requires an argument telescope"));
+    }
+    let args = parse_params(c)?;
+    c.expect_punct(':', "before zfn result type")?;
+    let ret = c.take_until_brace();
+    let body_ts = c.expect_brace("expected zfn body")?;
+    let mut b = Cur::new(body_ts);
+    let mut uses = Vec::new();
+    while b.peek_ident("use") {
+        b.pos += 1;
+        let inner = b.take_until_punct(';');
+        b.expect_punct(';', "after `use` item")?;
+        uses.push(inner);
+    }
+    let body = parse_body_form(&mut b, false)?;
+    if !b.eof() {
+        return Err(Error::new(b.span(), "trailing tokens after zfn body"));
+    }
+    Ok(Zfn {
+        name,
+        sig,
+        args,
         ret,
-        span: join(start, cur.last_span()),
+        uses,
+        body,
     })
+}
+
+/// Parse a body form: `match`, braced `let` block, struct literal, or direct
+/// expression.
+fn parse_body_form(b: &mut Cur, at_arm: bool) -> Result<Body, Error> {
+    if b.peek_ident("match") {
+        return Ok(Body::Match(parse_match(b)?));
+    }
+    if b.peek_brace() {
+        let inner = b.next_brace().expect("checked brace");
+        return parse_braced_body(inner);
+    }
+    if let Some(sl) = try_struct_lit(b)? {
+        return Ok(Body::StructLit(sl));
+    }
+    if at_arm {
+        let expr = b.take_until_punct(',');
+        if expr.is_empty() {
+            return Err(Error::new(b.span(), "expected match arm body"));
+        }
+        Ok(Body::Expr(expr))
+    } else {
+        let expr = b.take_rest();
+        if expr.is_empty() {
+            return Err(Error::new(b.span(), "expected zfn body expression"));
+        }
+        Ok(Body::Expr(expr))
+    }
+}
+
+/// Speculatively parse a struct literal `Dom::...::AsTrait<TArgs...> { items }`;
+/// rolls back the cursor when the tokens do not match that shape.
+fn try_struct_lit(c: &mut Cur) -> Result<Option<StructLit>, Error> {
+    let start = c.pos;
+    let mut segs: Vec<Ident> = Vec::new();
+    loop {
+        match c.next_ident() {
+            Some(id) => segs.push(id),
+            None => {
+                c.pos = start;
+                return Ok(None);
+            }
+        }
+        if !c.peek_double_colon() {
+            break;
+        }
+        c.pos += 2;
+    }
+    let ends_astrait = segs
+        .last()
+        .is_some_and(|i| i == names::AS_TRAIT);
+    if !ends_astrait || segs.len() < 2 {
+        c.pos = start;
+        return Ok(None);
+    }
+    let mut targs = Vec::new();
+    if c.peek_punct('<') {
+        match c.take_angle() {
+            Some(inner) => targs = split_commas(&inner),
+            None => {
+                c.pos = start;
+                return Ok(None);
+            }
+        }
+    }
+    if !c.peek_brace() {
+        c.pos = start;
+        return Ok(None);
+    }
+    let body = c.next_brace().expect("checked brace");
+    let items = parse_lit_items(body)?;
+    let span = segs[0].span();
+    segs.pop();
+    Ok(Some(StructLit {
+        span,
+        dom: segs,
+        targs,
+        items,
+    }))
+}
+
+/// Parse the items of a struct literal.
+fn parse_lit_items(inner: TokenStream) -> Result<Vec<LitItem>, Error> {
+    let mut c = Cur::new(inner);
+    let mut items = Vec::new();
+    while !c.eof() {
+        c.skip_attrs();
+        if c.eof() {
+            break;
+        }
+        if c.eat_ident("type") {
+            let name = c.expect_next_ident("expected field name")?;
+            c.expect_punct('=', "after field name")?;
+            let rhs = c.take_until_punct(';');
+            c.expect_punct(';', "after field value")?;
+            items.push(LitItem::Type { name, rhs });
+        } else if c.eat_ident("const") {
+            let name = c.expect_next_ident("expected const name")?;
+            c.expect_punct(':', "after const name")?;
+            let ty = c.take_until_punct('=');
+            c.expect_punct('=', "after const type")?;
+            let rhs = c.take_until_punct(';');
+            c.expect_punct(';', "after const value")?;
+            items.push(LitItem::Const { name, ty, rhs });
+        } else if c.eat_ident("fn") {
+            let name = c.expect_next_ident("expected fn name")?;
+            let sig = c.take_until_brace();
+            let body = c.expect_brace("expected fn body")?;
+            items.push(LitItem::Fn { name, sig, body });
+        } else {
+            return Err(Error::new(
+                c.span(),
+                "expected `type`, `const`, or `fn` in struct literal",
+            ));
+        }
+    }
+    Ok(items)
+}
+
+/// Parse one `match <scrut_expr> as <Dom::AsTrait<...>> { arms }`.
+fn parse_match(c: &mut Cur) -> Result<Match, Error> {
+    let span = c.span();
+    c.expect_ident("match", "to begin match expression")?;
+    let scrut = c.take_until_ident("as");
+    if scrut.is_empty() {
+        return Err(Error::new(
+            c.span(),
+            "expected scrutinee expression after `match`",
+        ));
+    }
+    c.expect_ident("as", "after match scrutinee expression")?;
+    let ty = c.take_until_brace();
+    if ty.is_empty() {
+        return Err(Error::new(c.span(), "expected scrutinee type after `as`"));
+    }
+    let arms_ts = c.expect_brace("expected match arms")?;
+    let mut a = Cur::new(arms_ts);
+    let mut arms = Vec::new();
+    while !a.eof() {
+        a.skip_attrs();
+        if a.eof() {
+            break;
+        }
+        let ctor = parse_path(&mut a, "expected constructor name in match arm")?;
+        let arm_span = ctor[0].span();
+        let mut args = Vec::new();
+        if a.peek_punct('<') {
+            let sp = a.span();
+            let inner = a
+                .take_angle()
+                .ok_or_else(|| Error::new(sp, "unbalanced `<...>` in arm pattern"))?;
+            for frag in split_commas(&inner) {
+                args.push(parse_arg(frag)?);
+            }
+        }
+        a.expect_punct('=', "in `=>` of match arm")?;
+        a.expect_punct('>', "in `=>` of match arm")?;
+        let rhs_span = a.span();
+        let body = parse_body_form(&mut a, true)?;
+        arms.push(Arm {
+            span: arm_span,
+            rhs_span,
+            ctor,
+            args,
+            body,
+        });
+        a.eat_punct(',');
+    }
+    Ok(Match {
+        span,
+        scrut,
+        ty,
+        arms,
+    })
+}
+
+/// Parse a braced compute block: zero or more `let Name: Bound = Rhs;`
+/// bindings followed by the result expression.
+fn parse_braced_body(inner: TokenStream) -> Result<Body, Error> {
+    let mut c = Cur::new(inner);
+    let mut lets = Vec::new();
+    while c.peek_ident("let") {
+        let let_span = c.span();
+        c.pos += 1;
+        let name = c.expect_next_ident("expected let binding name")?;
+        c.expect_punct(':', "after let binding name")?;
+        let bound = c.take_until_punct('=');
+        c.expect_punct('=', "after let binding bound")?;
+        let rhs = c.take_until_punct(';');
+        c.expect_punct(';', "after let binding value")?;
+        lets.push(Let {
+            span: let_span,
+            name,
+            bound,
+            rhs,
+        });
+    }
+    let rest = c.take_rest();
+    let probe = Cur::new(rest.clone());
+    if probe.peek_ident("match") {
+        return Err(Error::new(
+            probe.span(),
+            "a compute block must end in an expression, not a match",
+        ));
+    }
+    if rest.is_empty() {
+        return Err(Error::new(
+            c.span(),
+            "a compute block must end in a result expression",
+        ));
+    }
+    Ok(Body::Lets(lets, rest))
 }

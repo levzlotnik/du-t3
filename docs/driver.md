@@ -1,0 +1,188 @@
+# `dtt-driver` — Proactive Compiler Pass & Diagnostics
+
+`crates/dtt-driver` is a single-pass `rustc_driver` compiler wrapper linked
+against `rustc_private` (version-locked to the repo pin, **rustc 1.99.1**,
+gated behind `--features driver`). It plugs into regular Cargo builds via
+`RUSTC_WORKSPACE_WRAPPER`, collects the crate's DTT world into a unified
+`Program<'tcx>` inside `Callbacks::after_expansion`, enforces closed-world DTT
+invariants and proactive surface diagnostics *before* rustc's `analysis` pass
+runs, and wraps rustc's diagnostic emitter (`DttEmitter`) for remaining
+userspace errors.
+
+---
+
+## 1. Compilation Lifecycle & Integration
+
+```text
+  cargo check / build / test  (with RUSTC_WORKSPACE_WRAPPER=dtt-driver)
+        │
+        ▼
+  dtt-driver main.rs
+  ├── Strips Cargo's wrapped `rustc` arg when invoked as workspace wrapper
+  ├── Passes `-vV`, `--print`, proc-macros, and build scripts straight through
+  ├── Auto-detects `--sysroot` if omitted and injects `--cfg dtt_driver`
+  └── Runs `rustc_driver::run_compiler` with `DttCallbacks`
+        │
+        ├── Macro expansion (`dtt!`) + name resolution
+        │
+        ▼
+  Callbacks::after_expansion(tcx)
+        │
+        ├── Phase 1 — Eager Collection (`Program::collect`)
+        │     Single `tcx.all_impls(dtt::Dtt::IsDtt)` query discovers every
+        │     local + upstream `zenum`, `zstruct`, `decl zfn`, and `zfn`
+        │
+        ├── Phase 2A — Structural Cross-Checks over `Program<'tcx>`
+        │     1. Match exhaustiveness & duplicate arms
+        │     2. Constructor validity & strict arm field bounds
+        │     3. `zstruct` literal completeness
+        │     4. Closed `InferType` & sealed `Gate`
+        │     5. Structural termination (Size-Change Termination)
+        │
+        ├── Phase 2B — Targeted `InfCx` Solver Checks (when Phase 2A is clean)
+        │     6. `ComputeBlock` `let` bindings (preempts `E0275` overflow)
+        │     7. Expression scrutinees (`match Expr as Dom::AsTrait<...>`)
+        │     8. `zstruct` literal field RHSs
+        │     9. `zfn` arm / body return RHSs
+        │
+        ├── Any Phase 2 errors? ── YES ──▶ Emit surface `[dtt]` diagnostics,
+        │                                  return `Compilation::Stop`
+        │                                  (rustc `analysis` never runs!)
+        └── NO ──▶ Return `Compilation::Continue`
+                      │
+                      ▼
+               Phase 3 — Regular `rustc` `analysis` + codegen + `DttEmitter`
+               (appends `[dtt]` context notes on userspace `AssertEq`,
+                external call mismatches, and `E0603` private `seal` errors)
+```
+
+---
+
+## 2. Self-Hosted Discovery & Surface Metadata
+
+### 2.1 Kernel Meta-Domain (`dtt::Dtt`)
+
+`crates/dtt` hosts a hand-written meta-domain (exported via `dtt::prelude`) so
+discovery never relies on module-name string heuristics:
+
+- **`Dtt::MetaKind`**: hand-written `zenum` with constructors `Zenum`,
+  `Zstruct`, `DeclZfn`, `Zfn`.
+- **`Dtt::Meta`**: hand-written `zstruct` with `type Kind: MetaKind::AsTrait;`.
+- **`Dtt::IsDtt<Kind: MetaKind::AsTrait>: Meta::Interface<Kind = Kind>`**:
+  - `zenum Dom` / `zstruct Dom` / `decl zfn Sig` implement `IsDtt<Kind>` on
+    `formation::AsType<...>`.
+  - Standalone `zfn F` implements `IsDtt<Zfn>` on `F::Ind<...>`.
+  - `zfn as Sig F` implements `IsDtt<Zfn>` on `F::Body`.
+  - `dtt::Unit` implements `IsDtt<Zenum>` on `Unit::AsType` (so `Unit` is
+    discovered uniformly). `MetaKind` and `Meta` themselves omit `IsDtt` to
+    avoid circularity.
+- **`Dtt::IsDttTerm<Kind: MetaKind::AsTrait>`**: carried as a supertrait on
+  every `{Dom}::AsTrait<...>` and implemented on every canonical introduction
+  (`Ctor`, `Data`, `Lambda`).
+
+### 2.2 Surface Spans & `__DTT_META` (`crates/dtt-macros`)
+
+- `dtt-macros` threads real user source spans via `quote_spanned!` onto domain
+  items, `impl Eval` clauses, `type Out`, `ComputeBlock` `let` bindings,
+  `_struct_k` literals, and `_match_k` modules, so `dtt-driver` highlights exact
+  lines inside `dtt! { ... }`.
+- Lowered function and helper modules (`zfn`, `_match_k`, `_block_k`,
+  `_struct_k`) emit `#[doc(hidden)] pub const __DTT_META: &str = "...";`
+  recording structural origin (`scrut_slot`, `nested` vs. `expr_scrut`, `lets`,
+  target `zstruct`) readable directly from local HIR without const-eval.
+
+---
+
+## 3. Module Layout & Toolchain-Version Isolation
+
+```text
+crates/dtt-driver/
+├── build.rs                 Records `rustc -vV` (`DTT_RUSTC_VERSION`) & sysroot rpath
+└── src/
+    ├── lib.rs               `rustc_private` externs, `run`, `run_passthrough`
+    ├── main.rs              Direct + `RUSTC_WORKSPACE_WRAPPER` CLI, `--cfg dtt_driver`
+    ├── compat.rs            Single version-isolated boundary wrapping `rustc_*` APIs
+    ├── callbacks.rs         `DttCallbacks` (`config` + `after_expansion`)
+    ├── program.rs           Phase 1: `Program<'tcx>` eager collector
+    ├── emitter.rs           Phase 3: `DttEmitter` wrapper
+    └── checks/
+        ├── mod.rs           Phase 2A → Phase 2B orchestrator
+        ├── exhaustiveness.rs  Check 1: missing arms (with skeletons) & duplicates
+        ├── arm_bounds.rs      Check 2: constructor membership & strict arm bounds
+        ├── struct_lits.rs     Check 3: incomplete `zstruct` literals
+        ├── closed_world.rs    Check 4: closed `InferType` & sealed `Gate`
+        ├── termination.rs     Check 5: Size-Change Termination (SCT)
+        └── solver.rs          Phase 2B (Checks 6–9): targeted `InfCx` checks
+```
+
+All version-sensitive `rustc_private` calls (`impl_trait_ref`, `type_of`,
+`clauses_of`, `item_bounds`, `Unnormalized`, `LocalModId`, `ObligationCtxt`,
+`AnnotateSnippetEmitter`) are isolated in `src/compat.rs`, keeping `program.rs`
+and all `checks/*` decoupled from compiler internals when upgrading the pinned
+toolchain.
+
+---
+
+## 4. Phase 2 Checks in Detail
+
+### Phase 2A — Structural Cross-Checks
+
+1. **Exhaustiveness & duplicate arms (`checks/exhaustiveness.rs`)** —
+   preempts `E0046` on `_match_k_check` and `E0119` on conflicting `Eval`
+   clauses. Emits missing constructors with paste-ready arm skeletons (derived
+   from each constructor's canonical `InferType` impl) and points at both arm
+   spans for duplicates.
+2. **Constructor validity & strict arm bounds (`checks/arm_bounds.rs`)** —
+   preempts `E0271`/`E0284` and closes the partial-arm gap (`_match_k_check`
+   strips extra bounds like `+ SneakyExtra` on `TypeCheck<T>`). Permits only
+   exact declared constructor bounds, principled narrowing
+   `TypeCheck<Dom::AsType<...>>` → `Dom::AsTrait<...>`, and sound weakening.
+3. **`zstruct` literal completeness (`checks/struct_lits.rs`)** — preempts
+   `E0046` on `_struct_k::Carrier` by listing exact missing `type`, `const`,
+   and `fn` items from `ZstructDef::items`.
+4. **Closed `InferType` & sealed `Gate` (`checks/closed_world.rs`)** — rejects
+   any `impl InferType` (local or upstream) targeting a DTT domain's `AsType`
+   whose `Self` is not in `{Dom}::intro`, and rejects local external `Gate` /
+   `Sealed` impls before rustc emits `E0277`.
+5. **Size-Change Termination (`checks/termination.rs`)** — builds the unified
+   size-change call graph over local `zfn`, `zfn as Sig`, `_match_k`,
+   `_block_k`, and `_struct_k` nodes (`<` for strict non-`Type` constructor
+   subterms, `=` for pass-through params), computes transitive closure, and
+   rejects any idempotent self-cycle lacking `<` on its diagonal.
+
+### Phase 2B — Targeted `InfCx` Checks
+
+Evaluates expressions inner-before-outer inside each item's `ParamEnv`,
+comparing normalized `<Rhs as InferType>::Type` against the expected domain
+`AsType` first (so recursive callees like `Double::Call<N>` fail in one step
+without ever hitting `E0275`), then falling back to `evaluate_obligation`:
+
+6. **`ComputeBlock` `let` bindings** — catches `let S: Mode::AsTrait = Double::Call<N>;`
+   at the `let` span (preempting plain rustc's `E0275` overflow!).
+7. **Expression scrutinees** — checks `match Expr as Dom::AsTrait<...>` at the
+   `match` span.
+8. **`zstruct` literal field RHSs** — checks each `type Field = Rhs;` directly
+   at the field span.
+9. **`zfn` arm / body return RHSs** — checks each clause's `type Out = Rhs;`
+   against `Eval::Out`'s declared bounds directly at the arm RHS span.
+
+---
+
+## 5. Building, Testing, and Using `dtt-driver`
+
+`crates/dtt-driver` is gated behind the non-default `driver` Cargo feature so
+plain `cargo build` / `cargo test` on the workspace stays 100% stable Rust.
+
+```bash
+# Build and run the full E2E driver test suite (requires rustc 1.99.1 + rustc-dev):
+RUSTC_BOOTSTRAP=1 cargo test -p dtt-driver --features driver
+
+# Run Cargo on any workspace crate through dtt-driver:
+RUSTC_WORKSPACE_WRAPPER=target/debug/dtt-driver cargo check -p dtt-corpus
+```
+
+> **Note for Nix / custom-linker environments:** `librustc_driver.so` from
+> `rustup` links against system glibc (`/lib64/ld-linux-x86-64.so.2`). If your
+> default `cc` in `PATH` targets a different glibc (e.g. a Nix profile `cc`),
+> pass `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc` when building
+> `dtt-driver`.

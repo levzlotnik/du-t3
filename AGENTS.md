@@ -3,93 +3,96 @@
 ## What this repo is
 
 A dependent-type-theory layer where **rustc itself is the kernel**: the `dtt!`
-proc macro lowers surface syntax (`zstruct`, `zenum`, `decl zfn`, `zfn`,
-`theorem`, `proof`) into traits/impls arranged so that rustc's trait solver
-performs all type checking. No separate checker exists or will be written —
-rustc error codes carry DTT meaning (E0277 = closure/cap, E0046 =
-exhaustiveness, E0119 = determinism, E0271 = level mismatch, E0603 = seal).
+proc-macro lowers surface syntax (`zenum`, `zstruct`, `decl zfn`, `zfn`,
+`zfn as Sig`) into traits and impls arranged so that rustc's trait solver
+performs all type checking, normalization, exhaustiveness, closure/sealing, and
+determinism checks. No separate type checker exists or will be written — rustc
+error codes carry DTT meaning (`E0046` = exhaustiveness / missing record item,
+`E0277` = type mismatch / closure seal, `E0271` = arm field bound / projection
+mismatch, `E0119` = determinism, `E0603` = seal privacy, `E0275` = recursive
+bound overflow preemption).
 
-Design canon (read before nontrivial work): `full_project.md` (the design),
-`FINDINGS.md` (the experimental record), `dtt_design.md`,
-`dtt_design_rework.md`, `some_thoughts.md`.
+Design canon (read before nontrivial work):
+- `docs/kernel.md` — minimal kernel (`crates/dtt`), uniform `{formation, intro, elim, conv}` ABI, and pure-Rust module shapes.
+- `docs/zenum.md`, `docs/zstruct.md`, `docs/zfn.md` — surface syntax, emissions, and worked examples for each construct.
+- `docs/userspace.md` — application patterns (typestates, trait-level environments, runtime `const`/`fn`, cross-crate `zfn as`).
+- `docs/macro_edsl.md` — `crates/dtt-macros` compiler stages and type pipeline.
+- `docs/driver.md` — `crates/dtt-driver` proactive `rustc_driver` pass (`Program<'tcx>`, Phase 2A/2B checks, `DttEmitter`, `RUSTC_WORKSPACE_WRAPPER`).
+- `DESIGN.md` — concise architectural overview.
+- `DIAGNOSTICS.md` — the DTT failure-mode ↔ rustc-code map backed by live
+  failing fixtures.
 
 ## Commands
 
-- `cargo build` / `cargo test` at the workspace root.
+- `cargo build` / `cargo test` at the workspace root (100% stable Rust).
+- `RUSTC_BOOTSTRAP=1 cargo test -p dtt-driver --features driver` to build and
+  test the `rustc_private` driver (pass
+  `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc` if your default
+  `cc` uses a different glibc than rustup's `librustc_driver.so`).
 
 **Toolchain pin: rustc 1.99.1, edition 2024** — pinned by the repo-root
-`rust-toolchain.toml` (`channel = "1.99.1"`), so plain `cargo`/`rustc` inside
-the repo resolve to 1.99.1 with no overrides; the author's global default
-stays whatever it is outside the repo. The file also lists
-`components = ["rustc-dev", "rust-src"]` (deliberate choice): the driver
-prototype (`tmp/driver-explore/proto/`) and the future `crates/dtt-driver`
-build against `rustc_private` and need `rustc-dev` (compiler rmeta +
-`librustc_driver.so`) and `rust-src` (the compiler source tree, the API
-record of reference) — with them listed, `rustup` installs everything on
-`cd` into the repo; the main workspace alone would not need them. The
-`.stderr` blessings are 1.99.x-rendered (re-blessed 2026-10-26); a
-trybuild suite was removed together with `crates/dtt-corpus`. The `tmp/probe-*/` artifacts
-remain 1.91.1-validated history — never re-bless or "fix" them to match a
-newer rustc.
+`rust-toolchain.toml` (`channel = "1.99.1"`, `components = ["rustc-dev", "rust-src"]`).
+Plain `cargo`/`rustc` inside the repo resolve to 1.99.1 with no overrides.
+`rustc-dev` and `rust-src` are included for the future `crates/dtt-driver`
+(`rustc_private`) crate.
 
 ## Crate layout (dependency order)
 
-- `crates/dtt` — the hand-written kernel (univ algebra, Eq, teeth). Never
-  macro-emitted; stays minimal; no dependencies.
-- `crates/dtt-macros` — the `dtt!` proc-macro. Pipeline: `parse/` (tokens →
-  syntax) → `analyze/`+`plan/` (syntax → plan) → `emit/` (plan → tokens);
-  `convention.rs` is the emitted-name ABI, `diagnostics.rs` the spanned
-  errors. Uses `proc-macro2`/`quote` but **not `syn`** — the grammar is
-  hand-rolled. Emitted code references `dtt::` paths but has no hard dep on
-  `dtt` (it mints tokens, not values).
-- `crates/dtt-driver` — the `rustc_driver` diagnostics engine (builds
-  against `rustc_private`, version-locked to the pin). Architecture: `full_project.md`
-  §`dtt-driver`; mode↔rustc-code tracker: `DIAGNOSTICS.md`. Prototype:
-  `tmp/driver-explore/proto/` (read-only canon — productization is a future
-  task; see `tasks/README.md` for current status).
-- `crates/dtt-corpus` — **temporarily removed** (2026-10-28): the crate and
-  its trybuild suite were deleted; it is to be re-created from validated
-  material only (the plan stays in `full_project.md` §`dtt-corpus`). Until
-  it returns, the use-case `dtt!` surfaces live in the `dtt-macros`
-  doctests and the kernel teeth in `dtt/src/teeth.rs`.
+- `crates/dtt` — the minimal hand-written kernel (`Type`, `InferType`,
+  `TypeCheck<T>`, `AssertEq<Rhs>`, uniform `pub mod Unit`, self-hosted
+  `pub mod Dtt` (`MetaKind`, `Meta`, `IsDtt`, `IsDttTerm`), `pub mod prelude`,
+  and regression teeth in `src/teeth.rs`). Never macro-emitted; zero
+  dependencies.
+- `crates/dtt-macros` — the `dtt!` proc-macro. Modular pipeline: `parse/`
+  (tokens → `syntax/`) → `analyze/` + `emit/` (AST → tokens); `convention.rs`
+  pins the ABI vocabulary, `diagnostics.rs` emits spanned `compile_error!`s.
+  Uses `proc-macro2` and `quote` only — **never `syn`**. No hard dependency on
+  `dtt` (it mints tokens relying on `dtt::prelude::*` in user scope).
+- `crates/dtt-corpus` — validated end-to-end corpus of **passing** compilations
+  (`src/lib.rs` split `dtt!` blocks + cross-crate `tests/pass.rs`) and
+  **failing** compilations (`tests/fail.rs` compiling every fixture in
+  `tests/ui/*.rs` against the freshly built workspace crates and asserting
+  exact rustc error codes and diagnostic substrings).
+- `crates/dtt-driver` — proactive `rustc_driver` compiler pass (gated behind
+  `--features driver`, version-locked to `1.99.1` via `src/compat.rs`). Hooks
+  `Callbacks::after_expansion` to collect `Program<'tcx>` via `Dtt::IsDtt`,
+  enforce closed-world invariants + preempt solver noise before `analysis`,
+  and wraps rustc's emitter (`DttEmitter`) for Phase 3 userspace errors.
+  Integrates with Cargo via `RUSTC_WORKSPACE_WRAPPER`.
+
+## Scratch probes (`semantics_probes/`)
+
+- `semantics_probes/` is gitignored and holds isolated multi-crate design
+  probes validated with the `.opencode/agents/semantics_probe.md` subagent.
+- Keep experimental ABI explorations in `semantics_probes/` before porting
+  validated changes into `crates/`.
 
 ## Testing structure
 
-- The `dtt-macros` crate has **no unit/golden test modules** (author
-  ruling 2026-10-28): `tests.rs` and `golden.rs` were removed. Its only
-  tests are the `lib.rs` doctests (`compile_fail` cases pin diagnostics
-  and current limitations).
-- Semantic coverage is **E2E, once `dtt-driver` lands** — not
-  syntax-pipeline unit tests inside the macro crate.
-- `dtt/src/teeth.rs` — the kernel regression teeth (compile-time
-  assertions + the crate's two unit tests).
-
-## Working protocol (tasks/)
-
-Work proceeds as one task at a time; `tasks/T*.md` are self-contained
-dispatch docs. **Current task status lives in `tasks/README.md`** (the index
-with the dependency graph and the status table) — never here. Protocol from
-`tasks/README.md`:
-
-- Subagents write **only** what the task doc's "Writes" section lists.
-- `tmp/` is read-only for product tasks.
-- The delegating agent verifies results: re-runs build/tests, checks the
-  touched-file set.
+- `crates/dtt`: compile-time assertions and unit tests in `src/teeth.rs`.
+- `crates/dtt-macros`: thin `lib.rs` doctests (empty invocation, smoke test,
+  and parse `compile_fail` cases) — no internal unit/golden test modules.
+- `crates/dtt-corpus`: full end-to-end passing suite (`tests/pass.rs`) and
+  15-fixture failing suite (`tests/fail.rs` + `tests/ui/*.rs`).
 
 ## Conventions that are easy to get wrong
 
-- Fn-traits are spelled `LSucc`/`LMax`. Probe artifacts p01–p14 use the
-  unauthorized spellings `SuccFn`/`MaxFn` — do not copy those names from old
-  probes.
-- Comments are **docstrings only** (`///`, `//!`) — no plain `//` or `/* */`
-  comments anywhere in the codebase (author ruling, 2026-10-28).
-- Not-yet-emitted node kinds (currently `theorem`/`proof` bodies) expand to
-  exactly one spanned `compile_error!` per node; an empty `dtt! {}` expands
-  to nothing. Keep those properties when touching `emit/`.
-- The (currently removed) `dtt-corpus` carried crate-level
-  `#![allow(type_alias_bounds)]` and `#![allow(non_camel_case_types)]` on
-  purpose: golden/probe spellings win over the lints — reinstate both
-  allows when the crate is re-created.
+- **The AsTrait supertrait axiom**: `{Domain}::AsTrait<...>` ALWAYS carries
+  `TypeCheck<{Domain}::AsType<...>>` as a supertrait. Never write, emit, or
+  document `AsTrait` without it.
+- **Docstrings only**: comments in Rust files must be docstrings (`///`, `//!`)
+  only — no plain `//` or `/* */` comments anywhere in the codebase.
+- **No `syn`**: `crates/dtt-macros` uses a hand-rolled parser over
+  `proc-macro2` + `quote` only.
+- **Empty `dtt! {}`** expands to nothing; malformed syntax expands to a
+  spanned `compile_error!`.
+- **`crates/dtt-corpus`** carries crate-level
+  `#![allow(non_snake_case, non_camel_case_types, type_alias_bounds)]` on
+  purpose so DTT spellings win cleanly over Rust naming/alias lints.
+- **Match scrutinees are expressions**, not restricted to bare identifiers:
+  top-level parameter matches dispatch directly on `Ind`, while expression
+  scrutinees and nested matches (in both `zfn` and `zfn as Sig`) lower through
+  `_match_k` child modules.
 
 ## Banned vocabulary and commands
 
@@ -103,7 +106,6 @@ The following shell commands are banned from usage (enforced via `opencode.json`
 - printf
 - awk
 
-`git add -A` is banned (2026-10-28 author ruling, after it swept an untracked
-file into a commit): `git add` takes explicit paths only.
+`git add -A` is banned: `git add` takes explicit paths only.
 
 File reading, searching, writing, and editing must use the opencode `Read`/`Grep`/`Write`/`Edit` tools only — never shell commands.

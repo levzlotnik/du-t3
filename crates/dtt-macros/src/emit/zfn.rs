@@ -1,734 +1,1141 @@
-//! PHASE 4 (the zfn slice) — the plan printer (T6). The probe-16 Concat
-//! subscription (the witness-in-record design, spelling 2), stamped
-//! verbatim in shape — every decision was made in `analyze/match.rs` and
-//! landed in the plan; this file only stamps the template (full_project
-//! §`dtt-macros`):
-//!
-//! - the body-minted motive key: `pub struct M; impl {Decl}::TypeMotive
-//!   for M {}` (the phantom key's witness for THIS body — the Pi has one
-//!   intro form, so no ceremony);
-//! - the input record: `pub struct InputRec<{fields}>` + the
-//!   `{Decl}::formation::Domain<{coords}>` impl (the restated term
-//!   telescope);
-//! - the arms — `Arm__{Ctor}` handlers owning THREE impls each: the kernel
-//!   `dtt::TypeFamily` hook (`InU`/`OutU` at the scrutinee's level), the
-//!   DOMAIN hook (`{Domain}::elim::TypeFamily<{Ctor} point>` with the
-//!   total-space fiber — some_thoughts step (b), the motive GAT bounds
-//!   demand it), and the DECL family (`{Decl}::TypeFamily<{coords},
-//!   InputRec<{ctor point}, {caps}>>` — the RHS lives HERE, `type Out`),
-//!   the recursive arms carrying the RECURSION CLAUSE
-//!   `where InputRec<{call args}>: {Decl}::TypeMotiveDomain<{coords}, M>`
-//!   (the p07/p08 absorber, assumed abstract, cascading concretely);
-//! - the ctor-keyed TMD impls — `type TypeInd = Arm__{Ctor}<..>`,
-//!   mirroring the motive GAT values — the recursive ones carrying the
-//!   **p16 CASCADE BOUND** (the TypeInd ATB bound check needs the family
-//!   impl, whose clause is unprovable at abstract points; rustc suggests
-//!   exactly the clause — err-pos-pass1-specform.txt);
-//! - the scrutinee's motive — `Capture<{coords}, {caps}>` wrapped by
-//!   `CapMotive<C>`, the **E0046 exhaustiveness witness** (the GATs
-//!   mirror the arm list — a missing arm detonates HERE), its recursive
-//!   GATs carrying `IH_{Binding}` (law 5) as GAT params;
-//! - the subscription: `Body<{coords}>` + `impl {Decl}::Interface` with
-//!   `type M = M;` and `Compute` the DOUBLE PROJECTION — total by
-//!   construction (the GAT param bound elaborates, law 16; the TMD/family
-//!   ATB bounds are implied, law 18 — §8a's wall is dead) — plus
-//!   `Fn = Lambda<Body>` and `Apply` (β).
-
-use std::collections::BTreeSet;
+//! Emission for clause-functions (`zfn` and `zfn as Sig`): direct clauses,
+//! pattern matches (with arbitrary scrutinee expressions and nested matches
+//! unified across both standalone `zfn` and `zfn as Sig`), `ComputeBlock`
+//! `let`-telescopes, `_struct_k` struct-literal carriers, and `Unit`-motive
+//! exhaustiveness witnesses.
 
 use proc_macro2::{Ident, Span, TokenStream};
-use quote::quote_spanned;
+use quote::{format_ident, quote, quote_spanned};
 
-use crate::convention::{self, carrier, kernel, minted, modules, traits};
-use crate::emit::shared;
-use crate::emit::spans;
-use crate::plan::zfn::{ZfnArm, ZfnClause, ZfnPlan, ZfnRhs};
-use crate::plan::zstruct::SiteBound;
+use crate::analyze::{
+    app, astrait_to_astype, capture_closure, collect_calls, detect_targs, find_typecheck_arg,
+    has_astrait, has_interface, is_type_bound, path_ts, rewrite_scope, scan_match,
+    scan_match_arms_and_ty, scan_struct_lit, single_ident, split_pat_args, split_scrut_type,
+    subst_lets, targ_names, Oblig,
+};
+use crate::diagnostics::{compile_error, Error};
+use crate::emit::{angle, impl_head, impl_head_spanned, phantom_tuple, ts_decls, where_ts};
+use crate::syntax::{Arm, Body, Let, LitItem, Match, StructLit, Zfn};
 
-/// The zfn emission — `plan -> TokenStream`, nothing else.
-pub(crate) fn emit(plan: &ZfnPlan) -> TokenStream {
-    let span = plan.span;
-    let name = &plan.name;
-
-    let core = convention::ident(carrier::CORE, span);
-    let marker = convention::ident(carrier::MARKER, span);
-    let phantom = convention::ident(carrier::PHANTOM_DATA, span);
-    let phantom_use = quote_spanned! { span => use #core::#marker::#phantom; };
-    let kernel_use = {
-        let names = kernel_imports(plan);
-        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-        shared::dtt_use(&refs, span)
-    };
-    let crate_kw = convention::ident(convention::user::CRATE, span);
-    let domain_uses = plan.imports.iter().map(|d| {
-        let dspan = d.span();
-        quote_spanned! { dspan => use #crate_kw :: #d ; }
-    });
-
-    let motive_key = key_item(plan);
-    let record = record_items(plan);
-    let arms = arms_items(plan);
-    let tmd = tmd_items(plan);
-    let witness = witness_items(plan);
-    let subscription = subscription_items(plan);
-
-    spans::item(
-        span,
-        quote_spanned! { span =>
-            #[allow(non_snake_case)]
-            #[allow(non_camel_case_types)]
-            pub mod #name {
-                #phantom_use
-                #kernel_use
-                #(#domain_uses)*
-                #motive_key
-                #record
-                #arms
-                #tmd
-                #witness
-                #subscription
-            }
-        },
-    )
-}
-
-/// The plain coord names — `U, T` (the generics/param sites).
-fn coord_names(plan: &ZfnPlan) -> Vec<Ident> {
-    plan.coords.iter().map(|c| c.name.clone()).collect()
-}
-
-/// `{name}: {bound}` — one generics entry.
-fn generic_entry(name: &Ident, bound: &SiteBound) -> TokenStream {
-    let b = shared::bound_tokens(bound);
-    quote_spanned! { name.span() => #name : #b }
-}
-
-/// `<{entries}>` — a generics list (empty ⇒ no brackets).
-fn generics(entries: &[TokenStream], span: Span) -> TokenStream {
-    if entries.is_empty() {
-        TokenStream::new()
-    } else {
-        quote_spanned! { span => <#(#entries),*> }
-    }
-}
-
-/// `<{names}>` — a bare generics list of plain params (empty ⇒ none).
-fn bare_generics(names: &[Ident]) -> TokenStream {
-    if names.is_empty() {
-        TokenStream::new()
-    } else {
-        let span = names[0].span();
-        quote_spanned! { span => <#(#names),*> }
-    }
-}
-
-/// `Name<{args}>` — an applied path from plan data.
-fn applied(head: &Ident, args: &[TokenStream], span: Span) -> TokenStream {
-    if args.is_empty() {
-        quote_spanned! { span => #head }
-    } else {
-        quote_spanned! { span => #head <#(#args),*> }
-    }
-}
-
-/// The arm handler's generic params, in emission order: the capture shape
-/// (the coords + the non-matched fields) then the ctor's pattern bindings
-/// (p16:390 — `Arm__Cons<U, T, L2, Head, Tail>`).
-fn arm_params(plan: &ZfnPlan, arm: &ZfnArm) -> Vec<Ident> {
-    plan.captures()
+/// Extract the leading token span of a `TokenStream`, falling back to `fallback`.
+fn first_span(ts: &TokenStream, fallback: Span) -> Span {
+    ts.clone()
         .into_iter()
-        .chain(arm.bindings.iter().map(|b| b.name.clone()))
-        .collect()
+        .next()
+        .map_or(fallback, |tt| tt.span())
 }
 
-/// The coord + capture generics entries — `<U: Univ, T: Type<U>, L2:
-/// List::AsTrait<U = U, T = T>>` (the captures are the non-scrutinee
-/// fields; their bounds are their fields').
-fn coord_capture_entries(plan: &ZfnPlan) -> Vec<TokenStream> {
-    let mut entries: Vec<TokenStream> = plan
-        .coords
-        .iter()
-        .map(|c| generic_entry(&c.name, &c.param_bound))
-        .collect();
-    for f in plan.fields.iter().filter(|f| !f.scrutinee) {
-        entries.push(generic_entry(&f.name, &f.bound));
-    }
-    entries
-}
-
-/// The arm's fully-bounded generics (`<U: Univ, T: Type<U>, L2:
-/// List::AsTrait<..>, Head: TypeCheck<T>, Tail: List::AsTrait<..>>`) — the
-/// coords, the captures, the ctor's bindings, all bounded (the family/TMD
-/// impls, the domain hook).
-fn arm_generics(plan: &ZfnPlan, arm: &ZfnArm) -> TokenStream {
-    let mut entries = coord_capture_entries(plan);
-    for b in &arm.bindings {
-        entries.push(generic_entry(&b.name, &b.bound));
-    }
-    generics(&entries, arm.span)
-}
-
-/// The arm's kernel-hook generics — the coords and captures bounded, the
-/// ctor's bindings BARE (p16:391 — `<U: Univ, T: Type<U>, L2:
-/// List::AsTrait<U = U, T = T>, Head, Tail>`; the hook's ATBs need no more).
-fn arm_hook_generics(plan: &ZfnPlan, arm: &ZfnArm) -> TokenStream {
-    let mut entries = coord_capture_entries(plan);
-    for b in &arm.bindings {
-        let n = &b.name;
-        entries.push(quote_spanned! { n.span() => #n });
-    }
-    generics(&entries, arm.span)
-}
-
-/// The scrutinee's level (its leading coord value — the domain AsTrait's
-/// `U`), as tokens: the arms' kernel-hook `InU`/`OutU` value.
-fn level_tokens(plan: &ZfnPlan) -> TokenStream {
-    rhs_tokens(&plan.scrutinee.coord_values[0], plan)
-}
-
-/// The ctor point — `{Domain}::{Ctor}<{coord values}, {bindings}>` (the
-/// arm's elimination point; the ctor inherits the scrutinee's coords).
-fn ctor_point(plan: &ZfnPlan, arm: &ZfnArm) -> ZfnRhs {
-    let span = arm.span;
-    let mut args: Vec<ZfnRhs> = plan.scrutinee.coord_values.clone();
-    args.extend(arm.bindings.iter().map(|b| ZfnRhs::Path {
-        segments: vec![b.name.clone()],
-        args: Vec::new(),
-        span: b.name.span(),
-    }));
-    ZfnRhs::Path {
-        segments: vec![plan.scrutinee.domain.clone(), arm.ctor.clone()],
-        args,
-        span,
+/// Extract a representative surface span for a `Body`.
+fn body_span(b: &Body, fallback: Span) -> Span {
+    match b {
+        Body::Expr(e) => first_span(e, fallback),
+        Body::Match(m) => m.span,
+        Body::Lets(lets, fin) => lets
+            .first()
+            .map_or_else(|| first_span(fin, fallback), |l| l.span),
+        Body::StructLit(sl) => sl.span,
     }
 }
 
-/// The `InputRec` application at an arm's point — per field: the scrutinee
-/// slot carries the ctor point, the rest carry the field name (the
-/// capture): `InputRec<List::Nil<U, T>, L2>` (p16:385).
-fn input_rec_at(plan: &ZfnPlan, point: &ZfnRhs) -> TokenStream {
-    let span = point.span();
-    let input_rec = convention::ident(minted::INPUT_REC, span);
-    let args: Vec<TokenStream> = plan
-        .fields
-        .iter()
-        .map(|f| {
-            if f.scrutinee {
-                rhs_tokens(point, plan)
-            } else {
-                let n = &f.name;
-                quote_spanned! { n.span() => #n }
+/// Emit the `Dtt::Meta::Interface` + `Dtt::IsDtt<Dtt::MetaKind::Zfn>`
+/// registration for top-level `zfn` (on `Ind<Args...>`) and `zfn as Sig`
+/// (on `Body`).
+fn dtt_zfn_marker(kind: &FnKind, span: Span) -> TokenStream {
+    match &kind.sig {
+        Some(_) => quote_spanned! { span =>
+            #[doc = "The body carries its DTT meta-kind."]
+            impl Dtt::Meta::Interface for Body {
+                type Kind = Dtt::MetaKind::Zfn;
             }
-        })
-        .collect();
-    applied(&input_rec, &args, span)
-}
 
-/// One recursion clause — `{InputRec app}: {Decl}::TypeMotiveDomain<{coords}, M>`
-/// (the absorber; assumed at the arm's family impl AND its TMD impl — the cascade).
-fn clause_tokens(clause: &ZfnClause, plan: &ZfnPlan) -> TokenStream {
-    let span = clause.span;
-    let decl = &plan.decl;
-    let tmd = convention::ident(traits::TYPE_MOTIVE_DOMAIN, span);
-    let m = convention::ident(minted::M, span);
-    let coords = param_tokens(&coord_names(plan));
-    let rec = {
-        let input_rec = convention::ident(minted::INPUT_REC, span);
-        let args: Vec<TokenStream> = clause.args.iter().map(|a| rhs_tokens(a, plan)).collect();
-        applied(&input_rec, &args, span)
-    };
-    quote_spanned! { span => #rec : #decl :: #tmd <#(#coords),*, #m> }
-}
-
-/// `where {clause}, {clause}` — the clause set (the absorbers / the
-/// cascade bound); empty when the arm has no recursive calls.
-fn clauses_where(arm: &ZfnArm, plan: &ZfnPlan) -> TokenStream {
-    if arm.clauses.is_empty() {
-        TokenStream::new()
-    } else {
-        let clauses: Vec<TokenStream> = arm.clauses.iter().map(|c| clause_tokens(c, plan)).collect();
-        quote_spanned! { arm.span => where #(#clauses),* }
-    }
-}
-
-/// Plain param tokens — `#name` per ident.
-fn param_tokens(params: &[Ident]) -> Vec<TokenStream> {
-    params
-        .iter()
-        .map(|p| quote_spanned! { p.span() => #p })
-        .collect()
-}
-
-/// Print a resolved RHS node — the `type Out` value and every nested expr.
-pub(crate) fn rhs_tokens(r: &ZfnRhs, plan: &ZfnPlan) -> TokenStream {
-    let span = r.span();
-    match r {
-        ZfnRhs::Path { segments, args, .. } => {
-            let p = shared::path(segments, span);
-            if args.is_empty() {
-                p
-            } else {
-                let args: Vec<TokenStream> = args.iter().map(|a| rhs_tokens(a, plan)).collect();
-                quote_spanned! { span => #p <#(#args),*> }
-            }
-        }
-        ZfnRhs::Ih(ih) => {
-            let decl = &plan.decl;
-            let tmd = convention::ident(traits::TYPE_MOTIVE_DOMAIN, span);
-            let family = convention::ident(traits::TYPE_FAMILY, span);
-            let type_ind = convention::ident(traits::TYPE_IND, span);
-            let out = convention::ident(traits::OUT, span);
-            let m = convention::ident(minted::M, span);
-            let coords = param_tokens(&coord_names(plan));
-            let rec = {
-                let input_rec = convention::ident(minted::INPUT_REC, span);
-                let args: Vec<TokenStream> = ih.args.iter().map(|a| rhs_tokens(a, plan)).collect();
-                applied(&input_rec, &args, span)
-            };
-            quote_spanned! { span =>
-                < < #rec as #decl :: #tmd <#(#coords),*, #m> > :: #type_ind
-                    as #decl :: #family <#(#coords),*, #rec> > :: #out
-            }
-        }
-    }
-}
-
-/// The kernel names the module's bounds spell UNQUALIFIED (the bound
-/// CHAIN heads — `Univ`, `Type`, `TypeCheck`), sorted (the golden's import
-/// style: `use crate::univ::{Type, TypeCheck, Univ}`). Bound ARGS print
-/// verbatim (plain names / `dtt::Lx`-qualified paths) — never imported.
-fn kernel_imports(plan: &ZfnPlan) -> Vec<String> {
-    let mut used: BTreeSet<String> = BTreeSet::new();
-    for c in &plan.coords {
-        scan_bound(&c.param_bound, &mut used);
-    }
-    for f in &plan.fields {
-        scan_bound(&f.bound, &mut used);
-    }
-    for arm in &plan.arms {
-        for b in &arm.bindings {
-            scan_bound(&b.bound, &mut used);
-        }
-    }
-    used.into_iter().collect()
-}
-
-fn scan_bound(b: &SiteBound, out: &mut BTreeSet<String>) {
-    for link in &b.chain {
-        if link.len() == 2 && link[0].to_string() == kernel::CRATE {
-            out.insert(link[1].to_string());
-        }
-    }
-}
-
-/// `pub struct M; impl {Decl}::TypeMotive for M {}` — the body-minted
-/// motive key (the phantom key's witness for THIS body, p16:357).
-fn key_item(plan: &ZfnPlan) -> TokenStream {
-    let span = plan.span;
-    let m = convention::ident(minted::M, span);
-    let decl = &plan.decl;
-    let type_motive = convention::ident(traits::TYPE_MOTIVE, span);
-    spans::item(
-        span,
-        quote_spanned! { span =>
-            pub struct #m;
-            impl #decl :: #type_motive for #m {}
+            #[doc = "The body registers with the uniform DTT discovery trait."]
+            impl Dtt::IsDtt<Dtt::MetaKind::Zfn> for Body {}
         },
+        None => {
+            let decl = ts_decls(&kind.telescope);
+            let head = impl_head(&decl);
+            let arg_names: Vec<TokenStream> =
+                kind.telescope.iter().map(|(n, _)| quote! { #n }).collect();
+            let ind_app = app(quote! { Ind }, &arg_names);
+            quote_spanned! { span =>
+                #[doc = "The input record carries its DTT meta-kind."]
+                #head Dtt::Meta::Interface for #ind_app {
+                    type Kind = Dtt::MetaKind::Zfn;
+                }
+
+                #[doc = "The input record registers with the uniform DTT discovery trait."]
+                #head Dtt::IsDtt<Dtt::MetaKind::Zfn> for #ind_app {}
+            }
+        }
+    }
+}
+
+/// Format the `__DTT_META` string for a top-level `zfn` or `zfn as Sig`.
+fn top_zfn_meta(sig: &Option<Vec<Ident>>, scrut_slot: Option<usize>) -> String {
+    let mut s = match sig {
+        Some(segs) => {
+            let p = segs
+                .iter()
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join("::");
+            format!("kind=zfn_as;sig={p}")
+        }
+        None => "kind=zfn".to_string(),
+    };
+    if let Some(slot) = scrut_slot {
+        s.push_str(&format!(";scrut_slot={slot}"));
+    }
+    s
+}
+
+/// Per-module counter state for minted child modules (`_block_k`, `_match_k`,
+/// `_struct_k`).
+struct St {
+    /// Next `_block_k` index (starts at 0).
+    block_counter: usize,
+    /// Last minted nested `_match_k` index (starts at 0, so first nested match
+    /// is `_match_1`).
+    match_counter: usize,
+    /// Next `_struct_k` index (starts at 0).
+    struct_counter: usize,
+}
+
+impl St {
+    fn new() -> Self {
+        Self {
+            block_counter: 0,
+            match_counter: 0,
+            struct_counter: 0,
+        }
+    }
+}
+
+/// Emit-facing view of a clause-function.
+struct FnKind {
+    /// Signature path when written `zfn as Sig`.
+    sig: Option<Vec<Ident>>,
+    /// Input telescope `(name, bound)` in declaration order.
+    telescope: Vec<(Ident, TokenStream)>,
+    /// Declared result bound.
+    ret: TokenStream,
+}
+
+/// Emit one `zfn` or `zfn as Sig` module.
+pub fn emit_zfn(f: &Zfn) -> TokenStream {
+    let telescope: Vec<(Ident, TokenStream)> = f
+        .args
+        .iter()
+        .map(|p| (p.name.clone(), p.bound.clone()))
+        .collect();
+    let kind = FnKind {
+        sig: f.sig.clone(),
+        telescope: telescope.clone(),
+        ret: f.ret.clone(),
+    };
+    let header = match &f.sig {
+        Some(_) => zfn_as_header_items(&kind, f.name.span()),
+        None => zfn_header_items(&kind.telescope, &kind.ret),
+    };
+    if let Body::Match(m) = &f.body {
+        if let Some(id) = single_ident(&m.scrut) {
+            if let Some(scrut_slot) = telescope.iter().position(|(n, _)| *n == id) {
+                let meta = top_zfn_meta(&f.sig, Some(scrut_slot));
+                return emit_match_module(&f.name, &kind, Some(scrut_slot), m, 0, &f.uses, &meta);
+            }
+        }
+    }
+    let mut st = St::new();
+    let (out, obligs, mods) = match lower_body(&f.body, &kind, &telescope, &mut st) {
+        Ok(v) => v,
+        Err(e) => return e.into_compile_error(),
+    };
+    let bspan = body_span(&f.body, f.name.span());
+    let clause = render_direct_clause(&kind, &out, &obligs, bspan);
+    let module_doc = match &f.sig {
+        Some(sig) => {
+            let sig_name = sig
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+                .join("::");
+            format!(
+                "The {} clause-function: a zfn against the {sig_name} signature, lowered onto a local body.",
+                f.name
+            )
+        }
+        None => format!(
+            "The {} clause-function: lowered from its zfn into Eval clauses.",
+            f.name
+        ),
+    };
+    let meta = top_zfn_meta(&f.sig, None);
+    let marker = dtt_zfn_marker(&kind, f.name.span());
+    wrap_zfn_module(
+        &f.name,
+        f.name.span(),
+        &module_doc,
+        false,
+        &meta,
+        Some(&marker),
+        &f.uses,
+        &header,
+        None,
+        &[clause],
+        &mods,
     )
 }
 
-/// `pub struct InputRec<{fields}>` + the `{Decl}::formation::Domain<{coords}>`
-/// impl (the restated term telescope as the record, p16:361-367).
-fn record_items(plan: &ZfnPlan) -> TokenStream {
-    let span = plan.span;
-    let phantom = convention::ident(carrier::PHANTOM_DATA, span);
-    let input_rec = convention::ident(minted::INPUT_REC, span);
-    let field_names: Vec<Ident> = plan.fields.iter().map(|f| f.name.clone()).collect();
-    let field_generics = bare_generics(&field_names);
-    let carrier = shared::carrier_ty(&field_names, span);
-    let struct_item = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub struct #input_rec #field_generics (#phantom < #carrier >);
-        },
-    );
-
-    let decl = &plan.decl;
-    let formation_m = convention::ident(modules::FORMATION, span);
-    let domain = convention::ident(traits::DOMAIN, span);
-    let mut entries: Vec<TokenStream> = plan
-        .coords
+/// Emit the standalone `zfn` header: `Domain<TArgs...>`, `Eval<TArgs...>`,
+/// `Ind<AllArgs...>`, and `Call<AllArgs...>`.
+fn zfn_header_items(telescope: &[(Ident, TokenStream)], ret: &TokenStream) -> TokenStream {
+    let targ_idents: Vec<Ident> = telescope
         .iter()
-        .map(|c| generic_entry(&c.name, &c.param_bound))
+        .filter(|(_, b)| is_type_bound(b))
+        .map(|(n, _)| n.clone())
         .collect();
-    for f in &plan.fields {
-        entries.push(generic_entry(&f.name, &f.bound));
-    }
-    let impl_generics = generics(&entries, span);
-    let domain_app = {
-        let d = applied(&domain, &param_tokens(&coord_names(plan)), span);
-        quote_spanned! { span => #formation_m :: #d }
-    };
-    let self_ty = applied(&input_rec, &param_tokens(&field_names), span);
-    let atbs = plan
-        .fields
+    let others: Vec<(Ident, TokenStream)> = telescope
         .iter()
-        .map(|f| {
-            let n = &f.name;
-            quote_spanned! { n.span() => type #n = #n; }
-        })
-        .collect::<TokenStream>();
-    let impl_item = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl #impl_generics #decl :: #domain_app for #self_ty {
-                #atbs
-            }
-        },
-    );
-    quote_spanned! { span => #struct_item #impl_item }
-}
-
-/// One arm's items — the handler struct + its three impls (the kernel
-/// hook, the domain hook, the decl family with the RHS + the clauses).
-fn arm_item(plan: &ZfnPlan, arm: &ZfnArm) -> TokenStream {
-    let span = arm.span;
-    let phantom = convention::ident(carrier::PHANTOM_DATA, span);
-    let params = arm_params(plan, arm);
-    let arm_name = convention::minted::arm(&arm.ctor.to_string(), span);
-    let carrier = shared::carrier_ty(&params, span);
-    let params_generics = bare_generics(&params);
-    let param_apps = param_tokens(&params);
-    let self_ty = applied(&arm_name, &param_apps, span);
-    let point = ctor_point(plan, arm);
-    let struct_item = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub struct #arm_name #params_generics (#phantom < #carrier >);
-        },
-    );
-
-    let dtt = convention::ident(kernel::CRATE, span);
-    let kfamily = convention::ident(kernel::TYPE_FAMILY, span);
-    let in_u = convention::ident(kernel::IN_U, span);
-    let out_u = convention::ident(kernel::OUT_U, span);
-    let hook_generics = arm_hook_generics(plan, arm);
-    let level = level_tokens(plan);
-    let hook_item = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl #hook_generics #dtt :: #kfamily for #self_ty {
-                type #in_u = #level;
-                type #out_u = #level;
-            }
-        },
-    );
-
-    let domain = &plan.scrutinee.domain;
-    let elim_m = convention::ident(modules::ELIM, span);
-    let hook_family = convention::ident(traits::TYPE_FAMILY, span);
-    let dfiber = convention::ident(kernel::TYPE_ATB, span);
-    let family_generics = arm_generics(plan, arm);
-    let point_tokens = rhs_tokens(&point, plan);
-    let fiber = {
-        let as_type = convention::ident(traits::AS_TYPE, span);
-        let args: Vec<TokenStream> = plan
-            .scrutinee
-            .coord_values
-            .iter()
-            .map(|v| rhs_tokens(v, plan))
-            .collect();
-        quote_spanned! { span => #domain :: #as_type <#(#args),*> }
-    };
-    let domain_item = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl #family_generics #domain :: #elim_m :: #hook_family < #point_tokens >
-                for #self_ty
-            {
-                type #dfiber = #fiber;
-            }
-        },
-    );
-
-    let decl = &plan.decl;
-    let decl_family = convention::ident(traits::TYPE_FAMILY, span);
-    let out = convention::ident(traits::OUT, span);
-    let coords = param_tokens(&coord_names(plan));
-    let rec_at_point = input_rec_at(plan, &point);
-    let where_clause = clauses_where(arm, plan);
-    let rhs = rhs_tokens(&arm.rhs, plan);
-    let family_item = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl #family_generics #decl :: #decl_family <#(#coords),*, #rec_at_point>
-                for #self_ty
-            #where_clause
-            {
-                type #out = #rhs;
-            }
-        },
-    );
-
-    quote_spanned! { span => #struct_item #hook_item #domain_item #family_item }
-}
-
-/// The arms — one item group per ctor, in arm order (p16:370-417).
-fn arms_items(plan: &ZfnPlan) -> TokenStream {
-    let mut out = TokenStream::new();
-    for arm in &plan.arms {
-        out.extend(arm_item(plan, arm));
-    }
-    out
-}
-
-/// The ctor-keyed TMD impls — `type TypeInd = Arm__{Ctor}<..>`, mirroring
-/// the motive GAT values; the recursive arms carry the CASCADE BOUND (the
-/// same clause set — the TypeInd ATB bound check needs the family impl,
-/// p16:420-436).
-fn tmd_items(plan: &ZfnPlan) -> TokenStream {
-    let span = plan.span;
-    let decl = &plan.decl;
-    let tmd = convention::ident(traits::TYPE_MOTIVE_DOMAIN, span);
-    let type_ind = convention::ident(traits::TYPE_IND, span);
-    let m = convention::ident(minted::M, span);
-    let coords = param_tokens(&coord_names(plan));
-
-    let mut out = TokenStream::new();
-    for arm in &plan.arms {
-        let a_span = arm.span;
-        let generics = arm_generics(plan, arm);
-        let point = ctor_point(plan, arm);
-        let self_rec = input_rec_at(plan, &point);
-        let where_clause = clauses_where(arm, plan);
-        let arm_app = {
-            let arm_name = convention::minted::arm(&arm.ctor.to_string(), a_span);
-            applied(&arm_name, &param_tokens(&arm_params(plan, arm)), a_span)
-        };
-        out.extend(spans::item(
-            a_span,
-            quote_spanned! { a_span =>
-                impl #generics #decl :: #tmd <#(#coords),*, #m> for #self_rec
-                #where_clause
-                {
-                    type #type_ind = #arm_app;
-                }
-            },
-        ));
-    }
-    out
-}
-
-/// The scrutinee's motive — `Capture<{coords}, {caps}>` + `CapMotive<C>` +
-/// the `{Domain}::elim::TypeMotive<{coord values}>` impl with one GAT per
-/// arm (the E0046 EXHAUSTIVENESS WITNESS — a missing arm detonates here;
-/// nothing consumes it: the arms implement the decl family directly,
-/// p16:442-451).
-fn witness_items(plan: &ZfnPlan) -> TokenStream {
-    let span = plan.scrutinee.span;
-    let phantom = convention::ident(carrier::PHANTOM_DATA, span);
-    let capture = convention::ident(minted::CAPTURE, span);
-    let cap_motive = convention::ident(minted::CAP_MOTIVE, span);
-    let cap_param = convention::ident(minted::CAP_PARAM, span);
-
-    let capture_params: Vec<Ident> = plan.captures();
-    let capture_carrier = shared::carrier_ty(&capture_params, span);
-    let capture_generics = bare_generics(&capture_params);
-    let capture_item = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub struct #capture #capture_generics (#phantom < #capture_carrier >);
-        },
-    );
-
-    let cap_item = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub struct #cap_motive < #cap_param > (
-                #phantom < fn () -> #cap_param >
-            );
-        },
-    );
-
-    let domain = &plan.scrutinee.domain;
-    let elim_m = convention::ident(modules::ELIM, span);
-    let motive = convention::ident(traits::TYPE_MOTIVE, span);
-    let impl_generics = generics(&coord_capture_entries(plan), span);
-    let motive_head = {
-        let args: Vec<TokenStream> = plan
-            .scrutinee
-            .coord_values
-            .iter()
-            .map(|v| rhs_tokens(v, plan))
-            .collect();
-        let m = applied(&motive, &args, span);
-        quote_spanned! { span => #domain :: #elim_m :: #m }
-    };
-    let cap_app = {
-        let cap = applied(&capture, &param_tokens(&capture_params), span);
-        quote_spanned! { span => #cap_motive < #cap > }
-    };
-
-    let mut gats = TokenStream::new();
-    for arm in &plan.arms {
-        let a_span = arm.span;
-        let gat_name = &arm.ctor;
-        let mut gat_params: Vec<TokenStream> = arm
-            .bindings
-            .iter()
-            .map(|b| generic_entry(&b.name, &b.bound))
-            .collect();
-        for b in arm.bindings.iter().filter(|b| b.recursive) {
-            let ih = convention::minted::ih(&b.name.to_string(), b.name.span());
-            let hook = convention::ident(traits::TYPE_FAMILY, b.name.span());
-            let arg = &b.name;
-            gat_params.push(
-                quote_spanned! { b.name.span() =>
-                    #ih : #domain :: #elim_m :: #hook < #arg >
-                },
-            );
-        }
-        let gat_list = if gat_params.is_empty() {
-            TokenStream::new()
-        } else {
-            quote_spanned! { a_span => <#(#gat_params),*> }
-        };
-        let arm_name = convention::minted::arm(&arm.ctor.to_string(), a_span);
-        let arm_app = applied(&arm_name, &param_tokens(&arm_params(plan, arm)), a_span);
-        gats.extend(spans::item(
-            a_span,
-            quote_spanned! { a_span => type #gat_name #gat_list = #arm_app; },
-        ));
-    }
-
-    let any_ih = plan
-        .arms
-        .iter()
-        .any(|arm| arm.bindings.iter().any(|b| b.recursive));
-    let allow = if any_ih {
-        quote_spanned! { span => #[allow(non_camel_case_types)] }
-    } else {
-        TokenStream::new()
-    };
-
-    let motive_item = spans::item(
-        span,
-        quote_spanned! { span =>
-            #allow
-            impl #impl_generics #motive_head for #cap_app {
-                #gats
-            }
-        },
-    );
-
-    quote_spanned! { span => #capture_item #cap_item #motive_item }
-}
-
-/// The subscription — `Body<{coords}>` + `impl {Decl}::Interface` with the
-/// DOUBLE PROJECTION `Compute` (total by construction — the GAT param
-/// bound elaborates, law 16; the TMD/family ATB bounds are implied, law
-/// 18), plus `Fn = Lambda<Body>` and `Apply` (β — the call surface),
-/// p16:454-468.
-fn subscription_items(plan: &ZfnPlan) -> TokenStream {
-    let span = plan.span;
-    let phantom = convention::ident(carrier::PHANTOM_DATA, span);
-    let body = convention::ident(minted::BODY, span);
-    let decl = &plan.decl;
-    let coords = coord_names(plan);
-    let coord_tokens = param_tokens(&coords);
-
-    let body_carrier = shared::carrier_ty(&coords, span);
-    let body_struct_generics = {
-        let entries: Vec<TokenStream> = plan
-            .coords
-            .iter()
-            .map(|c| generic_entry(&c.name, &c.param_bound))
-            .collect();
-        generics(&entries, span)
-    };
-    let body_generics = bare_generics(&coords);
-    let body_item = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub struct #body #body_struct_generics (#phantom < #body_carrier >);
-        },
-    );
-
-    let interface = convention::ident(traits::INTERFACE, span);
-    let m = convention::ident(minted::M, span);
-    let compute = convention::ident(traits::COMPUTE, span);
-    let tmd = convention::ident(traits::TYPE_MOTIVE_DOMAIN, span);
-    let type_ind = convention::ident(traits::TYPE_IND, span);
-    let family = convention::ident(traits::TYPE_FAMILY, span);
-    let out = convention::ident(traits::OUT, span);
-    let input = convention::ident(minted::INPUT, span);
-    let iface_generics = {
-        let entries: Vec<TokenStream> = plan
-            .coords
-            .iter()
-            .map(|c| generic_entry(&c.name, &c.param_bound))
-            .collect();
-        generics(&entries, span)
-    };
-    let body_app = applied(&body, &coord_tokens, span);
-    let coord_atbs = plan
-        .coords
-        .iter()
-        .map(|c| {
-            let n = &c.name;
-            quote_spanned! { n.span() => type #n = #n; }
-        })
-        .collect::<TokenStream>();
-    let iface_item = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl #iface_generics #decl :: #interface for #body_app {
-                #coord_atbs
-                type #m = #m;
-                type #compute < #input : #decl :: #tmd <#(#coord_tokens),*, #m> > =
-                    < < #input as #decl :: #tmd <#(#coord_tokens),*, #m> > :: #type_ind
-                        as #decl :: #family <#(#coord_tokens),*, #input> > :: #out;
-            }
-        },
-    );
-
-    let fn_name = convention::ident(minted::FN, span);
-    let lambda = convention::ident(traits::LAMBDA, span);
-    let body_in_lambda = applied(&body, &coord_tokens, span);
-    let fn_item = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub type #fn_name #body_generics = #decl :: #lambda < #body_in_lambda >;
-        },
-    );
-
-    let apply = convention::ident(minted::APPLY, span);
-    let as_trait = convention::ident(traits::AS_TRAIT, span);
-    let input_rec = convention::ident(minted::INPUT_REC, span);
-    let field_tokens: Vec<TokenStream> = plan
-        .fields
-        .iter()
-        .map(|f| {
-            let n = &f.name;
-            quote_spanned! { n.span() => #n }
-        })
+        .filter(|(_, b)| !is_type_bound(b))
+        .cloned()
         .collect();
-    let rec_app = applied(&input_rec, &field_tokens, span);
-    let fn_app = applied(&fn_name, &coord_tokens, span);
-    let apply_generics = bare_generics(
-        &coords
+    let targs: Vec<TokenStream> = targ_idents.iter().map(|n| quote! { #n }).collect();
+    let targ_decl = ts_decls(
+        &targ_idents
             .iter()
-            .chain(plan.fields.iter().map(|f| &f.name))
-            .cloned()
+            .map(|n| (n.clone(), quote! { Type }))
             .collect::<Vec<_>>(),
     );
-    let apply_item = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub type #apply #apply_generics =
-                < #fn_app as #decl :: #as_trait > :: #compute < #rec_app >;
-        },
-    );
 
-    quote_spanned! { span => #body_item #iface_item #fn_item #apply_item }
+    let other_names: Vec<Ident> = others.iter().map(|(n, _)| n.clone()).collect();
+    let domain_items: Vec<TokenStream> = others
+        .iter()
+        .enumerate()
+        .map(|(i, (n, b))| {
+            let earlier = &other_names[..i];
+            let b = rewrite_scope(b, earlier);
+            quote! { type #n: #b; }
+        })
+        .collect();
+    let ret_rw = rewrite_scope(ret, &other_names);
+
+    let domain_def = if targ_idents.is_empty() {
+        quote! { Domain }
+    } else {
+        quote! { Domain<#targ_decl> }
+    };
+    let domain_ref = app(quote! { Domain }, &targs);
+    let eval_def = if targ_idents.is_empty() {
+        quote! { Eval }
+    } else {
+        quote! { Eval<#targ_decl> }
+    };
+    let eval_ref = app(quote! { Eval }, &targs);
+
+    let decl = ts_decls(telescope);
+    let arg_names: Vec<TokenStream> = telescope.iter().map(|(n, _)| quote! { #n }).collect();
+    let ind_app = app(quote! { Ind }, &arg_names);
+    let ind_struct = if telescope.is_empty() {
+        quote! {
+            #[doc = "The canonical input record."]
+            pub struct Ind;
+        }
+    } else {
+        let tuple = phantom_tuple(&arg_names);
+        quote! {
+            #[doc = "The canonical input record."]
+            pub struct Ind<#decl>(::core::marker::PhantomData<fn() -> #tuple>);
+        }
+    };
+    let domain_impl_items: Vec<TokenStream> = others
+        .iter()
+        .map(|(n, _)| quote! { type #n = #n; })
+        .collect();
+    let head = impl_head(&decl);
+    quote! {
+        #[doc = "The input telescope: the `Type` parameters as generic trait parameters, the rest as associated types."]
+        pub trait #domain_def {
+            #(#domain_items)*
+        }
+
+        #[doc = "The function-space judgement."]
+        pub trait #eval_def: #domain_ref {
+            #[doc = "The output judgement."]
+            type Out: #ret_rw;
+        }
+
+        #ind_struct
+
+        #[doc = "The record is a substitution for the telescope."]
+        #head #domain_ref for #ind_app {
+            #(#domain_impl_items)*
+        }
+
+        #[doc = "The public ABI."]
+        pub type Call<#decl> = <#ind_app as #eval_ref>::Out;
+    }
+}
+
+/// Emit the `zfn as Sig` header: orphan-safe `Body`, `Sig::Interface`,
+/// `AsTerm`, re-exported `Ind`, local `Eval` bridge trait + blanket, and
+/// `Call` routed through the local bridge so its WF obligation matches
+/// `Name::Ind<Args...>: Name::Eval<TArgs...>` verbatim.
+fn zfn_as_header_items(kind: &FnKind, span: Span) -> TokenStream {
+    let sig_segs = match &kind.sig {
+        Some(s) => s,
+        None => return compile_error(span, "dtt!: the as-form header requires a signature"),
+    };
+    let sig = path_ts(sig_segs);
+    let telescope = &kind.telescope;
+    let targ_idents: Vec<Ident> = telescope
+        .iter()
+        .filter(|(_, b)| is_type_bound(b))
+        .map(|(n, _)| n.clone())
+        .collect();
+    let other_names: Vec<Ident> = telescope
+        .iter()
+        .filter(|(_, b)| !is_type_bound(b))
+        .map(|(n, _)| n.clone())
+        .collect();
+    let targs: Vec<TokenStream> = targ_idents.iter().map(|n| quote! { #n }).collect();
+    let targ_decl = ts_decls(
+        &targ_idents
+            .iter()
+            .map(|n| (n.clone(), quote! { Type }))
+            .collect::<Vec<_>>(),
+    );
+    let targ_generics = angle(&targ_decl);
+    let arg_names: Vec<TokenStream> = telescope.iter().map(|(n, _)| quote! { #n }).collect();
+    let all_decls = ts_decls(telescope);
+    let ret_rw = rewrite_scope(&kind.ret, &other_names);
+
+    let iface_ref = app(quote! { #sig::Interface }, &targs);
+    let lam_args: Vec<TokenStream> = targs
+        .iter()
+        .cloned()
+        .chain(std::iter::once(quote! { Body }))
+        .collect();
+    let lambda_body = app(quote! { #sig::Lambda }, &lam_args);
+    let domain_ref = app(quote! { #sig::Domain }, &targs);
+    let eval_local = app(quote! { Eval }, &targs);
+    let input_ident = Ident::new("Input", Span::call_site());
+    let sig_eval_args: Vec<TokenStream> = targs
+        .iter()
+        .cloned()
+        .chain(std::iter::once(quote! { #input_ident }))
+        .collect();
+    let sig_eval_input = app(quote! { #sig::Eval }, &sig_eval_args);
+    let ind_full = app(quote! { #sig::Ind }, &arg_names);
+
+    let t_impl_head = impl_head(&targ_decl);
+    let blanket_decl = ts_decls(
+        &targ_idents
+            .iter()
+            .map(|n| (n.clone(), quote! { Type }))
+            .chain(std::iter::once((input_ident.clone(), domain_ref.clone())))
+            .collect::<Vec<_>>(),
+    );
+    let blanket_head = impl_head(&blanket_decl);
+
+    quote! {
+        #[doc = "The clause-function body — a local type, so the interface and clause impls are orphan-safe in any crate."]
+        pub struct Body;
+
+        #[doc = "The body implements the signature's interface."]
+        #t_impl_head #iface_ref for Body {}
+
+        #[doc = "The clause-function as a term of the signature domain."]
+        pub type AsTerm #targ_generics = #lambda_body;
+
+        #[doc = "The canonical input record — re-exported so the direct-call convention matches standalone clause-functions."]
+        pub use #sig::Ind;
+
+        #[doc = "The function-space judgement: the direct-call bridge."]
+        pub trait Eval #targ_generics : #domain_ref {
+            #[doc = "The output judgement."]
+            type Out: #ret_rw;
+        }
+
+        #[doc = "Every input that carries the signature's telescope forwards to the body."]
+        #blanket_head #eval_local for #input_ident
+        where
+            Body: #sig_eval_input,
+        {
+            type Out = <Body as #sig_eval_input>::Out;
+        }
+
+        #[doc = "The public ABI: direct call onto the input record through the local bridge."]
+        pub type Call<#all_decls> = <#ind_full as #eval_local>::Out;
+    }
+}
+
+/// Render the single clause of a non-direct-param-match body.
+fn render_direct_clause(
+    kind: &FnKind,
+    out: &TokenStream,
+    obligs: &[Oblig],
+    span: Span,
+) -> TokenStream {
+    let decl = ts_decls(&kind.telescope);
+    let head = impl_head_spanned(&decl, span);
+    let where_clause = where_ts(obligs);
+    let names: Vec<TokenStream> = kind.telescope.iter().map(|(n, _)| quote! { #n }).collect();
+    let targs = targ_names(&kind.telescope);
+    match &kind.sig {
+        None => {
+            let eval_path = app(quote! { Eval }, &targs);
+            let ind_app = app(quote! { Ind }, &names);
+            quote_spanned! { span =>
+                #[doc = "The single clause: the body; callee obligations ride the where-clauses."]
+                #head #eval_path for #ind_app #where_clause {
+                    type Out = #out;
+                }
+            }
+        }
+        Some(sig_segs) => {
+            let sig = path_ts(sig_segs);
+            let ind = app(quote! { #sig::Ind }, &names);
+            let ev_args: Vec<TokenStream> = targs
+                .iter()
+                .cloned()
+                .chain(std::iter::once(ind))
+                .collect();
+            let ev = app(quote! { #sig::Eval }, &ev_args);
+            quote_spanned! { span =>
+                #[doc = "The single clause: the body; callee obligations ride the where-clauses."]
+                #head #ev for Body #where_clause {
+                    type Out = #out;
+                }
+            }
+        }
+    }
+}
+
+/// Wrap header, optional marker, metadata, optional witness, clauses, and child
+/// modules in a `pub mod`.
+#[allow(clippy::too_many_arguments)]
+fn wrap_zfn_module(
+    module: &Ident,
+    span: Span,
+    module_doc: &str,
+    hidden: bool,
+    meta: &str,
+    marker: Option<&TokenStream>,
+    uses: &[TokenStream],
+    header: &TokenStream,
+    witness: Option<&TokenStream>,
+    clauses: &[TokenStream],
+    child_mods: &[TokenStream],
+) -> TokenStream {
+    let use_items: Vec<TokenStream> = uses.iter().map(|u| quote! { use #u; }).collect();
+    let doc_hidden = if hidden {
+        quote! { #[doc(hidden)] }
+    } else {
+        TokenStream::new()
+    };
+    quote_spanned! { span =>
+        #[doc = #module_doc]
+        #doc_hidden
+        pub mod #module {
+            use super::*;
+            #(#use_items)*
+
+            #[doc(hidden)]
+            pub const __DTT_META: &str = #meta;
+
+            #marker
+
+            #header
+
+            #witness
+
+            #(#clauses)*
+
+            #(#child_mods)*
+        }
+    }
+}
+
+/// Emit a module owning the clauses of one match (the `zfn` module itself for
+/// match 0, or a `_match_k` child module for nested / expression-scrutinee
+/// matches).
+fn emit_match_module(
+    module: &Ident,
+    kind: &FnKind,
+    scrut_slot: Option<usize>,
+    m: &Match,
+    match_idx: usize,
+    uses: &[TokenStream],
+    meta: &str,
+) -> TokenStream {
+    let header = match &kind.sig {
+        Some(_) => zfn_as_header_items(kind, module.span()),
+        None => zfn_header_items(&kind.telescope, &kind.ret),
+    };
+    let witness = emit_witness(m, match_idx, &kind.telescope);
+
+    let mut st = St::new();
+    let mut clauses: Vec<TokenStream> = Vec::new();
+    let mut child_mods: Vec<TokenStream> = Vec::new();
+    for (i, arm) in m.arms.iter().enumerate() {
+        let clause = match emit_clause(kind, scrut_slot, &m.ty, m.span, arm, &mut st, &mut child_mods)
+        {
+            Ok(c) => c,
+            Err(e) => e.into_compile_error(),
+        };
+        let ctor_name = arm
+            .ctor
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+            .join("::");
+        let doc = format!("Clause {}: the `{ctor_name}` arm.", i + 1);
+        clauses.push(quote_spanned! { arm.span =>
+            #[doc = #doc]
+            #clause
+        });
+    }
+
+    let module_doc = if match_idx == 0 {
+        match &kind.sig {
+            Some(sig) => {
+                let sig_name = sig
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect::<Vec<_>>()
+                    .join("::");
+                format!(
+                    "The {module} clause-function: a zfn against the {sig_name} signature, lowered from its match onto the local body."
+                )
+            }
+            None => format!(
+                "The {module} clause-function: lowered from its zfn match into Eval clauses."
+            ),
+        }
+    } else {
+        format!(
+            "The nested match {match_idx}: a local clause-function over the scrutinee and captures."
+        )
+    };
+    let mod_span = if match_idx == 0 {
+        module.span()
+    } else {
+        m.span
+    };
+    let marker = (match_idx == 0).then(|| dtt_zfn_marker(kind, module.span()));
+    wrap_zfn_module(
+        module,
+        mod_span,
+        &module_doc,
+        match_idx > 0,
+        meta,
+        marker.as_ref(),
+        uses,
+        &header,
+        Some(&witness),
+        &clauses,
+        &child_mods,
+    )
+}
+
+/// Emit one clause impl for one match arm.
+fn emit_clause(
+    kind: &FnKind,
+    scrut_slot: Option<usize>,
+    scrut_ty: &TokenStream,
+    match_span: Span,
+    arm: &Arm,
+    st: &mut St,
+    child_mods: &mut Vec<TokenStream>,
+) -> Result<TokenStream, Error> {
+    if split_scrut_type(scrut_ty).is_none() {
+        return Err(Error::new(
+            match_span,
+            "dtt!: scrutinee type must be `Domain::AsTrait<...>`",
+        ));
+    }
+    let (bare, typed) = split_pat_args(&arm.args);
+    let telescope = &kind.telescope;
+    let others: Vec<(Ident, TokenStream)> = match scrut_slot {
+        Some(s) => telescope
+            .iter()
+            .enumerate()
+            .filter(|(slot, _)| *slot != s)
+            .map(|(_, (n, b))| (n.clone(), b.clone()))
+            .collect(),
+        None => telescope.to_vec(),
+    };
+    let all_generics: Vec<(Ident, TokenStream)> =
+        typed.iter().cloned().chain(others.clone()).collect();
+    let gen_decl = ts_decls(&all_generics);
+
+    let ctor_ts = path_ts(&arm.ctor);
+    let mut ctor_args: Vec<TokenStream> = bare;
+    for (n, _) in &typed {
+        ctor_args.push(quote! { #n });
+    }
+    let ctor_app = app(ctor_ts, &ctor_args);
+    let mut ind_args: Vec<TokenStream> = Vec::new();
+    for (slot, (n, _)) in telescope.iter().enumerate() {
+        if Some(slot) == scrut_slot {
+            ind_args.push(ctor_app.clone());
+        } else {
+            ind_args.push(quote! { #n });
+        }
+    }
+
+    let mut ambient: Vec<(Ident, TokenStream)> = others;
+    ambient.extend(typed);
+    let (out, obligs, mut mods) = lower_body(&arm.body, kind, &ambient, st)?;
+    child_mods.append(&mut mods);
+
+    let arm_span = arm.span;
+    let head = impl_head_spanned(&gen_decl, arm_span);
+    let where_clause = where_ts(&obligs);
+    let targs = targ_names(telescope);
+    let out_item = quote_spanned! { arm.rhs_span => type Out = #out; };
+    Ok(match &kind.sig {
+        None => {
+            let eval_path = app(quote! { Eval }, &targs);
+            let ind_instance = app(quote! { Ind }, &ind_args);
+            quote_spanned! { arm_span =>
+                #head #eval_path for #ind_instance #where_clause {
+                    #out_item
+                }
+            }
+        }
+        Some(sig_segs) => {
+            let sig = path_ts(sig_segs);
+            let ind = app(quote! { #sig::Ind }, &ind_args);
+            let ev_args: Vec<TokenStream> = targs
+                .iter()
+                .cloned()
+                .chain(std::iter::once(ind))
+                .collect();
+            let ev = app(quote! { #sig::Eval }, &ev_args);
+            quote_spanned! { arm_span =>
+                #head #ev for Body #where_clause {
+                    #out_item
+                }
+            }
+        }
+    })
+}
+
+/// Lower any body form (expression, nested or expression-scrutinee match,
+/// `let` compute block, or struct literal) to `(output_expr, obligations,
+/// child_modules)`.
+fn lower_body(
+    b: &Body,
+    kind: &FnKind,
+    ambient: &[(Ident, TokenStream)],
+    st: &mut St,
+) -> Result<(TokenStream, Vec<Oblig>, Vec<TokenStream>), Error> {
+    match b {
+        Body::Expr(e) => Ok((e.clone(), collect_calls(e, ambient), Vec::new())),
+        Body::Match(inner) => lower_nested_match(inner, kind, ambient, st),
+        Body::Lets(lets, fin) => {
+            if lets.is_empty() {
+                return Ok((fin.clone(), collect_calls(fin, ambient), Vec::new()));
+            }
+            Ok(lower_block(lets, fin, ambient, &kind.ret, st))
+        }
+        Body::StructLit(sl) => Ok(lower_struct_lit(sl, ambient, st)),
+    }
+}
+
+/// Lower a nested match or a match whose scrutinee is an arbitrary expression
+/// into a standalone child `_match_k` module. Works uniformly inside both
+/// standalone `zfn` and `zfn as Sig`.
+fn lower_nested_match(
+    inner: &Match,
+    kind: &FnKind,
+    ambient: &[(Ident, TokenStream)],
+    st: &mut St,
+) -> Result<(TokenStream, Vec<Oblig>, Vec<TokenStream>), Error> {
+    let k = st.match_counter + 1;
+    st.match_counter = k;
+    let module = format_ident!("_match_{}", k);
+
+    let ambient_ident = single_ident(&inner.scrut)
+        .filter(|id| ambient.iter().any(|(n, _)| n == id));
+
+    let (telescope, scrut_slot, out_args, mut obligs, match_meta) = match ambient_ident {
+        Some(scrut_id) => {
+            let mut scan = scan_match(inner);
+            scan.extend(kind.ret.clone());
+            scan.extend(quote! { #scrut_id });
+            let telescope = capture_closure(&scan, ambient);
+            let scrut_slot = telescope
+                .iter()
+                .position(|(n, _)| n == &scrut_id)
+                .ok_or_else(|| {
+                    Error::new(inner.span, "dtt!: match scrutinee identifier not in scope")
+                })?;
+            let out_args: Vec<TokenStream> =
+                telescope.iter().map(|(n, _)| quote! { #n }).collect();
+            let meta = format!("kind=match;mode=nested;scrut={scrut_id};scrut_slot={scrut_slot}");
+            (telescope, scrut_slot, out_args, Vec::new(), meta)
+        }
+        None => {
+            let scrut_obligs = collect_calls(&inner.scrut, ambient);
+            let mut scan = scan_match_arms_and_ty(inner);
+            scan.extend(kind.ret.clone());
+            let mut telescope = capture_closure(&scan, ambient);
+            let scrut_param = Ident::new("__Scrut", inner.span);
+            let mut out_args: Vec<TokenStream> =
+                telescope.iter().map(|(n, _)| quote! { #n }).collect();
+            let scrut_slot = telescope.len();
+            telescope.push((scrut_param, inner.ty.clone()));
+            out_args.push(inner.scrut.clone());
+            let scrut_str = inner.scrut.to_string().replace(['\n', ';'], " ");
+            let meta = format!("kind=match;mode=expr_scrut;scrut={scrut_str};scrut_slot={scrut_slot}");
+            (telescope, scrut_slot, out_args, scrut_obligs, meta)
+        }
+    };
+
+    let inner_kind = FnKind {
+        sig: None,
+        telescope: telescope.clone(),
+        ret: kind.ret.clone(),
+    };
+    let module_ts = emit_match_module(
+        &module,
+        &inner_kind,
+        Some(scrut_slot),
+        inner,
+        k,
+        &[],
+        &match_meta,
+    );
+    let out = app(quote! { #module::Call }, &out_args);
+    let targs = targ_names(&telescope);
+    let ind = app(quote! { #module::Ind }, &out_args);
+    let ev = app(quote! { #module::Eval }, &targs);
+    obligs.push(Oblig {
+        pred: quote! { #ind: #ev },
+    });
+    Ok((out, obligs, vec![module_ts]))
+}
+
+/// Lower a struct literal into an anonymous `_struct_k` carrier module and
+/// evaluate to `Dom::Data<TArgs..., _struct_k::Carrier<Caps...>>`.
+fn lower_struct_lit(
+    sl: &StructLit,
+    ambient: &[(Ident, TokenStream)],
+    st: &mut St,
+) -> (TokenStream, Vec<Oblig>, Vec<TokenStream>) {
+    let k = st.struct_counter;
+    st.struct_counter = k + 1;
+    let module = format_ident!("_struct_{}", k);
+
+    let scan = scan_struct_lit(sl);
+    let caps = capture_closure(&scan, ambient);
+
+    let mut rhs_obligs: Vec<Oblig> = Vec::new();
+    for item in &sl.items {
+        let rhs = match item {
+            LitItem::Type { rhs, .. } => rhs,
+            LitItem::Const { rhs, .. } => rhs,
+            LitItem::Fn { body, .. } => body,
+        };
+        rhs_obligs.extend(collect_calls(rhs, ambient));
+    }
+
+    let cap_names: Vec<TokenStream> = caps.iter().map(|(n, _)| quote! { #n }).collect();
+    let dom = path_ts(&sl.dom);
+    let carrier = app(quote! { #module::Carrier }, &cap_names);
+    let mut data_args: Vec<TokenStream> = sl.targs.clone();
+    data_args.push(carrier.clone());
+    let data = app(quote! { #dom::Data }, &data_args);
+
+    let iface = app(quote! { #dom::Interface }, &sl.targs);
+    let iface_oblig = Oblig {
+        pred: quote! { #carrier: #iface },
+    };
+
+    let module_ts = emit_struct_module(&module, sl, &caps, &rhs_obligs);
+    let mut obligs = rhs_obligs;
+    obligs.push(iface_oblig);
+    (data, obligs, vec![module_ts])
+}
+
+/// Emit one `_struct_k` carrier module.
+fn emit_struct_module(
+    module: &Ident,
+    sl: &StructLit,
+    caps: &[(Ident, TokenStream)],
+    rhs_obligs: &[Oblig],
+) -> TokenStream {
+    let dom = path_ts(&sl.dom);
+    let dom_str = sl
+        .dom
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>()
+        .join("::");
+    let decl = ts_decls(caps);
+    let cap_names: Vec<TokenStream> = caps.iter().map(|(n, _)| quote! { #n }).collect();
+    let carrier = app(quote! { Carrier }, &cap_names);
+    let carrier_decl = if caps.is_empty() {
+        quote! { pub struct Carrier; }
+    } else {
+        let tuple = phantom_tuple(&cap_names);
+        quote! { pub struct Carrier<#decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+    };
+    let head = impl_head(&decl);
+    let iface = app(quote! { #dom::Interface }, &sl.targs);
+    let where_clause = where_ts(rhs_obligs);
+    let items: Vec<TokenStream> = sl
+        .items
+        .iter()
+        .map(|i| match i {
+            LitItem::Type { name, rhs } => quote_spanned! { name.span() => type #name = #rhs; },
+            LitItem::Const { name, ty, rhs } => {
+                quote_spanned! { name.span() => const #name: #ty = #rhs; }
+            }
+            LitItem::Fn { name, sig, body } => {
+                quote_spanned! { name.span() => fn #name #sig { #body } }
+            }
+        })
+        .collect();
+    let module_doc = format!(
+        "The struct literal: the carrier implements the {dom_str} interface with the literal's items."
+    );
+    let meta = format!("kind=struct_lit;dom={dom_str}");
+    quote_spanned! { sl.span =>
+        #[doc = #module_doc]
+        #[doc(hidden)]
+        pub mod #module {
+            use super::*;
+
+            #[doc(hidden)]
+            pub const __DTT_META: &str = #meta;
+
+            #[doc = "The carrier of the literal's items."]
+            #carrier_decl
+
+            #[doc = "The literal's items; callee obligations ride the where-clauses."]
+            #head #iface for #carrier #where_clause {
+                #(#items)*
+            }
+        }
+    }
+}
+
+/// Lower a `let` compute block into a `_block_k` module.
+fn lower_block(
+    lets: &[Let],
+    fin: &TokenStream,
+    ambient: &[(Ident, TokenStream)],
+    ret: &TokenStream,
+    st: &mut St,
+) -> (TokenStream, Vec<Oblig>, Vec<TokenStream>) {
+    let mut scan = TokenStream::new();
+    for l in lets {
+        let b = &l.bound;
+        let r = &l.rhs;
+        scan.extend(quote! { #b #r });
+    }
+    scan.extend(fin.clone());
+    scan.extend(ret.clone());
+
+    let caps = capture_closure(&scan, ambient);
+
+    let mut obligs: Vec<Oblig> = Vec::new();
+    for l in lets {
+        let rhs_sub = subst_lets(&l.rhs, lets);
+        obligs.extend(collect_calls(&rhs_sub, ambient));
+    }
+    let fin_sub = subst_lets(fin, lets);
+    obligs.extend(collect_calls(&fin_sub, ambient));
+
+    let k = st.block_counter;
+    st.block_counter = k + 1;
+    let module = format_ident!("_block_{}", k);
+
+    let module_ts = emit_block_module(&module, &caps, lets, fin, ret, &obligs);
+
+    let cap_names: Vec<TokenStream> = caps.iter().map(|(n, _)| quote! { #n }).collect();
+    let local_capture = app(quote! { #module::LocalCapture }, &cap_names);
+    let block_targs = detect_targs(&cap_names, ambient);
+    let compute_ref = app(quote! { #module::ComputeBlock }, &block_targs);
+    let out = quote! { <#local_capture as #compute_ref>::__Return };
+    let oblig = Oblig {
+        pred: quote! { #local_capture: #compute_ref },
+    };
+    (out, vec![oblig], vec![module_ts])
+}
+
+/// Emit one `_block_k` compute-block module.
+fn emit_block_module(
+    module: &Ident,
+    caps: &[(Ident, TokenStream)],
+    lets: &[Let],
+    fin: &TokenStream,
+    ret: &TokenStream,
+    obligs: &[Oblig],
+) -> TokenStream {
+    let targ_caps: Vec<Ident> = caps
+        .iter()
+        .filter(|(_, b)| is_type_bound(b))
+        .map(|(n, _)| n.clone())
+        .collect();
+    let other_caps: Vec<(Ident, TokenStream)> = caps
+        .iter()
+        .filter(|(_, b)| !is_type_bound(b))
+        .cloned()
+        .collect();
+    let targ_decl = ts_decls(
+        &targ_caps
+            .iter()
+            .map(|n| (n.clone(), quote! { Type }))
+            .collect::<Vec<_>>(),
+    );
+    let targ_ref: Vec<TokenStream> = targ_caps.iter().map(|n| quote! { #n }).collect();
+
+    let other_cap_names: Vec<Ident> = other_caps.iter().map(|(n, _)| n.clone()).collect();
+    let capture_items: Vec<TokenStream> = other_caps
+        .iter()
+        .enumerate()
+        .map(|(i, (n, b))| {
+            let earlier = &other_cap_names[..i];
+            let b = rewrite_scope(b, earlier);
+            quote! { type #n: #b; }
+        })
+        .collect();
+
+    let let_names: Vec<Ident> = lets.iter().map(|l| l.name.clone()).collect();
+    let mut scope_names = other_cap_names.clone();
+    scope_names.extend(let_names.iter().cloned());
+    let block_items: Vec<TokenStream> = lets
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let n = &l.name;
+            let earlier: Vec<Ident> = scope_names[..other_cap_names.len() + i].to_vec();
+            let b = rewrite_scope(&l.bound, &earlier);
+            quote_spanned! { l.span => type #n: #b; }
+        })
+        .collect();
+    let ret_rw = rewrite_scope(ret, &scope_names);
+
+    let capture_def = if targ_caps.is_empty() {
+        quote! { Capture }
+    } else {
+        quote! { Capture<#targ_decl> }
+    };
+    let capture_ref = app(quote! { Capture }, &targ_ref);
+    let compute_def = if targ_caps.is_empty() {
+        quote! { ComputeBlock }
+    } else {
+        quote! { ComputeBlock<#targ_decl> }
+    };
+    let compute_ref = app(quote! { ComputeBlock }, &targ_ref);
+
+    let caps_decl = ts_decls(caps);
+    let caps_args: Vec<TokenStream> = caps.iter().map(|(n, _)| quote! { #n }).collect();
+    let caps_applied = app(quote! { LocalCapture }, &caps_args);
+    let local_capture_decl = if caps.is_empty() {
+        quote! { pub struct LocalCapture; }
+    } else {
+        let caps_tuple = phantom_tuple(&caps_args);
+        quote! { pub struct LocalCapture<#caps_decl>(::core::marker::PhantomData<fn() -> #caps_tuple>); }
+    };
+    let capture_impl_items: Vec<TokenStream> = other_caps
+        .iter()
+        .map(|(n, _)| quote! { type #n = #n; })
+        .collect();
+
+    let head = impl_head(&caps_decl);
+    let where_clause = where_ts(obligs);
+    let compute_items: Vec<TokenStream> = lets
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let n = &l.name;
+            let earlier: Vec<Ident> = let_names[..i].to_vec();
+            let rhs = rewrite_scope(&l.rhs, &earlier);
+            quote_spanned! { l.span => type #n = #rhs; }
+        })
+        .collect();
+    let fin_rw = rewrite_scope(fin, &let_names);
+    let block_span = lets
+        .first()
+        .map_or_else(|| first_span(fin, Span::call_site()), |l| l.span);
+    let fin_span = first_span(fin, block_span);
+    let fin_item = quote_spanned! { fin_span => type __Return = #fin_rw; };
+    let lets_csv = let_names
+        .iter()
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let meta = format!("kind=block;lets={lets_csv}");
+
+    let module_doc = format!(
+        "The compute block {module}: captures, let telescope, and result; callee obligations ride the where-clauses."
+    );
+    quote_spanned! { block_span =>
+        #[doc = #module_doc]
+        #[doc(hidden)]
+        pub mod #module {
+            use super::*;
+
+            #[doc(hidden)]
+            pub const __DTT_META: &str = #meta;
+
+            #[doc = "The captures from the enclosing scope: `Type` parameters as generic trait parameters, the rest as associated types."]
+            pub trait #capture_def {
+                #(#capture_items)*
+            }
+
+            #[doc = "The block telescope: the let-bound values, then the result."]
+            pub trait #compute_def: #capture_ref {
+                #(#block_items)*
+
+                #[doc = "The block's result."]
+                type __Return: #ret_rw;
+            }
+
+            #[doc = "The local capture record."]
+            #local_capture_decl
+
+            #[doc = "The record is a substitution for the captures."]
+            #head #capture_ref for #caps_applied {
+                #(#capture_impl_items)*
+            }
+
+            #[doc = "The block: earlier let names are substituted by their right-hand sides in the where-clauses; the bodies keep their Self spellings."]
+            #head #compute_ref for #caps_applied #where_clause {
+                #(#compute_items)*
+
+                #fin_item
+            }
+        }
+    }
+}
+
+/// Emit the `Unit`-motive exhaustiveness witness (`_match_k_check`) for one
+/// match.
+fn emit_witness(m: &Match, idx: usize, telescope: &[(Ident, TokenStream)]) -> TokenStream {
+    let (dom_segs, targs) = match split_scrut_type(&m.ty) {
+        Some(v) => v,
+        None => {
+            return compile_error(
+                m.span,
+                "dtt!: scrutinee type must be `Domain::AsTrait<...>`",
+            )
+        }
+    };
+    let dom = path_ts(&dom_segs);
+    let type_params: Vec<Ident> = telescope
+        .iter()
+        .filter(|(_, b)| is_type_bound(b))
+        .map(|(n, _)| n.clone())
+        .collect();
+    let tgens: Vec<Ident> = targs
+        .iter()
+        .filter_map(|t| single_ident(t).filter(|i| type_params.contains(i)))
+        .collect();
+    let tgen_decl = ts_decls(
+        &tgens
+            .iter()
+            .map(|n| (n.clone(), quote! { Type }))
+            .collect::<Vec<_>>(),
+    );
+    let tgen_ref: Vec<TokenStream> = tgens.iter().map(|n| quote! { #n }).collect();
+    let motive_struct = app(quote! { Motive }, &tgen_ref);
+    let matcher_struct = app(quote! { Matcher }, &tgen_ref);
+    let motive_decl = if tgens.is_empty() {
+        quote! { struct #motive_struct; }
+    } else {
+        let tuple = phantom_tuple(&tgen_ref);
+        quote! { struct #motive_struct(::core::marker::PhantomData<fn() -> #tuple>); }
+    };
+    let matcher_decl = if tgens.is_empty() {
+        quote! { struct #matcher_struct; }
+    } else {
+        let tuple = phantom_tuple(&tgen_ref);
+        quote! { struct #matcher_struct(::core::marker::PhantomData<fn() -> #tuple>); }
+    };
+    let motive_path = app(quote! { #dom::Motive }, &targs);
+    let has_elim_path = app(quote! { #dom::HasElim }, &targs);
+    let matcher_path = app(quote! { #dom::Matcher }, &targs);
+    let tgen_head = impl_head(&tgen_decl);
+
+    let mut distinct: Vec<&Arm> = Vec::new();
+    for arm in &m.arms {
+        if !distinct.iter().any(|a| a.ctor == arm.ctor) {
+            distinct.push(arm);
+        }
+    }
+
+    let mut matcher_impls: Vec<TokenStream> = Vec::new();
+    for arm in &distinct {
+        let ctor_name = arm
+            .ctor
+            .last()
+            .expect("the constructor path has at least one segment");
+        let (_, typed) = split_pat_args(&arm.args);
+        let mut gat: Vec<TokenStream> = Vec::new();
+        for (n, b) in &typed {
+            let ty = &m.ty;
+            if has_interface(b) {
+                gat.push(quote! { #n: #b });
+            } else if b.to_string() == ty.to_string() {
+                gat.push(quote! { #n: #ty });
+            } else if let Some(tc) = find_typecheck_arg(b) {
+                gat.push(quote! { #n: TypeCheck<#tc> });
+            } else if has_astrait(b) {
+                let as_t = astrait_to_astype(b);
+                gat.push(quote! { #n: TypeCheck<#as_t> });
+            } else {
+                return compile_error(n.span(), "dtt!: unsupported arm-field bound");
+            }
+        }
+        for (n, b) in &typed {
+            if !has_interface(b) && b.to_string() == m.ty.to_string() {
+                let ih = format_ident!("IH_{}", n);
+                gat.push(quote! { #ih: TypeCheck<Unit::AsType> });
+            }
+        }
+        let gat_decl = if gat.is_empty() {
+            TokenStream::new()
+        } else {
+            quote! { <#(#gat),*> }
+        };
+        matcher_impls.push(quote! {
+            type #ctor_name #gat_decl = Unit::Tt;
+        });
+    }
+
+    let wname = format_ident!("_match_{}_check", idx);
+    let doc = format!(
+        "The match-{idx} exhaustiveness witness: the arms form a complete matcher at the Unit motive, so a missing arm fails here with E0046."
+    );
+    quote_spanned! { m.span =>
+        #[allow(dead_code)]
+        #[doc = #doc]
+        mod #wname {
+            use super::*;
+
+            #[doc = "The Unit motive."]
+            #motive_decl
+
+            #[doc = "The motive's value is Unit::AsType at every point."]
+            #tgen_head #motive_path for #motive_struct {
+                type At<P: #has_elim_path> = Unit::AsType;
+            }
+
+            #[doc = "The complete matcher."]
+            #matcher_decl
+
+            #[doc = "All arms are present, at the Unit motive."]
+            #tgen_head #matcher_path for #matcher_struct {
+                type Motive = #motive_struct;
+
+                #(#matcher_impls)*
+            }
+        }
+    }
 }

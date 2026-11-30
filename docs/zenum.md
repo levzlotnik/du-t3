@@ -1,0 +1,405 @@
+# `zenum` — Inductive Domains
+
+A `zenum` defines a closed, sealed algebraic data type (inductive domain) whose
+constructors inhabit the type level and support exhaustive pattern matching.
+
+---
+
+## 1. Abstract Syntax
+
+```ebnf
+zenum      ::= doc_attr* "zenum" Ident type_params? "{" ctor_list? "}"
+type_params ::= "<" param ("," param)* ","? ">"
+param      ::= Ident ":" bound
+ctor_list  ::= ctor ("," ctor)* ","?
+ctor       ::= doc_attr* Ident ("<" arg ("," arg)* ","? ">")? ("=>" ret_type)?
+arg        ::= Ident ":" bound          (* typed field or type coordinate *)
+             | type_tokens              (* bare domain param coordinate, e.g. `T` *)
+ret_type   ::= Dom "::" "AsTrait" ("<" type_tokens ("," type_tokens)* ">")?
+```
+
+### Rules & shorthands
+
+- **Parameters**: Domain parameters are declared `<T: Type, ...>`. Every `zenum`
+  targets `: Type` implicitly (no sort annotation is written).
+- **Bare vs. typed coordinates**:
+  - Writing `Nil<T>` inside `zenum List<T: Type>` reuses `T`'s bound (`Type`)
+    from the domain header automatically.
+  - Writing `Cons<S: Type, Head: TypeCheck<S>, Tail: List::AsTrait<S>> => List::AsTrait<S>`
+    introduces a fresh coordinate `S` and maps `S -> T` via the explicit `=>`
+    result type (`sigma` substitution).
+  - If `=>` is omitted, the constructor's type coordinates map positionally to
+    the domain's parameters.
+- **Self-references**: Inside constructor field bounds, `Dom::AsTrait`,
+  `Dom::AsType`, and `Dom::Gate` are automatically rewritten to `super::AsTrait`,
+  `super::AsType`, and `super::Gate` inside `intro`, `elim`, and `conv`.
+- **Recursive fields**: Any field whose raw bound starts with `Dom::AsTrait` is
+  recognized as recursive and receives an inductive-hypothesis parameter
+  `IH_{field}` in `Matcher` and a recursive `<field as HasElim>::Elim<M>` call
+  in `conv`.
+- **Empty `zenum`s**: `zenum Void {}` is valid; `intro` is empty and `Matcher`
+  has only `type Motive`.
+
+---
+
+## 2. What `zenum` Emits
+
+A `zenum` emits a single `pub mod Dom` following the uniform four-position
+contract:
+
+1. **`pub mod formation`** (+ `pub use formation::{AsType, Gate};`):
+   - `pub(super) mod seal { pub trait Sealed {} }`
+   - `pub trait Gate: seal::Sealed {}`
+   - `pub struct AsType<Params...>` (unit struct when parameterless;
+     `PhantomData<fn() -> Tuple>` when parameterized) + `impl Type for AsType`.
+2. **`pub mod intro`** (+ `pub use intro::{Ctor1, Ctor2, ...};`):
+   - For each constructor: `pub struct Ctor<...>`, `impl seal::Sealed`,
+     `impl Gate`, and `impl InferType { type Type = AsType<ret_coords>; }`.
+3. **`pub mod elim`** (+ `pub use elim::{HasElim, Matcher, Motive};`):
+   - `pub trait Motive<Params...> { type At<P: HasElim<Params...>>: Type; }`
+   - `pub trait Matcher<Params...>`: carries `type Motive: Motive<Params...>;`
+     plus **one inlined GAT arm per constructor** whose parameters are all
+     constructor fields first, followed by all inductive hypotheses `IH_{field}`.
+   - `pub trait HasElim<Params...>: Sized { type Elim<M: Matcher<Params...>>: TypeCheck<<M::Motive as Motive<Params...>>::At<Self>>; }`
+4. **Module-root point judgement**:
+   - `pub trait AsTrait<Params...>: Gate + TypeCheck<AsType<Params...>> + HasElim<Params...> {}`
+   - Blanket `impl<Params..., Term: Gate + TypeCheck<AsType<Params...>> + HasElim<Params...>> AsTrait<Params...> for Term {}`
+5. **`pub mod conv`**:
+   - For each constructor: `impl HasElim<ret_coords> for Ctor<...> { type Elim<M: Matcher<...>> = M::Ctor<fields..., recursive_elims...>; }`.
+
+---
+
+## 3. How Exhaustiveness Is Represented with `Matcher`
+
+Every `match <scrut_expr> as Dom::AsTrait<TArgs...> { ... }` inside a `zfn`
+emits a private sibling witness module `mod _match_k_check`:
+
+```rust
+#[allow(dead_code)]
+mod _match_0_check {
+    use super::*;
+
+    struct Motive;
+    impl Nat::Motive for Motive {
+        type At<P: Nat::HasElim> = Unit::AsType;
+    }
+
+    struct Matcher;
+    impl Nat::Matcher for Matcher {
+        type Motive = Motive;
+        type Zero = Unit::Tt;
+        type Succ<K: Nat::AsTrait, IH_K: TypeCheck<Unit::AsType>> = Unit::Tt;
+    }
+}
+```
+
+### What rustc enforces through `_match_k_check` + `Eval` clauses
+
+| Error in surface `match` | Where rustc catches it | Rustc code |
+|---|---|---|
+| Missing constructor arm | `impl Dom::Matcher for Matcher` in `_match_k_check` | `E0046` (`missing: \`Ctor\``) |
+| Unknown constructor name | `impl Dom::Matcher for Matcher` + `Ind<Ctor>` | `E0437` + `E0277` |
+| Wrong field bound (e.g. `Head: Nat::AsTrait` on polymorphic `List::AsTrait<T>`) | GAT bound check on `Matcher::Cons` | `E0271` (+ `E0284`) |
+| Duplicate / overlapping arm | Trait coherence on `impl Eval for Ind<Ctor, ...>` | `E0119` |
+| Arm RHS returns wrong type | `type Out: Ret;` on `impl Eval` | `E0277` |
+| Downstream rogue `impl Dom::Gate` | Sealed `formation::seal::Sealed` | `E0277` (or `E0603` if naming `seal`) |
+
+### Polymorphic witnesses and `Unit::AsType`
+
+When matching on a polymorphic domain such as `List::AsTrait<T>` where `T: Type`
+is in scope, `Motive<T>` and `Matcher<T>` are parameterized over `T: Type` with
+`PhantomData<fn() -> T>`, so exhaustiveness is checked parametrically for any
+`T`.
+
+When matching on a concrete specialization like `List::AsTrait<Nat::AsType>`
+(e.g. `DoubleAll`), the arm may narrow `Head: Nat::AsTrait` (instead of
+`Head: TypeCheck<Nat::AsType>`). Inside `_match_k_check`, `emit_witness` maps
+`Head: Nat::AsTrait` to `Head: TypeCheck<Nat::AsType>` to match
+`List::Matcher<Nat::AsType>::Cons`, while the actual `Eval` clause retains
+`Head: Nat::AsTrait`. (See `docs/driver.md` for how `dtt-driver` closes
+`InferType` and checks arm-bound narrowing.)
+
+---
+
+## 4. Common `zenum` Examples and Their Emissions
+
+### 4.1 `Nat` (parameterless recursive)
+
+**Surface syntax:**
+```rust
+dtt! {
+    zenum Nat {
+        Zero,
+        Succ<N: Nat::AsTrait>,
+    }
+}
+```
+
+**Emitted Rust:**
+```rust
+pub mod Nat {
+    use super::*;
+
+    pub mod formation {
+        use super::*;
+
+        pub(super) mod seal {
+            pub trait Sealed {}
+        }
+
+        pub trait Gate: seal::Sealed {}
+
+        pub struct AsType;
+        impl Type for AsType {}
+    }
+    pub use formation::{AsType, Gate};
+
+    pub mod intro {
+        use super::formation::seal;
+        use super::*;
+
+        pub struct Zero;
+        impl seal::Sealed for Zero {}
+        impl Gate for Zero {}
+        impl InferType for Zero {
+            type Type = AsType;
+        }
+
+        pub struct Succ<N: super::AsTrait>(::core::marker::PhantomData<fn() -> N>);
+        impl<N: super::AsTrait> seal::Sealed for Succ<N> {}
+        impl<N: super::AsTrait> Gate for Succ<N> {}
+        impl<N: super::AsTrait> InferType for Succ<N> {
+            type Type = AsType;
+        }
+    }
+    pub use intro::{Zero, Succ};
+
+    pub mod elim {
+        use super::*;
+
+        pub trait Motive {
+            type At<P: HasElim>: Type;
+        }
+
+        pub trait Matcher {
+            type Motive: Motive;
+            type Zero: TypeCheck<<Self::Motive as Motive>::At<Zero>>;
+            type Succ<
+                N: super::AsTrait,
+                IH_N: TypeCheck<<Self::Motive as Motive>::At<N>>,
+            >: TypeCheck<<Self::Motive as Motive>::At<Succ<N>>>;
+        }
+
+        pub trait HasElim: Sized {
+            type Elim<M: Matcher>: TypeCheck<<M::Motive as Motive>::At<Self>>;
+        }
+    }
+    pub use elim::{HasElim, Matcher, Motive};
+
+    pub trait AsTrait: Gate + TypeCheck<AsType> + HasElim {}
+    impl<Term: Gate + TypeCheck<AsType> + HasElim> AsTrait for Term {}
+
+    pub mod conv {
+        use super::*;
+
+        impl HasElim for Zero {
+            type Elim<M: Matcher> = M::Zero;
+        }
+
+        impl<N: super::AsTrait> HasElim for Succ<N> {
+            type Elim<M: Matcher> = M::Succ<N, <N as HasElim>::Elim<M>>;
+        }
+    }
+}
+```
+
+### 4.2 `Mode` (finite non-recursive tag enum)
+
+**Surface syntax:**
+```rust
+dtt! {
+    zenum Mode {
+        Fast,
+        Safe,
+    }
+}
+```
+
+**Key emitted differences from `Nat`:**
+- `intro` defines bare zero-sized unit structs `Fast` and `Safe` (no `PhantomData`).
+- `Matcher` has zero-parameter associated types `type Fast: TypeCheck<...>;` and
+  `type Safe: TypeCheck<...>;`.
+- `conv` reduces `<Fast as HasElim>::Elim<M> = M::Fast` and
+  `<Safe as HasElim>::Elim<M> = M::Safe`.
+
+### 4.3 `List<T: Type>` (polymorphic recursive)
+
+**Surface syntax:**
+```rust
+dtt! {
+    zenum List<T: Type> {
+        Nil<T>,
+        Cons<T, Head: TypeCheck<T>, Tail: List::AsTrait<T>>,
+    }
+}
+```
+
+**Emitted Rust (key sections):**
+```rust
+pub mod List {
+    use super::*;
+
+    pub mod formation {
+        use super::*;
+        pub(super) mod seal { pub trait Sealed {} }
+        pub trait Gate: seal::Sealed {}
+        pub struct AsType<T: Type>(::core::marker::PhantomData<fn() -> T>);
+        impl<T: Type> Type for AsType<T> {}
+    }
+    pub use formation::{AsType, Gate};
+
+    pub mod intro {
+        use super::formation::seal;
+        use super::*;
+
+        pub struct Nil<T: Type>(::core::marker::PhantomData<fn() -> T>);
+        impl<T: Type> seal::Sealed for Nil<T> {}
+        impl<T: Type> Gate for Nil<T> {}
+        impl<T: Type> InferType for Nil<T> { type Type = AsType<T>; }
+
+        pub struct Cons<T: Type, Head: TypeCheck<T>, Tail: super::AsTrait<T>>(
+            ::core::marker::PhantomData<fn() -> (T, Head, Tail)>,
+        );
+        impl<T: Type, Head: TypeCheck<T>, Tail: super::AsTrait<T>> seal::Sealed
+            for Cons<T, Head, Tail> {}
+        impl<T: Type, Head: TypeCheck<T>, Tail: super::AsTrait<T>> Gate
+            for Cons<T, Head, Tail> {}
+        impl<T: Type, Head: TypeCheck<T>, Tail: super::AsTrait<T>> InferType
+            for Cons<T, Head, Tail>
+        {
+            type Type = AsType<T>;
+        }
+    }
+    pub use intro::{Nil, Cons};
+
+    pub mod elim {
+        use super::*;
+
+        pub trait Motive<T: Type> {
+            type At<P: HasElim<T>>: Type;
+        }
+
+        pub trait Matcher<T: Type> {
+            type Motive: Motive<T>;
+            type Nil: TypeCheck<<Self::Motive as Motive<T>>::At<Nil<T>>>;
+            type Cons<
+                Head: TypeCheck<T>,
+                Tail: super::AsTrait<T>,
+                IH_Tail: TypeCheck<<Self::Motive as Motive<T>>::At<Tail>>,
+            >: TypeCheck<<Self::Motive as Motive<T>>::At<Cons<T, Head, Tail>>>;
+        }
+
+        pub trait HasElim<T: Type>: Sized {
+            type Elim<M: Matcher<T>>: TypeCheck<<M::Motive as Motive<T>>::At<Self>>;
+        }
+    }
+    pub use elim::{HasElim, Matcher, Motive};
+
+    pub trait AsTrait<T: Type>: Gate + TypeCheck<AsType<T>> + HasElim<T> {}
+    impl<T: Type, Term: Gate + TypeCheck<AsType<T>> + HasElim<T>> AsTrait<T> for Term {}
+
+    pub mod conv {
+        use super::*;
+
+        impl<T: Type> HasElim<T> for Nil<T> {
+            type Elim<M: Matcher<T>> = M::Nil;
+        }
+
+        impl<T: Type, Head: TypeCheck<T>, Tail: super::AsTrait<T>> HasElim<T>
+            for Cons<T, Head, Tail>
+        {
+            type Elim<M: Matcher<T>> = M::Cons<Head, Tail, <Tail as HasElim<T>>::Elim<M>>;
+        }
+    }
+}
+```
+
+### 4.4 `Tree<T: Type>` (multi-recursive fields-then-IHs ordering)
+
+**Surface syntax:**
+```rust
+dtt! {
+    zenum Tree<T: Type> {
+        Leaf<T, Val: TypeCheck<T>>,
+        Node<T, Left: Tree::AsTrait<T>, Right: Tree::AsTrait<T>>,
+    }
+}
+```
+
+Notice the **fields first, then IHs** parameter ordering on `Matcher::Node` and
+its exact mirror in `conv`:
+
+```rust
+// Inside `Tree::elim::Matcher<T>`:
+type Node<
+    Left: super::AsTrait<T>,
+    Right: super::AsTrait<T>,
+    IH_Left: TypeCheck<<Self::Motive as Motive<T>>::At<Left>>,
+    IH_Right: TypeCheck<<Self::Motive as Motive<T>>::At<Right>>,
+>: TypeCheck<<Self::Motive as Motive<T>>::At<Node<T, Left, Right>>>;
+
+// Inside `Tree::conv`:
+impl<T: Type, Left: super::AsTrait<T>, Right: super::AsTrait<T>> HasElim<T>
+    for Node<T, Left, Right>
+{
+    type Elim<M: Matcher<T>> = M::Node<
+        Left,
+        Right,
+        <Left as HasElim<T>>::Elim<M>,
+        <Right as HasElim<T>>::Elim<M>,
+    >;
+}
+```
+
+---
+
+## 5. Using a `zenum` in `match`
+
+Inside any `zfn`, a `match` explicitly names the scrutinee expression and its
+domain point judgement (`as Dom::AsTrait<TArgs...>`):
+
+```rust
+dtt! {
+    /// Direct parameter match on a polymorphic `zenum`:
+    zfn MirrorTree<T: Type, Tr: Tree::AsTrait<T>>: Tree::AsTrait<T> {
+        use Tree::*;
+        match Tr as Tree::AsTrait<T> {
+            Leaf<T, Val: TypeCheck<T>> => Leaf<T, Val>,
+            Node<T, Left: Tree::AsTrait<T>, Right: Tree::AsTrait<T>> =>
+                Node<T, MirrorTree::Call<T, Right>, MirrorTree::Call<T, Left>>,
+        }
+    }
+
+    /// Match on a concrete specialization (`List<Nat>`):
+    zfn DoubleAll<L: List::AsTrait<Nat::AsType>>: List::AsTrait<Nat::AsType> {
+        use List::*;
+        match L as List::AsTrait<Nat::AsType> {
+            Nil<Nat::AsType> => Nil<Nat::AsType>,
+            Cons<Nat::AsType, Head: Nat::AsTrait, Tail: List::AsTrait<Nat::AsType>> =>
+                Cons<Nat::AsType, Double::Call<Head>, DoubleAll::Call<Tail>>,
+        }
+    }
+
+    /// Match on an arbitrary expression scrutinee:
+    zfn IsDoubleZero<N: Nat::AsTrait>: Mode::AsTrait {
+        use Nat::*;
+        match Double::Call<N> as Nat::AsTrait {
+            Zero => Mode::Fast,
+            Succ<K: Nat::AsTrait> => Mode::Safe,
+        }
+    }
+}
+```
+
+Pattern constructors may be written unqualified (`Zero`, `Cons`, when brought
+into scope via `use Nat::*;`) or qualified (`Nat::Zero`, `List::Cons`).

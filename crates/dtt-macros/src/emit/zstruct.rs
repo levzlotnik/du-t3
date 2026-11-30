@@ -1,639 +1,219 @@
-//! PHASE 3 (the zstruct slice) — the plan printer: the probe-10 emission
-//! shape (tmp/probe-10/pos.rs's `Schema`), stamped verbatim. Every decision
-//! was made in `analyze/telescope.rs` and landed in the plan; this file
-//! only stamps the template (full_project §`dtt-macros`).
-//!
-//! The shape (the golden, item by item):
-//!
-//! ```text
-//! pub mod {Name} {
-//!     mod sealed { pub trait Seal {} }       // domain root — law 1
-//!     pub mod formation {                    // uses, Gate, AsType<coords> + the
-//!         ...                                // Type impl + InferUniv, AsTrait (with
-//!     }                                      // the TypeCheck<AsType<..>> supertrait)
-//!     pub use formation::{AsTrait, AsType};
-//!     pub mod intro {                        // uses, Interface (the ATB mirror),
-//!         ...                                // Data<I> + Seal/Gate implants, Data's
-//!     }                                      // InferType blanket, the AsTrait blanket
-//!     pub use intro::{Data, Interface};      // (projections = forwarding), inherent
-//!     pub mod elim {                         // forwarders (consts, fns)
-//!         ...
-//!     }
-//!     pub use elim::TypeFamily;
-//!     // mod root: the coord + field + GAT aliases, then the free fns
-//! }
-//! ```
+//! Emission for `zstruct` record domains: uniform `{formation, intro, elim,
+//! conv}` contract, `Interface`, `Data` carrier, item-forwarding `AsTrait`,
+//! and top-level type-field projections.
 
 use proc_macro2::{Ident, Span, TokenStream};
-use quote::quote_spanned;
+use quote::{quote, quote_spanned};
 
-use crate::convention::{self, carrier, kernel, members, minted, modules, traits};
-use crate::emit::shared;
-use crate::emit::spans;
-use crate::plan::zstruct::{FnParam, GatArg, Member, SiteExpr, SiteExprs, ZstructPlan};
+use crate::analyze::{app, fn_param_names};
+use crate::convention::names as abi;
+use crate::diagnostics::compile_error;
+use crate::emit::{angle, emit_formation_mod, impl_head, phantom_tuple, ts_decls};
+use crate::syntax::{StructItem, Zstruct};
 
-/// The zstruct emission — `plan -> TokenStream`, nothing else.
-pub(crate) fn emit(plan: &ZstructPlan) -> TokenStream {
-    let span = plan.span;
-    let name = &plan.name;
-
-    let sealed = shared::sealed_mod(span);
-    let formation = formation_mod(plan);
-    let intro = intro_mod(plan);
-    let elim = elim_mod(plan);
-    let root = root_items(plan);
-
-    let formation_m = convention::ident(modules::FORMATION, span);
-    let intro_m = convention::ident(modules::INTRO, span);
-    let elim_m = convention::ident(modules::ELIM, span);
-    let as_trait = convention::ident(traits::AS_TRAIT, span);
-    let as_type = convention::ident(traits::AS_TYPE, span);
-    let interface = convention::ident(traits::INTERFACE, span);
-    let data = convention::ident(traits::DATA, span);
-    let type_family = convention::ident(traits::TYPE_FAMILY, span);
-
-    spans::item(
-        span,
-        quote_spanned! { span =>
-            #[allow(non_snake_case)]
-            pub mod #name {
-                #sealed
-                #formation
-                pub use #formation_m::{#as_trait, #as_type};
-                #intro
-                pub use #intro_m::{#data, #interface};
-                #elim
-                pub use #elim_m::#type_family;
-                #root
-            }
-        },
-    )
+/// Render one record item's trait-position declaration.
+fn struct_item_decl(i: &StructItem) -> TokenStream {
+    match i {
+        StructItem::Type { name, bound } => quote_spanned! { name.span() => type #name: #bound; },
+        StructItem::Const { name, ty } => quote_spanned! { name.span() => const #name: #ty; },
+        StructItem::Fn { name, sig } => quote_spanned! { name.span() => fn #name #sig; },
+    }
 }
 
-fn formation_mod(plan: &ZstructPlan) -> TokenStream {
-    let span = plan.span;
-    let formation_m = convention::ident(modules::FORMATION, span);
-    let body = formation_body(plan);
-    spans::item(
-        span,
-        quote_spanned! { span =>
-            pub mod #formation_m {
-                #body
-            }
-        },
-    )
+/// Render one record item's forwarding implementation through `I::`.
+fn struct_item_forward(i: &StructItem) -> Result<TokenStream, (Span, String)> {
+    match i {
+        StructItem::Type { name, .. } => Ok(quote! { type #name = I::#name; }),
+        StructItem::Const { name, ty } => Ok(quote! { const #name: #ty = I::#name; }),
+        StructItem::Fn { name, sig } => {
+            let params = fn_param_names(sig).map_err(|e| (name.span(), e))?;
+            Ok(quote! { fn #name #sig { I::#name(#(#params),*) } })
+        }
+    }
 }
 
-fn formation_body(plan: &ZstructPlan) -> TokenStream {
-    let span = plan.span;
-    let core = convention::ident(carrier::CORE, span);
-    let marker = convention::ident(carrier::MARKER, span);
-    let phantom = convention::ident(carrier::PHANTOM_DATA, span);
-    let dtt = convention::ident(kernel::CRATE, span);
-    let infer_univ = convention::ident(kernel::INFER_UNIV, span);
-    let type_check = convention::ident(kernel::TYPE_CHECK, span);
-    let uses = quote_spanned! { span =>
-        use #core::#marker::#phantom;
-        use #dtt::{#infer_univ, #type_check};
-    };
-
-    let gate = shared::gate(span);
-
-    let as_type = convention::ident(traits::AS_TYPE, span);
-    let params = coord_params(plan);
-    let generics = if plan.coords.is_empty() {
-        TokenStream::new()
-    } else {
-        quote_spanned! { span => <#params> }
-    };
-    let coord_names: Vec<&Ident> = plan.coords.iter().map(|c| &c.name).collect();
-    let carrier_ty = if plan.coords.is_empty() {
-        quote_spanned! { span => fn () }
-    } else {
-        quote_spanned! { span => fn () -> (#(#coord_names),*) }
-    };
-    let as_type_struct = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub struct #as_type #generics (#phantom <#carrier_ty>);
-        },
-    );
-
-    let type_trait = convention::ident(kernel::TYPE, span);
-    let level = shared::site_expr(&plan.level.as_type);
-    let univ_atb = convention::ident(kernel::UNIV_ATB, span);
-    let self_ty = if plan.coords.is_empty() {
-        quote_spanned! { span => #as_type }
-    } else {
-        quote_spanned! { span => #as_type <#(#coord_names),*> }
-    };
-    let type_impl = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl #generics #dtt::#type_trait <#level> for #self_ty {}
-        },
-    );
-    let infer_univ_impl = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl #generics #infer_univ for #self_ty {
-                type #univ_atb = #level;
-            }
-        },
-    );
-
-    let as_trait = as_trait_item(plan);
-
-    quote_spanned! { span => #uses #gate #as_type_struct #type_impl #infer_univ_impl #as_trait }
-}
-
-/// The `AsTrait` trait: `Gate + TypeCheck<AsType<Self coords>>` carrying the
-/// coords and members as ATBs (bounds re-spelled with `Self::` mentions).
-fn as_trait_item(plan: &ZstructPlan) -> TokenStream {
-    let span = plan.span;
-    let as_trait = convention::ident(traits::AS_TRAIT, span);
-    let gate = convention::ident(traits::GATE, span);
-    let type_check = convention::ident(kernel::TYPE_CHECK, span);
-    let as_type = convention::ident(traits::AS_TYPE, span);
-
-    let self_args: Vec<TokenStream> = plan
-        .coords
+/// Emit one `zstruct` module.
+pub fn emit_zstruct(s: &Zstruct) -> TokenStream {
+    let dom = &s.name;
+    let dom_str = dom.to_string();
+    let params: Vec<(Ident, TokenStream)> = s
+        .params
         .iter()
-        .map(|c| {
-            shared::site_expr(&SiteExpr::SelfMention {
-                member: c.name.clone(),
-                span: c.span,
-            })
-        })
+        .map(|p| (p.name.clone(), p.bound.clone()))
         .collect();
-    let supers = if plan.coords.is_empty() {
-        quote_spanned! { span => #gate + #type_check <#as_type> }
-    } else {
-        quote_spanned! { span => #gate + #type_check <#as_type <#(#self_args),*>> }
-    };
+    let decl = ts_decls(&params);
+    let names: Vec<TokenStream> = params.iter().map(|(n, _)| quote! { #n }).collect();
+    let generics = angle(&decl);
+    let as_type = app(quote! { AsType }, &names);
+    let motive = app(quote! { Motive }, &names);
+    let matcher = app(quote! { Matcher }, &names);
+    let has_elim = app(quote! { HasElim }, &names);
+    let as_trait = app(quote! { AsTrait }, &names);
+    let iface_ref = app(quote! { Interface }, &names);
 
-    let atbs = atb_decls(plan);
-    spans::item(
-        span,
-        quote_spanned! { span =>
-            pub trait #as_trait : #supers {
-                #atbs
-            }
-        },
-    )
-}
-
-/// The ATB decls — coords first, then members, in surface order. Printed
-/// verbatim by BOTH `AsTrait` and `Interface` (the golden's two bodies are
-/// identical).
-fn atb_decls(plan: &ZstructPlan) -> TokenStream {
-    let mut out = TokenStream::new();
-    for c in &plan.coords {
-        let n = &c.name;
-        let b = shared::site_bound(&c.atb_bound);
-        out.extend(spans::item(
-            c.span,
-            quote_spanned! { c.span => type #n : #b; },
-        ));
-    }
-    for m in &plan.members {
-        out.extend(member_atb_decl(m));
-    }
-    out
-}
-
-fn member_atb_decl(m: &Member) -> TokenStream {
-    let span = member_span(m);
-    match m {
-        Member::Field { name, bound, .. } => {
-            let b = shared::site_bound(bound);
-            spans::item(span, quote_spanned! { span => type #name : #b; })
-        }
-        Member::Const { name, ty, .. } => {
-            let t = shared::site_expr(&ty.atb);
-            spans::item(span, quote_spanned! { span => const #name : #t; })
-        }
-        Member::Fn { name, params, ret, .. } => {
-            let ps = fn_params(&params, Which::Atb);
-            let r = shared::site_expr(&ret.atb);
-            spans::item(span, quote_spanned! { span => fn #name (#ps) -> #r; })
-        }
-        Member::Gat { name, args, bound, .. } => {
-            let a = gat_arg_decls(&args);
-            let b = shared::site_bound(bound);
-            spans::item(span, quote_spanned! { span => type #name <#a> : #b; })
-        }
-    }
-}
-
-fn intro_mod(plan: &ZstructPlan) -> TokenStream {
-    let span = plan.span;
-    let intro_m = convention::ident(modules::INTRO, span);
-    let body = intro_body(plan);
-    spans::item(
-        span,
-        quote_spanned! { span =>
-            pub mod #intro_m {
-                #body
-            }
-        },
-    )
-}
-
-fn intro_body(plan: &ZstructPlan) -> TokenStream {
-    let span = plan.span;
-    let core = convention::ident(carrier::CORE, span);
-    let marker = convention::ident(carrier::MARKER, span);
-    let phantom = convention::ident(carrier::PHANTOM_DATA, span);
-    let dtt = convention::ident(kernel::CRATE, span);
-    let infer_type = convention::ident(kernel::INFER_TYPE, span);
-    let formation_m = convention::ident(modules::FORMATION, span);
-    let as_trait = convention::ident(traits::AS_TRAIT, span);
-    let as_type = convention::ident(traits::AS_TYPE, span);
-    let interface = convention::ident(traits::INTERFACE, span);
-    let data = convention::ident(traits::DATA, span);
-    let i = convention::ident(minted::IFACE_PARAM, span);
-    let uses = quote_spanned! { span =>
-        use #core::#marker::#phantom;
-        use #dtt::#infer_type;
-        use super::#formation_m::{#as_trait, #as_type};
-    };
-
-    let atbs = atb_decls(plan);
-    let interface_trait = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub trait #interface {
-                #atbs
-            }
-        },
-    );
-
-    let data_struct = spans::item(
-        span,
-        quote_spanned! { span =>
-            pub struct #data <#i : #interface> (#phantom < fn (#i) >);
-        },
-    );
-    let sealed = convention::ident(members::SEALED, span);
-    let seal = convention::ident(members::SEAL, span);
-    let gate = convention::ident(traits::GATE, span);
-    let seal_impl = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl <#i : #interface> super::#sealed::#seal for #data <#i> {}
-        },
-    );
-    let gate_impl = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl <#i : #interface> super::#formation_m::#gate for #data <#i> {}
-        },
-    );
-
-    let univ_atb = convention::ident(kernel::UNIV_ATB, span);
-    let type_atb = convention::ident(kernel::TYPE_ATB, span);
-    let level_data = shared::site_expr(&plan.level.data_univ);
-    let iface_args: Vec<TokenStream> = plan
-        .coords
+    let i_ident = Ident::new("I", Span::call_site());
+    let data_generics: Vec<(Ident, TokenStream)> = params
         .iter()
-        .map(|c| {
-            shared::site_expr(&SiteExpr::InterfaceProj {
-                member: c.name.clone(),
-                span: c.span,
-            })
-        })
+        .cloned()
+        .chain(std::iter::once((i_ident.clone(), iface_ref.clone())))
         .collect();
-    let index = if plan.coords.is_empty() {
-        quote_spanned! { span => #as_type }
-    } else {
-        quote_spanned! { span => #as_type <#(#iface_args),*> }
-    };
-    let infer_type_impl = spans::item(
-        span,
-        quote_spanned! { span =>
-            impl <#i : #interface> #infer_type for #data <#i> {
-                type #univ_atb = #level_data;
-                type #type_atb = #index;
-            }
-        },
+    let data_decl = ts_decls(&data_generics);
+    let data_names: Vec<TokenStream> = names
+        .iter()
+        .cloned()
+        .chain(std::iter::once(quote! { #i_ident }))
+        .collect();
+    let data_app = app(quote! { Data }, &data_names);
+    let data_tuple = phantom_tuple(&data_names);
+    let data_head = impl_head(&data_decl);
+
+    let formation = emit_formation_mod(
+        &dom_str,
+        dom.span(),
+        "data carriers",
+        abi::KIND_ZSTRUCT,
+        &decl,
+        &names,
     );
 
-    let blanket = blanket_impl(plan);
+    let iface_decl_items: Vec<TokenStream> = s.items.iter().map(struct_item_decl).collect();
+    let intro = quote_spanned! { dom.span() =>
+        #[doc = "The introduction position: the record interface and the data carrier."]
+        pub mod intro {
+            use super::formation::{seal, Gate};
+            use super::*;
 
-    let inherent = inherent_impl(plan);
+            #[doc = "The record interface: the items, as a trait."]
+            pub trait Interface #generics {
+                #(#iface_decl_items)*
+            }
 
-    quote_spanned! { span =>
-        #uses #interface_trait #data_struct #seal_impl #gate_impl #infer_type_impl #blanket #inherent
-    }
-}
+            #[doc = "The data carrier of a field substitution."]
+            pub struct Data<#data_decl>(::core::marker::PhantomData<fn() -> #data_tuple>);
 
-/// `impl<I: Interface> AsTrait for Data<I>` — the ATB forwards, the const
-/// forwarding (typed by the blanket's own `Self::` ATB — p10's const
-/// ruling), the fn and GAT transport.
-fn blanket_impl(plan: &ZstructPlan) -> TokenStream {
-    let span = plan.span;
-    let i = convention::ident(minted::IFACE_PARAM, span);
-    let interface = convention::ident(traits::INTERFACE, span);
-    let as_trait = convention::ident(traits::AS_TRAIT, span);
-    let data = convention::ident(traits::DATA, span);
+            #[doc = "The carrier is sealed."]
+            #data_head seal::Sealed for #data_app {}
 
-    let mut items = TokenStream::new();
-    let forward = |member: &Ident, m_span: Span| {
-        shared::site_expr(&SiteExpr::InterfaceProj {
-            member: member.clone(),
-            span: m_span,
-        })
+            #[doc = "The carrier passes the gate."]
+            #data_head Gate for #data_app {}
+
+            #[doc = "The carrier is a canonical Zstruct term."]
+            #data_head Dtt::IsDttTerm<Dtt::MetaKind::Zstruct> for #data_app {}
+
+            #[doc = "The carrier of a substitution infers the domain type."]
+            #data_head InferType for #data_app {
+                type Type = #as_type;
+            }
+        }
     };
-    for c in &plan.coords {
-        let n = &c.name;
-        let f = forward(&c.name, c.span);
-        items.extend(spans::item(
-            c.span,
-            quote_spanned! { c.span => type #n = #f; },
-        ));
-    }
-    for m in &plan.members {
-        let m_span = member_span(m);
-        let items = &mut items;
-        match m {
-            Member::Field { name, .. } => {
-                let f = forward(name, m_span);
-                items.extend(spans::item(
-                    m_span,
-                    quote_spanned! { m_span => type #name = #f; },
-                ));
+
+    let elim = quote! {
+        #[doc = "The elimination position: the motive, the matcher record with the inlined data arm, and the eliminator."]
+        pub mod elim {
+            use super::*;
+
+            #[doc = "The motive family over points of the domain."]
+            pub trait Motive #generics {
+                #[doc = "The motive's value at a point."]
+                type At<P: #has_elim>: Type;
             }
-            Member::Const { name, ty, .. } => {
-                let t = shared::site_expr(&ty.atb);
-                let f = forward(name, m_span);
-                items.extend(spans::item(
-                    m_span,
-                    quote_spanned! { m_span => const #name : #t = #f; },
-                ));
+
+            #[doc = "The match arms record: the single data arm, at the interface witness."]
+            pub trait Matcher #generics {
+                #[doc = "The matcher's motive."]
+                type Motive: #motive;
+
+                #[doc = "The data arm."]
+                type Data<#i_ident: #iface_ref>: TypeCheck<<Self::Motive as #motive>::At<#data_app>>;
             }
-            Member::Fn { name, params, ret, .. } => {
-                let ps = fn_params(params, Which::Atb);
-                let names: Vec<&Ident> = params.iter().map(|p| &p.name).collect();
-                let r = shared::site_expr(&ret.atb);
-                let f = forward(name, m_span);
-                items.extend(spans::item(
-                    m_span,
-                    quote_spanned! { m_span =>
-                        fn #name (#ps) -> #r { #f (#(#names),*) }
-                    },
-                ));
-            }
-            Member::Gat { name, args, .. } => {
-                let a = gat_arg_decls(args);
-                let arg_names: Vec<&Ident> = args.iter().map(|g| &g.name).collect();
-                let f = forward(name, m_span);
-                items.extend(spans::item(
-                    m_span,
-                    quote_spanned! { m_span =>
-                        type #name <#a> = #f <#(#arg_names),*>;
-                    },
-                ));
+
+            #[doc = "The eliminator: every point of the domain eliminates."]
+            pub trait HasElim #generics : Sized {
+                #[doc = "The eliminator's output, checked at the motive's value on Self."]
+                type Elim<M: #matcher>: TypeCheck<<M::Motive as #motive>::At<Self>>;
             }
         }
-    }
-
-    spans::item(
-        span,
-        quote_spanned! { span =>
-            impl <#i : #interface> #as_trait for #data <#i> {
-                #items
-            }
-        },
-    )
-}
-
-/// `impl<I: Interface> Data<I>` — the inherent forwarders (consts first,
-/// then fns, in member order).
-fn inherent_impl(plan: &ZstructPlan) -> TokenStream {
-    let span = plan.span;
-    let i = convention::ident(minted::IFACE_PARAM, span);
-    let interface = convention::ident(traits::INTERFACE, span);
-    let data = convention::ident(traits::DATA, span);
-
-    let mut items = TokenStream::new();
-    for m in &plan.members {
-        let m_span = member_span(m);
-        let proj = |member: &Ident| {
-            shared::site_expr(&SiteExpr::InterfaceProj {
-                member: member.clone(),
-                span: m_span,
-            })
-        };
-        match m {
-            Member::Const { name, ty, .. } => {
-                let t = shared::site_expr(&ty.inherent);
-                let f = proj(name);
-                items.extend(spans::item(
-                    m_span,
-                    quote_spanned! { m_span => pub const #name : #t = #f; },
-                ));
-            }
-            Member::Fn { name, params, ret, .. } => {
-                let ps = fn_params(params, Which::Inherent);
-                let names: Vec<&Ident> = params.iter().map(|p| &p.name).collect();
-                let r = shared::site_expr(&ret.inherent);
-                let f = proj(name);
-                items.extend(spans::item(
-                    m_span,
-                    quote_spanned! { m_span =>
-                        pub fn #name (#ps) -> #r { #f (#(#names),*) }
-                    },
-                ));
-            }
-            _ => {}
-        }
-    }
-
-    spans::item(
-        span,
-        quote_spanned! { span =>
-            impl <#i : #interface> #data <#i> {
-                #items
-            }
-        },
-    )
-}
-
-fn elim_mod(plan: &ZstructPlan) -> TokenStream {
-    let span = plan.span;
-    let elim_m = convention::ident(modules::ELIM, span);
-    let type_family = convention::ident(traits::TYPE_FAMILY, span);
-    let p = convention::ident(minted::POINT_PARAM, span);
-    let as_trait = convention::ident(traits::AS_TRAIT, span);
-    let dtt = convention::ident(kernel::CRATE, span);
-    let kernel_family = convention::ident(kernel::TYPE_FAMILY, span);
-    let in_u = convention::ident(kernel::IN_U, span);
-    let level = shared::site_expr(&plan.level.elim_inu);
-
-    spans::item(
-        span,
-        quote_spanned! { span =>
-            pub mod #elim_m {
-                pub trait #type_family <#p : super::#as_trait>
-                    : #dtt::#kernel_family <#in_u = #level>
-                {}
-            }
-        },
-    )
-}
-
-/// The golden's root tail (pos.rs:675-680): every type-level projection as
-/// an alias first — the coords' aliases (minted uniformly from the coord
-/// idents, the 2026-10-26 author ruling), then the field and GAT aliases
-/// in member order — then the fn members as free fns. Consts get no
-/// mod-root item (value-level, not type-projectable).
-fn root_items(plan: &ZstructPlan) -> TokenStream {
-    let span = plan.span;
-    let d = convention::ident(minted::PROJ_PARAM, span);
-
-    let mut aliases = TokenStream::new();
-    let proj = |member: &Ident, m_span: Span| {
-        shared::site_expr(&SiteExpr::AsTraitProj {
-            member: member.clone(),
-            via_super: false,
-            span: m_span,
-        })
     };
-    for c in &plan.coords {
-        let alias = &c.alias;
-        let target = proj(&c.name, c.span);
-        aliases.extend(spans::item(
-            c.span,
-            quote_spanned! { c.span => pub type #alias <#d> = #target; },
-        ));
+
+    let as_trait_items: Vec<TokenStream> = s.items.iter().map(struct_item_decl).collect();
+    let as_trait_decl = quote_spanned! { dom.span() =>
+        #[doc = "The point judgement: gate, checking judgement, eliminator, DTT term marker, and the items together."]
+        pub trait AsTrait #generics : formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::IsDttTerm<Dtt::MetaKind::Zstruct> {
+            #(#as_trait_items)*
+        }
+    };
+
+    let mut forward_items: Vec<TokenStream> = Vec::new();
+    for i in &s.items {
+        match struct_item_forward(i) {
+            Ok(t) => forward_items.push(t),
+            Err((span, msg)) => return compile_error(span, &msg),
+        }
     }
-    for m in &plan.members {
-        let m_span = member_span(m);
-        match m {
-            Member::Field { name, .. } => {
-                let target = proj(name, m_span);
-                aliases.extend(spans::item(
-                    m_span,
-                    quote_spanned! { m_span => pub type #name <#d> = #target; },
-                ));
+    let forward = quote! {
+        #[doc = "The carrier of a substitution is the point, and the items project through the interface witness."]
+        #data_head #as_trait for #data_app {
+            #(#forward_items)*
+        }
+    };
+
+    let conv = quote! {
+        #[doc = "The conversion position: the eliminator on the carrier."]
+        pub mod conv {
+            use super::*;
+
+            #[doc = "The carrier eliminates to its arm at the interface witness."]
+            #data_head #has_elim for #data_app {
+                type Elim<M: #matcher> = M::Data<#i_ident>;
             }
-            Member::Gat { name, args, .. } => {
-                let a = gat_arg_decls(args);
-                let arg_names: Vec<&Ident> = args.iter().map(|g| &g.name).collect();
-                let target = proj(name, m_span);
-                aliases.extend(spans::item(
-                    m_span,
-                    quote_spanned! { m_span =>
-                        pub type #name <#d, #a> = #target <#(#arg_names),*>;
-                    },
-                ));
-            }
-            _ => {}
+        }
+    };
+
+    let d_ident = Ident::new("D", Span::call_site());
+    let proj_generics: Vec<(Ident, TokenStream)> = params
+        .iter()
+        .cloned()
+        .chain(std::iter::once((d_ident.clone(), as_trait.clone())))
+        .collect();
+    let proj_decl = ts_decls(&proj_generics);
+    let mut projections: Vec<TokenStream> = Vec::new();
+    for i in &s.items {
+        if let StructItem::Type { name, .. } = i {
+            let proj_doc = format!("The {name} projection.");
+            projections.push(quote! {
+                #[doc = #proj_doc]
+                pub type #name<#proj_decl> = <#d_ident as #as_trait>::#name;
+            });
         }
     }
 
-    let as_trait = convention::ident(traits::AS_TRAIT, span);
-    let mut fns = TokenStream::new();
-    for m in &plan.members {
-        if let Member::Fn { name, params, ret, .. } = m {
-            let m_span = member_span(m);
-            let ps = fn_params(params, Which::Proj);
-            let names: Vec<&Ident> = params.iter().map(|p| &p.name).collect();
-            let r = shared::site_expr(&ret.proj);
-            let target = proj(name, m_span);
-            fns.extend(spans::item(
-                m_span,
-                quote_spanned! { m_span =>
-                    pub fn #name <#d : #as_trait> (#ps) -> #r {
-                        #target (#(#names),*)
-                    }
-                },
-            ));
+    let zstruct_doc = format!(
+        "The {dom_str} domain: formation, introduction, elimination, conversion, the point judgement with items, and top-level projections."
+    );
+    quote! {
+        #[doc = #zstruct_doc]
+        pub mod #dom {
+            use super::*;
+
+            #formation
+
+            pub use formation::AsType;
+
+            #intro
+
+            pub use intro::{Data, Interface};
+
+            #elim
+
+            pub use elim::{HasElim, Matcher, Motive};
+
+            #as_trait_decl
+
+            #forward
+
+            #conv
+
+            #(#projections)*
         }
-    }
-
-    quote_spanned! { span => #aliases #fns }
-}
-
-/// Which site a fn signature prints at.
-#[derive(Copy, Clone)]
-enum Which {
-    Atb,
-    Inherent,
-    Proj,
-}
-
-fn site_of(s: &SiteExprs, w: Which) -> &SiteExpr {
-    match w {
-        Which::Atb => &s.atb,
-        Which::Inherent => &s.inherent,
-        Which::Proj => &s.proj,
-    }
-}
-
-/// `x: T, y: U` — a fn signature's params at one site.
-fn fn_params(params: &[FnParam], w: Which) -> TokenStream {
-    let span = params.first().map(|p| p.span).unwrap_or(Span::call_site());
-    let pieces = params
-        .iter()
-        .map(|p| {
-            let name = &p.name;
-            let t = shared::site_expr(site_of(&p.ty, w));
-            quote_spanned! { p.span => #name : #t }
-        })
-        .collect::<Vec<_>>();
-    if pieces.is_empty() {
-        TokenStream::new()
-    } else {
-        quote_spanned! { span => #(#pieces),* }
-    }
-}
-
-/// `X: XBound, Y: YBound` — a GAT's argument decls (printed identically in
-/// the trait decls, the blanket, and the alias).
-fn gat_arg_decls(args: &[GatArg]) -> TokenStream {
-    let span = args.first().map(|a| a.span).unwrap_or(Span::call_site());
-    let pieces = args
-        .iter()
-        .map(|a| {
-            let name = &a.name;
-            let b = shared::site_bound(&a.bound);
-            quote_spanned! { a.span => #name : #b }
-        })
-        .collect::<Vec<_>>();
-    if pieces.is_empty() {
-        TokenStream::new()
-    } else {
-        quote_spanned! { span => #(#pieces),* }
-    }
-}
-
-/// The coords' `name: bound` pairs — the AsType struct params and the
-/// generics of its two impls.
-fn coord_params(plan: &ZstructPlan) -> TokenStream {
-    let span = plan.coords.first().map(|c| c.span).unwrap_or(plan.span);
-    let pieces = plan
-        .coords
-        .iter()
-        .map(|c| {
-            let name = &c.name;
-            let b = shared::site_bound(&c.param_bound);
-            quote_spanned! { c.span => #name : #b }
-        })
-        .collect::<Vec<_>>();
-    if pieces.is_empty() {
-        TokenStream::new()
-    } else {
-        quote_spanned! { span => #(#pieces),* }
-    }
-}
-
-fn member_span(m: &Member) -> Span {
-    match m {
-        Member::Field { span, .. }
-        | Member::Const { span, .. }
-        | Member::Fn { span, .. }
-        | Member::Gat { span, .. } => *span,
     }
 }

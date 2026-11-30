@@ -1,183 +1,110 @@
-//! `dtt-macros` — the `dtt!` proc-macro crate (all macros, one crate).
+//! `dtt-macros` — the `dtt!` proc-macro crate.
 //!
-//! A compiler in three phases — `TokenStream ──parse──▶ syntax ──analyze──▶
-//! plan ──emit──▶ TokenStream` — plus `convention.rs` (the ABI: every fixed
-//! name and module-shape constant) and `diagnostics.rs`. THIN `lib.rs`: no
-//! other exports (proc-macro crates cannot export ordinary items).
+//! A hand-rolled, `syn`-free compiler lowering surface syntax (`zenum`,
+//! `zstruct`, `decl zfn`, `zfn`, `zfn as Sig`) into the uniform
+//! `{formation, intro, elim, conv}` Rust trait ABI checked directly by rustc's
+//! trait solver.
 //!
-//! **T6 state: the zfn slice emits.** T3's zstruct, T4's zenum, and T5's
-//! decl zfn are joined by the subscription: a `zfn` restates its full
-//! telescope inline (the local-macro ruling), references the decl by name
-//! → path only, and lowers its `match` body into the witness-in-record
-//! emission — the body-minted `M`, the `InputRec` record, ctor-keyed
-//! `Arm__{Ctor}` handlers (the kernel hook + the scrutinee domain's elim
-//! hook + the decl family with the arm RHS), ctor-keyed TMD impls
-//! mirroring the motive GAT values (the recursive ones carrying the p16
-//! **cascade bound**), the `Capture`/`CapMotive` **E0046 exhaustiveness
-//! witness**, and the `Body`/`Fn`/`Apply` subscription — §8a's wall is
-//! dead (the double-projection `Compute` is total by construction).
-//! The theorem/proof kinds still report themselves as not yet emitted — one
-//! spanned `compile_error!` per node, the constant tag per node kind; an
-//! **empty** `dtt! {}` expands to nothing; parse errors yield spanned
-//! diagnostics.
+//! Pipeline: `TokenStream ──parse──▶ syntax ──analyze/emit──▶ TokenStream`,
+//! with `convention.rs` pinning the ABI vocabulary and `diagnostics.rs`
+//! emitting spanned `compile_error!` items.
 //!
-//! **T7 state: the theorem statement desugars.** The reasoning layer's
-//! grammar is pinned in full — the `by {Theorem}<{args}>` appeal form
-//! (minted at parse into the `{Theorem}::Apply<{args}>` call-surface
-//! expr), the `Eq::congr!(H: A = B, Z => F<.., Z>: T)` delegation tactic,
-//! induction matches, and direct witnesses — and the `A = B` statement
-//! sugar DESUGARS at analysis into the kernel Eq's four coordinates
-//! (`dtt::Eq::AsTrait<U = dtt::OfTerm<A>, T = <A as dtt::InferType>::Type,
-//! X = A, Y = B>` — `plan/statement.rs`), its spanned errors surfacing
-//! ahead of the not-yet report. Emission stays deferred to T9: a
-//! well-formed theorem still expands to exactly the one spanned not-yet
-//! error — the block below isolates it (its only node analyzes clean, so
-//! the `compile_error!` is the sole emitted item):
+//! # Empty invocation
 //!
-//! ```compile_fail
-//! dtt_macros::dtt! {
-//!     theorem ConcatNil<U: Universe, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
-//!         Concat::Apply<U, T, L, List::Nil<U, T>> = L;
-//! }
+//! An empty `dtt! {}` expands to nothing:
+//!
+//! ```
+//! use dtt_macros::dtt;
+//! dtt! {}
 //! ```
 //!
-//! The zstruct surface:
+//! # Smoke example
 //!
-//! ```text
-//! dtt! {
-//!     zstruct Schema<E: Entity + ?Sized, V: Sense>: Type<L0> {
-//!         type Container: Container<V>;
-//!         type Generator: Generator<E, V, Self::Container>;
-//!         const GENERATOR: Self::Generator;
-//!         fn describe() -> String;
-//!         type MethodAsGAT<X: XTrait>: RetType<Self::V>;
-//!     }
-//! }
 //! ```
+//! #![allow(non_snake_case, non_camel_case_types, type_alias_bounds)]
+//! use dtt::prelude::*;
+//! use dtt_macros::dtt;
 //!
-//! The zenum surface:
-//!
-//! ```text
 //! dtt! {
-//!     zenum List<U: Universe, T: Type<U>>: Type<U> {
-//!         Nil<U, T>,
-//!         Cons<U, T, Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>>,
-//!     }
-//!     zenum Nat: Type<L1> {
+//!     zenum Nat {
 //!         Zero,
 //!         Succ<N: Nat::AsTrait>,
 //!     }
-//! }
-//! ```
 //!
-//! An empty block expands to nothing:
-//!
-//! ```
-//! dtt_macros::dtt! {}
-//! ```
-//!
-//! The decl zfn and zfn kinds parse and **emit** (T5/T6); the
-//! theorem/proof kinds still report themselves — one
-//! spanned `compile_error!` per node, carrying the node's surface span.
-//! The emitted modules target the split layout — `crate::List`,
-//! `crate::ListBinOp`, `dtt::` — which this doctest harness does not
-//! link, so the block below stays red on resolution:
-//!
-//! ```compile_fail
-//! dtt_macros::dtt! {
-//!     decl zfn ListBinOp<
-//!         U: Universe, T: Type<U>,
-//!         L1: List::AsTrait<U = U, T = T>,
-//!         L2: List::AsTrait<U = U, T = T>
-//!     >: List::AsTrait<U = U, T = T>;
-//!     zfn Concat: ListBinOp<
-//!         U: Universe, T: Type<U>,
-//!         L1: List::AsTrait<U = U, T = T>,
-//!         L2: List::AsTrait<U = U, T = T>
-//!     > {
-//!         match L1 as List::AsTrait<U = U, T = T> {
-//!             List::Nil<U, T> => L2,
-//!             List::Cons<Head: TypeCheck<T>, Tail: List::AsTrait<U = U, T = T>> =>
-//!                 List::Cons<U, T, Head, Concat::Apply<Tail, L2>>,
+//!     zfn Double<N: Nat::AsTrait>: Nat::AsTrait {
+//!         use Nat::intro::*;
+//!         match N as Nat::AsTrait {
+//!             Zero => Zero,
+//!             Succ<K: Nat::AsTrait> => Succ<Succ<Double::Call<K>>>,
 //!         }
 //!     }
-//!     theorem ConcatNil<U: Universe, T: Type<U>, L: List::AsTrait<U = U, T = T>>:
-//!         Concat::Apply<U, T, L, List::Nil<U, T>> = L;
-//!     proof ConcatNil {
-//!         Eq::Refl<U, T, List::Nil<U, T>>
+//! }
+//!
+//! fn check<L: AssertEq<R>, R>() {}
+//! fn main() {
+//!     type One = Nat::Succ<Nat::Zero>;
+//!     type Two = Nat::Succ<One>;
+//!     check::<Double::Call<One>, Two>();
+//! }
+//! ```
+//!
+//! # Parse diagnostics
+//!
+//! Unknown top-level keyword produces a spanned `compile_error!`:
+//!
+//! ```compile_fail
+//! use dtt_macros::dtt;
+//! dtt! {
+//!     theorem Foo {}
+//! }
+//! ```
+//!
+//! Trailing tokens after a `zfn` body are rejected:
+//!
+//! ```compile_fail
+//! use dtt_macros::dtt;
+//! dtt! {
+//!     zfn Bad<N: Nat::AsTrait>: Nat::AsTrait {
+//!         match N as Nat::AsTrait {
+//!             Zero => Zero,
+//!         }
+//!         extra_junk
 //!     }
 //! }
 //! ```
 //!
-//! The zstruct slice enforces the p10 emission laws at analysis — a GAT
-//! bound with a bare `Self` argument (E0277 twice in the hand-validated
-//! probe) is rejected with a spanned diagnostic naming the fix:
+//! A compute block ending in `match` instead of an expression is rejected:
 //!
 //! ```compile_fail
-//! dtt_macros::dtt! {
-//!     zstruct S: Type<L0> {
-//!         type M<X: XTrait>: RetType<Self>;
+//! use dtt_macros::dtt;
+//! dtt! {
+//!     zfn Bad<N: Nat::AsTrait>: Nat::AsTrait {
+//!         {
+//!             let X: Nat::AsTrait = N;
+//!             match X as Nat::AsTrait {
+//!                 Zero => Zero,
+//!             }
+//!         }
 //!     }
 //! }
 //! ```
-//!
-//! **[post-split reality — the T4 audit]** The block-level law-5 guard
-//! (at most one domain-wide `InferType` promotion blanket per crate; two
-//! are E0119 — coherence cannot refute `L: A::AsTrait ∧ L: B::AsTrait`)
-//! is **dormant** post-E0210: the crate split orphan-blocks the blanket
-//! in the user crate, so every user-crate zenum plans the per-ctor policy
-//! and no two plans are ever domain-wide. The guard (and the
-//! `DomainBlanket` spelling it pins) is retained with driver-era
-//! provenance — it re-arms when a domain is emitted into a crate where
-//! `InferType` is local (the kernel's own). The A/B block below is kept
-//! as that guard's fixture; it is red here **not** as an E0119 capture:
-//! this doctest harness does not link the split layout (`dtt::`), so the
-//! two emitted modules fail resolution.
-//!
-//! ```compile_fail
-//! dtt_macros::dtt! {
-//!     zenum A<U: Universe, T: Type<U>>: Type<U> { Nil<U, T> }
-//!     zenum B<V: Universe, S: Type<V>>: Type<V> { Nul<V, S> }
-//! }
-//! ```
-//!
-//! Parse errors are spanned diagnostics pointing at the offending token:
-//!
-//! ```compile_fail
-//! dtt_macros::dtt! { zenum Bad<T: >: Type<L1> { Zero } }
-//! ```
-#[proc_macro]
-pub fn dtt(input: TokenStream) -> TokenStream {
-    expand(TokenStream2::from(input)).into()
-}
-
-/// The internal pipeline (unit-testable without rustc): parse → analyze →
-/// emit — the BLOCK-level analysis pass carries the block-level emission
-/// laws (the zenum slice's law 5: at most one domain-wide `InferType`
-/// blanket), a failing node lowers to its spanned `compile_error!` instead
-/// (one per node), so a block reports every bad node at once.
-pub(crate) fn expand(input: TokenStream2) -> TokenStream2 {
-    let mut cursor = parse::Cursor::new(input);
-    match parse::parse_dtt_block(&mut cursor) {
-        Ok(block) if block.nodes.is_empty() => TokenStream2::new(),
-        Ok(block) => analyze::plan_block(&block)
-            .into_iter()
-            .map(|plan| match plan {
-                Ok(plan) => emit::emit_node(&plan),
-                Err(err) => diagnostics::to_compile_errors(std::slice::from_ref(&err)),
-            })
-            .collect(),
-        Err(err) => diagnostics::to_compile_errors(std::slice::from_ref(&err)),
-    }
-}
 
 mod analyze;
 mod convention;
 mod diagnostics;
 mod emit;
 mod parse;
-mod plan;
 mod syntax;
 
 use proc_macro::TokenStream;
-use proc_macro2::TokenStream as TokenStream2;
+
+/// Lower `dtt!` surface syntax (`zenum`, `zstruct`, `decl zfn`, `zfn`,
+/// `zfn as Sig`) into traits and impls checked by rustc's trait solver.
+#[proc_macro]
+pub fn dtt(input: TokenStream) -> TokenStream {
+    let stream: proc_macro2::TokenStream = input.into();
+    match parse::parse_items(stream) {
+        Ok(items) => emit::expand(&items).into(),
+        Err(err) => err.into_compile_error().into(),
+    }
+}

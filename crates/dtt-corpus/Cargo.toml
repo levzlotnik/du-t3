@@ -1,0 +1,9 @@
+[package]
+name = "dtt-corpus"
+version.workspace = true
+edition.workspace = true
+
+# Validated end-to-end corpus of passing and failing `dtt!` compilations.
+[dependencies]
+dtt = { path = "../dtt" }
+dtt-macros = { path = "../dtt-macros" }

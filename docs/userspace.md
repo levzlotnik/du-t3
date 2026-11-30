@@ -1,0 +1,322 @@
+# Userspace Guide — Applications, Typestates & Environments
+
+This guide shows how to use `zenum`, `zstruct`, `decl zfn`, and `zfn` in a real
+Rust application crate: crate setup, compile-time typestate machines,
+trait-level environments combining `zenum`s inside `zstruct`s, runtime
+dispatch, and cross-crate extensibility.
+
+---
+
+## 1. Crate Setup
+
+Any crate using `dtt!` needs two dependencies (`dtt` and `dtt-macros`), one
+prelude import, and three crate-level lint allows so DTT PascalCase module
+names and checked type-alias bounds compile warning-free:
+
+```rust
+#![allow(non_snake_case, non_camel_case_types, type_alias_bounds)]
+
+use dtt::prelude::*;
+use dtt_macros::dtt;
+```
+
+Because `dtt!` is purely local and syntactic, you can freely split domains and
+functions across multiple `dtt! { ... }` blocks, multiple modules, or multiple
+crates — name resolution ties everything together through standard Rust `use`
+imports.
+
+---
+
+## 2. Example 1 — Compile-Time Typestate Machine
+
+A `zenum` models protocol states, a `zfn` models state transitions (or computes
+capabilities from the current state), and a zero-cost `PhantomData<S>` wrapper
+enforces valid transitions at compile time:
+
+```rust
+#![allow(non_snake_case, non_camel_case_types, type_alias_bounds)]
+
+use core::marker::PhantomData;
+use dtt::prelude::*;
+use dtt_macros::dtt;
+
+dtt! {
+    zenum ConnState {
+        Disconnected,
+        Connected,
+        Authenticated,
+    }
+
+    zenum CanQuery {
+        Denied,
+        Allowed,
+    }
+
+    zfn QueryPermission<S: ConnState::AsTrait>: CanQuery::AsTrait {
+        use ConnState::*;
+        match S as ConnState::AsTrait {
+            Disconnected => CanQuery::Denied,
+            Connected => CanQuery::Denied,
+            Authenticated => CanQuery::Allowed,
+        }
+    }
+}
+
+/// Zero-overhead connection handle indexed by a sealed `ConnState`.
+pub struct Connection<S: ConnState::AsTrait> {
+    endpoint: String,
+    _state: PhantomData<S>,
+}
+
+impl Connection<ConnState::Disconnected> {
+    pub fn new(endpoint: impl Into<String>) -> Self {
+        Self { endpoint: endpoint.into(), _state: PhantomData }
+    }
+
+    pub fn connect(self) -> Connection<ConnState::Connected> {
+        Connection { endpoint: self.endpoint, _state: PhantomData }
+    }
+}
+
+impl Connection<ConnState::Connected> {
+    pub fn authenticate(self, _token: &str) -> Connection<ConnState::Authenticated> {
+        Connection { endpoint: self.endpoint, _state: PhantomData }
+    }
+}
+
+/// Generic method guarded by a type-level DTT computation (`AssertEq`).
+impl<S: ConnState::AsTrait> Connection<S>
+where
+    QueryPermission::Ind<S>: QueryPermission::Eval,
+    QueryPermission::Call<S>: AssertEq<CanQuery::Allowed>,
+{
+    pub fn execute_query(&self, sql: &str) -> String {
+        format!("[{}] {}", self.endpoint, sql)
+    }
+}
+```
+
+- Calling `conn.execute_query("SELECT 1")` on `Connection<ConnState::Connected>`
+  fails to compile (`E0277`: `CanQuery::Denied` does not satisfy
+  `AssertEq<CanQuery::Allowed>`).
+- Calling it on `Connection<ConnState::Authenticated>` compiles cleanly with
+  zero runtime overhead.
+- Because `ConnState::Gate` is sealed, no external crate can invent a fake
+  `ConnState` to bypass authentication.
+
+---
+
+## 3. Example 2 — Trait-Level Environments & Configs (`zenum` inside `zstruct`)
+
+Embedding `zenum` tags inside a `zstruct` alongside runtime `const` and `fn`
+items lets you keep configuration decisions at the type level while exposing
+zero-cost runtime values:
+
+```rust
+dtt! {
+    zenum Mode {
+        Fast,
+        Safe,
+    }
+
+    zenum Durability {
+        MemoryOnly,
+        WriteAheadLog,
+    }
+
+    /// Environment record combining two `zenum` tags with runtime constants
+    /// and functions.
+    zstruct EnvConfig {
+        type ExecMode: Mode::AsTrait;
+        type Store: Durability::AsTrait;
+        const MAX_RETRIES: usize;
+        const TIMEOUT_MS: u64;
+        fn label() -> &'static str;
+    }
+
+    /// Derive a full `EnvConfig` from a single `Mode`.
+    zfn BuildEnv<M: Mode::AsTrait>: EnvConfig::AsTrait {
+        use Mode::*;
+        match M as Mode::AsTrait {
+            Fast => EnvConfig::AsTrait {
+                type ExecMode = Fast;
+                type Store = Durability::MemoryOnly;
+                const MAX_RETRIES: usize = 0;
+                const TIMEOUT_MS: u64 = 50;
+                fn label() -> &'static str { "fast-ephemeral" }
+            },
+            Safe => EnvConfig::AsTrait {
+                type ExecMode = Safe;
+                type Store = Durability::WriteAheadLog;
+                const MAX_RETRIES: usize = 3;
+                const TIMEOUT_MS: u64 = 5_000;
+                fn label() -> &'static str { "safe-durable" }
+            },
+        }
+    }
+
+    /// Match directly on a projected `zenum` field of an `EnvConfig`.
+    zfn FlipEnvMode<C: EnvConfig::AsTrait>: Mode::AsTrait {
+        use Mode::*;
+        match EnvConfig::ExecMode<C> as Mode::AsTrait {
+            Fast => Safe,
+            Safe => Fast,
+        }
+    }
+}
+```
+
+Using `EnvConfig` in normal Rust runtime code:
+
+```rust
+pub struct Service<C: EnvConfig::AsTrait> {
+    _cfg: PhantomData<C>,
+}
+
+impl<C: EnvConfig::AsTrait> Service<C> {
+    pub fn describe(&self) -> (&'static str, usize, u64) {
+        (C::label(), C::MAX_RETRIES, C::TIMEOUT_MS)
+    }
+}
+
+/// Concrete usage:
+type SafeEnv = BuildEnv::Call<Mode::Safe>;
+let svc: Service<SafeEnv> = Service { _cfg: PhantomData };
+assert_eq!(svc.describe(), ("safe-durable", 3, 5_000));
+
+/// Compile-time invariant check on the projected `zenum` field:
+fn assert_defeq<L: AssertEq<R>, R>() {}
+assert_defeq::<EnvConfig::Store<SafeEnv>, Durability::WriteAheadLog>();
+assert_defeq::<FlipEnvMode::Call<SafeEnv>, Mode::Fast>();
+```
+
+Because `EnvConfig::AsTrait` carries both the type projections and the runtime
+`const`/`fn` items, `Service<C>` monomorphizes directly to static constants and
+inlined function calls with zero dynamic dispatch.
+
+---
+
+## 4. Example 3 — Schema-Driven Dispatch (`SchemaKind` → `Schema`)
+
+You can pair a `zenum` discriminator with a `zstruct` holding ordinary Rust
+trait-bounded types (storage engines, serializers, verifiers) and compute the
+concrete implementation bundle at compile time:
+
+```rust
+pub trait StorageEngine {
+    fn capacity_hint() -> usize;
+}
+pub struct SingleSlot;
+impl StorageEngine for SingleSlot { fn capacity_hint() -> usize { 1 } }
+pub struct HashBucket;
+impl StorageEngine for HashBucket { fn capacity_hint() -> usize { 64 } }
+
+dtt! {
+    zenum SchemaKind {
+        Unique,
+        Set,
+    }
+
+    zstruct Schema {
+        type Kind: SchemaKind::AsTrait;
+        type Engine: StorageEngine;
+        fn describe() -> &'static str;
+    }
+
+    zfn ToSchema<K: SchemaKind::AsTrait>: Schema::AsTrait {
+        use SchemaKind::*;
+        match K as SchemaKind::AsTrait {
+            Unique => Schema::AsTrait {
+                type Kind = Unique;
+                type Engine = SingleSlot;
+                fn describe() -> &'static str { "SchemaKind::Unique" }
+            },
+            Set => Schema::AsTrait {
+                type Kind = Set;
+                type Engine = HashBucket;
+                fn describe() -> &'static str { "SchemaKind::Set" }
+            },
+        }
+    }
+}
+
+/// Userspace runtime consumer parameterized over any `Schema`:
+pub fn print_schema_info<S: Schema::AsTrait>() -> (&'static str, usize) {
+    (S::describe(), <S::Engine as StorageEngine>::capacity_hint())
+}
+
+// Call site:
+type SetSchema = ToSchema::Call<SchemaKind::Set>;
+assert_eq!(print_schema_info::<SetSchema>(), ("SchemaKind::Set", 64));
+```
+
+---
+
+## 5. Example 4 — Cross-Crate Extensions & First-Class Functions
+
+Using `decl zfn`, an upstream library crate can declare an open function
+signature while downstream application crates plug in their own
+implementations without violating Rust's orphan rules:
+
+```rust
+// --- In upstream crate `my_lib` ---
+dtt! {
+    decl zfn ListBinOp<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T>;
+
+    zfn ApplyOp<
+        T: Type,
+        F: ListBinOp::AsTrait<T>,
+        L1: List::AsTrait<T>,
+        L2: List::AsTrait<T>,
+    >: List::AsTrait<T> {
+        ListBinOp::Apply<T, F, L1, L2>
+    }
+}
+
+// --- In downstream crate `my_app` ---
+use dtt::prelude::*;
+use dtt_macros::dtt;
+use my_lib::*;
+
+dtt! {
+    /// Orphan-safe in `my_app`: `RevConcat::Body` is local to `my_app`.
+    zfn as ListBinOp RevConcat<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T> {
+        Concat::Call<T, L2, L1>
+    }
+}
+```
+
+First-class functions (`AsTerm`) can even be stored inside `zstruct` records
+like `Pair` and projected out to call later:
+
+```rust
+struct OpPairWitness;
+impl Pair::Interface<NatOp::AsType, NatOp::AsType> for OpPairWitness {
+    type Fst = Double::AsTerm;
+    type Snd = Inc::AsTerm;
+}
+type OpPair = Pair::Data<NatOp::AsType, NatOp::AsType, OpPairWitness>;
+
+// Invoke the stored function directly:
+type Result = NatOp::Apply<Pair::Fst<NatOp::AsType, NatOp::AsType, OpPair>, Two>;
+// `Result` normalizes to `Four`.
+```
+
+---
+
+## 6. Testing Invariants with `AssertEq`
+
+Definitional equalities are checked purely at compile time:
+
+```rust
+fn assert_defeq<L: AssertEq<R>, R>() {}
+
+/// Concrete equality test:
+assert_defeq::<ApplyOp::Call<Nat::AsType, RevConcat::AsTerm<Nat::AsType>, List12, List34>, List3412>();
+
+/// Abstract parametric identity (holds for ALL `T`, `L`):
+fn check_concat_nil_left<T: Type, L: List::AsTrait<T>>()
+where
+    Concat::Call<T, List::Nil<T>, L>: AssertEq<L>,
+{}
+```

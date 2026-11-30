@@ -1,0 +1,400 @@
+# `zstruct` — Record Domains & Runtime Bridging
+
+A `zstruct` defines a sealed record domain that combines **type-level fields**
+(`type`), **compile-time constants** (`const`), and **runtime functions** (`fn`)
+in one uniform DTT domain. Every `zstruct` satisfies the same
+`{formation, intro, elim, conv}` + `AsTrait` contract as a `zenum`, so records
+can be passed to `zfn`s, stored inside `zenum`s (like `List<Pair<Nat, Nat>>`),
+matched on, and projected at both type level and runtime.
+
+---
+
+## 1. Abstract Syntax
+
+```ebnf
+zstruct     ::= doc_attr* "zstruct" Ident type_params? "{" struct_item* "}"
+type_params ::= "<" param ("," param)* ","? ">"
+struct_item ::= doc_attr* (
+                  "type"  Ident ":" bound ";"
+                | "const" Ident ":" rust_ty ";"
+                | "fn"    Ident "(" fn_params? ")" ("->" rust_ty)? ";"
+                )
+```
+
+### Rules
+
+- **Parameters**: Optional `<T1: Type, T2: Type, ...>` domain type parameters.
+- **Items**: Any mix of `type`, `const`, and `fn` items:
+  - `type` items may carry DTT bounds (`TypeCheck<T1>`, `Mode::AsTrait`),
+    ordinary Rust trait bounds (`Entity + ?Sized`), or dependent `Self::`
+    references (`type S: SuperType<Self::E>;`).
+  - `const` items may reference `Self::` associated types (e.g.,
+    `const GENERATOR: Self::Generator;`).
+  - `fn` parameters must be named (`fn foo(x: usize) -> usize;`) so the
+    generated `AsTrait` impl can forward `I::foo(x)` cleanly.
+
+---
+
+## 2. What `zstruct` Emits
+
+A `zstruct` emits a `pub mod Dom` with the uniform domain contract plus
+item-forwarding `AsTrait` and top-level type projections:
+
+### Example: `Pair<T1: Type, T2: Type>`
+
+**Surface syntax:**
+```rust
+dtt! {
+    zstruct Pair<T1: Type, T2: Type> {
+        type Fst: TypeCheck<T1>;
+        type Snd: TypeCheck<T2>;
+    }
+}
+```
+
+**Emitted Rust:**
+```rust
+pub mod Pair {
+    use super::*;
+
+    pub mod formation {
+        use super::*;
+        pub(super) mod seal { pub trait Sealed {} }
+        pub trait Gate: seal::Sealed {}
+        pub struct AsType<T1: Type, T2: Type>(
+            ::core::marker::PhantomData<fn() -> (T1, T2)>,
+        );
+        impl<T1: Type, T2: Type> Type for AsType<T1, T2> {}
+    }
+    pub use formation::{AsType, Gate};
+
+    pub mod intro {
+        use super::formation::seal;
+        use super::*;
+
+        /// Open interface: users (or `_struct_k` literals) implement this.
+        pub trait Interface<T1: Type, T2: Type> {
+            type Fst: TypeCheck<T1>;
+            type Snd: TypeCheck<T2>;
+        }
+
+        /// Sealed canonical carrier wrapping any `Interface` witness `I`.
+        pub struct Data<T1: Type, T2: Type, I: Interface<T1, T2>>(
+            ::core::marker::PhantomData<fn() -> (T1, T2, I)>,
+        );
+        impl<T1: Type, T2: Type, I: Interface<T1, T2>> seal::Sealed for Data<T1, T2, I> {}
+        impl<T1: Type, T2: Type, I: Interface<T1, T2>> Gate for Data<T1, T2, I> {}
+        impl<T1: Type, T2: Type, I: Interface<T1, T2>> InferType for Data<T1, T2, I> {
+            type Type = AsType<T1, T2>;
+        }
+    }
+    pub use intro::{Data, Interface};
+
+    pub mod elim {
+        use super::*;
+
+        pub trait Motive<T1: Type, T2: Type> {
+            type At<P: HasElim<T1, T2>>: Type;
+        }
+
+        pub trait Matcher<T1: Type, T2: Type> {
+            type Motive: Motive<T1, T2>;
+            type Data<I: Interface<T1, T2>>: TypeCheck<
+                <Self::Motive as Motive<T1, T2>>::At<Data<T1, T2, I>>,
+            >;
+        }
+
+        pub trait HasElim<T1: Type, T2: Type>: Sized {
+            type Elim<M: Matcher<T1, T2>>: TypeCheck<
+                <M::Motive as Motive<T1, T2>>::At<Self>,
+            >;
+        }
+    }
+    pub use elim::{HasElim, Matcher, Motive};
+
+    /// Point judgement: sealed `Gate` + `TypeCheck<AsType>` + `HasElim` + all items.
+    pub trait AsTrait<T1: Type, T2: Type>:
+        Gate + TypeCheck<AsType<T1, T2>> + HasElim<T1, T2>
+    {
+        type Fst: TypeCheck<T1>;
+        type Snd: TypeCheck<T2>;
+    }
+
+    /// Items project directly through the `Interface` witness `I`.
+    impl<T1: Type, T2: Type, I: Interface<T1, T2>> AsTrait<T1, T2> for Data<T1, T2, I> {
+        type Fst = I::Fst;
+        type Snd = I::Snd;
+    }
+
+    pub mod conv {
+        use super::*;
+
+        impl<T1: Type, T2: Type, I: Interface<T1, T2>> HasElim<T1, T2> for Data<T1, T2, I> {
+            type Elim<M: Matcher<T1, T2>> = M::Data<I>;
+        }
+    }
+
+    /// Top-level projection aliases — one per `type` field.
+    pub type Fst<T1: Type, T2: Type, D: AsTrait<T1, T2>> = <D as AsTrait<T1, T2>>::Fst;
+    pub type Snd<T1: Type, T2: Type, D: AsTrait<T1, T2>> = <D as AsTrait<T1, T2>>::Snd;
+}
+```
+
+### Example with runtime `const` and `fn`: `Config`
+
+```rust
+dtt! {
+    zstruct Config {
+        type Tag: Mode::AsTrait;
+        const MAX_RETRIES: usize;
+        fn label() -> &'static str;
+    }
+}
+```
+
+In `Config::AsTrait`'s forwarding impl on `Config::Data<I>`:
+```rust
+impl<I: Interface> AsTrait for Data<I> {
+    type Tag = I::Tag;
+    const MAX_RETRIES: usize = I::MAX_RETRIES;
+    fn label() -> &'static str {
+        I::label()
+    }
+}
+```
+
+---
+
+## 3. Manual Instantiation in Plain Rust
+
+Because `Dom::Gate` is sealed, external code cannot write
+`impl Dom::AsTrait for MyType {}` directly. Instead, normal Rust code constructs
+a term of a `zstruct` domain in **two steps**:
+
+1. Define a zero-sized witness type and implement `Dom::Interface<TArgs...>` for
+   it.
+2. Wrap the witness in `Dom::Data<TArgs..., MyWitness>`.
+
+```rust
+use dtt::prelude::*;
+use my_crate::{Config, Mode, Nat, Pair};
+
+/// 1. Implement `Config::Interface` on a witness struct.
+struct ProductionWitness;
+impl Config::Interface for ProductionWitness {
+    type Tag = Mode::Safe;
+    const MAX_RETRIES: usize = 5;
+    fn label() -> &'static str {
+        "production"
+    }
+}
+
+/// 2. Wrap it in `Config::Data<...>` to obtain a `Config::AsTrait` term.
+type ProductionConfig = Config::Data<ProductionWitness>;
+
+/// Parameterized example: `Pair<Nat, Config>`.
+struct NatConfigPairWitness;
+impl Pair::Interface<Nat::AsType, Config::AsType> for NatConfigPairWitness {
+    type Fst = Nat::Succ<Nat::Zero>;
+    type Snd = ProductionConfig;
+}
+type NatConfigPair = Pair::Data<Nat::AsType, Config::AsType, NatConfigPairWitness>;
+```
+
+`ProductionConfig` automatically implements `Config::Gate`, `InferType<Type = Config::AsType>`,
+`TypeCheck<Config::AsType>`, `Config::HasElim`, and `Config::AsTrait`.
+Omitting any `type`/`const`/`fn` item on `ProductionWitness` fails with `E0046`;
+supplying an ill-typed `type` field fails with `E0277` + `E0271`.
+
+---
+
+## 4. Abstract Instantiation Inside `dtt!` (Struct Literals)
+
+Inside a `zfn` body or `match` arm, you construct a `zstruct` term directly
+using **struct literal syntax**:
+
+```text
+Dom::AsTrait<TArgs...> {
+    type Field = <type_expr>;
+    const NAME: <ty> = <const_expr>;
+    fn name(<params>) -> <ret> { <body> }
+}
+```
+
+### Example 1: Parameterized literal (`Swap`)
+
+```rust
+dtt! {
+    zfn Swap<T1: Type, T2: Type, P: Pair::AsTrait<T1, T2>>: Pair::AsTrait<T2, T1> {
+        Pair::AsTrait<T2, T1> {
+            type Fst = Pair::Snd<T1, T2, P>;
+            type Snd = Pair::Fst<T1, T2, P>;
+        }
+    }
+}
+```
+
+**How it lowers (`_struct_0`):**
+1. The macro scans the literal's `targs` and items and computes the **transitive
+   capture closure** over the enclosing scope (`T1`, `T2`, `P` — capturing `T1`
+   and `T2` because `P`'s bound `Pair::AsTrait<T1, T2>` depends on them).
+2. It mints a hidden child module `_struct_0` with a carrier struct
+   `Carrier<T1: Type, T2: Type, P: Pair::AsTrait<T1, T2>>` implementing
+   `Pair::Interface<T2, T1>`.
+3. Any `Callee::Call<...>` / `Sig::Apply<...>` obligations inside field RHSs
+   are placed on **both** `_struct_0`'s `impl Interface` `where`-clause and the
+   enclosing `Eval` clause's `where`-clause, along with
+   `_struct_0::Carrier<T1, T2, P>: Pair::Interface<T2, T1>`.
+4. The expression evaluates to `Pair::Data<T2, T1, _struct_0::Carrier<T1, T2, P>>`.
+
+```rust
+#[doc(hidden)]
+pub mod _struct_0 {
+    use super::*;
+
+    pub struct Carrier<T1: Type, T2: Type, P: Pair::AsTrait<T1, T2>>(
+        ::core::marker::PhantomData<fn() -> (T1, T2, P)>,
+    );
+
+    impl<T1: Type, T2: Type, P: Pair::AsTrait<T1, T2>> Pair::Interface<T2, T1>
+        for Carrier<T1, T2, P>
+    {
+        type Fst = Pair::Snd<T1, T2, P>;
+        type Snd = Pair::Fst<T1, T2, P>;
+    }
+}
+
+impl<T1: Type, T2: Type, P: Pair::AsTrait<T1, T2>> Eval<T1, T2> for Ind<T1, T2, P>
+where
+    _struct_0::Carrier<T1, T2, P>: Pair::Interface<T2, T1>,
+{
+    type Out = Pair::Data<T2, T1, _struct_0::Carrier<T1, T2, P>>;
+}
+```
+
+### Example 2: `ToSchema` — returning a rich `zstruct` from a `zenum` match
+
+```rust
+dtt! {
+    zenum SchemaKind {
+        Unique,
+        Set,
+        Meta,
+    }
+
+    zstruct Schema {
+        type Kind: SchemaKind::AsTrait;
+        type Storage: StorageBackend;
+        const BATCH_SIZE: usize;
+        fn describe() -> &'static str;
+    }
+
+    zfn ToSchema<K: SchemaKind::AsTrait>: Schema::AsTrait {
+        use SchemaKind::*;
+        match K as SchemaKind::AsTrait {
+            Unique => Schema::AsTrait {
+                type Kind = Unique;
+                type Storage = UniqueStorage;
+                const BATCH_SIZE: usize = 1;
+                fn describe() -> &'static str { "SchemaKind::Unique" }
+            },
+            Set => Schema::AsTrait {
+                type Kind = Set;
+                type Storage = SetStorage;
+                const BATCH_SIZE: usize = 64;
+                fn describe() -> &'static str { "SchemaKind::Set" }
+            },
+            Meta => Schema::AsTrait {
+                type Kind = Meta;
+                type Storage = MetaStorage;
+                const BATCH_SIZE: usize = 16;
+                fn describe() -> &'static str { "SchemaKind::Meta" }
+            },
+        }
+    }
+}
+```
+
+Each match arm mints its own `_struct_0`, `_struct_1`, `_struct_2` carrier
+module (`pub struct Carrier;` when no enclosing variables are captured) and
+returns `Schema::Data<_struct_k::Carrier>`.
+
+---
+
+## 5. Using Projections
+
+### 5.1 Inside `zfn`
+
+Because `Dom::AsTrait` re-declares every `type`, `const`, and `fn` item of
+`Dom::Interface` and `Data<..., I>` forwards them directly onto `AsTrait`,
+you **never** need to unpack `Data<..., I>` with a `match` to project fields
+of a `zstruct`. There are two equivalent ways to project directly from
+`P: Dom::AsTrait<...>`:
+
+1. **Top-level projection aliases** (concise shorthand):
+   ```rust
+   zfn Swap<T1: Type, T2: Type, P: Pair::AsTrait<T1, T2>>: Pair::AsTrait<T2, T1> {
+       Pair::AsTrait<T2, T1> {
+           type Fst = Pair::Snd<T1, T2, P>;
+           type Snd = Pair::Fst<T1, T2, P>;
+       }
+   }
+
+   /// Also usable directly as a `match` expression scrutinee:
+   zfn InvertConfigMode<C: Config::AsTrait>: Mode::AsTrait {
+       use Mode::*;
+       match Config::Tag<C> as Mode::AsTrait {
+           Fast => Safe,
+           Safe => Fast,
+       }
+   }
+   ```
+
+2. **Direct associated-item projection on `Dom::AsTrait`** (the explicit form
+   that the top-level alias expands to — and the same syntax used for `const`
+   and `fn` items):
+   ```rust
+   zfn Swap<T1: Type, T2: Type, P: Pair::AsTrait<T1, T2>>: Pair::AsTrait<T2, T1> {
+       Pair::AsTrait<T2, T1> {
+           type Fst = <P as Pair::AsTrait<T1, T2>>::Snd;
+           type Snd = <P as Pair::AsTrait<T1, T2>>::Fst;
+       }
+   }
+   ```
+
+> **Note on polymorphic projections as scrutinees:** `Pair::Fst<Mode::AsType, Nat::AsType, P>`
+> (i.e., `<P as Pair::AsTrait<Mode::AsType, Nat::AsType>>::Fst`) has bound
+> `TypeCheck<Mode::AsType>`, not `Mode::AsTrait` (because `Pair` is polymorphic
+> in `T1: Type`). A monomorphic field like `Config::Tag<C>` has bound
+> `Mode::AsTrait` directly and can be matched on immediately.
+
+> **Note on `Dom::Data`:** Because `zstruct` implements the uniform domain
+> contract (`Matcher::Data<I: Interface<...>>`), pattern-matching on
+> `Dom::Data<..., I: Dom::Interface<...>>` is also supported if you
+> specifically need the underlying `I: Interface` witness, though projection
+> never requires it.
+
+### 5.2 In Userspace Rust Code
+
+From ordinary Rust code, a `zstruct` term `Cfg` (whether manually constructed
+via `Data<Witness>` or computed via `MakeConfig::Call<Mode::Safe>`) exposes:
+
+- **Type-level projections**:
+  ```rust
+  type Cfg = MakeConfig::Call<Mode::Safe>;
+  type Tag = Config::Tag<Cfg>;                  // normalizes to `Mode::Safe`
+  assert_defeq::<Config::Tag<Cfg>, Mode::Safe>();
+  ```
+- **Runtime `const` and `fn` items** via `<Term as Dom::AsTrait>::...`:
+  ```rust
+  assert_eq!(<Cfg as Config::AsTrait>::MAX_RETRIES, 3);
+  assert_eq!(<Cfg as Config::AsTrait>::label(), "safe");
+  ```
+- **First-class nesting inside `zenum`s and other `zstruct`s**:
+  ```rust
+  type PairList = List::Cons<
+      Pair::AsType<Nat::AsType, Nat::AsType>,
+      NatPair,
+      List::Nil<Pair::AsType<Nat::AsType, Nat::AsType>>,
+  >;
+  ```

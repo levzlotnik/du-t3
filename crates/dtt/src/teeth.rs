@@ -1,70 +1,132 @@
-//! Kernel regression teeth — ported from `tmp/probe-16/base.rs`.
-//!
-//! Compile-time assertions (`const _` items): the where-clauses of the
-//! fully-concrete teeth are checked at definition (trivial bounds,
-//! rust#48214), and the abstract-point teeth discharge at their call sites
-//! inside the same block. The negative half of the kernel (the cap's E0277,
-//! the coherence E0119s) is not unit-testable here.
-//!
-//! Not ported (out of scope for T1, backfilled by later tasks): the `q7_*`
-//! List teeth (`List` is a zenum, macro-emitted in T3+) and `TNil`/`TCons`
-//! (List-dependent fixtures).
-#![allow(dead_code, unused_variables, unused_imports, unused_qualifications)]
+//! Kernel regression teeth: compile-time assertions and runtime sanity tests
+//! pinning the judgement traits and the uniform `Unit` domain contract.
 
-use crate::univ;
-use crate::univ::{Assert, InferType, L0, L1, L2, Max, Succ, Type, TypeCheck, Univ};
-use crate::Eq;
+#![allow(dead_code, unused_variables, unused_imports)]
 
-pub struct TInt;
-impl Type<L0> for TInt {}
-pub struct I3;
-impl InferType for I3 {
-    type Univ = L0;
-    type Type = TInt;
+use crate::prelude::*;
+
+/// Sample open type for testing `TypeCheck` blanket discharge.
+struct SampleType;
+impl Type for SampleType {}
+
+/// Sample term inhabiting `SampleType`.
+struct SampleTerm;
+impl InferType for SampleTerm {
+    type Type = SampleType;
+}
+
+/// Constant motive targeting `SampleType` over `Unit`.
+struct ConstSampleMotive;
+impl Unit::Motive for ConstSampleMotive {
+    type At<P: Unit::HasElim> = SampleType;
+}
+
+/// Matcher eliminating `Unit::Tt` to `SampleTerm`.
+struct ToSampleMatcher;
+impl Unit::Matcher for ToSampleMatcher {
+    type Motive = ConstSampleMotive;
+    type Tt = SampleTerm;
 }
 
 const _: () = {
-    fn t_uip<U: Univ, T: Type<U>, X: TypeCheck<T>>()
-    where <Eq::Refl<U, T, X> as Eq::AsTrait>::Y: Assert<X> {}
-    fn t_uip_concrete() where <Eq::Refl<L0, TInt, I3> as Eq::AsTrait>::Y: Assert<I3> {}
+    /// `Unit::AsType` is a `Type`.
+    fn unit_is_type()
+    where
+        Unit::AsType: Type,
+    {
+    }
 
-    fn max_idem_l0() where Max<L0, L0>: Assert<L0> {}
-    fn max_idem_l1() where Max<L1, L1>: Assert<L1> {}
-    fn max_idem_l2() where Max<L2, L2>: Assert<L2> {}
-    fn max_cross_a() where Max<L0, L1>: Assert<L1> {}
-    fn max_cross_b() where Max<L1, L0>: Assert<L1> {}
-    fn max_cross_c() where Max<L0, L2>: Assert<L2> {}
-    fn max_cross_d() where Max<L2, L0>: Assert<L2> {}
-    fn max_cross_e() where Max<L1, L2>: Assert<L2> {}
-    fn max_cross_f() where Max<L2, L1>: Assert<L2> {}
-    fn succ_l0() where Succ<L0>: Assert<L1> {}
-    fn idem<U: Univ>() where U: univ::LMax<U> {}
-    fn idem_call_concrete() { idem::<L1>(); }
-    fn idem_call_abstract<U: Univ>() { idem::<U>(); }
-    fn fold_chain<X: Type<univ::Max<L0, L0>>>() {}
-    fn fold_chain_call() { fold_chain::<TInt>(); }
-    fn fold_abs<U: Univ, X: Type<univ::Max<U, U>>>() where X: Type<U> {}
-    fn fold_abs_call<U: Univ, X: Type<U>>() { fold_abs::<U, X>(); }
+    /// `Unit::Tt` satisfies the full point judgement `Unit::AsTrait` and
+    /// checks against `Unit::AsType`.
+    fn tt_checks()
+    where
+        Unit::Tt: Unit::AsTrait + TypeCheck<Unit::AsType>,
+    {
+    }
+
+    /// The `TypeCheck` blanket discharges from `InferType` alone.
+    fn sample_checks()
+    where
+        SampleTerm: TypeCheck<SampleType>,
+    {
+    }
+
+    /// `Unit::HasElim` converts `Unit::Tt` definitionally to the matcher's
+    /// `Tt` arm.
+    fn unit_elim_beta()
+    where
+        <Unit::Tt as Unit::HasElim>::Elim<ToSampleMatcher>: AssertEq<SampleTerm>,
+    {
+    }
+
+    /// `AssertEq` is reflexive for abstract types.
+    fn assert_eq_abstract<T>()
+    where
+        T: AssertEq<T>,
+    {
+    }
+
+    /// Concrete instantiation of `assert_eq_abstract`.
+    fn assert_eq_call() {
+        assert_eq_abstract::<Unit::Tt>();
+        assert_eq_abstract::<SampleTerm>();
+    }
+
+    /// `Dtt::MetaKind` constructors satisfy `Dtt::MetaKind::AsTrait` and
+    /// `TypeCheck<Dtt::MetaKind::AsType>`.
+    fn meta_kind_checks()
+    where
+        Dtt::MetaKind::AsType: Type,
+        Dtt::MetaKind::Zenum: Dtt::MetaKind::AsTrait + TypeCheck<Dtt::MetaKind::AsType>,
+        Dtt::MetaKind::Zstruct: Dtt::MetaKind::AsTrait + TypeCheck<Dtt::MetaKind::AsType>,
+        Dtt::MetaKind::DeclZfn: Dtt::MetaKind::AsTrait + TypeCheck<Dtt::MetaKind::AsType>,
+        Dtt::MetaKind::Zfn: Dtt::MetaKind::AsTrait + TypeCheck<Dtt::MetaKind::AsType>,
+    {
+    }
+
+    /// `Unit::AsType` implements `Dtt::IsDtt<Dtt::MetaKind::Zenum>`,
+    /// `Dtt::Meta::Data<Unit::AsType>` satisfies `Dtt::Meta::AsTrait` with
+    /// `Kind = Dtt::MetaKind::Zenum`, and `Unit::Tt` satisfies `IsDttTerm`.
+    fn unit_meta_checks()
+    where
+        Dtt::Meta::AsType: Type,
+        Unit::AsType: Dtt::Meta::Interface<Kind = Dtt::MetaKind::Zenum>
+            + Dtt::IsDtt<Dtt::MetaKind::Zenum>,
+        Dtt::Meta::Data<Unit::AsType>:
+            Dtt::Meta::AsTrait<Kind = Dtt::MetaKind::Zenum> + TypeCheck<Dtt::Meta::AsType>,
+        Dtt::Meta::Kind<Dtt::Meta::Data<Unit::AsType>>: AssertEq<Dtt::MetaKind::Zenum>,
+        Unit::Tt: Dtt::IsDttTerm<Dtt::MetaKind::Zenum>,
+    {
+    }
 };
 
 #[cfg(test)]
 mod tests {
-    use super::{I3, TInt};
-    use crate::univ::{L0, L1, L2};
+    use crate::prelude::*;
 
     #[test]
-    fn level_markers_are_zero_sized_and_instantiable() {
-        assert_eq!(core::mem::size_of::<L0>(), 0);
-        assert_eq!(core::mem::size_of::<L1>(), 0);
-        assert_eq!(core::mem::size_of::<L2>(), 0);
-        let (_l0, _l1, _l2) = (L0, L1, L2);
+    fn unit_markers_are_zero_sized_and_instantiable() {
+        assert_eq!(core::mem::size_of::<Unit::AsType>(), 0);
+        assert_eq!(core::mem::size_of::<Unit::Tt>(), 0);
+        let (_ty, _tt) = (Unit::AsType, Unit::Tt);
     }
 
     #[test]
-    fn eq_terms_are_zero_sized() {
-        type R = crate::Eq::Refl<L0, TInt, I3>;
-        type P = crate::Eq::AsProp<L0, TInt, I3, I3>;
-        assert_eq!(core::mem::size_of::<R>(), 0);
-        assert_eq!(core::mem::size_of::<P>(), 0);
+    fn dtt_meta_markers_are_zero_sized() {
+        assert_eq!(core::mem::size_of::<Dtt::MetaKind::AsType>(), 0);
+        assert_eq!(core::mem::size_of::<Dtt::MetaKind::Zenum>(), 0);
+        assert_eq!(core::mem::size_of::<Dtt::MetaKind::Zstruct>(), 0);
+        assert_eq!(core::mem::size_of::<Dtt::MetaKind::DeclZfn>(), 0);
+        assert_eq!(core::mem::size_of::<Dtt::MetaKind::Zfn>(), 0);
+        assert_eq!(core::mem::size_of::<Dtt::Meta::AsType>(), 0);
+        assert_eq!(core::mem::size_of::<Dtt::Meta::Data<Unit::AsType>>(), 0);
+    }
+
+    #[test]
+    fn prelude_reexports_all_judgements() {
+        fn check_unit<T: Type, X: TypeCheck<T> + AssertEq<X>>() {}
+        check_unit::<Unit::AsType, Unit::Tt>();
+        check_unit::<Dtt::MetaKind::AsType, Dtt::MetaKind::Zenum>();
+        check_unit::<Dtt::Meta::AsType, Dtt::Meta::Data<Unit::AsType>>();
     }
 }

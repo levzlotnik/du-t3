@@ -3,13 +3,16 @@ name = "dtt-driver"
 version.workspace = true
 edition.workspace = true
 
-# The `rustc_driver` pass (T10+, per `full_project.md` §`dtt-driver`). Builds
-# against `rustc_private` — unstable, version-locked internals (the Clippy/Miri
-# situation): pinned to the corpus-validated rustc (1.99.1 via
-# `rust-toolchain.toml`). A post-expansion pass at `Callbacks::after_expansion`
-# (T10-proven; `after_analysis` is dead on erroring crates) + a diagnostic
-# `Emitter` wrapper for re-framing: it reads trait-solver verdicts, never a
-# second kernel. Prototype: `tmp/driver-explore/proto/` (T10); the productized
-# crate lands behind a non-default `driver` feature so plain `cargo build`
-# stays green without `rustc-dev`.
-[dependencies]
+[features]
+default = []
+driver = []
+
+[[bin]]
+name = "dtt-driver"
+path = "src/main.rs"
+required-features = ["driver"]
+
+[dev-dependencies]
+dtt = { path = "../dtt" }
+dtt-macros = { path = "../dtt-macros" }
+dtt-corpus = { path = "../dtt-corpus" }

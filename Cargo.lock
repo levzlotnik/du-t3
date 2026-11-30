@@ -7,13 +7,27 @@ name = "dtt"
 version = "0.1.0"
 
 [[package]]
+name = "dtt-corpus"
+version = "0.1.0"
+dependencies = [
+ "dtt",
+ "dtt-macros",
+]
+
+[[package]]
 name = "dtt-driver"
 version = "0.1.0"
+dependencies = [
+ "dtt",
+ "dtt-corpus",
+ "dtt-macros",
+]
 
 [[package]]
 name = "dtt-macros"
 version = "0.1.0"
 dependencies = [
+ "dtt",
  "proc-macro2",
  "quote",
 ]
