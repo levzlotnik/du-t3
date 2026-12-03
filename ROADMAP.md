@@ -39,13 +39,20 @@ Remove day-to-day friction in `du_t3::program!` and ship batteries-included comp
   - Make `: Bound` optional in `parse_params` (`<T>` unbounded or `<T: MyRustTrait>`), generalizing `ToSchema`-style Rust trait interop to `zenum`, `zstruct`, `decl zfn`, and `zfn` parameters without any artificial `Type` wrapper.
 - [x] **Explicit `where` clauses**:
   - Support trailing `where ...` bounds on `zfn`, `decl zfn`, and `zstruct` (for `AssertEq<...>`, Rust trait bounds, and complex preconditions).
-- [ ] **Module-attached literal & convenience macros**:
-  - `Nat::lit!(4)`, `List::lit![T; A, B, C]`, `Vec::lit![T; A, B, C]`.
+- [ ] **Module-attached `impl Dom { ... }` blocks & custom macros**:
+  - `impl Dom { ... }` / `impl<Params...> Dom<Params...> { ... }` inside the same `du_t3::program!` block as `zenum Dom` / `zstruct Dom` (rejecting any target not declared in that block).
+  - Supports `[pub] macro_rules! name { ... }` (cross-crate `pub` via hidden disambiguated `#[macro_export]` + `pub use`), associated `zfn` / `zfn as Sig` with `Self` receiver sugar (`Self` → `__Self: Dom::AsTrait<...>`), and pass-through Rust items (`pub fn`, `pub const`, `pub type`, trait `impl`s).
+- [ ] **Builtins & literal macros (`du-t3-builtins`)**:
+  - Dedicated proc-macro crate `crates/du-t3-builtins` (`builtin_nat_lit!`, `builtin_fin_lit!`; no `syn`).
+  - Ergonomic stdlib literal macros built via `impl Dom { pub macro_rules! lit ... }`: `Nat::lit!(4)`, `Fin::lit!(2 below 5)`, `List::lit![T; A, B, C]`, `Vec::lit![T; A, B, C]`.
 
-### 1.2 Practical Standard Library (`du_t3::std`, default feature `std-lib`)
-Computation-oriented domains and functions (no theorem-proving module):
-- **Core primitives**: `Bool` (`And`, `Or`, `Not`, `If`), `Nat` (`Add`, `Mul`, `Sub`, `Pred`, `EqNat`, `Lt`, `Le`, `Min`, `Max`), `Ordering`, `Option`, `Result`, `Pair`.
-- **Indexed collections**: `List<T>`, `Vec<T>: <N: Nat::AsTrait> -> Type` (`Append`, `Head`, `Tail`, `Zip`, `Map`, `Reverse`, `Index`), `Fin: <N: Nat::AsTrait> -> Type`.
+### 1.2 Practical Standard Library (`du-t3-core` + `du-t3-std`, re-exported as `du_t3::std`)
+Clean crate graph keeping `du-t3` as the single user dependency:
+- `crates/du-t3-core`: minimal kernel (`Type`, `InferType`, `TypeCheck`, `AssertEq`, `Unit`, `Void`, `Dtt`, `prelude`).
+- `crates/du-t3-builtins`: builtin proc-macros (`builtin_nat_lit!`, `builtin_fin_lit!`).
+- `crates/du-t3-std`: standard library written in `du_t3::program!` using `impl Dom` associated operations (re-exported by `du-t3` as `du_t3::std` behind default feature `std`).
+- **Core primitives**: `Bool` (`And`, `Or`, `Not`, `If`), `Nat` (`Add`, `Mul`, `Sub`, `Pred`, `EqNat`, `Lt`, `Le`, `Min`, `Max`, `lit!(n)`), `Ordering`, `Option` (`IsSome`, `Map`, `UnwrapOr`), `Result` (`IsOk`, `Map`, `MapErr`), `Pair` (`Swap`, `Fst`, `Snd`).
+- **Indexed collections**: `List<T>` (`Append`, `Length`, `Map`, `Reverse`, `lit![T; ...]`), `Vec<T>: <N: Nat::AsTrait> -> Type` (`Append`, `Head`, `Tail`, `Zip`, `Map`, `Reverse`, `Index`, `lit![T; ...]`), `Fin: <N: Nat::AsTrait> -> Type` (`lit!(idx below bound)`).
 
 ---
 

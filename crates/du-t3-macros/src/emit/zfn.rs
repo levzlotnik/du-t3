@@ -11,9 +11,10 @@ use quote::{format_ident, quote, quote_spanned};
 
 use crate::analyze::{
     app, astrait_to_astype, capture_closure, collect_calls, collect_self_call_args,
-    dedup_obligs, find_typecheck_arg, has_astrait, has_interface, is_type_bound, path_ts,
-    recognize_inline_struct_lit, rewrite_scope, scan_body, scan_match, scan_match_arms_and_ty,
-    scan_struct_lit, scrut_has_elim_no_atbs, single_ident, split_pat_args, split_scrut_type,
+    dedup_obligs, find_typecheck_arg, first_receiver_span, first_receiver_span_body,
+    has_astrait, has_interface, is_type_bound, path_ts, recognize_inline_struct_lit,
+    rewrite_scope, scan_body, scan_match, scan_match_arms_and_ty, scan_struct_lit,
+    scrut_has_elim_no_atbs, single_ident, split_pat_args, split_scrut_type,
     strip_scrut_atb_bounds, subst_lets, subst_param, token_occurs, Oblig, ScrutType,
 };
 use crate::convention::names;
@@ -257,8 +258,63 @@ fn resolve_match_ty(
     Ok(bound.clone())
 }
 
-/// Emit one `zfn` or `zfn as Sig` module.
+/// Emit one top-level `zfn` or `zfn as Sig` module (a sibling of the user's
+/// other items, reaching their scope through `use super::*;`). The `Self`
+/// receiver only exists inside `impl Dom { ... }`, so a `Self` anywhere in a
+/// top-level `zfn` is reported on its own span.
 pub fn emit_zfn(f: &Zfn) -> TokenStream {
+    if let Some(span) = top_level_receiver_span(f) {
+        return compile_error(
+            span,
+            "du_t3::program!: the `Self` receiver is only available in an associated `zfn` inside `impl Dom { ... }`; write the parameter's bound explicitly",
+        );
+    }
+    emit_zfn_at(f, Nesting::InParent)
+}
+
+/// The span of the first `Self` in a top-level `zfn`: a parameter named
+/// `Self`, or the first receiver mention in the parameter bounds, the result
+/// bound, the `where` clause, the `use` items, or the body (runtime `fn`
+/// bodies of struct literals excluded, where Rust's own `Self` is legal).
+fn top_level_receiver_span(f: &Zfn) -> Option<Span> {
+    if let Some(p) = f.args.iter().find(|p| p.name == "Self") {
+        return Some(p.name.span());
+    }
+    let mut scan = f.ret.clone();
+    scan.extend(f.where_preds.iter().cloned());
+    scan.extend(f.uses.iter().cloned());
+    for p in &f.args {
+        scan.extend(p.bound.clone());
+    }
+    first_receiver_span(&scan).or_else(|| first_receiver_span_body(&f.body))
+}
+
+/// Emit one associated `zfn` or `zfn as Sig` of an `impl Dom { ... }` block:
+/// a `pub mod` nested inside `pub mod Dom` (see `Nesting::InDomain`).
+pub fn emit_zfn_in(f: &Zfn, dom: &Ident) -> TokenStream {
+    emit_zfn_at(f, Nesting::InDomain(dom))
+}
+
+/// Where an emitted clause-function module lives, which decides how it
+/// reaches the names it needs.
+#[derive(Clone, Copy)]
+enum Nesting<'a> {
+    /// A child of a module that already carries the needed names — the
+    /// user's scope for a top-level `zfn`, or the enclosing clause-function
+    /// module for a minted `_match_k`: a single `use super::*;` reaches them.
+    InParent,
+    /// Inside the `pub mod Dom` of an `impl Dom` block. The module reaches
+    /// the user's scope with `use super::super::*;` (skipping `Dom`'s ABI
+    /// names, so they never collide by glob), and binds two names explicitly:
+    /// `Dom` itself (so `Dom::...` paths and `use Dom::intro::*` resolve to
+    /// the enclosing domain even when a prelude type has the same name) and
+    /// the module's own name (so recursive `Name::Call<...>` always denotes
+    /// this function, never an outer item of the same name).
+    InDomain(&'a Ident),
+}
+
+/// Emit one `zfn` or `zfn as Sig` module at the given nesting.
+fn emit_zfn_at(f: &Zfn, nesting: Nesting<'_>) -> TokenStream {
     let telescope: Vec<(Ident, TokenStream)> = f
         .args
         .iter()
@@ -291,7 +347,18 @@ pub fn emit_zfn(f: &Zfn) -> TokenStream {
                     .map(|st| st.atbs.iter().map(|a| a.name.to_string()).collect::<Vec<_>>())
                     .unwrap_or_default();
                 let meta = top_zfn_meta(&f.sig, Some(scrut_slot), &atb_names);
-                return emit_match_module(&f.name, &kind, Some(scrut_slot), m, &ty, 0, &f.uses, &meta);
+                return emit_match_module(
+                    &f.name,
+                    &kind,
+                    Some(scrut_slot),
+                    m,
+                    &ty,
+                    0,
+                    &f.uses,
+                    &meta,
+                    &f.attrs,
+                    nesting,
+                );
             }
         }
     }
@@ -338,10 +405,12 @@ pub fn emit_zfn(f: &Zfn) -> TokenStream {
         &meta,
         Some(&marker),
         &f.uses,
+        &f.attrs,
         &header,
         None,
         &[clause],
         &mods,
+        nesting,
     )
 }
 
@@ -460,7 +529,8 @@ fn render_direct_clause(
 
 /// Wrap header, optional marker, metadata, optional witness, clauses, and child
 /// modules in a `pub mod` carrying the standard lint allowances (see
-/// `emit::module_allow`).
+/// `emit::module_allow`). `attrs` are the surface attributes of the `zfn`
+/// (doc comments included) and `nesting` selects the scope imports.
 #[allow(clippy::too_many_arguments)]
 fn wrap_zfn_module(
     module: &Ident,
@@ -470,10 +540,12 @@ fn wrap_zfn_module(
     meta: &str,
     marker: Option<&TokenStream>,
     uses: &[TokenStream],
+    attrs: &TokenStream,
     header: &TokenStream,
     witness: Option<&TokenStream>,
     clauses: &[TokenStream],
     child_mods: &[TokenStream],
+    nesting: Nesting<'_>,
 ) -> TokenStream {
     let use_items: Vec<TokenStream> = uses.iter().map(|u| quote! { use #u; }).collect();
     let doc_hidden = if hidden {
@@ -482,12 +554,24 @@ fn wrap_zfn_module(
         TokenStream::new()
     };
     let module_allow = module_allow();
+    let attrs = attrs.clone();
+    let scope = match nesting {
+        Nesting::InParent => quote! { use super::*; },
+        Nesting::InDomain(dom) => quote! {
+            use super::super::*;
+            #[allow(unused_imports)]
+            use super::super::#dom;
+            #[allow(unused_imports)]
+            use super::#module as #module;
+        },
+    };
     quote_spanned! { span =>
+        #attrs
         #[doc = #module_doc]
         #doc_hidden
         #module_allow
         pub mod #module {
-            use super::*;
+            #scope
             #(#use_items)*
 
             #[doc(hidden)]
@@ -508,7 +592,8 @@ fn wrap_zfn_module(
 
 /// Emit a module owning the clauses of one match (the `zfn` module itself for
 /// match 0, or a `_match_k` child module for nested / expression-scrutinee
-/// matches); `scrut_ty` is the resolved scrutinee type.
+/// matches); `scrut_ty` is the resolved scrutinee type. A minted `_match_k`
+/// is emitted with no attributes under `Nesting::InParent`.
 #[allow(clippy::too_many_arguments)]
 fn emit_match_module(
     module: &Ident,
@@ -519,6 +604,8 @@ fn emit_match_module(
     match_idx: usize,
     uses: &[TokenStream],
     meta: &str,
+    attrs: &TokenStream,
+    nesting: Nesting<'_>,
 ) -> TokenStream {
     let header = match &kind.sig {
         Some(_) => zfn_as_header_items(kind, module.span()),
@@ -590,10 +677,12 @@ fn emit_match_module(
         meta,
         marker.as_ref(),
         uses,
+        attrs,
         &header,
         Some(&witness),
         &clauses,
         &child_mods,
+        nesting,
     )
 }
 
@@ -880,6 +969,8 @@ fn lower_nested_match(
         k,
         &[],
         &match_meta,
+        &TokenStream::new(),
+        Nesting::InParent,
     );
     let out = app(quote! { #module::Call }, &out_args);
     let ev = app(quote! { #module::Eval }, &out_args);

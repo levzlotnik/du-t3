@@ -1,10 +1,11 @@
 # The DTT Kernel & Uniform Rust ABI
 
 This document describes the pure-Rust foundation underneath `du_t3::program!`:
-the minimal kernel crate (`crates/du-t3`), the uniform
-`{formation, intro, elim, conv}` domain
+the minimal kernel crate (`crates/du-t3-core`, re-exported by the `du-t3`
+facade), the uniform `{formation, intro, elim, conv}` domain
 contract shared by every type former, how `zenum`, `zstruct`, and `decl zfn`
-specialize that contract, and the module layout of `zfn` functions.
+specialize that contract, and the module layout of `zfn` functions (top-level
+and attached to a domain through `impl Dom { ... }`).
 
 Everything here is plain stable Rust 2024. **Rustc's trait solver is the entire
 type checker and reduction engine** — there is no external interpreter or
@@ -44,13 +45,12 @@ separate type-checking kernel.
 
 ---
 
-## 2. The Minimal Kernel (`crates/du-t3`)
+## 2. The Minimal Kernel (`crates/du-t3-core`)
 
-`crates/du-t3` (lib `du_t3`) is the single user-facing crate and is never
-macro-emitted. It defines four judgement traits, two canonical domains (`Unit`
-and `Void`), the self-hosted `Dtt` meta-domain, and a `prelude` module, and it
-re-exports the `program!` proc-macro from `du-t3-macros` (its only dependency)
-so `du_t3::program!` is all users need:
+`crates/du-t3-core` (lib `du_t3_core`) is the hand-written kernel and is never
+macro-emitted. It has zero dependencies and defines four judgement traits, two
+canonical domains (`Unit` and `Void`), the self-hosted `Dtt` meta-domain, a
+`prelude` module, and the regression teeth in `src/teeth.rs`:
 
 ```rust
 #![allow(non_snake_case)]
@@ -76,9 +76,43 @@ pub trait AssertEq<Rhs> {}
 impl<T> AssertEq<T> for T {}
 ```
 
+### The `du-t3` Facade
+
+`crates/du-t3` (lib `du_t3`) is the single user-facing crate. It holds no
+kernel code of its own and only wires the pieces together, so users depend on
+`du-t3` alone:
+
+```rust
+/// The hand-written kernel, re-exported wholesale.
+pub use du_t3_core::*;
+/// The builtin literal proc-macros.
+pub use du_t3_builtins::{builtin_fin_lit, builtin_nat_lit};
+/// The surface-syntax compiler.
+pub use du_t3_macros::program;
+
+#[macro_export]
+macro_rules! setup {
+    () => {
+        use $crate::prelude::*;
+    };
+}
+```
+
+Because the re-export is a glob, every kernel name keeps its `du_t3::` path
+(`du_t3::Type`, `du_t3::prelude`, `du_t3::Unit`, `du_t3::Void`,
+`du_t3::Dtt`, ...) exactly as before the kernel moved to `du-t3-core`, and
+`du_t3::setup!()` still expands to `use $crate::prelude::*;`. The dependency
+graph stays acyclic and keeps `du-t3` the single entry point:
+
+```text
+du-t3 ──► du-t3-core     (kernel: Type, InferType, TypeCheck, AssertEq, Unit, Void, Dtt, prelude)
+      ──► du-t3-macros   (program!, no dependency on du-t3)
+      ──► du-t3-builtins (builtin_nat_lit!, builtin_fin_lit!, no dependency on du-t3)
+```
+
 ### The kernel `Unit` and `Void` domains
 
-Rather than special-casing bare marker structs, `crates/du-t3` hosts both
+Rather than special-casing bare marker structs, `crates/du-t3-core` hosts both
 `pub mod Unit` (`zenum Unit { Tt }`) and `pub mod Void` (`zenum Void {}`) using
 the exact expanded `zenum` ABI:
 
@@ -102,7 +136,9 @@ pub mod prelude {
 }
 ```
 
-Every emitted module begins with `use super::*;`, so `du_t3::setup!();` at the
+Every emitted module begins with `use super::*;` (an associated `zfn`
+nested inside `pub mod Dom` reaches the same scope with `use super::super::*;`,
+see §5.3), so `du_t3::setup!();` at the
 top of the enclosing module — which expands to `use ::du_t3::prelude::*;` —
 makes all kernel names visible throughout every emitted submodule without
 hardcoding crate paths:
@@ -392,6 +428,75 @@ pub mod Concat {
 }
 ```
 
+### 5.3 Associated `zfn` inside `impl Dom { ... }`
+
+A `zfn` written inside `impl Dom { ... }` (§7) lowers to exactly the same
+module shape, nested inside `pub mod Dom` instead of the user's scope. The
+receiver sugar `Self` becomes an ordinary telescope parameter `__Self`
+bounded by the domain's point judgement, and the `impl` parameters are
+prepended to the telescope. For:
+
+```rust
+du_t3::program! {
+    zenum Nat {
+        Zero,
+        Succ<N: Nat::AsTrait>,
+    }
+
+    impl Nat {
+        zfn Add<Self, M: Nat::AsTrait>: Nat::AsTrait {
+            use Nat::intro::*;
+            match Self {
+                Zero => M,
+                Succ<K: Nat::AsTrait> => Succ<Add::Call<K, M>>,
+            }
+        }
+    }
+}
+```
+
+the module emitted inside `pub mod Nat` is:
+
+```rust
+pub mod Add {
+    use super::super::*;
+    #[allow(unused_imports)]
+    use super::super::Nat;
+    #[allow(unused_imports)]
+    use super::Add as Add;
+    use Nat::intro::*;
+
+    pub struct Body;
+    impl Dtt::Meta::Interface for Body { type Kind = Dtt::MetaKind::Zfn; }
+    impl Dtt::IsDtt<Dtt::MetaKind::Zfn> for Body {}
+
+    pub trait Eval<__Self: Nat::AsTrait, M: Nat::AsTrait> {
+        type Out: Nat::AsTrait;
+    }
+
+    pub type Call<__Self: Nat::AsTrait, M: Nat::AsTrait> = <Body as Eval<__Self, M>>::Out;
+
+    /* `_match_0_check` witness + `impl<M: Nat::AsTrait> Eval<Zero, M> for Body { type Out = M; }` ... */
+}
+```
+
+Three scope rules make the nested module behave like a top-level one:
+
+- `use super::super::*;` reaches the user's scope directly (skipping `Dom`'s
+  own ABI names such as `AsTrait`, `Motive`, and `Matcher`, which are never
+  needed by glob and could otherwise collide with minted witness items).
+- `use super::super::Dom;` binds the enclosing domain explicitly, so
+  `Dom::...` paths and `use Dom::intro::*;` resolve to it even when a
+  prelude type has the same name (`Vec`, `Option`, ...), which would
+  otherwise be an ambiguous glob import (`E0659`).
+- `use super::Name as Name;` binds the function's own name explicitly, so a
+  recursive `Name::Call<...>` always denotes this function — never an outer
+  item of the same name (for example the top-level `zfn Add`).
+
+Minted `_match_k`, `_block_k`, and `_struct_k` children keep their usual
+`use super::*;`: private imports of the associated module are visible to
+its descendants, so the chain still reaches the user's scope.
+
 ---
 
 ## 6. Fixed ABI Name Inventory
@@ -400,9 +505,121 @@ All fixed emitted names are pinned in `crates/du-t3-macros/src/convention.rs`:
 
 | Category | Names |
 |---|---|
-| Kernel (`du_t3::prelude`) | `Type`, `InferType`, `TypeCheck`, `AssertEq`, `Unit`, `Unit::Tt`, `Void`, `Void::Absurd`, `Dtt` |
+| Kernel (`du_t3::prelude`, from `du-t3-core`) | `Type`, `InferType`, `TypeCheck`, `AssertEq`, `Unit`, `Unit::Tt`, `Void`, `Void::Absurd`, `Dtt` |
 | Domain submodules | `formation`, `formation::seal`, `intro`, `elim`, `conv` |
 | Domain traits / types | `Sealed`, `Gate`, `AsType`, `AsTrait`, `Motive`, `At`, `Matcher`, `HasElim`, `Elim`, `IH_` |
 | Record / signature intro | `Interface`, `Data`, `Lambda` |
 | Clause-function ABI | `Body`, `Eval`, `Out`, `Call`, `Apply`, `AsTerm` |
 | Helper child modules | `_match_k`, `_match_k_check`, `_block_k` (`Capture`, `ComputeBlock`, `LocalCapture`, `__Return`), `_struct_k` (`Carrier`) |
+| Attached items (`impl Dom`) | `__Self` (the desugared `Self` receiver parameter), `__du_t3_<Dom>_<name>_<hash>` (the hidden macro behind `pub macro_rules!`) |
+| Builtin literals (`du-t3-builtins`) | `builtin_nat_lit!`, `builtin_fin_lit!` |
+
+---
+
+## 7. Module-Attached `impl Dom { ... }` Blocks
+
+A `zenum` or `zstruct` collects the items of every `impl Dom { ... }` block
+written in the *same* `du_t3::program!` block, in declaration order, merging
+them into its `pub mod Dom` after the uniform ABI. An `impl` block may carry
+parameters and domain arguments; they only matter for associated `zfn`s:
+
+```ebnf
+impl_block ::= doc_attr* "impl" type_params? Ident ("<" args ">")? "{" impl_item* "}"
+impl_item  ::= doc_attr* ("pub"? "macro_rules" "!" Ident "{" tokens "}")
+             | doc_attr* "zfn" ("as" path)? ...          (* as in §5 *)
+             | doc_attr* rust_item                       (* passed through verbatim *)
+```
+
+- **`[pub] macro_rules! name { ... }`**: a private macro is defined inside
+  `Dom` under a hidden name and re-imported as `Dom::name`, usable
+  crate-wide. A `pub` macro is additionally exported: it is defined as a
+  hidden `#[macro_export] macro_rules! __du_t3_<Dom>_<name>_<hash>` (an FNV-1a
+  hash of the domain, the name, and the body, so macros of the same name
+  attached in different modules never collide at the crate root) and
+  re-exported inside `Dom` as `name`, so `Dom::name!(...)` works from any
+  crate. This is how the builtin literal macros are wired up (§8).
+- **Associated `zfn` / `zfn as Sig`**: lowered as in §5.3. `Self` in the
+  parameter list is the receiver:
+  - `Self` → `__Self: Dom::AsTrait<target_args...>`.
+  - `Self<Refinements...>` → `__Self: Dom::AsTrait<target_args..., Refinements...>`
+    (for example `Self<N = Nat::Succ<K>>` on an indexed `Vec<T>`).
+  - `Self: Bound` → `__Self: Bound` (the explicit bound replaces the receiver
+    bound, so a body that still uses the receiver as a domain term spells out
+    the point judgement: `Self: Dom::AsTrait<...> + Bound`).
+  - Every other `Self` in the parameter bounds, the result bound, the
+    `where` clause, the `use` items, and the body (`match Self`, `Self::N`,
+    calls, `let` blocks, struct literals) becomes `__Self`; runtime `fn`
+    bodies inside struct literals are left untouched.
+  - The `impl` parameters are prepended to the telescope, and a `zfn`
+    parameter that redeclares one of them is a spanned error.
+- **Pass-through Rust items** (`pub fn`, `const`, `type`, `trait`, `impl`,
+  `use`, ...): emitted verbatim inside `Dom` with their attributes. They are
+  ordinary Rust: a nested `impl SomeTrait for Data<...>` is a plain trait impl,
+  and such items declare their own generics rather than inheriting the `impl`
+  block's parameters.
+- An `impl` block whose target is not a `zenum` or `zstruct` declared in the
+  same `program!` block is rejected with a spanned `compile_error!` on the
+  target name.
+
+---
+
+## 8. Builtin Literal Macros (`crates/du-t3-builtins`)
+
+`crates/du-t3-builtins` (lib `du_t3_builtins`, re-exported by the facade as
+`du_t3::builtin_nat_lit!` and `du_t3::builtin_fin_lit!`) is a proc-macro crate
+depending only on `proc-macro2` and `quote`. Both macros are purely syntactic
+and take their constructors as paths, which resolve at the invocation site:
+
+| Macro | Expands to |
+|---|---|
+| `builtin_nat_lit!(n, Zero, Succ)` | `Zero` for `n = 0`, otherwise `n` layers of `Succ<...>` |
+| `builtin_fin_lit!(i below n, FZero, FSucc, Zero, Succ)` | `i` layers of `FSucc<...>` around `FZero<Succ<...>>` with `n - i - 1` layers of `Succ` over `Zero` |
+
+A `Fin` literal `i below n` denotes the `i`-th element of
+`Fin<Succ^n(Zero)>`: `FZero<K>` is the first element of a vector of bound
+`Succ<K>`, and each `FSucc` moves one step towards the bound, so
+`0 below 1` is `FZero<Zero>`, `0 below 3` is `FZero<Succ<Succ<Zero>>>`, and
+`2 below 5` is `FSucc<FSucc<FZero<Succ<Succ<Zero>>>>>`.
+
+The macros reject malformed input with spanned `compile_error!`s: `i` must be
+strictly below `n` (`Fin literal index 5 must be strictly below bound 5`), a
+literal must be an unsuffixed non-negative integer (`-1`, `1.5`, and `4u8`
+are rejected), and at most `256` layers are expanded.
+
+Because the paths are ordinary tokens, the macros are usually wrapped in a
+module-attached macro so that users write `Nat::lit!(4)`:
+
+```rust
+du_t3::program! {
+    zenum Nat {
+        Zero,
+        Succ<N: Nat::AsTrait>,
+    }
+
+    zenum Fin: <N: Nat::AsTrait> -> Type {
+        FZero<K: Nat::AsTrait> => Fin::AsTrait<N = Nat::Succ<K>>,
+        FSucc<I: Fin::AsTrait<N = K>> => Fin::AsTrait<N = Nat::Succ<K>>,
+    }
+
+    impl Nat {
+        pub macro_rules! lit {
+            ($n:literal) => { ::du_t3::builtin_nat_lit!($n, Nat::Zero, Nat::Succ) };
+        }
+    }
+
+    impl Fin {
+        pub macro_rules! lit {
+            ($i:literal below $b:literal) => {
+                ::du_t3::builtin_fin_lit!($i below $b, Fin::FZero, Fin::FSucc, Nat::Zero, Nat::Succ)
+            };
+        }
+    }
+}
+
+type Two = Nat::lit!(2);
+type ThirdOfFive = Fin::lit!(2 below 5);
+```
+
+Inside a `macro_rules!` body the paths (`Nat::Zero`, `::du_t3::...`) resolve
+at the call site, so `Nat::lit!(4)` works wherever `Nat` and the `du_t3`
+crate are in scope.

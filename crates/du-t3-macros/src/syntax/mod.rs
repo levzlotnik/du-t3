@@ -1,10 +1,12 @@
 //! The surface AST for `program!`: `zenum`, `zstruct`, `decl zfn`, and `zfn`
-//! (both standalone and `zfn as Sig`), together with expressions, matches,
-//! `let` compute blocks, and struct literals.
+//! (both standalone and `zfn as Sig`), module-attached `impl Dom { ... }`
+//! blocks, together with expressions, matches, `let` compute blocks, and
+//! struct literals.
 
 use proc_macro2::{Ident, Span, TokenStream};
 
 /// A top-level item inside a `program! { ... }` block.
+#[derive(Clone)]
 pub enum Item {
     /// An inductive domain: `zenum Name<T: Type> { Ctors }`.
     Zenum(Zenum),
@@ -14,9 +16,66 @@ pub enum Item {
     DeclZfn(DeclZfn),
     /// A clause-function: `zfn [as Sig] Name<Args>: Ret { body }`.
     Zfn(Zfn),
+    /// A module-attached block: `impl<Params...> Dom<Args...> { items }`,
+    /// merged into the `zenum` / `zstruct` of the same name.
+    Impl(ImplBlock),
+}
+
+/// A module-attached `impl Dom { ... }` block. Its items merge into the
+/// `pub mod Dom` of the `zenum` or `zstruct` declared in the same
+/// `program!` block, in declaration order.
+#[derive(Clone)]
+pub struct ImplBlock {
+    /// Span of the `impl` keyword.
+    pub span: Span,
+    /// Impl-level parameters (`impl<T: Type, ...>`), prepended to the
+    /// telescope of every associated `zfn`.
+    pub params: Vec<Param>,
+    /// The target domain name.
+    pub target: Ident,
+    /// Domain arguments written after the target (`impl Vec<T, N = K>` gives
+    /// `[T, N = K]`); they instantiate the receiver bound of `Self`.
+    pub target_args: Vec<TokenStream>,
+    /// The block's items, in declaration order.
+    pub items: Vec<ImplItem>,
+}
+
+/// One item inside an `impl Dom { ... }` block.
+#[derive(Clone)]
+pub enum ImplItem {
+    /// A module-attached `[pub] macro_rules! name { ... }`.
+    Macro(MacroDef),
+    /// An associated clause-function (`zfn` / `zfn as Sig`).
+    Zfn(Zfn),
+    /// An ordinary Rust item, passed through verbatim into `pub mod Dom`.
+    Rust(RustItem),
+}
+
+/// A `[pub] macro_rules! name { rules }` inside `impl Dom { ... }`.
+#[derive(Clone)]
+pub struct MacroDef {
+    /// Leading attributes (doc comments included).
+    pub attrs: TokenStream,
+    /// Whether the macro is declared `pub` (re-exported from `Dom` and
+    /// usable from other crates).
+    pub is_pub: bool,
+    /// The macro name.
+    pub name: Ident,
+    /// The rule body inside the braces, verbatim.
+    pub body: TokenStream,
+}
+
+/// An ordinary Rust item inside `impl Dom { ... }`, emitted verbatim.
+#[derive(Clone)]
+pub struct RustItem {
+    /// Leading attributes (doc comments included).
+    pub attrs: TokenStream,
+    /// The item tokens from its first keyword through its body or `;`.
+    pub tokens: TokenStream,
 }
 
 /// An inductive domain: `zenum Name<Params...> [: <Indices...> -> Type] { Ctors }`.
+#[derive(Clone)]
 pub struct Zenum {
     /// The domain name.
     pub name: Ident,
@@ -29,6 +88,7 @@ pub struct Zenum {
 }
 
 /// A record domain.
+#[derive(Clone)]
 pub struct Zstruct {
     /// The domain name.
     pub name: Ident,
@@ -42,6 +102,7 @@ pub struct Zstruct {
 
 /// One item of a `zstruct` declaration: a type field, a constant, or a
 /// runtime function.
+#[derive(Clone)]
 pub enum StructItem {
     /// A type field: `type Name: Bound;`.
     Type {
@@ -67,6 +128,7 @@ pub enum StructItem {
 }
 
 /// A declared function signature.
+#[derive(Clone)]
 pub struct DeclZfn {
     /// The signature name.
     pub name: Ident,
@@ -79,7 +141,10 @@ pub struct DeclZfn {
 }
 
 /// A clause-function: standalone or implementing a declared signature.
+#[derive(Clone)]
 pub struct Zfn {
+    /// Leading attributes (doc comments included), placed on the module.
+    pub attrs: TokenStream,
     /// The function name.
     pub name: Ident,
     /// The declared signature path when written `zfn as Sig`.
@@ -99,6 +164,7 @@ pub struct Zfn {
 
 /// A named parameter with its bound (`Name: Bound`). An empty `bound` is an
 /// unbounded parameter (`Name`).
+#[derive(Clone)]
 pub struct Param {
     /// The parameter name.
     pub name: Ident,
@@ -107,6 +173,7 @@ pub struct Param {
 }
 
 /// A constructor of a `zenum`.
+#[derive(Clone)]
 pub struct Ctor {
     /// The constructor name.
     pub name: Ident,
@@ -118,6 +185,7 @@ pub struct Ctor {
 
 /// A constructor or match-pattern argument: either `Name: Bounds` or a bare
 /// type expression.
+#[derive(Clone)]
 pub enum Arg {
     /// A named argument with bounds.
     Typed {
@@ -134,6 +202,7 @@ pub enum Arg {
 }
 
 /// A clause-function or match-arm body.
+#[derive(Clone)]
 pub enum Body {
     /// A direct type expression.
     Expr(TokenStream),
@@ -148,6 +217,7 @@ pub enum Body {
 }
 
 /// A struct literal value of a `zstruct` domain.
+#[derive(Clone)]
 pub struct StructLit {
     /// Span of the leading domain path identifier.
     pub span: Span,
@@ -190,6 +260,7 @@ pub enum LitItem {
 }
 
 /// A match expression on a scrutinee expression.
+#[derive(Clone)]
 pub struct Match {
     /// Span of the `match` keyword.
     pub span: Span,
@@ -205,6 +276,7 @@ pub struct Match {
 }
 
 /// One arm of a `match`: `CtorPath<PatArgs> => Body`.
+#[derive(Clone)]
 pub struct Arm {
     /// Span of the constructor path at the start of the arm.
     pub span: Span,
@@ -219,6 +291,7 @@ pub struct Arm {
 }
 
 /// One `let` binding inside a compute block: `let Name: Bound = Rhs;`.
+#[derive(Clone)]
 pub struct Let {
     /// Span of the `let` keyword.
     pub span: Span,

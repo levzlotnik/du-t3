@@ -6,8 +6,22 @@ version = 4
 name = "du-t3"
 version = "0.1.0"
 dependencies = [
+ "du-t3-builtins",
+ "du-t3-core",
  "du-t3-macros",
 ]
+
+[[package]]
+name = "du-t3-builtins"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+]
+
+[[package]]
+name = "du-t3-core"
+version = "0.1.0"
 
 [[package]]
 name = "du-t3-corpus"

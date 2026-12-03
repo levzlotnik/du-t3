@@ -1,5 +1,6 @@
 //! Phase 1 — Eager collection of the crate's DTT world (`TyCtxt<'tcx>` →
-//! `Program<'tcx>`) using the self-hosted `du_t3::Dtt::IsDtt` discovery trait.
+//! `Program<'tcx>`) using the self-hosted `du_t3_core::Dtt::IsDtt` discovery
+//! trait (re-exported as `du_t3::Dtt::IsDtt`).
 
 #![allow(dead_code)]
 
@@ -12,30 +13,31 @@ use rustc_span::{Span, Symbol};
 
 use crate::compat;
 
-/// Fixed `DefId`s of the `du_t3` kernel traits and `Dtt::MetaKind` tags.
+/// Fixed `DefId`s of the `du_t3_core` kernel traits and `Dtt::MetaKind` tags.
 #[derive(Clone, Debug)]
 pub struct KernelDefs {
-    /// Crate number of the `du_t3` kernel crate.
+    /// Crate number of the kernel crate (`du_t3_core`, or the `du_t3` facade
+    /// when only the facade is linked).
     pub kernel_crate: CrateNum,
-    /// `du_t3::Type`.
+    /// `du_t3_core::Type` (re-exported as `du_t3::Type`).
     pub type_trait: DefId,
-    /// `du_t3::InferType`.
+    /// `du_t3_core::InferType` (re-exported as `du_t3::InferType`).
     pub infer_type: DefId,
-    /// `du_t3::TypeCheck`.
+    /// `du_t3_core::TypeCheck` (re-exported as `du_t3::TypeCheck`).
     pub type_check: DefId,
-    /// `du_t3::AssertEq`.
+    /// `du_t3_core::AssertEq` (re-exported as `du_t3::AssertEq`).
     pub assert_eq: DefId,
-    /// `du_t3::Dtt::IsDtt`.
+    /// `Dtt::IsDtt`.
     pub is_dtt: DefId,
-    /// `du_t3::Dtt::IsDttTerm`.
+    /// `Dtt::IsDttTerm`.
     pub is_dtt_term: DefId,
-    /// `du_t3::Dtt::MetaKind::Zenum`.
+    /// `Dtt::MetaKind::Zenum`.
     pub kind_zenum: DefId,
-    /// `du_t3::Dtt::MetaKind::Zstruct`.
+    /// `Dtt::MetaKind::Zstruct`.
     pub kind_zstruct: DefId,
-    /// `du_t3::Dtt::MetaKind::DeclZfn`.
+    /// `Dtt::MetaKind::DeclZfn`.
     pub kind_decl_zfn: DefId,
-    /// `du_t3::Dtt::MetaKind::Zfn`.
+    /// `Dtt::MetaKind::Zfn`.
     pub kind_zfn: DefId,
 }
 
@@ -393,8 +395,9 @@ impl MetaMap {
 
 impl<'tcx> Program<'tcx> {
     /// Eagerly collect the entire DTT program from `tcx`. Returns `None` if
-    /// the `du_t3` kernel crate is not linked (or is the `du_t3` kernel itself
-    /// before `Dtt` meta-traits apply to user items).
+    /// the kernel crate (`du_t3_core`, or the `du_t3` facade re-exporting it)
+    /// is not linked (or is the kernel itself before `Dtt` meta-traits apply
+    /// to user items).
     pub fn collect(tcx: TyCtxt<'tcx>) -> Option<Self> {
         let kernel = discover_kernel(tcx)?;
 
@@ -575,9 +578,12 @@ impl<'tcx> Program<'tcx> {
     }
 }
 
-/// Locate the `du_t3` kernel crate and all fixed kernel/meta `DefId`s.
+/// Locate the kernel crate and all fixed kernel/meta `DefId`s. The kernel
+/// lives in `du_t3_core`; the `du_t3` facade re-exports every kernel item, so
+/// it serves as a fallback for compilations that link only the facade.
 fn discover_kernel(tcx: TyCtxt<'_>) -> Option<KernelDefs> {
-    let kernel_crate = compat::find_crate(tcx, "du_t3")?;
+    let kernel_crate = compat::find_crate(tcx, "du_t3_core")
+        .or_else(|| compat::find_crate(tcx, "du_t3"))?;
     let root = kernel_crate.as_def_id();
 
     let type_trait = compat::find_child(tcx, root, "Type")?.0;

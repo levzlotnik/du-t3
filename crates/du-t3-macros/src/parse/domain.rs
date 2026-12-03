@@ -10,6 +10,16 @@ use crate::syntax::{Arg, Ctor, DeclZfn, Param, StructItem, Zenum, Zstruct};
 /// Parse a `<Name[: Bound], ...>` parameter list; the bound may be omitted
 /// (`<T>`), yielding an empty `bound`.
 pub fn parse_params(cur: &mut Cur) -> Result<Vec<Param>, Error> {
+    parse_params_with(cur, false)
+}
+
+/// Parse a `<Name[: Bound], ...>` parameter list; the bound may be omitted
+/// (`<T>`), yielding an empty `bound`. When `refined_self` is set, a
+/// parameter written without a `:` yet carrying tokens is the refined
+/// receiver `Self<Refinements...>` of an associated `zfn` (see
+/// `analyze::desugar_associated`): its angle-bracket refinements are kept in
+/// `bound` verbatim; any other such parameter is an error.
+pub(crate) fn parse_params_with(cur: &mut Cur, refined_self: bool) -> Result<Vec<Param>, Error> {
     let span = cur.span();
     let inner = cur
         .take_angle()
@@ -27,16 +37,28 @@ pub fn parse_params(cur: &mut Cur) -> Result<Vec<Param>, Error> {
         } else {
             let rest = c.take_rest();
             if !rest.is_empty() {
-                return Err(Error::new(
-                    first_span(&rest),
-                    "expected `:` or the end of the parameter",
-                ));
+                if !refined_self || name != "Self" || !starts_with_angle(&rest) {
+                    return Err(Error::new(
+                        first_span(&rest),
+                        "expected `:` or the end of the parameter",
+                    ));
+                }
+                rest
+            } else {
+                TokenStream::new()
             }
-            TokenStream::new()
         };
         params.push(Param { name, bound });
     }
     Ok(params)
+}
+
+/// Whether the first token of `ts` is `<`.
+pub(crate) fn starts_with_angle(ts: &TokenStream) -> bool {
+    matches!(
+        ts.clone().into_iter().next(),
+        Some(TokenTree::Punct(p)) if p.as_char() == '<'
+    )
 }
 
 /// Leading token span of a token stream, falling back to the call site.

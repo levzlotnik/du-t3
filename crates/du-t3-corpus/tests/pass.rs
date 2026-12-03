@@ -5,7 +5,9 @@
 //! parametric checks, inferred `match` types, composable compute-block tails,
 //! inline struct literals, unbounded / Rust-trait-bounded parameters (as
 //! compute-block captures included), an ATB-indexed `zenum` with an unbounded
-//! index, and explicit `where` clauses.
+//! index, explicit `where` clauses, module-attached `impl Dom { ... }` blocks
+//! (macros, associated `zfn`s with `Self`, pass-through Rust items), and the
+//! builtin literal macros.
 //!
 //! Uses only the `du-t3` facade (`du_t3::setup!();` + `du_t3::program!`) and
 //! carries no crate-level `#![allow(...)]`.
@@ -17,6 +19,59 @@ du_t3::program! {
     /// Cross-crate implementation of `du_t3_corpus::ListBinOp`.
     zfn as ListBinOp RevConcat<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T> {
         Concat::Call<T, L2, L1>
+    }
+}
+
+du_t3::program! {
+    /// A two-element Boolean domain local to this test crate.
+    zenum Bool {
+        Tt,
+        Ff,
+    }
+
+    impl Bool {
+        /// Negation on the receiver.
+        zfn Not<Self>: Bool::AsTrait {
+            use Bool::intro::*;
+            match Self {
+                Tt => Ff,
+                Ff => Tt,
+            }
+        }
+
+        /// Conjunction with the receiver as the left operand.
+        zfn And<Self, Other: Bool::AsTrait>: Bool::AsTrait {
+            use Bool::intro::*;
+            match Self {
+                Ff => Ff,
+                Tt => Other,
+            }
+        }
+
+        /// Literal macro exported from a test-crate domain.
+        pub macro_rules! tt {
+            () => { Bool::Tt };
+        }
+
+        /// The name of the true constructor.
+        pub const TT_NAME: &'static str = "Tt";
+    }
+
+    /// A second `impl` block for the same domain, merged in declaration order.
+    impl Bool {
+        /// Disjunction with the receiver as the left operand.
+        zfn Or<Self, Other: Bool::AsTrait>: Bool::AsTrait {
+            match Self {
+                Bool::Tt => Bool::Tt,
+                Bool::Ff => Other,
+            }
+        }
+
+        /// Only callable on `Tt`: an explicit receiver bound replaces the
+        /// default one, so it spells out the point judgement itself.
+        zfn OnlyTrue<Self: Bool::AsTrait + AssertEq<Bool::Tt>>: Bool::AsTrait {
+            Self
+        }
     }
 }
 
@@ -375,6 +430,14 @@ fn inline_struct_literals() {
     assert_defeq::<Config::Tag<EmptyBox>, Mode::Fast>();
     assert_eq!(<EmptyBox as Config::AsTrait>::MAX_RETRIES, 9);
     assert_eq!(<EmptyBox as Config::AsTrait>::label(), "empty");
+
+    /// A runtime `fn` of a literal may use Rust's own `Self` (the carrier).
+    fn check_runtime_self() {
+        type SelfLabeled = SelfLabel::Call<Unit::Tt>;
+        assert_eq!(<SelfLabeled as Config::AsTrait>::label(), "self");
+        assert_eq!(<SelfLabeled as Config::AsTrait>::MAX_RETRIES, 1);
+    }
+    check_runtime_self();
 }
 
 #[test]
@@ -452,4 +515,107 @@ fn indexed_zenum_with_unbounded_index() {
     check_box::<Boxed>();
 
     assert_defeq::<TagBoxId::Call<Nat::AsType, TagBoxId::Call<Nat::AsType, Boxed>>, Boxed>();
+}
+
+#[test]
+fn impl_dom_blocks_and_builtin_literals() {
+    /// `Nat::lit!` (a `pub macro_rules!`, used here across crates) and the
+    /// crate-internal `Nat::double_lit!` through its exported type alias.
+    fn check_nat_literals() {
+        assert_defeq::<Nat::lit!(0), Zero>();
+        assert_defeq::<Nat::lit!(1), One>();
+        assert_defeq::<Nat::lit!(4), Four>();
+        assert_defeq::<Nat::Doubled, Four>();
+    }
+    check_nat_literals();
+
+    /// Associated `zfn`s taking the receiver as `Self`.
+    fn check_receiver_zfns() {
+        assert_defeq::<Nat::Add::Call<Two, Three>, Five>();
+        assert_defeq::<Nat::Add::Call<Zero, Four>, Four>();
+        assert_defeq::<Nat::AddOne::Call<Two>, Three>();
+    }
+    check_receiver_zfns();
+
+    /// An associated `zfn as Sig` keeps its first-class `AsTerm`.
+    fn check_receiver_zfn_as() {
+        assert_defeq::<Nat::Next::Call<Three>, Four>();
+        assert_defeq::<NatOp::Apply<Nat::Next::AsTerm, Two>, Three>();
+        assert_defeq::<
+            MapNat::Call<Nat::Next::AsTerm, List012>,
+            List::Cons<Nat::AsType, One, List::Cons<Nat::AsType, Two, List::Cons<Nat::AsType, Three, NilNat>>>,
+        >();
+    }
+    check_receiver_zfn_as();
+
+    /// Pass-through Rust items: a trait, trait impls, a function, and a const.
+    fn check_pass_through() {
+        assert_eq!(Nat::to_usize::<Nat::lit!(4)>(), 4);
+        assert_eq!(Nat::to_usize::<Zero>(), 0);
+        assert_eq!(Nat::NAME, "Nat");
+    }
+    check_pass_through();
+
+    /// `Fin::lit!(i below n)` through the `builtin_fin_lit!` builtin.
+    fn check_fin<I: Fin::AsTrait<N = Five>>() {}
+    check_fin::<Fin::lit!(0 below 5)>();
+    check_fin::<Fin::lit!(2 below 5)>();
+    check_fin::<Fin::lit!(4 below 5)>();
+    assert_defeq::<Fin::lit!(0 below 1), Fin::FZero<Zero>>();
+    assert_defeq::<Fin::lit!(2 below 5), Fin::FSucc<Fin::FSucc<Fin::FZero<Two>>>>();
+
+    /// `Self::N` on a parameterized `impl`, an indexed receiver match, and
+    /// the refined receiver `Self<N = Nat::Succ<K>>`.
+    fn check_vec_receiver() {
+        assert_defeq::<du_t3_corpus::Vec::VLength::Call<Nat::AsType, Vec12>, Two>();
+        assert_defeq::<du_t3_corpus::Vec::VIsEmpty::Call<Nat::AsType, VNilNat>, Mode::Fast>();
+        assert_defeq::<du_t3_corpus::Vec::VIsEmpty::Call<Nat::AsType, Vec12>, Mode::Safe>();
+        assert_defeq::<du_t3_corpus::Vec::VHead::Call<Nat::AsType, One, Vec12>, One>();
+        assert_defeq::<du_t3_corpus::Vec::VHead::Call<Nat::AsType, Zero, Vec1>, One>();
+    }
+    check_vec_receiver();
+
+    type Swapped = Pair::Swap::Call<Nat::AsType, List::AsType<Nat::AsType>, MyPair>;
+    type SwappedMatch = Pair::SwapMatch::Call<Nat::AsType, List::AsType<Nat::AsType>, MyPair>;
+
+    /// `impl` on a `zstruct`: struct literals and a match on the receiver.
+    fn check_pair_receiver() {
+        assert_defeq::<
+            Pair::Fst<List::AsType<Nat::AsType>, Nat::AsType, Swapped>,
+            List012,
+        >();
+        assert_defeq::<Pair::Snd<List::AsType<Nat::AsType>, Nat::AsType, Swapped>, One>();
+        assert_defeq::<
+            Pair::Fst<List::AsType<Nat::AsType>, Nat::AsType, SwappedMatch>,
+            List012,
+        >();
+        assert_defeq::<
+            Pair::Snd<List::AsType<Nat::AsType>, Nat::AsType, SwappedMatch>,
+            One,
+        >();
+    }
+    check_pair_receiver();
+
+    /// The pass-through trait impl applies to the data carrier.
+    fn check_carrier_name() {
+        assert_eq!(<MyPair as Pair::CarrierName>::NAME, "Pair");
+    }
+    check_carrier_name();
+
+    /// A domain with attached items declared in this crate: two `impl`
+    /// blocks merge, `Self` works in each, and the macros resolve by path.
+    fn check_local_domain() {
+        type True = Bool::tt!();
+        assert_defeq::<True, Bool::Tt>();
+        assert_eq!(Bool::TT_NAME, "Tt");
+        assert_defeq::<Bool::Not::Call<Bool::Tt>, Bool::Ff>();
+        assert_defeq::<Bool::Not::Call<Bool::Ff>, Bool::Tt>();
+        assert_defeq::<Bool::And::Call<Bool::Tt, Bool::Ff>, Bool::Ff>();
+        assert_defeq::<Bool::And::Call<Bool::Ff, Bool::Tt>, Bool::Ff>();
+        assert_defeq::<Bool::And::Call<Bool::Tt, Bool::Tt>, Bool::Tt>();
+        assert_defeq::<Bool::Or::Call<Bool::Tt, Bool::Ff>, Bool::Tt>();
+        assert_defeq::<Bool::Or::Call<Bool::Ff, Bool::Tt>, Bool::Tt>();
+        assert_defeq::<Bool::OnlyTrue::Call<Bool::Tt>, Bool::Tt>();
+    }
+    check_local_domain();
 }

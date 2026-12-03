@@ -6,7 +6,8 @@
 //!   APIs for the pinned `rustc 1.99.1` toolchain.
 //! - **Phase 1 (`program`)**: eager collection of the crate's DTT world
 //!   (`domains`, `functions`, `infer_type_impls`, `local_gate_impls`) via a
-//!   single `tcx.all_impls(du_t3::Dtt::IsDtt)` query.
+//!   single `tcx.all_impls(du_t3_core::Dtt::IsDtt)` query (the kernel's
+//!   `du_t3::Dtt::IsDtt` re-export resolves to the same trait).
 //! - **Phase 2A (`checks::{exhaustiveness, arm_bounds, struct_lits, closed_world, termination}`)**:
 //!   structural cross-checks preempting `E0046`, `E0119`, `E0271`/`E0284`,
 //!   closing `InferType` & `Gate`, and checking Size-Change Termination.

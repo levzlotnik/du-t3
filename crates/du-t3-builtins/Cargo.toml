@@ -1,0 +1,17 @@
+[package]
+name = "du-t3-builtins"
+version.workspace = true
+edition.workspace = true
+
+# Builtin proc-macros for Peano literals (`builtin_nat_lit!`,
+# `builtin_fin_lit!`). Emitted tokens are ordinary paths, so the crate mints
+# them with no dependency on `du-t3`: the `du-t3` facade re-exports both
+# macros as `du_t3::builtin_nat_lit!` / `du_t3::builtin_fin_lit!`. Uses
+# `proc-macro2` and `quote` only — no `syn`.
+[lib]
+name = "du_t3_builtins"
+proc-macro = true
+
+[dependencies]
+proc-macro2 = { workspace = true }
+quote = { workspace = true }

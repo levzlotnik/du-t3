@@ -7,12 +7,13 @@ use proc_macro2::{Ident, TokenStream};
 use crate::convention::names;
 use crate::diagnostics::Error;
 use crate::parse::cursor::{parse_path, split_commas, Cur};
-use crate::parse::domain::{parse_arg, parse_params, parse_where};
+use crate::parse::domain::{parse_arg, parse_params_with, parse_where};
 use crate::syntax::{Arm, Body, Let, LitItem, Match, StructLit, Zfn};
 
 /// Parse one `zfn` or `zfn as Sig` item, with an optional trailing `where`
-/// clause between the result type and the body.
-pub fn parse_zfn(c: &mut Cur) -> Result<Zfn, Error> {
+/// clause between the result type and the body. `attrs` carries the leading
+/// attributes (doc comments included) already collected by the caller.
+pub fn parse_zfn(c: &mut Cur, attrs: TokenStream) -> Result<Zfn, Error> {
     let sig = if c.eat_ident("as") {
         Some(parse_path(c, "expected signature path after `as`")?)
     } else {
@@ -22,7 +23,7 @@ pub fn parse_zfn(c: &mut Cur) -> Result<Zfn, Error> {
     if !c.peek_punct('<') {
         return Err(Error::new(c.span(), "zfn requires an argument telescope"));
     }
-    let args = parse_params(c)?;
+    let args = parse_params_with(c, true)?;
     c.expect_punct(':', "before zfn result type")?;
     let ret = c.take_until_brace_or_ident("where");
     let where_preds = parse_where(c, |c| c.take_until_brace());
@@ -43,6 +44,7 @@ pub fn parse_zfn(c: &mut Cur) -> Result<Zfn, Error> {
         return Err(Error::new(b.span(), "trailing tokens after zfn body"));
     }
     Ok(Zfn {
+        attrs,
         name,
         sig,
         args,

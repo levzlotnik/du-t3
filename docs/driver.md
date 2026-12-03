@@ -29,8 +29,9 @@ userspace errors.
   Callbacks::after_expansion(tcx)
         │
         ├── Phase 1 — Eager Collection (`Program::collect`)
-        │     Single `tcx.all_impls(du_t3::Dtt::IsDtt)` query discovers every
+        │     Single `tcx.all_impls(du_t3_core::Dtt::IsDtt)` query discovers every
         │     local + upstream `zenum`, `zstruct`, `decl zfn`, and `zfn`
+        │     (including associated `zfn`s nested inside `impl Dom { ... }`)
         │
         ├── Phase 2A — Structural Cross-Checks over `Program<'tcx>`
         │     1. Match exhaustiveness & duplicate arms
@@ -60,9 +61,10 @@ userspace errors.
 
 ## 2. Self-Hosted Discovery & Surface Metadata
 
-### 2.1 Kernel Meta-Domain (`du_t3::Dtt`)
+### 2.1 Kernel Meta-Domain (`du_t3_core::Dtt`)
 
-`crates/du-t3` hosts a hand-written meta-domain (exported via `du_t3::prelude`) so
+`crates/du-t3-core` (the hand-written kernel, re-exported verbatim by the
+`du-t3` facade as `du_t3::Dtt`) hosts a hand-written meta-domain so
 discovery never relies on module-name string heuristics:
 
 - **`Dtt::MetaKind`**: hand-written `zenum` with constructors `Zenum`,
@@ -80,7 +82,30 @@ discovery never relies on module-name string heuristics:
   every `{Dom}::AsTrait<...>` and implemented on every canonical introduction
   (`Ctor`, `Data`, `Lambda`).
 
-### 2.2 Surface Spans & `__DTT_META` (`crates/du-t3-macros`)
+The kernel crate is located at runtime by its crate name: `discover_kernel`
+looks for `du_t3_core` first and falls back to the `du_t3` facade, whose
+glob re-export resolves every fixed kernel item (`Type`, `InferType`,
+`TypeCheck`, `AssertEq`, `Dtt::IsDtt`, ...) to the same `DefId`s. A
+compilation that links only the facade (for example the UI fixtures, which
+pass `--extern du_t3=...`) therefore behaves identically; the kernel rlib and
+the `du_t3_builtins` proc-macro library it pulls in are found through the
+`-L dependency=<target>/debug/deps` search path.
+
+### 2.2 Associated `zfn`s Inside `impl Dom { ... }`
+
+A `zfn` attached to a domain through `impl Dom { ... }` lowers to a `pub mod
+Name` nested inside `pub mod Dom`; its `Body` marker still implements
+`Dtt::IsDtt<Dtt::MetaKind::Zfn>`, so Phase 1 discovers it from the parent of
+`Body` exactly like a top-level function (`collect_zfn_tree` reads the
+`__DTT_META` const, the clause impls, and the `_match_k` / `_block_k` /
+`_struct_k` children of that module wherever it is nested). The receiver sugar
+`Self` is an ordinary telescope parameter (`__Self: Dom::AsTrait<...>`) by the
+time the driver runs, so the ATB rules apply unchanged: an inferred
+`match Self` on an indexed receiver that carries no `N = ...` binding is
+rejected in Phase 2A. Diagnostics name a nested function by its path
+(`Bool::Spin`) and a top-level one by its name (`Loop`).
+
+### 2.3 Surface Spans & `__DTT_META` (`crates/du-t3-macros`)
 
 - `du-t3-macros` threads real user source spans via `quote_spanned!` onto domain
   items, `impl Eval` clauses, `type Out`, `ComputeBlock` `let` bindings,
@@ -186,6 +211,14 @@ RUSTC_BOOTSTRAP=1 cargo test -p du-t3-driver --features driver
 # Run Cargo on any workspace crate through du-t3-driver:
 RUSTC_WORKSPACE_WRAPPER=target/debug/du-t3-driver cargo check -p du-t3-corpus
 ```
+
+The suite (`tests/driver.rs`) drives the binary directly and through the
+`RUSTC_WORKSPACE_WRAPPER` protocol: the passing corpus, every proactive
+Phase 2A/2B diagnostic against the UI fixtures, closed-world gaps,
+`associated_zfns_in_impl_blocks_under_driver` (attached `zfn`s are discovered
+and verified under the driver — missing arms, missing ATB index bindings, and
+recursive termination all surface as `[dtt]` diagnostics), and Phase 3
+enrichment of userspace errors.
 
 > **Note for Nix / custom-linker environments:** `librustc_driver.so` from
 > `rustup` links against system glibc (`/lib64/ld-linux-x86-64.so.2`). If your

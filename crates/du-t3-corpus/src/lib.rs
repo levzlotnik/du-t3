@@ -1,8 +1,12 @@
 //! `du-t3-corpus` — validated end-to-end surface corpus for `du_t3::program!`.
 //!
-//! Split across two independent `du_t3::program!` blocks to prove lowering is
+//! Split across independent `du_t3::program!` blocks to prove lowering is
 //! purely syntactic and local (clause-functions never consult domain ASTs;
 //! name resolution rides `use super::*;` chains and `du_t3::prelude::*`).
+//! The first block also carries module-attached `impl Dom { ... }` blocks
+//! (literal macros, associated `zfn`s with the `Self` receiver, and
+//! pass-through Rust items), which must sit in the same block as the domain
+//! they extend.
 //!
 //! This crate depends on the `du-t3` facade alone and carries no crate-level
 //! `#![allow(...)]`: `du_t3::setup!();` imports the kernel prelude, and every
@@ -78,6 +82,142 @@ du_t3::program! {
         LitMode<M: Mode::AsTrait> => Expr::AsTrait<T = Mode::AsType>,
         AddExpr<L: Expr::AsTrait<T = Nat::AsType>, R: Expr::AsTrait<T = Nat::AsType>>
             => Expr::AsTrait<T = Nat::AsType>,
+    }
+
+    /// Peano literals, receiver-first addition, and runtime reification,
+    /// attached to `Nat` (`Self` is the receiver of each `zfn`).
+    impl Nat {
+        /// Cross-crate literal macro: `Nat::lit!(4)` is `Succ<Succ<Succ<Succ<Zero>>>>`.
+        pub macro_rules! lit {
+            ($n:literal) => { ::du_t3::builtin_nat_lit!($n, Nat::Zero, Nat::Succ) };
+        }
+
+        /// Crate-internal literal macro: `Nat::double_lit!(2)` is four
+        /// (the emitter re-imports it into the module as `Nat::double_lit!`).
+        macro_rules! double_lit {
+            ($n:literal) => { Nat::Succ<Nat::Succ<Nat::lit!($n)>> };
+        }
+
+        /// `Nat::double_lit!(2)`, spelled out for downstream definitional-equality checks.
+        pub type Doubled = Nat::double_lit!(2);
+
+        /// Addition with the receiver as the left operand.
+        zfn Add<Self, M: Nat::AsTrait>: Nat::AsTrait {
+            use Nat::intro::*;
+            match Self {
+                Zero => M,
+                Succ<K: Nat::AsTrait> => Succ<Add::Call<K, M>>,
+            }
+        }
+
+        /// The receiver plus one, through a compute block and a nested match.
+        zfn AddOne<Self>: Nat::AsTrait {
+            {
+                let Once: Nat::AsTrait = Add::Call<Self, Nat::Succ<Nat::Zero>>;
+                match Once {
+                    Nat::Zero => Nat::Succ<Nat::Zero>,
+                    Nat::Succ<K: Nat::AsTrait> => Nat::Succ<K>,
+                }
+            }
+        }
+
+        /// A first-class `NatOp` written with the receiver sugar: the
+        /// successor of the receiver.
+        zfn as NatOp Next<Self>: Nat::AsTrait {
+            Nat::Succ<Self>
+        }
+
+        /// Runtime reification of a Peano numeral.
+        pub trait ToUsize {
+            /// The numeral as a `usize`.
+            fn to_usize() -> usize;
+        }
+        impl ToUsize for Zero {
+            fn to_usize() -> usize {
+                0
+            }
+        }
+        impl<N: Nat::AsTrait + ToUsize> ToUsize for Succ<N> {
+            fn to_usize() -> usize {
+                1 + N::to_usize()
+            }
+        }
+
+        /// Reifies `N` at runtime.
+        pub fn to_usize<N: Nat::AsTrait + ToUsize>() -> usize {
+            N::to_usize()
+        }
+
+        /// The domain's name.
+        pub const NAME: &'static str = "Nat";
+    }
+
+    /// Bounded literals attached to `Fin`.
+    impl Fin {
+        /// Cross-crate literal macro: `Fin::lit!(2 below 5)` is the second
+        /// element of `Fin<Succ<Succ<Succ<Succ<Succ<Zero>>>>>>`.
+        pub macro_rules! lit {
+            ($i:literal below $b:literal) => {
+                ::du_t3::builtin_fin_lit!($i below $b, Fin::FZero, Fin::FSucc, Nat::Zero, Nat::Succ)
+            };
+        }
+    }
+
+    /// Receiver-indexed operations attached to `Vec<T>`.
+    impl<T: Type> Vec<T> {
+        /// The length index of the receiver.
+        zfn VLength<Self>: Nat::AsTrait {
+            Self::N
+        }
+
+        /// Whether the receiver is empty. An indexed receiver is matched by
+        /// binding its index to the receiver's own projection,
+        /// `N: Nat::AsTrait = Self::N` (as for any indexed scrutinee).
+        zfn VIsEmpty<Self>: Mode::AsTrait {
+            use Vec::intro::*;
+            match Self as Vec::AsTrait<T, N: Nat::AsTrait = Self::N> {
+                VNil<T> => Mode::Fast,
+                VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> => Mode::Safe,
+            }
+        }
+
+        /// Head term of a vector indexed `Succ<K>` (the refined receiver
+        /// `Self<N = Nat::Succ<K>>`), delegating to the total `VecHead`.
+        zfn VHead<K: Nat::AsTrait, Self<N = Nat::Succ<K>>>: TypeCheck<T> {
+            VecHead::Call<T, K, Self>
+        }
+    }
+
+    /// Operations attached to `Pair<A, B>`.
+    impl<A: Type, B: Type> Pair<A, B> {
+        /// Swap the two components of the receiver.
+        zfn Swap<Self>: Pair::AsTrait<B, A> {
+            Pair::AsTrait<B, A> {
+                type Fst = Self::Snd;
+                type Snd = Self::Fst;
+            }
+        }
+
+        /// Swap the receiver by matching on its data carrier.
+        zfn SwapMatch<Self>: Pair::AsTrait<B, A> {
+            match Self as Pair::AsTrait<A, B> {
+                Pair::Data<A, B, I: Pair::Interface<A, B>> => Pair::AsTrait<B, A> {
+                    type Fst = <I as Pair::Interface<A, B>>::Snd;
+                    type Snd = <I as Pair::Interface<A, B>>::Fst;
+                },
+            }
+        }
+
+        /// A runtime name for the zero-sized data carrier.
+        pub trait CarrierName {
+            /// The carrier's runtime name.
+            const NAME: &'static str;
+        }
+        /// Pass-through items are ordinary Rust: they declare their own
+        /// generics and do not inherit the `impl` block's parameters.
+        impl<T1: Type, T2: Type, I: Pair::Interface<T1, T2>> CarrierName for Data<T1, T2, I> {
+            const NAME: &'static str = "Pair";
+        }
     }
 }
 
@@ -741,6 +881,20 @@ du_t3::program! {
     zfn MakeDoubled<U: Unit::AsTrait>: Doubled::AsTrait<Nat::Zero> {
         Doubled::AsTrait<Nat::Zero> {
             type Note = Nat::Zero;
+        }
+    }
+
+    /// A `Config` whose runtime `fn` uses Rust's own `Self` (the carrier of
+    /// the lowered literal); runtime function bodies are never entered by
+    /// the surface compiler, so this stays ordinary Rust.
+    zfn SelfLabel<U: Unit::AsTrait>: Config::AsTrait {
+        Config::AsTrait {
+            type Tag = Mode::Safe;
+            const MAX_RETRIES: usize = 1;
+            fn label() -> &'static str {
+                let _carrier_is_sized: bool = core::mem::size_of::<Self>() == 0;
+                "self"
+            }
         }
     }
 }

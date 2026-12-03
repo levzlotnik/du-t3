@@ -492,3 +492,66 @@ via `Data<Witness>` or computed via `MakeConfig::Call<Mode::Safe>`) exposes:
       List::Nil<Pair::AsType<Nat::AsType, Nat::AsType>>,
   >;
   ```
+
+---
+
+## 7. Attaching Items to a `zstruct`: `impl Dom { ... }`
+
+A `zstruct` takes attached items exactly like a `zenum` (`docs/zenum.md` §6):
+every `impl Dom { ... }` block declared in the same `du_t3::program!` block
+merges into `pub mod Dom`, in declaration order, after the uniform ABI and the
+projections. The `impl` parameters and domain arguments instantiate the
+receiver of associated `zfn`s:
+
+```rust
+du_t3::program! {
+    zstruct Pair<T1: Type, T2: Type> {
+        type Fst: TypeCheck<T1>;
+        type Snd: TypeCheck<T2>;
+    }
+
+    impl<T1: Type, T2: Type> Pair<T1, T2> {
+        /// Swap the components of the receiver.
+        zfn Swap<Self>: Pair::AsTrait<T2, T1> {
+            Pair::AsTrait<T2, T1> {
+                type Fst = Self::Snd;
+                type Snd = Self::Fst;
+            }
+        }
+
+        /// Swap the receiver by matching on its data carrier.
+        zfn SwapMatch<Self>: Pair::AsTrait<T2, T1> {
+            match Self as Pair::AsTrait<T1, T2> {
+                Pair::Data<T1, T2, I: Pair::Interface<T1, T2>> => Pair::AsTrait<T2, T1> {
+                    type Fst = <I as Pair::Interface<T1, T2>>::Snd;
+                    type Snd = <I as Pair::Interface<T1, T2>>::Fst;
+                },
+            }
+        }
+
+        /// A runtime name for the zero-sized data carrier (ordinary Rust: the
+        /// item declares its own generics, not the `impl` block's).
+        pub trait CarrierName {
+            const NAME: &'static str;
+        }
+        impl<T1: Type, T2: Type, I: Pair::Interface<T1, T2>> CarrierName for Data<T1, T2, I> {
+            const NAME: &'static str = "Pair";
+        }
+    }
+}
+
+fn assert_defeq<L: AssertEq<R>, R>() {}
+type Swapped = Pair::Swap::Call<Nat::AsType, List::AsType<Nat::AsType>, MyPair>;
+assert_defeq::<Pair::Fst<List::AsType<Nat::AsType>, Nat::AsType, Swapped>, List012>();
+```
+
+- `Self` in an associated `zfn` is the receiver: an ordinary parameter
+  `__Self: Pair::AsTrait<T1, T2>` once lowered. Its items project as in
+  userspace: `Self::Fst` and `Self::Snd` (§6.1), and `match Self` uses the
+  single `Pair::Data<..., I: Pair::Interface<...>>` arm.
+- Struct literals and matches on the receiver lower to the same `_struct_k`
+  carriers and `_match_k_check` witnesses as in any `zfn`, so
+  `du-t3-driver` verifies them identically (`docs/driver.md` §2.2).
+- Pass-through Rust items are emitted verbatim inside `Pair`: a nested
+  `impl SomeTrait for Data<...>` is a plain trait impl, not another DTT
+  `impl` block.

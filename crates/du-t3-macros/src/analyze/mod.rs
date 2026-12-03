@@ -1,8 +1,10 @@
 //! Purely local, syntactic analysis utilities: type-argument detection,
 //! bottom-up call/apply obligation collection, transitive capture closure,
 //! let-binding substitution, bound rewriting, `zenum` constructor view
-//! extraction, inline struct-literal recognition, and ATB index-bound
-//! inference.
+//! extraction, inline struct-literal recognition, ATB index-bound
+//! inference, and the `Self` receiver sugar of `impl Dom` associated `zfn`s.
+
+mod attached;
 
 use proc_macro2::{Delimiter, Group, Ident, Punct, Spacing, Span, TokenStream, TokenTree};
 use quote::quote;
@@ -10,6 +12,8 @@ use quote::quote;
 use crate::convention::names;
 use crate::parse::split_commas;
 use crate::syntax::{Arg, Body, Ctor, Let, LitItem, Match, StructLit, Zenum};
+
+pub use attached::{desugar_associated, first_receiver_span, first_receiver_span_body};
 
 /// A pre-rendered `where`-clause obligation predicate.
 #[derive(Clone)]

@@ -25,7 +25,11 @@ with **no crate-level `#![allow(...)]`**.
 Because `du_t3::program!` is purely local and syntactic, you can freely split
 domains and functions across multiple `du_t3::program! { ... }` blocks, multiple
 modules, or multiple crates — name resolution ties everything together through
-standard Rust `use` imports.
+standard Rust `use` imports. The one exception is module attachment: an
+`impl Dom { ... }` block (associated `zfn`s with `Self`, attached macros,
+pass-through items) must sit in the same `program!` block as the `zenum` /
+`zstruct` it extends, and its items are then reached through the domain
+(`Nat::Add::Call<...>`, `Nat::lit!(4)`).
 
 ---
 

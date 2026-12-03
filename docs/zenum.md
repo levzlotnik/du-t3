@@ -96,6 +96,10 @@ contract:
 5. **`pub mod conv`**:
    - For each constructor: `impl HasElim<ret_coords> for Ctor<...> { type Elim<M: Matcher<...>> = M::Ctor<fields..., recursive_elims...>; }`.
 
+The module ends with the lowered items of every `impl Dom { ... }` block
+declared in the same `program!` block (§6): associated `zfn` modules,
+`[pub] macro_rules!` macros, and pass-through Rust items.
+
 ---
 
 ## 3. How Exhaustiveness Is Represented with `Matcher`
@@ -635,3 +639,89 @@ declared unbounded is bound without one (`Tag = B::Tag` for
 `zenum TagBox<T: Type>: <Tag> -> Type`). Nothing is inferred from the written
 value — `Motive`'s own `type Idx` declaration is what checks the binding — so a
 bounded index written without its bound fails in the witness with `E0277`.
+
+---
+
+## 6. Attaching Items to a `zenum`: `impl Dom { ... }`
+
+A `zenum` collects the items of every `impl Dom { ... }` block declared in
+the **same** `du_t3::program!` block. The items merge into `pub mod Dom` in
+declaration order, after the uniform ABI, so operations, literals, and
+runtime helpers live under the domain's name:
+
+```rust
+du_t3::program! {
+    zenum Nat {
+        Zero,
+        Succ<N: Nat::AsTrait>,
+    }
+
+    impl Nat {
+        /// Peano literal: `Nat::lit!(4)`.
+        pub macro_rules! lit {
+            ($n:literal) => { ::du_t3::builtin_nat_lit!($n, Nat::Zero, Nat::Succ) };
+        }
+
+        /// Addition with the receiver as the left operand.
+        zfn Add<Self, M: Nat::AsTrait>: Nat::AsTrait {
+            use Nat::intro::*;
+            match Self {
+                Zero => M,
+                Succ<K: Nat::AsTrait> => Succ<Add::Call<K, M>>,
+            }
+        }
+
+        /// Runtime reification of a Peano numeral.
+        pub trait ToUsize {
+            /// The numeral as a `usize`.
+            fn to_usize() -> usize;
+        }
+        impl ToUsize for Zero {
+            fn to_usize() -> usize {
+                0
+            }
+        }
+        impl<N: Nat::AsTrait + ToUsize> ToUsize for Succ<N> {
+            fn to_usize() -> usize {
+                1 + N::to_usize()
+            }
+        }
+
+        /// Reifies a Peano numeral at runtime.
+        pub fn to_usize<N: Nat::AsTrait + ToUsize>() -> usize {
+            N::to_usize()
+        }
+    }
+}
+
+type Four = Nat::lit!(4);
+```
+
+Three kinds of items are allowed:
+
+- **`[pub] macro_rules! name { ... }`**: `Dom::name!(...)` is usable crate-wide;
+  with `pub` it is exported and callable from other crates (`Nat::lit!(4)`).
+  The paths written in the macro body resolve at the call site.
+- **Associated `zfn` / `zfn as Sig`**: ordinary clause-functions whose module
+  is nested in `Dom`. In their parameter list `Self` denotes the receiver:
+  `Self` is `__Self: Dom::AsTrait<target_args...>`, `Self<N = ...>` refines
+  an index, and `Self: Bound` gives an explicit bound. See `docs/zfn.md` §9.
+- **Ordinary Rust items** (`pub fn`, `const`, `type`, `trait`, `impl`, ...):
+  passed through verbatim.
+
+`impl`-level parameters and domain arguments instantiate the receiver:
+`impl<T: Type> Vec<T> { zfn Length<Self>: Nat::AsTrait { Self::N } }` gives
+`Vec::Length::Call<T, V>` with `__Self: Vec::AsTrait<T>`, and the `impl`
+parameters are prepended to every associated `zfn` telescope.
+
+An `impl` block whose target is not a `zenum` or `zstruct` of the same
+`program!` block (a `zfn`, a domain from another block, or an upstream
+domain) is rejected on the target name:
+
+```rust,compile_fail
+du_t3::program! {
+    impl Missing {
+        pub const NAME: &'static str = "Missing";
+    }
+}
+```

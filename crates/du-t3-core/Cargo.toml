@@ -1,0 +1,11 @@
+[package]
+name = "du-t3-core"
+version.workspace = true
+edition.workspace = true
+
+# The minimal hand-written DTT kernel (never macro-emitted): the judgement
+# traits, the uniform `Unit` / `Void` domains, the self-hosted `Dtt`
+# meta-domain, and the `prelude`. Zero dependencies. Users never depend on
+# this crate directly: `crates/du-t3` re-exports it as `du_t3::*`.
+[lib]
+name = "du_t3_core"

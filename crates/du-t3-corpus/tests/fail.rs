@@ -1,9 +1,14 @@
 //! Failing-compilation corpus runner: compiles every `.rs` fixture under
-//! `tests/ui/` against the freshly built `du_t3`, `du_t3_macros`, and
+//! `tests/ui/` against the freshly built `du_t3` facade, `du_t3_macros`, and
 //! `du_t3_corpus` crates using the pinned `rustc` toolchain and asserts that
 //! every fixture fails with its declared error codes and diagnostic substrings
 //! (`//! EXPECT_ERROR:` / `//! EXPECT_SUBSTRING:`), and that no `//! EXPECT_ABSENT:`
 //! error code appears.
+//!
+//! Only the facade is passed with `--extern`; the kernel (`du_t3_core`) and
+//! the builtin proc-macro library (`du_t3_builtins`) that it links are found
+//! through `-L dependency=<deps dir>`, exactly as a downstream build finds
+//! the transitive dependencies of `du-t3`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,9 +16,11 @@ use std::process::Command;
 use std::time::SystemTime;
 
 /// Anchor `du_t3`, `du_t3_macros`, and `du_t3_corpus` so Cargo always builds
-/// all three artifacts into `target/.../deps` before running this test binary.
-/// The re-exported `du_t3::program!` reaches the proc-macro crate through the
-/// facade, so this crate needs no direct dependency on `du-t3-macros`.
+/// all three artifacts into `target/.../deps` before running this test binary
+/// (building `du_t3` also builds `du_t3_core` and `du_t3_builtins` into the
+/// same directory). The re-exported `du_t3::program!` reaches the proc-macro
+/// crate through the facade, so this crate needs no direct dependency on
+/// `du-t3-macros`.
 fn anchor_workspace_crates() {
     du_t3::program! {};
     let _ = core::mem::size_of::<du_t3::Unit::AsType>();

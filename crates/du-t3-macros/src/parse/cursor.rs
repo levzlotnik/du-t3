@@ -156,6 +156,52 @@ impl Cur {
         }
     }
 
+    /// Collect zero or more outer attributes (`#[...]`, including `///` doc
+    /// comments) instead of skipping them.
+    pub fn take_attrs(&mut self) -> TokenStream {
+        let mut out: Vec<TokenTree> = Vec::new();
+        while self.peek_punct('#')
+            && matches!(
+                self.toks.get(self.pos + 1),
+                Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket
+            )
+        {
+            out.push(self.toks[self.pos].clone());
+            out.push(self.toks[self.pos + 1].clone());
+            self.pos += 2;
+        }
+        out.into_iter().collect()
+    }
+
+    /// Collect a pass-through Rust item: every token up to the first
+    /// top-level `;` or the first top-level `{ ... }` brace group (whichever
+    /// comes first), including that terminator as the item's body or `;`.
+    /// Angle-bracket depth is tracked, so a `;` or brace inside `<...>` never
+    /// ends the scan.
+    pub fn take_rust_item(&mut self) -> Result<TokenStream, Error> {
+        let mut out: Vec<TokenTree> = self
+            .take_until(|t| {
+                matches!(t, TokenTree::Punct(p) if p.as_char() == ';')
+                    || matches!(t, TokenTree::Group(g) if g.delimiter() == Delimiter::Brace)
+            })
+            .into_iter()
+            .collect();
+        let terminated = match self.peek() {
+            Some(TokenTree::Punct(p)) => p.as_char() == ';',
+            Some(TokenTree::Group(g)) => g.delimiter() == Delimiter::Brace,
+            _ => false,
+        };
+        if !terminated {
+            return Err(Error::new(
+                self.span(),
+                "expected `;` or a `{ ... }` body to end the item",
+            ));
+        }
+        out.push(self.toks[self.pos].clone());
+        self.pos += 1;
+        Ok(out.into_iter().collect())
+    }
+
     /// Collect tokens until a top-level token satisfying `stop` (not
     /// consumed), tracking angle-bracket depth so nested `<...>` tokens never
     /// stop the scan.

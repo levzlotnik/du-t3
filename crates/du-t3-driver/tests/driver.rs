@@ -10,9 +10,11 @@ use std::process::{Command, Output};
 use std::time::SystemTime;
 
 /// Anchor workspace crates so Cargo builds `du_t3`, `du_t3_macros`, and
-/// `du_t3_corpus` into `target/debug/deps` before this test runs. The
-/// re-exported `du_t3::program!` reaches the proc-macro crate through the
-/// facade, so this crate needs no direct dependency on `du-t3-macros`.
+/// `du_t3_corpus` into `target/debug/deps` before this test runs (which also
+/// builds the kernel `du_t3_core` and the `du_t3_builtins` proc-macro crate
+/// that the facade links). The re-exported `du_t3::program!` reaches the
+/// proc-macro crate through the facade, so this crate needs no direct
+/// dependency on `du-t3-macros`.
 fn anchor_deps() {
     du_t3::program! {};
     let _ = core::mem::size_of::<du_t3::Unit::AsType>();
@@ -46,6 +48,9 @@ fn find_artifact(dir: &Path, prefix: &str, suffix: &str) -> PathBuf {
 struct Env {
     driver: PathBuf,
     deps_dir: PathBuf,
+    /// The `du_t3` facade rlib; the `du_t3_core` kernel rlib and the
+    /// `du_t3_builtins` proc-macro library it links are found through
+    /// `-L dependency=<deps_dir>`.
     kernel_rlib: PathBuf,
     macros_lib: PathBuf,
     corpus_rlib: PathBuf,
@@ -632,6 +637,184 @@ fn phase3_emitter_enriches_userspace_errors() {
     assert!(
         stderr.contains("error[E0603]") && stderr.contains("[dtt] domain seal privacy"),
         "unexpected stderr:\n{stderr}"
+    );
+}
+
+/// Associated `zfn`s lowered inside `impl Dom { ... }` are discovered and
+/// verified exactly like top-level ones: their `Body` marker registers with
+/// `Dtt::IsDtt<Zfn>` wherever its module is nested, so Phase 2A/2B see the
+/// clause impls, `_match_k_check` witnesses, and recursive self-calls of
+/// `Dom::Name` under the receiver sugar `Self`.
+#[test]
+fn associated_zfns_in_impl_blocks_under_driver() {
+    let env = Env::new();
+
+    let domains = r#"
+    du_t3::setup!();
+    use du_t3_corpus::{Mode, Nat};
+
+    du_t3::program! {
+        zenum Bool {
+            Tt,
+            Ff,
+        }
+
+        zenum IVec<T: Type>: <N: Nat::AsTrait> -> Type {
+            INil<T> => IVec::AsTrait<T, N = Nat::Zero>,
+            ICons<T, Head: TypeCheck<T>, Tail: IVec::AsTrait<T, N = NPrev>>
+                => IVec::AsTrait<T, N = Nat::Succ<NPrev>>,
+        }
+    "#;
+
+    let passing = format!(
+        r#"{domains}
+        impl Bool {{
+            /// Negation on the receiver.
+            zfn Not<Self>: Bool::AsTrait {{
+                use Bool::intro::*;
+                match Self {{
+                    Tt => Ff,
+                    Ff => Tt,
+                }}
+            }}
+
+            /// Conjunction on the receiver, through a compute block and a
+            /// nested match on a `let` binding (a sibling associated `zfn`
+            /// is named through its domain: `Bool::Not`).
+            zfn And<Self, Other: Bool::AsTrait>: Bool::AsTrait {{
+                {{
+                    let NotSelf: Bool::AsTrait = Bool::Not::Call<Self>;
+                    match NotSelf {{
+                        Bool::Tt => Bool::Ff,
+                        Bool::Ff => Other,
+                    }}
+                }}
+            }}
+        }}
+
+        /// A second block for the same domain: the receiver's index.
+        impl<T: Type> IVec<T> {{
+            zfn Length<Self>: Nat::AsTrait {{
+                Self::N
+            }}
+
+            zfn IsEmpty<Self>: Mode::AsTrait {{
+                use IVec::intro::*;
+                match Self as IVec::AsTrait<T, N: Nat::AsTrait = Self::N> {{
+                    INil<T> => Mode::Fast,
+                    ICons<T, Head: TypeCheck<T>, Tail: IVec::AsTrait<T>> => Mode::Safe,
+                }}
+            }}
+        }}
+    }}
+
+    fn assert_defeq<L: AssertEq<R>, R>() {{}}
+    pub fn checks() {{
+        assert_defeq::<Bool::Not::Call<Bool::Tt>, Bool::Ff>();
+        assert_defeq::<Bool::Not::Call<Bool::Ff>, Bool::Tt>();
+        assert_defeq::<Bool::And::Call<Bool::Tt, Bool::Tt>, Bool::Tt>();
+        assert_defeq::<Bool::And::Call<Bool::Tt, Bool::Ff>, Bool::Ff>();
+        assert_defeq::<Bool::And::Call<Bool::Ff, Bool::Tt>, Bool::Ff>();
+        type INat = IVec::ICons<Nat::AsType, Nat::Zero, IVec::INil<Nat::AsType>>;
+        assert_defeq::<IVec::Length::Call<Nat::AsType, INat>, Nat::Succ<Nat::Zero>>();
+        assert_defeq::<IVec::IsEmpty::Call<Nat::AsType, IVec::INil<Nat::AsType>>, Mode::Fast>();
+        assert_defeq::<IVec::IsEmpty::Call<Nat::AsType, INat>, Mode::Safe>();
+    }}
+    "#
+    );
+    let out = env.compile_inline("assoc_passing", &passing, true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "associated zfn program should compile cleanly under du-t3-driver:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("warning"),
+        "unexpected warnings under du-t3-driver:\n{stderr}"
+    );
+
+    let missing_arm = format!(
+        r#"{domains}
+        impl Bool {{
+            zfn MissingArm<Self>: Bool::AsTrait {{
+                use Bool::intro::*;
+                match Self {{
+                    Tt => Ff,
+                }}
+            }}
+        }}
+    }}
+    "#
+    );
+    let out = env.compile_inline("assoc_missing_arm", &missing_arm, true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "an associated zfn with a missing arm should fail under du-t3-driver"
+    );
+    assert!(
+        stderr.contains("[dtt] non-exhaustive match") && stderr.contains("missing `Ff`"),
+        "expected the exhaustiveness diagnostic on the associated zfn:\n{stderr}"
+    );
+    for forbidden in ["E0046", "E0275"] {
+        assert!(
+            !stderr.contains(forbidden),
+            "did not expect `{forbidden}` (Phase 2A should have preempted it):\n{stderr}"
+        );
+    }
+
+    let missing_atb = format!(
+        r#"{domains}
+        impl<T: Type> IVec<T> {{
+            zfn MissingIndex<Self>: Mode::AsTrait {{
+                use IVec::intro::*;
+                match Self {{
+                    INil<T> => Mode::Fast,
+                    ICons<T, Head: TypeCheck<T>, Tail: IVec::AsTrait<T>> => Mode::Safe,
+                }}
+            }}
+        }}
+    }}
+    "#
+    );
+    let out = env.compile_inline("assoc_missing_atb", &missing_atb, true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "an indexed receiver matched without its `N = ...` binding should fail under du-t3-driver"
+    );
+    assert!(
+        stderr.contains("[dtt] match on indexed domain")
+            && stderr.contains("must explicitly bind index `N`"),
+        "expected the ATB diagnostic on the associated zfn:\n{stderr}"
+    );
+    for forbidden in ["E0046", "E0275"] {
+        assert!(
+            !stderr.contains(forbidden),
+            "did not expect `{forbidden}` (Phase 2A should have preempted it):\n{stderr}"
+        );
+    }
+
+    let non_terminating = format!(
+        r#"{domains}
+        impl Bool {{
+            /// The recursive call passes the receiver through unchanged.
+            zfn Spin<Self>: Bool::AsTrait {{
+                Spin::Call<Self>
+            }}
+        }}
+    }}
+    "#
+    );
+    let out = env.compile_inline("assoc_nonterm", &non_terminating, true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a non-terminating associated zfn should fail under du-t3-driver"
+    );
+    assert!(
+        stderr.contains("[dtt] potential non-termination in `Bool::Spin`"),
+        "expected the termination diagnostic on the associated zfn:\n{stderr}"
     );
 }
 

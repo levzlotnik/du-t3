@@ -51,11 +51,13 @@ fn struct_item_forward(i: &StructItem) -> Result<TokenStream, (Span, String)> {
     }
 }
 
-/// Emit one `zstruct` module. An explicit `where` clause is a well-formedness
+/// Emit one `zstruct` module, followed by the lowered items of the
+/// `impl Dom { ... }` blocks attached to it (`attached`). An explicit `where`
+/// clause is a well-formedness
 /// precondition on the domain's parameters, so it rides on every parameterized
 /// item of the domain (formation, `Interface`, `Data`, `elim`, `AsTrait`, the
 /// impls, and the projections) and is checked at every use site.
-pub fn emit_zstruct(s: &Zstruct) -> TokenStream {
+pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
     let dom = &s.name;
     let dom_str = dom.to_string();
     let params: Vec<(Ident, TokenStream)> = s
@@ -246,6 +248,8 @@ pub fn emit_zstruct(s: &Zstruct) -> TokenStream {
             #conv
 
             #(#projections)*
+
+            #attached
         }
     }
 }

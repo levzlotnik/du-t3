@@ -2,7 +2,9 @@
 
 This document covers the syntax, lowering, calling conventions, control flow
 (`match`, `{ let ...; expr }`, struct literals), and worked recursive examples
-for `decl zfn`, standalone `zfn`, and signature-implementing `zfn as Sig`.
+for `decl zfn`, standalone `zfn`, signature-implementing `zfn as Sig`, and
+associated `zfn`s written inside `impl Dom { ... }` with the `Self` receiver
+(§9).
 
 ---
 
@@ -16,6 +18,7 @@ zfn       ::= doc_attr* "zfn" ("as" path)? Ident "<" param_list ">" ":" bound wh
 
 param_list ::= param ("," param)* ","?
 param      ::= Ident (":" bound)?              (* the bound may be omitted: `<T>` *)
+             | "Self" ("<" atb_args ">")?      (* the receiver of an associated `zfn`, see §9 *)
 where_clause ::= "where" predicate ("," predicate)*
 predicate ::= type_tokens ":" bounds           (* `Subject: Bound`, e.g. `T: Clone + Send` *)
             | "AssertEq" "<" type_tokens "," type_tokens ">"   (* sugar for `L: AssertEq<R>` *)
@@ -759,6 +762,202 @@ du_t3::program! {
 
     zfn VecHead<T: Type, K: Nat::AsTrait, V: Vec::AsTrait<T, N = Nat::Succ<K>>>: TypeCheck<T> {
         VecHeadHelper::Call<T, V, Unit::Tt>
+    }
+}
+```
+
+---
+
+## 9. Associated `zfn` Inside `impl Dom { ... }`
+
+A `zfn` or `zfn as Sig` may be declared inside an `impl Dom { ... }` block
+(`docs/zenum.md` §6, `docs/zstruct.md` §7), where `Dom` is a `zenum` or
+`zstruct` declared in the same `program!` block. Its module is nested inside
+`pub mod Dom` (`Nat::Add`, `Pair::Swap`), and it may name its receiver with
+`Self`.
+
+### 9.1 The `Self` receiver
+
+Inside an associated `zfn`, `Self` is the receiver. In the parameter list it
+is itself a parameter, and it is desugared before lowering:
+
+| Written | Lowered parameter |
+|---|---|
+| `Self` | `__Self: Dom::AsTrait<target_args...>` |
+| `Self<Refinements...>` | `__Self: Dom::AsTrait<target_args..., Refinements...>` |
+| `Self: Bound` | `__Self: Bound` (the explicit bound *replaces* the receiver bound, so spell out the point judgement — `Self: Dom::AsTrait<...> + Bound` — whenever the body still uses the receiver as a domain term) |
+
+`target_args...` are the arguments written on the `impl` target. Every other
+`Self` — in the remaining parameter bounds, the result bound, the `where`
+clause, the `use` items, and the body (`match Self`, `Self::N`, calls,
+`let` blocks, struct literals) — is rewritten to `__Self`. Runtime `fn`
+bodies inside struct literals are never entered, so Rust's own `Self` keeps
+its meaning there.
+
+```rust
+du_t3::program! {
+    zenum Nat {
+        Zero,
+        Succ<N: Nat::AsTrait>,
+    }
+
+    decl zfn NatOp<N: Nat::AsTrait>: Nat::AsTrait;
+
+    impl Nat {
+        /// Addition with the receiver as the left operand.
+        zfn Add<Self, M: Nat::AsTrait>: Nat::AsTrait {
+            use Nat::intro::*;
+            match Self {
+                Zero => M,
+                Succ<K: Nat::AsTrait> => Succ<Add::Call<K, M>>,
+            }
+        }
+
+        /// Only callable on `Zero`: an explicit receiver bound replaces the
+        /// default one, so it spells out the point judgement itself.
+        zfn SuccZero<Self: Nat::AsTrait + AssertEq<Zero>>: Nat::AsTrait {
+            Nat::Succ<Self>
+        }
+
+        /// An associated `zfn as Sig` keeps its first-class term.
+        zfn as NatOp Twice<Self>: Nat::AsTrait {
+            Nat::Add::Call<Self, Self>
+        }
+    }
+}
+
+fn assert_defeq<L: AssertEq<R>, R>() {}
+type Two = Nat::Succ<Nat::Succ<Zero>>;
+assert_defeq::<Nat::Add::Call<Two, Two>, Nat::Succ<Nat::Succ<Two>>>();
+assert_defeq::<Nat::SuccZero::Call<Zero>, Nat::Succ<Zero>>();
+assert_defeq::<NatOp::Apply<Nat::Twice::AsTerm, Two>, Nat::Succ<Nat::Succ<Two>>>();
+```
+
+### 9.2 `impl` Parameters
+
+The parameters of `impl<T: Type, ...> Dom<...> { ... }` are prepended to the
+telescope of every associated `zfn`, before its own parameters, so
+`Self`'s bound can mention them and they are always in scope:
+
+```rust
+du_t3::program! {
+    /// Length-indexed vectors (ATB-indexed GADT).
+    zenum Vec<T: Type>: <N: Nat::AsTrait> -> Type {
+        VNil<T> => Vec::AsTrait<T, N = Nat::Zero>,
+        VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T, N = NPrev>>
+            => Vec::AsTrait<T, N = Nat::Succ<NPrev>>,
+    }
+
+    impl<T: Type> Vec<T> {
+        /// The length index of the receiver.
+        zfn VLength<Self>: Nat::AsTrait {
+            Self::N
+        }
+    }
+}
+
+/// `Vec::VLength::Call<T, V>` takes the `impl` parameter `T` first, then the
+/// receiver, and normalizes to the receiver's index `V::N`.
+fn check_length<V: Vec::AsTrait<Nat::AsType>>() {
+    assert_defeq::<Vec::VLength::Call<Nat::AsType, V>, V::N>();
+}
+```
+
+Because they are already in scope, an associated `zfn` parameter that
+declares the same name again is rejected with a spanned `compile_error!`.
+
+### 9.3 Emission
+
+The associated `zfn` lowers to the same module as a top-level one (§2), only
+nested in `Dom` and with the receiver as a plain parameter. For `Nat::Add`:
+
+```rust
+pub mod Nat {
+    /* ... the `zenum Nat` ABI ... */
+
+    pub mod Add {
+        use super::super::*;
+        #[allow(unused_imports)]
+        use super::super::Nat;
+        #[allow(unused_imports)]
+        use super::Add as Add;
+        use Nat::intro::*;
+
+        pub struct Body;
+        impl Dtt::Meta::Interface for Body { type Kind = Dtt::MetaKind::Zfn; }
+        impl Dtt::IsDtt<Dtt::MetaKind::Zfn> for Body {}
+
+        pub trait Eval<__Self: Nat::AsTrait, M: Nat::AsTrait> {
+            type Out: Nat::AsTrait;
+        }
+
+        pub type Call<__Self: Nat::AsTrait, M: Nat::AsTrait> = <Body as Eval<__Self, M>>::Out;
+
+        /* `_match_0_check` witness + `impl<M: Nat::AsTrait> Eval<Zero, M> for Body { type Out = M; }`
+           and the `Succ` clause, exactly as for a top-level `zfn`. */
+    }
+}
+```
+
+- `use super::super::*;` reaches the user's scope directly, skipping `Dom`'s
+  ABI names (`AsTrait`, `Motive`, `Matcher`, ...), so they never collide with
+  the witness's own `Motive` / `Matcher` items by glob.
+- `use super::super::Nat;` binds the enclosing domain explicitly: `Nat::...`
+  paths and `use Nat::intro::*;` resolve to it even when a prelude type has
+  the same name (`Vec`, `Option`, ...).
+- `use super::Add as Add;` binds the function's own name, so a recursive
+  `Add::Call<K, M>` always denotes this function — never an outer item of the
+  same name, such as a top-level `zfn Add`.
+- Minted `_match_k`, `_block_k`, and `_struct_k` children keep their usual
+  `use super::*;`; the associated module's private imports are visible to its
+  descendants, so the chain still reaches the user's scope.
+
+`du-t3-driver` discovers the associated function through the same
+`Dtt::IsDtt<Zfn>` marker on `Body` and verifies it identically
+(`docs/driver.md` §2.2).
+
+### 9.4 Naming Rules and Limits
+
+- The attached function lives in `Dom`'s namespace: callers write
+  `Dom::Name::Call<...>` (`Nat::Add::Call<Two, Three>`), and a sibling
+  associated function is likewise named through the domain
+  (`Nat::Add::Call<Self, Self>`), never by its bare name.
+- An attached name must not collide with an item of the domain (`Nat::Succ`
+  is the constructor, so an attached `zfn` cannot be called `Succ`).
+- On an ATB-indexed domain a refined receiver is for projections and
+  delegation, not for a direct `match`: `Self<N = Nat::Succ<K>>` puts the
+  index on the `Eval` trait's parameter bound, which every arm's constructor
+  would have to satisfy (the `VNil` arm cannot). To match an indexed receiver,
+  bind the index to the receiver's own projection, as for any indexed
+  scrutinee: `match Self as Vec::AsTrait<T, N: Nat::AsTrait = Self::N>`. An
+  inferred `match Self` without any binding is rejected by `du-t3-driver` in
+  Phase 2A, like any other indexed match.
+
+```rust
+du_t3::program! {
+    /// Length-indexed vectors (ATB-indexed GADT).
+    zenum Vec<T: Type>: <N: Nat::AsTrait> -> Type {
+        VNil<T> => Vec::AsTrait<T, N = Nat::Zero>,
+        VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T, N = NPrev>>
+            => Vec::AsTrait<T, N = Nat::Succ<NPrev>>,
+    }
+
+    impl<T: Type> Vec<T> {
+        /// Whether the receiver is empty (an indexed receiver is matched by
+        /// binding its index to `Self::N`).
+        zfn IsEmpty<Self>: Mode::AsTrait {
+            use Vec::intro::*;
+            match Self as Vec::AsTrait<T, N: Nat::AsTrait = Self::N> {
+                VNil<T> => Mode::Fast,
+                VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> => Mode::Safe,
+            }
+        }
+
+        /// The head of a vector indexed `Succ<K>`, by delegating to the total
+        /// `VecHead` (§8.7) with the refined receiver.
+        zfn VHead<K: Nat::AsTrait, Self<N = Nat::Succ<K>>>: TypeCheck<T> {
+            VecHead::Call<T, K, Self>
+        }
     }
 }
 ```

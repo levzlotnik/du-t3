@@ -3,6 +3,7 @@
 
 pub mod cursor;
 mod domain;
+mod impl_block;
 mod zfn;
 
 use proc_macro2::TokenStream;
@@ -19,7 +20,7 @@ pub fn parse_items(ts: TokenStream) -> Result<Vec<Item>, Error> {
     let mut cur = Cur::new(ts);
     let mut items = Vec::new();
     while !cur.eof() {
-        cur.skip_attrs();
+        let attrs = cur.take_attrs();
         if cur.eof() {
             break;
         }
@@ -31,11 +32,15 @@ pub fn parse_items(ts: TokenStream) -> Result<Vec<Item>, Error> {
             cur.expect_ident("zfn", "after `decl`")?;
             items.push(Item::DeclZfn(domain::parse_decl_zfn(&mut cur)?));
         } else if cur.eat_ident("zfn") {
-            items.push(Item::Zfn(zfn::parse_zfn(&mut cur)?));
+            items.push(Item::Zfn(zfn::parse_zfn(&mut cur, attrs)?));
+        } else if cur.peek_ident("impl") {
+            let span = cur.span();
+            cur.pos += 1;
+            items.push(Item::Impl(impl_block::parse_impl_block(&mut cur, span)?));
         } else {
             return Err(Error::new(
                 cur.span(),
-                "expected `zenum`, `zstruct`, `decl`, or `zfn`",
+                "expected `zenum`, `zstruct`, `decl`, or `zfn` (or an `impl Dom { ... }` block)",
             ));
         }
     }

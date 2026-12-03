@@ -36,11 +36,12 @@ checks. No separate type checker exists or will be written.
 
 ---
 
-## 2. The Kernel (`crates/du-t3`)
+## 2. The Kernel (`crates/du-t3-core`) and the `du-t3` Facade
 
-Hand-written, never macro-emitted; its only dependency is the
-`du-t3-macros` proc-macro crate, re-exported so users write
-`du_t3::program!`:
+Hand-written, never macro-emitted, with zero dependencies; `crates/du-t3-core`
+is re-exported wholesale by the `crates/du-t3` facade, so users depend on
+`du-t3` alone, write `du_t3::program!`, and reach every kernel name as
+before (`du_t3::Type`, `du_t3::prelude`, `du_t3::Unit`, ...):
 
 - `pub trait Type {}` — open sort of types.
 - `pub trait InferType { type Type: Type; }` — inference judgement.
@@ -57,6 +58,12 @@ Hand-written, never macro-emitted; its only dependency is the
   `IsDttTerm<Kind>`) for O(1) cross-crate discovery in `du-t3-driver`.
 - `pub mod prelude` — re-exports `AssertEq`, `Dtt`, `InferType`, `Type`,
   `TypeCheck`, `Unit`, and `Void`.
+
+The facade `crates/du-t3` adds no kernel code of its own:
+
+- `pub use du_t3_core::*;` — the kernel, under its `du_t3::` paths.
+- `pub use du_t3_builtins::{builtin_fin_lit, builtin_nat_lit};` — the builtin
+  Peano literal proc-macros of `crates/du-t3-builtins` (§4.6).
 - `pub use du_t3_macros::program;` — the surface-syntax entry point, and
   `du_t3::setup!()` — the one-line prelude import.
 
@@ -248,6 +255,32 @@ preconditions: they ride `Eval` / `Call` / `Apply` and every match clause (with
 the scrutinee replaced by the arm's constructor), and are re-established at
 recursive self-call sites.
 
+### 4.6 Module-attached `impl Dom { ... }` and builtin literals
+
+An `impl Dom { ... }` block written in the same `program!` block as a `zenum`
+or `zstruct` merges into that domain's `pub mod Dom`, in declaration order:
+
+- `[pub] macro_rules! name { ... }`: usable as `Dom::name!(...)` crate-wide;
+  with `pub`, exported for other crates through a hidden
+  `#[macro_export] macro_rules! __du_t3_<Dom>_<name>_<hash>` re-exported as
+  `name`.
+- Associated `zfn` / `zfn as Sig`: the module is nested in `Dom` and the
+  receiver sugar `Self` becomes an ordinary telescope parameter
+  `__Self: Dom::AsTrait<target_args...>` (refined by `Self<N = ...>`, or
+  replaced by `Self: Bound`); the `impl` parameters are prepended to the
+  telescope. Callers write `Dom::Name::Call<...>`.
+- Ordinary Rust items (`pub fn`, `const`, `type`, `trait`, `impl`, ...),
+  passed through verbatim.
+- An `impl` block targeting anything other than a `zenum` / `zstruct` of the
+  same block is rejected with a spanned `compile_error!` on the target.
+
+`crates/du-t3-builtins` (re-exported as `du_t3::builtin_nat_lit!` and
+`du_t3::builtin_fin_lit!`) expands Peano literals syntactically:
+`builtin_nat_lit!(n, Zero, Succ)` yields `n` layers of `Succ`, and
+`builtin_fin_lit!(i below n, FZero, FSucc, Zero, Succ)` yields the `i`-th
+element of `Fin<Succ^n(Zero)>` (rejecting `i >= n`). Wrapped in a
+module-attached macro they give `Nat::lit!(4)` and `Fin::lit!(2 below 5)`.
+
 ---
 
 ## 5. `du-t3-driver` Architecture
@@ -265,10 +298,10 @@ for remaining userspace diagnostics. See [`docs/driver.md`](docs/driver.md).
 
 ## Detailed Documentation (`docs/`)
 
-- [`docs/kernel.md`](docs/kernel.md) — Minimal kernel (`crates/du-t3`), uniform `{formation, intro, elim, conv}` ABI, and pure-Rust module layouts for `zenum`, `zstruct`, `decl zfn`, and `zfn`.
-- [`docs/zenum.md`](docs/zenum.md) — `zenum` syntax, emitted Rust, `Matcher` exhaustiveness, common examples, and `match` usage.
-- [`docs/zstruct.md`](docs/zstruct.md) — `zstruct` syntax, emitted Rust, manual vs. `du_t3::program!` struct-literal instantiation (`ToSchema`), and projections.
-- [`docs/zfn.md`](docs/zfn.md) — `decl zfn` / `zfn` / `zfn as Sig` syntax, calling conventions, `match` & `let` compute blocks, returning `zstruct`s, and worked recursive examples.
+- [`docs/kernel.md`](docs/kernel.md) — Minimal kernel (`crates/du-t3-core`, re-exported by the `crates/du-t3` facade), uniform `{formation, intro, elim, conv}` ABI, pure-Rust module layouts for `zenum`, `zstruct`, `decl zfn`, and `zfn`, module-attached `impl Dom { ... }` blocks, and the builtin literal macros.
+- [`docs/zenum.md`](docs/zenum.md) — `zenum` syntax, emitted Rust, `Matcher` exhaustiveness, common examples, `match` usage, and attaching items with `impl Dom { ... }`.
+- [`docs/zstruct.md`](docs/zstruct.md) — `zstruct` syntax, emitted Rust, manual vs. `du_t3::program!` struct-literal instantiation (`ToSchema`), projections, and `impl Dom { ... }` on a record domain.
+- [`docs/zfn.md`](docs/zfn.md) — `decl zfn` / `zfn` / `zfn as Sig` syntax, calling conventions, `match` & `let` compute blocks, returning `zstruct`s, worked recursive examples, and associated `zfn`s with the `Self` receiver.
 - [`docs/userspace.md`](docs/userspace.md) — Application patterns: typestate machines, trait-level configs (`zenum` inside `zstruct`), runtime dispatch, and cross-crate extensions.
 - [`docs/macro_edsl.md`](docs/macro_edsl.md) — `crates/du-t3-macros` architecture, type-flow pipeline diagram, and compiler stages.
 - [`docs/driver.md`](docs/driver.md) — `crates/du-t3-driver` proactive compiler pass, `Program<'tcx>`, Phase 2A/2B checks, and `DttEmitter`.

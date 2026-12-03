@@ -124,4 +124,14 @@ pub mod names {
 
     /// Prefix for inductive-hypothesis GAT parameters (`IH_{field}`).
     pub const IH_PREFIX: &str = "IH_";
+
+    /// Receiver parameter name that `Self` desugars to inside an associated
+    /// `zfn` of `impl Dom { ... }` (`__Self: Dom::AsTrait<...>`).
+    pub const SELF_PARAM: &str = "__Self";
+    /// Prefix of the hidden name under which a `macro_rules!` attached inside
+    /// `impl Dom { ... }` is defined: `__du_t3_<Dom>_<name>_<hash>`, re-imported
+    /// as `<name>`. A `pub` macro is `#[macro_export]`ed under this name (and
+    /// hoisted to the crate root with it), so macros of the same name attached
+    /// in different modules never collide there.
+    pub const MACRO_EXPORT_PREFIX: &str = "__du_t3_";
 }

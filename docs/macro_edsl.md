@@ -3,7 +3,9 @@
 `crates/du-t3-macros` implements the single `#[proc_macro] pub fn program(...)`
 entry point, re-exported to users by the `du-t3` facade as `du_t3::program!`.
 It uses only `proc-macro2` and `quote` — **never `syn`** — and performs
-strictly local, syntactic compilation without any cross-item symbol table.
+strictly local, syntactic compilation without any cross-item symbol table
+(the one exception is purely intra-block: an `impl Dom { ... }` block is
+matched against the `zenum` / `zstruct` declared next to it, see §6).
 
 ---
 
@@ -15,20 +17,23 @@ crates/du-t3-macros/src/
 ├── convention.rs      # Single source of truth for fixed ABI names
 ├── diagnostics.rs     # Spanned Error -> quote_spanned! compile_error!
 ├── syntax/
-│   └── mod.rs         # Surface AST (Item, Zenum, Zstruct, DeclZfn, Zfn, Body, ...)
+│   └── mod.rs         # Surface AST (Item, Zenum, Zstruct, DeclZfn, Zfn, ImplBlock, Body, ...)
 ├── parse/
-│   ├── mod.rs         # parse_items (top-level dispatch)
+│   ├── mod.rs         # parse_items (top-level dispatch, incl. `impl`)
 │   ├── cursor.rs      # Angle-bracket-aware Cur with Span tracking
 │   ├── domain.rs      # parse_zenum, parse_zstruct, parse_decl_zfn, params/args, where
+│   ├── impl_block.rs  # parse_impl_block: [pub] macro_rules!, associated zfn, pass-through items
 │   └── zfn.rs         # parse_zfn, parse_match (optional `as`), parse_braced_body, try_struct_lit
 ├── analyze/
-│   └── mod.rs         # Pure local analysis & token rewriting helpers
+│   ├── mod.rs         # Pure local analysis & token rewriting helpers
+│   └── attached.rs    # Self receiver sugar: __Self parameter, impl telescope, Self rewrite
 └── emit/
-    ├── mod.rs         # expand(&[Item]) + shared formation/generic builders
+    ├── mod.rs         # expand(&[Item]) + merging of impl blocks + shared formation/generic builders
     ├── zenum.rs       # emit_zenum
     ├── zstruct.rs     # emit_zstruct
     ├── decl_zfn.rs    # emit_decl_zfn
-    └── zfn.rs         # emit_zfn (standalone, zfn as, _match_k, _block_k, _struct_k, witness)
+    ├── impl_block.rs  # impl Dom: target diagnostic, macro lowering, associated zfn, pass-through
+    └── zfn.rs         # emit_zfn (standalone, zfn as, impl-attached, _match_k, _block_k, _struct_k, witness)
 ```
 
 ---
@@ -48,6 +53,7 @@ crates/du-t3-macros/src/
             │
             │  parse::parse_items(&mut Cur)
             │    ├── parse::domain::{parse_zenum, parse_zstruct, parse_decl_zfn}
+            │    ├── parse::impl_block::parse_impl_block
             │    └── parse::zfn::{parse_zfn, parse_match, parse_braced_body, try_struct_lit}
             ▼
   Result<Vec<syntax::Item>, diagnostics::Error>
@@ -62,25 +68,33 @@ crates/du-t3-macros/src/
                       │    ├── Item::Zenum(Zenum)
                       │    │     ├── analyze::ctor_view ──▶ CtorView { generics, coords, ret_coords, ret_indices, sigma, fields }
                       │    │     ├── analyze::{rewrite_self, apply_sigma, is_self_astrait, subst_idents}
-                      │    │     └── emit::zenum::emit_zenum ──▶ pub mod Dom { formation, intro, elim, AsTrait, conv }
+                      │    │     └── emit::zenum::emit_zenum ──▶ pub mod Dom { formation, intro, elim, AsTrait, conv, <attached items> }
                       │    │
                       │    ├── Item::Zstruct(Zstruct)
                       │    │     ├── analyze::fn_param_names
-                      │    │     └── emit::zstruct::emit_zstruct ──▶ pub mod Dom { ..., Interface, Data, projections }
+                      │    │     └── emit::zstruct::emit_zstruct ──▶ pub mod Dom { ..., Interface, Data, projections, <attached items> }
                       │    │
                       │    ├── Item::DeclZfn(DeclZfn)
                       │    │     ├── analyze::{is_type_bound, collect_calls}
                       │    │     └── emit::decl_zfn::emit_decl_zfn ──▶ pub mod Sig { ..., Lambda, Eval<AllArgs...>, Apply }
                       │    │
-                      │    └── Item::Zfn(Zfn)
-                      │          ├── FnKind { sig, telescope, ret, sig_obligs, user_obligs, self_sig } + St { block_counter, match_counter, struct_counter }
-                      │          ├── analyze::{collect_calls, collect_self_call_args, capture_closure, subst_param, subst_lets, rewrite_scope}
-                      │          └── emit::zfn::emit_zfn
-                      │                ├── Direct param match ──▶ Body: Eval<...> clauses + _match_0_check
-                      │                ├── Expr/nested match  ──▶ _match_k (standalone child module) + _match_k_check
-                      │                ├── Body::Lets         ──▶ _block_k (Capture, ComputeBlock, LocalCapture)
-                      │                ├── Body::StructLit    ──▶ _struct_k (Carrier + Dom::Interface impl)
-                      │                └── Body::Expr         ──▶ direct Body: Eval<...> clause
+                      │    ├── Item::Zfn(Zfn)
+                      │    │     ├── FnKind { sig, telescope, ret, sig_obligs, user_obligs, self_sig } + St { block_counter, match_counter, struct_counter }
+                      │    │     ├── analyze::{collect_calls, collect_self_call_args, capture_closure, subst_param, subst_lets, rewrite_scope}
+                      │    │     └── emit::zfn::emit_zfn
+                      │    │           ├── Direct param match ──▶ Body: Eval<...> clauses + _match_0_check
+                      │    │           ├── Expr/nested match  ──▶ _match_k (standalone child module) + _match_k_check
+                      │    │           ├── Body::Lets         ──▶ _block_k (Capture, ComputeBlock, LocalCapture)
+                      │    │           ├── Body::StructLit    ──▶ _struct_k (Carrier + Dom::Interface impl)
+                      │    │           └── Body::Expr         ──▶ direct Body: Eval<...> clause
+                      │    │
+                      │    └── Item::Impl(ImplBlock)          (* merged into the target domain's `pub mod Dom` *)
+                      │          ├── target not declared in this block ──▶ spanned compile_error! on the target
+                      │          └── emit::impl_block::emit_impl_block
+                      │                ├── ImplItem::Macro ──▶ hidden macro_rules! + `pub use ... as name` / `pub(crate) use ... as name`
+                      │                ├── ImplItem::Zfn   ──▶ analyze::desugar_associated (Self → __Self, impl params prepended)
+                      │                │                     └── emit::zfn::emit_zfn_in (nested module, `Nesting::InDomain`)
+                      │                └── ImplItem::Rust   ──▶ the Rust item, verbatim
                       ▼
   proc_macro2::TokenStream
             │
@@ -100,10 +114,15 @@ Item
  ├── Zstruct { name: Ident, params: Vec<Param>, where_preds: Vec<TokenStream>, items: Vec<StructItem> }
  │            └── StructItem::{ Type{name,bound} | Const{name,ty} | Fn{name,sig} }
  ├── DeclZfn { name: Ident, args: Vec<Param>, ret: TokenStream, where_preds: Vec<TokenStream> }
- └── Zfn     { name: Ident, sig: Option<Vec<Ident>>, args: Vec<Param>, ret: TokenStream,
-               where_preds: Vec<TokenStream>, uses: Vec<TokenStream>, body: Body }
+ ├── Zfn     { attrs: TokenStream, name: Ident, sig: Option<Vec<Ident>>, args: Vec<Param>, ret: TokenStream,
+ │             where_preds: Vec<TokenStream>, uses: Vec<TokenStream>, body: Body }
+ └── Impl    { span: Span, params: Vec<Param>, target: Ident, target_args: Vec<TokenStream>, items: Vec<ImplItem> }
+              └── ImplItem::{ Macro(MacroDef { attrs, is_pub, name, body })
+                             | Zfn(Zfn)
+                             | Rust(RustItem { attrs, tokens }) }
 
-Param ::= { name: Ident, bound: TokenStream }      (* empty `bound` = omitted *)
+Param ::= { name: Ident, bound: TokenStream }
+          (* empty `bound` = omitted; in a zfn telescope `Self<Refinements...>` keeps its refinements in `bound` *)
 
 Body
  ├── Expr(TokenStream)
@@ -135,20 +154,37 @@ The hand-rolled parser operates directly on a flat `Vec<TokenTree>` inside
     `match <I as Pair::Interface<T1, T2>>::Fst as Nat::AsTrait` parse cleanly
     and the `as ...` annotation is simply optional.
   - `take_angle()` normalizes inner closing `>` tokens to `Spacing::Alone` so
-    nested `>>` never fuses into a right-shift operator.
+    nested `>>` never fuse into a right-shift operator.
 - **Optional parameter bounds and `where` clauses**: `parse_params` accepts
   `Name` without `: Bound` (an empty `bound`), and `parse_where` collects the
   predicates of an optional trailing `where` clause on `zfn`, `decl zfn`, and
   `zstruct`. A `:` that is followed by nothing is an error wherever a bound
   is mandatory — a parameter (`T:`), a `let` binding (`let X: = Y;`), a
   constructor or match-pattern argument (`Head:`), and a `zstruct` item
-  (`type Tag:;`) — so no dangling `: ;` can ever reach the emitters.
+  (`type Tag:;`) — so no dangling `: ;` can ever reach the emitters. Only the
+  `zfn` telescope admits the refined receiver `Self<Refinements...>` (a
+  parameter without `:` whose tokens form an angle group); everywhere else
+  such a parameter is an error.
+- **Module-attached `impl` blocks**: after the `impl` keyword,
+  `parse_impl_block` reads an optional `<Params...>`, the target identifier,
+  an optional `<Args...>`, and the brace body. Inside the body each item is
+  one of:
+  - `pub macro_rules! name { rules }` or `macro_rules! name { rules }`
+    (the `pub` is recognized only directly in front of `macro_rules`);
+  - `zfn` / `zfn as Sig`, parsed by the ordinary `parse_zfn`;
+  - any other Rust item, collected by `Cur::take_rust_item` up to its first
+    top-level `;` or `{ ... }` body (angle-depth aware), so `fn`, `const`,
+    `type`, `trait`, `impl`, `use`, and `mod` items all pass through intact.
+  A nested `decl`, `zenum`, or `zstruct` inside an `impl` body is a spanned
+  error.
 - **Composable compute blocks**: `parse_braced_body` collects `let` statements
   and then parses the tail with the ordinary `parse_body_form`, so a block may
   end in an expression, a `match`, a struct literal, or a nested block.
-- **Attribute skipping**: `skip_attrs()` skips `#[...]` (including `///` doc
-  comments) at top-level items, `zenum` constructors, `zstruct` items, match
-  arms, and struct-literal items.
+- **Attribute collection**: `take_attrs()` collects `#[...]` attributes
+  (including `///` doc comments) instead of skipping them. The attributes of
+  an `impl` item or a `zfn` are carried onto the emitted item — a doc comment
+  on a `zfn` documents its module — while the attributes of `zenum`,
+  `zstruct`, and `decl zfn` headers are still skipped.
 - **Speculative rollback for struct literals**: `try_struct_lit` saves `c.pos`,
   attempts to parse `Path::AsTrait<TArgs...> { items }`, and restores `c.pos`
   on mismatch so ordinary expressions like `Nat::Succ<N>` or `Pair::Fst<...>`
@@ -158,7 +194,7 @@ The hand-rolled parser operates directly on a flat `Vec<TokenTree>` inside
 
 ---
 
-## 5. Stage 2 — Localized Analysis & Rewriting (`analyze/mod.rs`)
+## 5. Stage 2 — Localized Analysis & Rewriting (`analyze/`)
 
 All analysis functions are pure, local transformations over AST nodes and
 `TokenStream`s:
@@ -175,6 +211,7 @@ All analysis functions are pure, local transformations over AST nodes and
 | `split_scrut_type` | `&TokenStream → Option<ScrutType>` | Splits `Path::AsTrait<Params..., Idx [: Bound] = Value, ...>` into its domain path, positional params, and ATB index bindings. |
 | `recognize_inline_struct_lit` | `(&[TokenTree], usize) → Option<InlineStructLit>` | Recognizes an inline `Path::AsTrait [<TArgs>]? { items }` starting at a token position, without consuming anything. |
 | `fn_param_names` | `&TokenStream → Result<Vec<TokenStream>, String>` | Extracts parameter identifiers from a `zstruct` runtime `fn` signature for `AsTrait` → `Interface` forwarding. |
+| `desugar_associated` | `(&mut Zfn, &ImplBlock, &[Param]) → Result<(), Error>` | Applies the `Self` receiver sugar of an associated `zfn`: `Self` becomes the parameter `__Self: Dom::AsTrait<target_args...>` (refined by `Self<...>`, or replaced by an explicit `Self: Bound`), every other `Self` in bounds, `where` predicates, `use` items, and the body becomes `__Self` (runtime `fn` bodies are never entered), an inferred `match Self` receives the receiver's point judgement as its scrutinee type (with the domain's declared index bounds completing any unbounded `Idx = ...` binding), the `impl` parameters are prepended to the telescope, and a parameter that redeclares one of them is rejected. |
 
 ---
 
@@ -183,14 +220,33 @@ All analysis functions are pure, local transformations over AST nodes and
 - **Shared formation builder (`emit::emit_formation_mod`)**: `zenum`, `zstruct`,
   and `decl zfn` all invoke the same helper to emit `pub mod formation`
   (`seal::Sealed`, `Gate`, `AsType`, `impl Type`, `Dtt::IsDtt`), guaranteeing
-  identical formation layout across all domains.
+  identical formation layout across all domain kinds.
+- **Module-attached `impl Dom { ... }` blocks (`emit/mod.rs::expand` +
+  `emit/impl_block.rs`)**: every `impl` block is matched, by name, against the
+  `zenum` / `zstruct` declared in the same `program!` block; a target that
+  matches nothing lowers to a spanned `compile_error!` and otherwise emits
+  nothing. The items of all blocks targeting one domain are lowered in
+  declaration order and appended inside that domain's `pub mod Dom`, after
+  the uniform ABI:
+  - `[pub] macro_rules!`: see `docs/kernel.md` §7 — a hidden `macro_rules!`
+    re-imported under its surface name (`pub(crate) use ... as name`), and for
+    `pub` additionally a hidden `#[macro_export]` macro
+    `__du_t3_<Dom>_<name>_<hash>` re-exported as `pub use ... as name`.
+  - Associated `zfn` / `zfn as Sig`: `analyze::desugar_associated`, then the
+    ordinary `zfn` lowering under `Nesting::InDomain` (below).
+  - Rust items: emitted verbatim with their attributes.
 - **Unified `zfn` / `zfn as Sig` lowering (`emit/zfn.rs`)**:
   - `FnKind { sig, telescope, ret, sig_obligs, user_obligs, self_sig }`
     abstracts the header and clause head (`impl Eval<...> for Body` vs.
     `impl Sig::Eval<...> for Body`), while `lower_body`,
     `lower_nested_match`, `lower_block`, `lower_struct_lit`,
     `rewrite_inline_struct_lits`, and `emit_witness` are shared identically
-    across both forms.
+    across both forms and across nestings.
+  - `Nesting` decides the scope imports of the emitted module:
+    `InParent` (a top-level `zfn`, or a minted `_match_k` inside one) emits
+    `use super::*;`; `InDomain` (an associated `zfn` nested in `pub mod Dom`)
+    emits `use super::super::*;` plus the explicit `use super::super::Dom;`
+    and `use super::Name as Name;` (see `docs/kernel.md` §5.3).
   - `resolve_match_ty` resolves a match's scrutinee type before lowering: the
     explicit `as ...` annotation, or the ambient bound of a bare scrutinee
     variable (parameters, arm bindings, `let` bindings) when it is omitted.
@@ -219,8 +275,10 @@ All analysis functions are pure, local transformations over AST nodes and
     subject) and rejects any other bare predicate.
   - Per-module counter state `St` guarantees collision-free child module names
     (`_match_1`, `_match_2`, ..., `_block_0`, ..., `_struct_0`, ...).
-  - Every emitted module opens with `use super::*;` so `du_t3::prelude::*` and
-    sibling domains remain visible at any nesting depth.
+  - Every emitted module opens with a scope import (`use super::*;`, or
+    `use super::super::*;` when nested in a domain) so `du_t3::prelude::*` and
+    sibling domains remain visible at any nesting depth. The surface
+    attributes of a `zfn` (doc comments included) are placed on its module.
 - **Self-contained lint allowances**: `emit::module_allow` stamps
   `#[allow(non_snake_case, non_camel_case_types, type_alias_bounds)]` onto
   every emitted module (`zenum`, `zstruct`, `decl zfn`, `zfn`, and `_match_k`).
@@ -228,7 +286,8 @@ All analysis functions are pure, local transformations over AST nodes and
   / `conv` / `_match_k_check` / `_block_k` / `_struct_k` submodules are covered
   too, and `du_t3::program!` blocks compile warning-free with no crate-level
   `#![allow(...)]` (rustc's `non_snake_case` also fires on module names such as
-  `pub mod Nat`).
+  `pub mod Nat`). The two explicit scope imports of an associated `zfn` carry
+  a local `#[allow(unused_imports)]`, since a given function may use neither.
 - **Empty block invariant**: `du_t3::program! {}` parses to `Ok(vec![])` and
   expands to an empty `TokenStream`.
 
@@ -236,7 +295,8 @@ All analysis functions are pure, local transformations over AST nodes and
 
 ## 7. Known Syntactic Boundaries
 
-Because `du_t3::program!` performs no cross-item lookup:
+Because `du_t3::program!` performs no cross-item lookup beyond the intra-block
+matching of `impl Dom` blocks:
 - `Sig::Apply<...>` assumes `: Type` parameters precede the function term `F`,
   which precedes the term arguments (Type-first telescope convention).
 - An inferred `match` scrutinee type must be a bare in-scope variable; a
@@ -246,5 +306,21 @@ Because `du_t3::program!` performs no cross-item lookup:
   Runtime `fn` bodies of a struct literal are never entered.
 - A `where` predicate must have a subject (`Subject: Bound`), except for the
   bare kernel judgement `AssertEq<L, R>`.
-- Every `convention.rs` constant must stay aligned with `crates/du-t3` and
-  `crates/du-t3-driver`.
+- An `impl Dom { ... }` block attaches only to a `zenum` / `zstruct` declared
+  in the same `program!` block; a `decl zfn`, `zfn`, or a domain from another
+  block or crate is rejected on the target name. The same applies in the other
+  direction: an attached item lives in `Dom`'s namespace, so a sibling
+  associated function is named through the domain (`Nat::Add::Call<...>`,
+  never `Add::Call<...>` from inside another `impl Nat` function).
+- `Self` exists only in the parameter list (as the receiver) and the body of
+  an associated `zfn`; a top-level `zfn` that names `Self` is a spanned error.
+- A refined receiver on an ATB-indexed domain (`Self<N = Nat::Succ<K>>`) is
+  for projections and delegation: its bound rides the `Eval` trait, so a
+  direct `match Self` would require every arm's constructor to satisfy the
+  index. To match an indexed receiver, bind the index to the receiver's own
+  projection — `match Self as Vec::AsTrait<T, N: Nat::AsTrait = Self::N>` —
+  exactly as for any indexed scrutinee.
+- Pass-through Rust items inside `impl Dom { ... }` are ordinary Rust: they
+  declare their own generics and do not inherit the `impl` parameters.
+- Every `convention.rs` constant must stay aligned with `crates/du-t3-core`
+  and `crates/du-t3-driver`.

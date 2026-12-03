@@ -1,7 +1,8 @@
 //! `du-t3-macros` — the proc-macro crate behind `du_t3::program!`.
 //!
 //! A hand-rolled, `syn`-free compiler lowering surface syntax (`zenum`,
-//! `zstruct`, `decl zfn`, `zfn`, `zfn as Sig`) into the uniform
+//! `zstruct`, `decl zfn`, `zfn`, `zfn as Sig`, and module-attached
+//! `impl Dom { ... }` blocks) into the uniform
 //! `{formation, intro, elim, conv}` Rust trait ABI checked directly by rustc's
 //! trait solver.
 //!
@@ -137,6 +138,157 @@
 //!     }
 //! }
 //! ```
+//!
+//! # Module-attached `impl Dom { ... }`
+//!
+//! An `impl Dom { ... }` block merges into the `zenum` or `zstruct` of the
+//! same name declared in the same `program!` block. It holds `[pub]
+//! macro_rules!` macros, associated `zfn`s (where `Self` is the receiver, an
+//! ordinary parameter `__Self: Dom::AsTrait<...>` after lowering), and ordinary
+//! Rust items that pass straight into the domain's module:
+//!
+//! ```
+//! use du_t3::prelude::*;
+//! use du_t3_macros::program;
+//!
+//! program! {
+//!     zenum Nat {
+//!         Zero,
+//!         Succ<N: Nat::AsTrait>,
+//!     }
+//!
+//!     decl zfn NatOp<N: Nat::AsTrait>: Nat::AsTrait;
+//!
+//!     impl Nat {
+//!         /// A literal macro, re-exported as `Nat::lit!`.
+//!         pub macro_rules! lit {
+//!             ($n:literal) => { ::du_t3::builtin_nat_lit!($n, Nat::Zero, Nat::Succ) };
+//!         }
+//!
+//!         /// Addition with the receiver as the left operand.
+//!         zfn Add<Self, M: Nat::AsTrait>: Nat::AsTrait {
+//!             use Nat::intro::*;
+//!             match Self {
+//!                 Zero => M,
+//!                 Succ<K: Nat::AsTrait> => Succ<Add::Call<K, M>>,
+//!             }
+//!         }
+//!
+//!         /// An associated `zfn as Sig` keeps its first-class term. A
+//!         /// sibling associated function is named through the domain.
+//!         zfn as NatOp Twice<Self>: Nat::AsTrait {
+//!             Nat::Add::Call<Self, Self>
+//!         }
+//!
+//!         /// An ordinary Rust item, passed through verbatim.
+//!         pub const NAME: &'static str = "Nat";
+//!     }
+//! }
+//!
+//! fn assert_defeq<L: AssertEq<R>, R>() {}
+//!
+//! fn main() {
+//!     type Two = Nat::lit!(2);
+//!     type Four = Nat::lit!(4);
+//!     assert_defeq::<Nat::Add::Call<Two, Two>, Four>();
+//!     assert_defeq::<NatOp::Apply<Nat::Twice::AsTerm, Two>, Four>();
+//!     assert_eq!(Nat::NAME, "Nat");
+//! }
+//! ```
+//!
+//! A `zstruct` takes attached items the same way, and `impl`-level
+//! parameters are prepended to each associated `zfn`:
+//!
+//! ```
+//! use du_t3::prelude::*;
+//! use du_t3_macros::program;
+//!
+//! program! {
+//!     zenum Bool {
+//!         Tt,
+//!         Ff,
+//!     }
+//!
+//!     zstruct Pair<A: Type, B: Type> {
+//!         type Fst: TypeCheck<A>;
+//!         type Snd: TypeCheck<B>;
+//!     }
+//!
+//!     zfn MkPair<U: Unit::AsTrait>: Pair::AsTrait<Bool::AsType, Unit::AsType> {
+//!         Pair::AsTrait<Bool::AsType, Unit::AsType> {
+//!             type Fst = Bool::Tt;
+//!             type Snd = Unit::Tt;
+//!         }
+//!     }
+//!
+//!     impl<A: Type, B: Type> Pair<A, B> {
+//!         /// Swap the components of the receiver.
+//!         zfn Swap<Self>: Pair::AsTrait<B, A> {
+//!             Pair::AsTrait<B, A> {
+//!                 type Fst = Self::Snd;
+//!                 type Snd = Self::Fst;
+//!             }
+//!         }
+//!     }
+//! }
+//!
+//! fn assert_defeq<L: AssertEq<R>, R>() {}
+//!
+//! fn main() {
+//!     type Swapped = Pair::Swap::Call<Bool::AsType, Unit::AsType, MkPair::Call<Unit::Tt>>;
+//!     assert_defeq::<Pair::Fst<Unit::AsType, Bool::AsType, Swapped>, Unit::Tt>();
+//!     assert_defeq::<Pair::Snd<Unit::AsType, Bool::AsType, Swapped>, Bool::Tt>();
+//! }
+//! ```
+//!
+//! The target of an `impl` block must be a `zenum` or `zstruct` declared in
+//! the same `program!` block:
+//!
+//! ```compile_fail
+//! du_t3_macros::program! {
+//!     impl Missing {
+//!         pub const NAME: &'static str = "Missing";
+//!     }
+//! }
+//! ```
+//!
+//! An associated `zfn` parameter must not redeclare an `impl` parameter,
+//! which is already in scope:
+//!
+//! ```compile_fail
+//! use du_t3::prelude::*;
+//! use du_t3_macros::program;
+//!
+//! program! {
+//!     zenum Wrap<T: Type> {
+//!         Pure<T>,
+//!     }
+//!
+//!     impl<T: Type> Wrap<T> {
+//!         zfn Identity<T: Type, Self>: Wrap::AsTrait<T> {
+//!             Self
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! The `Self` receiver does not exist outside an `impl Dom` block:
+//!
+//! ```compile_fail
+//! use du_t3::prelude::*;
+//! use du_t3_macros::program;
+//!
+//! program! {
+//!     zenum Nat {
+//!         Zero,
+//!         Succ<N: Nat::AsTrait>,
+//!     }
+//!
+//!     zfn Identity<Self>: Nat::AsTrait {
+//!         Self
+//!     }
+//! }
+//! ```
 
 mod analyze;
 mod convention;
@@ -148,7 +300,8 @@ mod syntax;
 use proc_macro::TokenStream;
 
 /// Lower `du_t3::program!` surface syntax (`zenum`, `zstruct`, `decl zfn`,
-/// `zfn`, `zfn as Sig`) into traits and impls checked by rustc's trait solver.
+/// `zfn`, `zfn as Sig`, and `impl Dom { ... }` blocks) into traits and impls
+/// checked by rustc's trait solver.
 #[proc_macro]
 pub fn program(input: TokenStream) -> TokenStream {
     let stream: proc_macro2::TokenStream = input.into();

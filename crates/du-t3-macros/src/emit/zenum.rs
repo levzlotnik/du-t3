@@ -11,9 +11,11 @@ use crate::emit::{angle, assoc_type_decl, emit_formation_mod, impl_head, module_
 use crate::syntax::{Ctor, Zenum};
 
 /// Emit one `zenum` module carrying the uniform `{formation, intro, elim,
-/// conv}` domain contract plus `AsTrait` and its blanket. The module carries
-/// the standard lint allowances (see `emit::module_allow`).
-pub fn emit_zenum(z: &Zenum) -> TokenStream {
+/// conv}` domain contract plus `AsTrait` and its blanket, followed by the
+/// lowered items of the `impl Dom { ... }` blocks attached to it
+/// (`attached`). The module carries the standard lint allowances (see
+/// `emit::module_allow`).
+pub fn emit_zenum(z: &Zenum, attached: &TokenStream) -> TokenStream {
     let dom = &z.name;
     let dom_str = dom.to_string();
     let params: Vec<(Ident, TokenStream)> = z
@@ -228,6 +230,8 @@ pub fn emit_zenum(z: &Zenum) -> TokenStream {
             #blanket
 
             #conv
+
+            #attached
         }
     }
 }
