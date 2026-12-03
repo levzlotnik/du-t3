@@ -44,7 +44,7 @@ item-forwarding `AsTrait` and top-level type projections:
 
 **Surface syntax:**
 ```rust
-dtt! {
+du_t3::program! {
     zstruct Pair<T1: Type, T2: Type> {
         type Fst: TypeCheck<T1>;
         type Snd: TypeCheck<T2>;
@@ -143,7 +143,7 @@ pub mod Pair {
 ### Example with runtime `const` and `fn`: `Config`
 
 ```rust
-dtt! {
+du_t3::program! {
     zstruct Config {
         type Tag: Mode::AsTrait;
         const MAX_RETRIES: usize;
@@ -176,7 +176,7 @@ a term of a `zstruct` domain in **two steps**:
 2. Wrap the witness in `Dom::Data<TArgs..., MyWitness>`.
 
 ```rust
-use dtt::prelude::*;
+use du_t3::prelude::*;
 use my_crate::{Config, Mode, Nat, Pair};
 
 /// 1. Implement `Config::Interface` on a witness struct.
@@ -208,7 +208,7 @@ supplying an ill-typed `type` field fails with `E0277` + `E0271`.
 
 ---
 
-## 4. Abstract Instantiation Inside `dtt!` (Struct Literals)
+## 4. Abstract Instantiation Inside `du_t3::program!` (Struct Literals)
 
 Inside a `zfn` body or `match` arm, you construct a `zstruct` term directly
 using **struct literal syntax**:
@@ -224,7 +224,7 @@ Dom::AsTrait<TArgs...> {
 ### Example 1: Parameterized literal (`Swap`)
 
 ```rust
-dtt! {
+du_t3::program! {
     zfn Swap<T1: Type, T2: Type, P: Pair::AsTrait<T1, T2>>: Pair::AsTrait<T2, T1> {
         Pair::AsTrait<T2, T1> {
             type Fst = Pair::Snd<T1, T2, P>;
@@ -275,7 +275,7 @@ where
 ### Example 2: `ToSchema` — returning a rich `zstruct` from a `zenum` match
 
 ```rust
-dtt! {
+du_t3::program! {
     zenum SchemaKind {
         Unique,
         Set,

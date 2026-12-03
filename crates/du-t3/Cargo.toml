@@ -1,0 +1,15 @@
+[package]
+name = "du-t3"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "du_t3"
+
+# The single user-facing crate: the hand-written kernel plus the re-exported
+# `program!` proc-macro. Rustc is the kernel, so this crate only arranges the
+# judgement traits, the uniform `Unit` domain, and the `du_t3::setup!()` /
+# `du_t3::program!` entry points. Pinned to rustc 1.99.1 via the workspace
+# `rust-toolchain.toml`.
+[dependencies]
+du-t3-macros = { path = "../du-t3-macros" }

@@ -1,7 +1,8 @@
 # The DTT Kernel & Uniform Rust ABI
 
-This document describes the pure-Rust foundation underneath `dtt!`: the minimal
-kernel crate (`crates/dtt`), the uniform `{formation, intro, elim, conv}` domain
+This document describes the pure-Rust foundation underneath `du_t3::program!`:
+the minimal kernel crate (`crates/du-t3`), the uniform
+`{formation, intro, elim, conv}` domain
 contract shared by every type former, how `zenum`, `zstruct`, and `decl zfn`
 specialize that contract, and the module layout of `zfn` functions.
 
@@ -39,11 +40,13 @@ separate type-checking kernel.
 
 ---
 
-## 2. The Minimal Kernel (`crates/dtt`)
+## 2. The Minimal Kernel (`crates/du-t3`)
 
-`crates/dtt` has zero dependencies and is never macro-emitted. It defines four
-judgement traits, two canonical domains (`Unit` and `Void`), the self-hosted
-`Dtt` meta-domain, and a `prelude` module:
+`crates/du-t3` (lib `du_t3`) is the single user-facing crate and is never
+macro-emitted. It defines four judgement traits, two canonical domains (`Unit`
+and `Void`), the self-hosted `Dtt` meta-domain, and a `prelude` module, and it
+re-exports the `program!` proc-macro from `du-t3-macros` (its only dependency)
+so `du_t3::program!` is all users need:
 
 ```rust
 #![allow(non_snake_case)]
@@ -71,7 +74,7 @@ impl<T> AssertEq<T> for T {}
 
 ### The kernel `Unit` and `Void` domains
 
-Rather than special-casing bare marker structs, `crates/dtt` hosts both
+Rather than special-casing bare marker structs, `crates/du-t3` hosts both
 `pub mod Unit` (`zenum Unit { Tt }`) and `pub mod Void` (`zenum Void {}`) using
 the exact expanded `zenum` ABI:
 
@@ -95,9 +98,25 @@ pub mod prelude {
 }
 ```
 
-Every emitted module begins with `use super::*;`, so importing
-`use dtt::prelude::*;` at the enclosing module scope makes all kernel names
-visible throughout every emitted submodule without hardcoding crate paths.
+Every emitted module begins with `use super::*;`, so `du_t3::setup!();` at the
+top of the enclosing module — which expands to `use ::du_t3::prelude::*;` —
+makes all kernel names visible throughout every emitted submodule without
+hardcoding crate paths:
+
+```rust
+du_t3::setup!();
+
+du_t3::program! {
+    zenum Nat {
+        Zero,
+        Succ<N: Nat::AsTrait>,
+    }
+}
+```
+
+`du_t3::...` paths (such as `du_t3::program!`) already resolve through the
+extern prelude, so `setup!` never binds the name `du_t3` and never conflicts
+with an explicit `use du_t3;`.
 
 ---
 
@@ -373,11 +392,11 @@ pub mod Concat {
 
 ## 6. Fixed ABI Name Inventory
 
-All fixed emitted names are pinned in `crates/dtt-macros/src/convention.rs`:
+All fixed emitted names are pinned in `crates/du-t3-macros/src/convention.rs`:
 
 | Category | Names |
 |---|---|
-| Kernel (`dtt::prelude`) | `Type`, `InferType`, `TypeCheck`, `AssertEq`, `Unit`, `Unit::Tt`, `Void`, `Void::Absurd`, `Dtt` |
+| Kernel (`du_t3::prelude`) | `Type`, `InferType`, `TypeCheck`, `AssertEq`, `Unit`, `Unit::Tt`, `Void`, `Void::Absurd`, `Dtt` |
 | Domain submodules | `formation`, `formation::seal`, `intro`, `elim`, `conv` |
 | Domain traits / types | `Sealed`, `Gate`, `AsType`, `AsTrait`, `Motive`, `At`, `Matcher`, `HasElim`, `Elim`, `IH_` |
 | Record / signature intro | `Interface`, `Data`, `Lambda` |

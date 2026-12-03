@@ -6,31 +6,31 @@ Acceptance is always rustc's: every obligation is a real Rust trait bound or
 coherence/privacy rule.
 
 All rows below are live-verified on **rustc 1.99.1 (edition 2024)** by the
-failing corpus runner (`cargo test -p dtt-corpus --test fail`), with fixtures
-under `crates/dtt-corpus/tests/ui/`.
+failing corpus runner (`cargo test -p du-t3-corpus --test fail`), with fixtures
+under `crates/du-t3-corpus/tests/ui/`.
 
-| DTT failure mode | Plain `rustc 1.99.1` enforcement | `dtt-driver` (`after_expansion` / `DttEmitter`) | Corpus fixture (`crates/dtt-corpus/tests/ui/`) |
+| DTT failure mode | Plain `rustc 1.99.1` enforcement | `du-t3-driver` (`after_expansion` / `DttEmitter`) | Corpus fixture (`crates/du-t3-corpus/tests/ui/`) |
 |---|---|---|---|
 | Non-vacuity (false `AssertEq` after normalization) | `E0277` (`AssertEq` unsatisfied on normalized LHS vs RHS) | Phase 3 `DttEmitter` (`[dtt] definitional equality failed`) | `nonvacuity_wrong_assert_eq.rs` |
 | Non-exhaustive `match` on `zenum` (missing arm) | `E0046` (`missing: \`Cons\``) | Phase 2A preempts (`[dtt] non-exhaustive match` + arm skeleton) | `missing_arm_zenum.rs` |
 | Non-exhaustive `match` inside `zfn as Sig` | `E0046` (`missing: \`Nil\``) | Phase 2A preempts (`[dtt] non-exhaustive match` + arm skeleton) | `missing_arm_zfn_as.rs` |
 | Non-exhaustive `match` on expression scrutinee | `E0046` (`missing: \`Succ\``) | Phase 2A preempts (`[dtt] non-exhaustive match` + arm skeleton) | `missing_arm_expr_scrutinee.rs` |
 | Wrong field bound in match arm pattern | `E0271` (+ companion `E0284`) | Phase 2A preempts (`[dtt] match arm bound mismatch`) | `wrong_arm_field_bound.rs` |
-| Extra partial bound in match arm pattern (`+ ExtraTrait`) | *(open gap in plain rustc)* | Phase 2A closes (`[dtt] match arm bound mismatch`) | `crates/dtt-driver/tests/driver.rs` |
+| Extra partial bound in match arm pattern (`+ ExtraTrait`) | *(open gap in plain rustc)* | Phase 2A closes (`[dtt] match arm bound mismatch`) | `crates/du-t3-driver/tests/driver.rs` |
 | Determinism violation (overlapping match arms) | `E0119` (conflicting `Eval` impls) | Phase 2A preempts (`[dtt] duplicate match arm` with both spans) | `duplicate_arm_determinism.rs` |
 | Missing `zstruct` item in struct literal | `E0046` (`missing: \`MAX_RETRIES\``) | Phase 2A preempts (`[dtt] incomplete ... literal`) | `missing_zstruct_item.rs` |
 | Wrong field type in `zstruct` literal | `E0277` + `E0271` | Phase 2B preempts (`[dtt] field \`Tag\` of ... expects ...`) | `wrong_zstruct_field_type.rs` |
 | Cross-crate rogue membership (`zenum`, `zstruct`, `decl zfn`) | `E0277` (`Sealed` not implemented) | Phase 2A preempts (`[dtt] cannot implement sealed DTT domain`) | `rogue_gate_cross_crate.rs` |
-| Rogue `impl InferType` targeting a DTT domain | *(open gap in plain rustc)* | Phase 2A closes (`[dtt] rogue \`InferType\` impl`) | `crates/dtt-driver/tests/driver.rs` |
-| Non-terminating recursion (direct or mutual) | *(deferred until concrete call site)* | Phase 2A closes via SCT (`[dtt] potential non-termination`) | `crates/dtt-driver/tests/driver.rs` |
+| Rogue `impl InferType` targeting a DTT domain | *(open gap in plain rustc)* | Phase 2A closes (`[dtt] rogue \`InferType\` impl`) | `crates/du-t3-driver/tests/driver.rs` |
+| Non-terminating recursion (direct or mutual) | *(deferred until concrete call site)* | Phase 2A closes via SCT (`[dtt] potential non-termination`) | `crates/du-t3-driver/tests/driver.rs` |
 | Naming private domain seal from downstream | `E0603` (`module \`seal\` is private`) | Phase 3 `DttEmitter` (`[dtt] domain seal privacy`) | `seal_path_private.rs` |
 | Higher-order signature mismatch (`Apply` / `AsTrait`) | `E0277` (`AsTrait` / `Eval` not satisfied) | Phase 3 `DttEmitter` (`[dtt] DTT call/signature mismatch`) | `wrong_signature_apply.rs` |
 | Ill-typed `let` binding in `ComputeBlock` (direct RHS) | `E0277` | Phase 2B preempts (`[dtt] let binding \`S\` ... expects ...`) | `bad_let_bound_direct.rs` |
 | Ill-typed `let` binding in `ComputeBlock` (recursive callee RHS) | `E0271` + `E0277` (direct mismatch under `Body: Eval<AllArgs...>`, no `E0275`) | Phase 2B preempts cleanly (`[dtt] let binding \`S\` ... expects ...`) | `bad_let_bound_recursive_preemption.rs` |
 | Ill-typed expression scrutinee in `match` (recursive callee) | `E0271` + `E0277` (direct mismatch under `Body: Eval<AllArgs...>`, no `E0275`) | Phase 2B preempts cleanly (`[dtt] match scrutinee ... expects ...`) | `bad_scrutinee_expr_type.rs` |
 | Non-exhaustive `match` on ATB-indexed `zenum` (`Vec`) | `E0046` (`missing: \`VNil\``) | Phase 2A preempts (`[dtt] non-exhaustive match` + arm skeleton) | `missing_arm_vec.rs` |
-| Missing `Idx = ...` ATB binding on indexed `zenum` `match` | *(open in plain rustc)* | Phase 2A closes (`[dtt] match on indexed domain ... must explicitly bind index`) | `crates/dtt-driver/tests/driver.rs` |
+| Missing `Idx = ...` ATB binding on indexed `zenum` `match` | *(open in plain rustc)* | Phase 2A closes (`[dtt] match on indexed domain ... must explicitly bind index`) | `crates/du-t3-driver/tests/driver.rs` |
 | False ATB index binding on indexed `zenum` `match` | `E0271` (`_scrut_atb_check`) | Phase 3 `DttEmitter` | `bad_scrut_atb_vec.rs` |
 | Index mismatch at GADT call site (`VecHead` on `VNil`, `VecZip` mismatched lengths, `Vec` in `List`, `VecHeadHelper` on `VNil` + `Tt`) | `E0271` (expected vs found normalized index) | Phase 3 `DttEmitter` | `vec_head_on_vnil.rs`, `vec_zip_mismatched_lengths.rs`, `vec_wrong_len_in_list.rs`, `vec_head_helper_vnil_tt.rs` |
-| Ill-typed arm return RHS | `E0277` / `E0271` | Phase 2B preempts (`[dtt] return expression ... does not satisfy`) | `crates/dtt-driver/tests/driver.rs` |
+| Ill-typed arm return RHS | `E0277` / `E0271` | Phase 2B preempts (`[dtt] return expression ... does not satisfy`) | `crates/du-t3-driver/tests/driver.rs` |
 | Surface syntax / removed keyword error | spanned `compile_error!` | proc-macro expansion | `bad_syntax_unknown_keyword.rs` |

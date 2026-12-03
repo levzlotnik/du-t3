@@ -3,31 +3,32 @@
 version = 4
 
 [[package]]
-name = "dtt"
-version = "0.1.0"
-
-[[package]]
-name = "dtt-corpus"
+name = "du-t3"
 version = "0.1.0"
 dependencies = [
- "dtt",
- "dtt-macros",
+ "du-t3-macros",
 ]
 
 [[package]]
-name = "dtt-driver"
+name = "du-t3-corpus"
 version = "0.1.0"
 dependencies = [
- "dtt",
- "dtt-corpus",
- "dtt-macros",
+ "du-t3",
 ]
 
 [[package]]
-name = "dtt-macros"
+name = "du-t3-driver"
 version = "0.1.0"
 dependencies = [
- "dtt",
+ "du-t3",
+ "du-t3-corpus",
+]
+
+[[package]]
+name = "du-t3-macros"
+version = "0.1.0"
+dependencies = [
+ "du-t3",
  "proc-macro2",
  "quote",
 ]

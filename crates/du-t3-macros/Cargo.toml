@@ -1,0 +1,19 @@
+[package]
+name = "du-t3-macros"
+version.workspace = true
+edition.workspace = true
+
+# All surface syntax lowers through one entry point: `program!`, re-exported
+# to users by the `du-t3` facade as `du_t3::program!`. Emitted code relies on
+# `du_t3::prelude::*` being in scope, so this crate mints tokens with no hard
+# dependency on `du-t3`. Uses `proc-macro2` and `quote` only — no `syn`.
+[lib]
+name = "du_t3_macros"
+proc-macro = true
+
+[dependencies]
+proc-macro2 = { workspace = true }
+quote = { workspace = true }
+
+[dev-dependencies]
+du-t3 = { path = "../du-t3" }

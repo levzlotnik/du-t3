@@ -1,6 +1,6 @@
-# `dtt-driver` — Proactive Compiler Pass & Diagnostics
+# `du-t3-driver` — Proactive Compiler Pass & Diagnostics
 
-`crates/dtt-driver` is a single-pass `rustc_driver` compiler wrapper linked
+`crates/du-t3-driver` is a single-pass `rustc_driver` compiler wrapper linked
 against `rustc_private` (version-locked to the repo pin, **rustc 1.99.1**,
 gated behind `--features driver`). It plugs into regular Cargo builds via
 `RUSTC_WORKSPACE_WRAPPER`, collects the crate's DTT world into a unified
@@ -14,22 +14,22 @@ userspace errors.
 ## 1. Compilation Lifecycle & Integration
 
 ```text
-  cargo check / build / test  (with RUSTC_WORKSPACE_WRAPPER=dtt-driver)
+  cargo check / build / test  (with RUSTC_WORKSPACE_WRAPPER=du-t3-driver)
         │
         ▼
-  dtt-driver main.rs
+  du-t3-driver main.rs
   ├── Strips Cargo's wrapped `rustc` arg when invoked as workspace wrapper
   ├── Passes `-vV`, `--print`, proc-macros, and build scripts straight through
-  ├── Auto-detects `--sysroot` if omitted and injects `--cfg dtt_driver`
+  ├── Auto-detects `--sysroot` if omitted and injects `--cfg du_t3_driver`
   └── Runs `rustc_driver::run_compiler` with `DttCallbacks`
         │
-        ├── Macro expansion (`dtt!`) + name resolution
+        ├── Macro expansion (`du_t3::program!`) + name resolution
         │
         ▼
   Callbacks::after_expansion(tcx)
         │
         ├── Phase 1 — Eager Collection (`Program::collect`)
-        │     Single `tcx.all_impls(dtt::Dtt::IsDtt)` query discovers every
+        │     Single `tcx.all_impls(du_t3::Dtt::IsDtt)` query discovers every
         │     local + upstream `zenum`, `zstruct`, `decl zfn`, and `zfn`
         │
         ├── Phase 2A — Structural Cross-Checks over `Program<'tcx>`
@@ -60,9 +60,9 @@ userspace errors.
 
 ## 2. Self-Hosted Discovery & Surface Metadata
 
-### 2.1 Kernel Meta-Domain (`dtt::Dtt`)
+### 2.1 Kernel Meta-Domain (`du_t3::Dtt`)
 
-`crates/dtt` hosts a hand-written meta-domain (exported via `dtt::prelude`) so
+`crates/du-t3` hosts a hand-written meta-domain (exported via `du_t3::prelude`) so
 discovery never relies on module-name string heuristics:
 
 - **`Dtt::MetaKind`**: hand-written `zenum` with constructors `Zenum`,
@@ -73,19 +73,19 @@ discovery never relies on module-name string heuristics:
     `formation::AsType<...>`.
   - Both standalone `zfn F` and `zfn as Sig F` implement `IsDtt<Zfn>` on
     `F::Body`.
-  - `dtt::Unit` and `dtt::Void` implement `IsDtt<Zenum>` on `AsType` (so both
+  - `du_t3::Unit` and `du_t3::Void` implement `IsDtt<Zenum>` on `AsType` (so both
     kernel domains are discovered uniformly). `MetaKind` and `Meta` themselves
     omit `IsDtt` to avoid circularity.
 - **`Dtt::IsDttTerm<Kind: MetaKind::AsTrait>`**: carried as a supertrait on
   every `{Dom}::AsTrait<...>` and implemented on every canonical introduction
   (`Ctor`, `Data`, `Lambda`).
 
-### 2.2 Surface Spans & `__DTT_META` (`crates/dtt-macros`)
+### 2.2 Surface Spans & `__DTT_META` (`crates/du-t3-macros`)
 
-- `dtt-macros` threads real user source spans via `quote_spanned!` onto domain
+- `du-t3-macros` threads real user source spans via `quote_spanned!` onto domain
   items, `impl Eval` clauses, `type Out`, `ComputeBlock` `let` bindings,
-  `_struct_k` literals, and `_match_k` modules, so `dtt-driver` highlights exact
-  lines inside `dtt! { ... }`.
+  `_struct_k` literals, and `_match_k` modules, so `du-t3-driver` highlights exact
+  lines inside `du_t3::program! { ... }`.
 - Lowered function and helper modules (`zfn`, `_match_k`, `_block_k`,
   `_struct_k`) emit `#[doc(hidden)] pub const __DTT_META: &str = "...";`
   recording structural origin (`scrut_slot`, `nested` vs. `expr_scrut`, `lets`,
@@ -96,11 +96,11 @@ discovery never relies on module-name string heuristics:
 ## 3. Module Layout & Toolchain-Version Isolation
 
 ```text
-crates/dtt-driver/
-├── build.rs                 Records `rustc -vV` (`DTT_RUSTC_VERSION`) & sysroot rpath
+crates/du-t3-driver/
+├── build.rs                 Records `rustc -vV` (`DU_T3_RUSTC_VERSION`) & sysroot rpath
 └── src/
     ├── lib.rs               `rustc_private` externs, `run`, `run_passthrough`
-    ├── main.rs              Direct + `RUSTC_WORKSPACE_WRAPPER` CLI, `--cfg dtt_driver`
+    ├── main.rs              Direct + `RUSTC_WORKSPACE_WRAPPER` CLI, `--cfg du_t3_driver`
     ├── compat.rs            Single version-isolated boundary wrapping `rustc_*` APIs
     ├── callbacks.rs         `DttCallbacks` (`config` + `after_expansion`)
     ├── program.rs           Phase 1: `Program<'tcx>` eager collector
@@ -132,7 +132,7 @@ toolchain.
    clauses. Emits missing constructors with paste-ready arm skeletons (derived
    from each constructor's canonical `InferType` impl), points at both arm
    spans for duplicates, and rejects any `match` on an ATB-indexed `zenum`
-   inside `dtt!` that omits an explicit `Idx = ...` binding.
+   inside `du_t3::program!` that omits an explicit `Idx = ...` binding.
 2. **Constructor validity & strict arm bounds (`checks/arm_bounds.rs`)** —
    preempts `E0271`/`E0284` and closes the partial-arm gap (`_match_k_check`
    strips extra bounds like `+ SneakyExtra` on `TypeCheck<T>`). Permits only
@@ -169,21 +169,21 @@ without ever hitting `E0275`), then falling back to `evaluate_obligation`:
 
 ---
 
-## 5. Building, Testing, and Using `dtt-driver`
+## 5. Building, Testing, and Using `du-t3-driver`
 
-`crates/dtt-driver` is gated behind the non-default `driver` Cargo feature so
+`crates/du-t3-driver` is gated behind the non-default `driver` Cargo feature so
 plain `cargo build` / `cargo test` on the workspace stays 100% stable Rust.
 
 ```bash
 # Build and run the full E2E driver test suite (requires rustc 1.99.1 + rustc-dev):
-RUSTC_BOOTSTRAP=1 cargo test -p dtt-driver --features driver
+RUSTC_BOOTSTRAP=1 cargo test -p du-t3-driver --features driver
 
-# Run Cargo on any workspace crate through dtt-driver:
-RUSTC_WORKSPACE_WRAPPER=target/debug/dtt-driver cargo check -p dtt-corpus
+# Run Cargo on any workspace crate through du-t3-driver:
+RUSTC_WORKSPACE_WRAPPER=target/debug/du-t3-driver cargo check -p du-t3-corpus
 ```
 
 > **Note for Nix / custom-linker environments:** `librustc_driver.so` from
 > `rustup` links against system glibc (`/lib64/ld-linux-x86-64.so.2`). If your
 > default `cc` in `PATH` targets a different glibc (e.g. a Nix profile `cc`),
 > pass `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc` when building
-> `dtt-driver`.
+> `du-t3-driver`.

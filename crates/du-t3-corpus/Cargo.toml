@@ -1,0 +1,11 @@
+[package]
+name = "du-t3-corpus"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+# Validated end-to-end corpus of passing and failing `du_t3::program!`
+# compilations. Depends on the `du-t3` facade alone, proving the single
+# dependency (`du_t3::setup!()` + `du_t3::program!`) is all users need.
+[dependencies]
+du-t3 = { path = "../du-t3" }

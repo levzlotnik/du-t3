@@ -35,7 +35,7 @@ ret_arg    ::= type_tokens              (* positional parameter coordinate *)
 - **Fresh index-binder sugar**:
   Inside a constructor field bound like
   `Tail: Vec::AsTrait<T, N = NPrev>`, if `NPrev` is a fresh single identifier
-  not already declared on the constructor or domain, `dtt!` strips `N = NPrev`
+  not already declared on the constructor or domain, `du_t3::program!` strips `N = NPrev`
   from `Tail`'s bound (`Tail: super::AsTrait<T>`) and substitutes
   `NPrev ↦ Tail::N` in subsequent field bounds and the constructor's `=>`
   clause (so `VCons` needs no redundant `K: Nat::AsTrait` parameter!). Concrete
@@ -135,7 +135,7 @@ When matching on a concrete specialization like `List::AsTrait<Nat::AsType>`
 `Head: TypeCheck<Nat::AsType>`). Inside `_match_k_check`, `emit_witness` maps
 `Head: Nat::AsTrait` to `Head: TypeCheck<Nat::AsType>` to match
 `List::Matcher<Nat::AsType>::Cons`, while the actual `Eval` clause retains
-`Head: Nat::AsTrait`. (See `docs/driver.md` for how `dtt-driver` closes
+`Head: Nat::AsTrait`. (See `docs/driver.md` for how `du-t3-driver` closes
 `InferType` and checks arm-bound narrowing.)
 
 ---
@@ -146,7 +146,7 @@ When matching on a concrete specialization like `List::AsTrait<Nat::AsType>`
 
 **Surface syntax:**
 ```rust
-dtt! {
+du_t3::program! {
     zenum Nat {
         Zero,
         Succ<N: Nat::AsTrait>,
@@ -236,7 +236,7 @@ pub mod Nat {
 
 **Surface syntax:**
 ```rust
-dtt! {
+du_t3::program! {
     zenum Mode {
         Fast,
         Safe,
@@ -255,7 +255,7 @@ dtt! {
 
 **Surface syntax:**
 ```rust
-dtt! {
+du_t3::program! {
     zenum List<T: Type> {
         Nil<T>,
         Cons<T, Head: TypeCheck<T>, Tail: List::AsTrait<T>>,
@@ -347,7 +347,7 @@ pub mod List {
 
 **Surface syntax:**
 ```rust
-dtt! {
+du_t3::program! {
     zenum Tree<T: Type> {
         Leaf<T, Val: TypeCheck<T>>,
         Node<T, Left: Tree::AsTrait<T>, Right: Tree::AsTrait<T>>,
@@ -384,7 +384,7 @@ impl<T: Type, Left: super::AsTrait<T>, Right: super::AsTrait<T>> HasElim<T>
 
 **Surface syntax:**
 ```rust
-dtt! {
+du_t3::program! {
     zenum Vec<T: Type>: <N: Nat::AsTrait> -> Type {
         VNil<T> => Vec::AsTrait<T, N = Nat::Zero>,
         VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T, N = NPrev>>
@@ -487,7 +487,7 @@ Inside any `zfn`, a `match` explicitly names the scrutinee expression and its
 domain point judgement (`as Dom::AsTrait<TArgs...>`):
 
 ```rust
-dtt! {
+du_t3::program! {
     /// Direct parameter match on a polymorphic `zenum`:
     zfn MirrorTree<T: Type, Tr: Tree::AsTrait<T>>: Tree::AsTrait<T> {
         use Tree::*;
@@ -532,7 +532,7 @@ dtt! {
 
 Pattern constructors may be written unqualified (`Zero`, `Cons`, when brought
 into scope via `use Nat::*;`) or qualified (`Nat::Zero`, `List::Cons`).
-When matching an ATB-indexed `zenum` inside `dtt!`, every declared index must
+When matching an ATB-indexed `zenum` inside `du_t3::program!`, every declared index must
 be bound via `Idx [: Bound] = Expr` (`: Bound` may be omitted when inferable
-from an in-scope variable or `...::AsType`); `dtt-driver` enforces this rule in
+from an in-scope variable or `...::AsType`); `du-t3-driver` enforces this rule in
 Phase 2A.

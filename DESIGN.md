@@ -2,7 +2,7 @@
 
 ## 1. Core Architecture
 
-**Rustc itself is the kernel.** The `dtt!` proc-macro lowers surface syntax
+**Rustc itself is the kernel.** The `du_t3::program!` proc-macro lowers surface syntax
 (`zenum`, `zstruct`, `decl zfn`, `zfn`, `zfn as Sig`) into Rust modules,
 traits, and impls arranged so that rustc's trait solver performs all type
 checking, normalization, exhaustiveness, closure/sealing, and determinism
@@ -15,15 +15,19 @@ checks. No separate type checker exists or will be written.
   equality. Accordingly, there is no `Prop`, no `Eq` domain, no `Univ`
   hierarchy, and no `theorem`/`proof` syntax — only `Type`, `InferType`,
   `TypeCheck<T>`, and `AssertEq<Rhs>`.
-- **One uniform domain contract.** Every domain — `dtt::Unit`, `zenum`,
+- **One uniform domain contract.** Every domain — `du_t3::Unit`, `zenum`,
   `zstruct`, and `decl zfn` — lowers into the exact same module shape
   (`formation`, `intro`, `elim`, `conv`, plus `AsTrait` carrying
-  `TypeCheck<AsType<...>>`). Both `dtt-macros` and the future `dtt-driver`
+  `TypeCheck<AsType<...>>`). Both `du-t3-macros` and `du-t3-driver`
   target this single shape.
-- **Purely local, syntactic macro lowering.** `dtt!` expands each item without
-  consulting any other item's AST (verified by split `dtt!` blocks and
+- **Purely local, syntactic macro lowering.** `du_t3::program!` expands each item without
+  consulting any other item's AST (verified by split `du_t3::program!` blocks and
   cross-crate definitions). Name resolution rides `use super::*;` chains and
-  `dtt::prelude::*`.
+  `du_t3::prelude::*`.
+- **Single-entrypoint facade.** Users depend on `du-t3` alone: `du_t3::setup!();`
+  imports the kernel prelude and `du_t3::program!` lowers surface syntax. Every
+  emitted module carries its own lint allowances, so no crate-level
+  `#![allow(...)]` is needed.
 - **Generic `Type` parameters on telescopes.** All `: Type` parameters live in
   the generic parameter lists of `AsType`, `AsTrait`, `Motive`, `Matcher`,
   `HasElim`, `Domain`, `Eval`, `Capture`, and `ComputeBlock` (never as
@@ -32,9 +36,11 @@ checks. No separate type checker exists or will be written.
 
 ---
 
-## 2. The Kernel (`crates/dtt`)
+## 2. The Kernel (`crates/du-t3`)
 
-Zero dependencies, hand-written, never macro-emitted:
+Hand-written, never macro-emitted; its only dependency is the
+`du-t3-macros` proc-macro crate, re-exported so users write
+`du_t3::program!`:
 
 - `pub trait Type {}` — open sort of types.
 - `pub trait InferType { type Type: Type; }` — inference judgement.
@@ -48,9 +54,11 @@ Zero dependencies, hand-written, never macro-emitted:
 - `pub mod Void` — full expanded `zenum Void {}` empty domain (zero
   constructors) plus `Void::Absurd<T, V>` (ex falso quodlibet via `HasElim`).
 - `pub mod Dtt` — self-hosted meta-domain (`MetaKind`, `Meta`, `IsDtt<Kind>`,
-  `IsDttTerm<Kind>`) for O(1) cross-crate discovery in `dtt-driver`.
+  `IsDttTerm<Kind>`) for O(1) cross-crate discovery in `du-t3-driver`.
 - `pub mod prelude` — re-exports `AssertEq`, `Dtt`, `InferType`, `Type`,
   `TypeCheck`, `Unit`, and `Void`.
+- `pub use du_t3_macros::program;` — the surface-syntax entry point, and
+  `du_t3::setup!()` — the one-line prelude import.
 
 ---
 
@@ -153,7 +161,7 @@ decl zfn ListBinOp<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::A
 
 ### 4.2 Call-site obligation minting
 
-Because `dtt!` is purely syntactic, it scans expressions bottom-up (inner calls
+Because `du_t3::program!` is purely syntactic, it scans expressions bottom-up (inner calls
 first) and mints `where`-clause obligations without guessing type arguments:
 
 - `Callee::Call<Args...>` → `Callee::Body: Callee::Eval<Args...>`.
@@ -177,8 +185,8 @@ Surface syntax:
   `Expr`), users bind each index via `Idx [: Bound] = Expr` (`: Bound` may be
   omitted when inferable from an in-scope variable or `...::AsType`).
   `_match_k_check` checks the scrutinee against the written ATB via
-  `_scrut_atb_check`, and `dtt-driver` rejects indexed `zenum` matches inside
-  `dtt!` that omit any declared index binding.
+  `_scrut_atb_check`, and `du-t3-driver` rejects indexed `zenum` matches inside
+  `du_t3::program!` that omit any declared index binding.
 - **Expression scrutinees & nested matches:** lower to a standalone child module
   `_match_k` capturing needed ambient variables plus a `__Scrut` slot when the
   scrutinee is not a bare ambient identifier.
@@ -209,9 +217,9 @@ struct (closed transitively over ambient bounds) implementing
 
 ---
 
-## 5. `dtt-driver` Architecture
+## 5. `du-t3-driver` Architecture
 
-`crates/dtt-driver` (`rustc_driver` pass gated behind `--features driver`,
+`crates/du-t3-driver` (`rustc_driver` pass gated behind `--features driver`,
 version-locked to `rustc 1.99.1`) plugs into regular Cargo builds via
 `RUSTC_WORKSPACE_WRAPPER`, collects `Program<'tcx>` via `tcx.all_impls(Dtt::IsDtt)`
 in `Callbacks::after_expansion`, enforces closed-world invariants (closed
@@ -224,10 +232,10 @@ for remaining userspace diagnostics. See [`docs/driver.md`](docs/driver.md).
 
 ## Detailed Documentation (`docs/`)
 
-- [`docs/kernel.md`](docs/kernel.md) — Minimal kernel (`crates/dtt`), uniform `{formation, intro, elim, conv}` ABI, and pure-Rust module layouts for `zenum`, `zstruct`, `decl zfn`, and `zfn`.
+- [`docs/kernel.md`](docs/kernel.md) — Minimal kernel (`crates/du-t3`), uniform `{formation, intro, elim, conv}` ABI, and pure-Rust module layouts for `zenum`, `zstruct`, `decl zfn`, and `zfn`.
 - [`docs/zenum.md`](docs/zenum.md) — `zenum` syntax, emitted Rust, `Matcher` exhaustiveness, common examples, and `match` usage.
-- [`docs/zstruct.md`](docs/zstruct.md) — `zstruct` syntax, emitted Rust, manual vs. `dtt!` struct-literal instantiation (`ToSchema`), and projections.
+- [`docs/zstruct.md`](docs/zstruct.md) — `zstruct` syntax, emitted Rust, manual vs. `du_t3::program!` struct-literal instantiation (`ToSchema`), and projections.
 - [`docs/zfn.md`](docs/zfn.md) — `decl zfn` / `zfn` / `zfn as Sig` syntax, calling conventions, `match` & `let` compute blocks, returning `zstruct`s, and worked recursive examples.
 - [`docs/userspace.md`](docs/userspace.md) — Application patterns: typestate machines, trait-level configs (`zenum` inside `zstruct`), runtime dispatch, and cross-crate extensions.
-- [`docs/macro_edsl.md`](docs/macro_edsl.md) — `crates/dtt-macros` architecture, type-flow pipeline diagram, and compiler stages.
-- [`docs/driver.md`](docs/driver.md) — `crates/dtt-driver` proactive compiler pass, `Program<'tcx>`, Phase 2A/2B checks, and `DttEmitter`.
+- [`docs/macro_edsl.md`](docs/macro_edsl.md) — `crates/du-t3-macros` architecture, type-flow pipeline diagram, and compiler stages.
+- [`docs/driver.md`](docs/driver.md) — `crates/du-t3-driver` proactive compiler pass, `Program<'tcx>`, Phase 2A/2B checks, and `DttEmitter`.

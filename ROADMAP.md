@@ -18,7 +18,7 @@ Make `du-t3` a single, idiomatic Cargo dependency (`du-t3 = "0.1"`) with minimal
   - `crates/du-t3-driver`: `rustc_driver` pass updated to discover `du_t3::Dtt::IsDtt`.
   - `crates/du-t3-corpus`: workspace passing + UI-failing test suite (`publish = false`).
 - **Ergonomic boilerplate**:
-  - `du_t3::setup!();` at the top of a file expands to `use ::du_t3; use ::du_t3::prelude::*;`.
+  - `du_t3::setup!();` at the top of a file expands to `use ::du_t3::prelude::*;`. `du_t3::...` paths already resolve through the extern prelude, so `setup!` deliberately does not bind the name `du_t3` — emitting `use ::du_t3;` would collide with an explicit `use du_t3;` (or a repeated `setup!`) with `E0252`.
   - `du_t3::program!` stamps `#[allow(non_snake_case, non_camel_case_types, type_alias_bounds)]` onto every emitted top-level module so users never need crate-wide `#![allow(...)]` for `du_t3::program!` definitions.
 - **Docs & agent guidelines**:
   - Update `AGENTS.md` (new crate names, `du_t3::program!`, and the Lean 4 / Agda consultation guideline), `DESIGN.md`, `DIAGNOSTICS.md`, and `docs/`.

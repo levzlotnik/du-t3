@@ -9,21 +9,23 @@ dispatch, and cross-crate extensibility.
 
 ## 1. Crate Setup
 
-Any crate using `dtt!` needs two dependencies (`dtt` and `dtt-macros`), one
-prelude import, and three crate-level lint allows so DTT PascalCase module
-names and checked type-alias bounds compile warning-free:
+Any crate using `du_t3::program!` needs a single dependency (`du-t3`) and one
+line — `du_t3::setup!();` — which imports the kernel prelude (`Type`,
+`InferType`, `TypeCheck`, `AssertEq`, `Unit`, `Void`, and `Dtt`):
 
 ```rust
-#![allow(non_snake_case, non_camel_case_types, type_alias_bounds)]
-
-use dtt::prelude::*;
-use dtt_macros::dtt;
+du_t3::setup!();
 ```
 
-Because `dtt!` is purely local and syntactic, you can freely split domains and
-functions across multiple `dtt! { ... }` blocks, multiple modules, or multiple
-crates — name resolution ties everything together through standard Rust `use`
-imports.
+Every emitted module carries its own lint allowances
+(`#[allow(non_snake_case, non_camel_case_types, type_alias_bounds)]`), so
+PascalCase DTT module names and checked type-alias bounds compile warning-free
+with **no crate-level `#![allow(...)]`**.
+
+Because `du_t3::program!` is purely local and syntactic, you can freely split
+domains and functions across multiple `du_t3::program! { ... }` blocks, multiple
+modules, or multiple crates — name resolution ties everything together through
+standard Rust `use` imports.
 
 ---
 
@@ -34,13 +36,11 @@ capabilities from the current state), and a zero-cost `PhantomData<S>` wrapper
 enforces valid transitions at compile time:
 
 ```rust
-#![allow(non_snake_case, non_camel_case_types, type_alias_bounds)]
-
 use core::marker::PhantomData;
-use dtt::prelude::*;
-use dtt_macros::dtt;
 
-dtt! {
+du_t3::setup!();
+
+du_t3::program! {
     zenum ConnState {
         Disconnected,
         Connected,
@@ -113,7 +113,7 @@ items lets you keep configuration decisions at the type level while exposing
 zero-cost runtime values:
 
 ```rust
-dtt! {
+du_t3::program! {
     zenum Mode {
         Fast,
         Safe,
@@ -211,7 +211,7 @@ impl StorageEngine for SingleSlot { fn capacity_hint() -> usize { 1 } }
 pub struct HashBucket;
 impl StorageEngine for HashBucket { fn capacity_hint() -> usize { 64 } }
 
-dtt! {
+du_t3::program! {
     zenum SchemaKind {
         Unique,
         Set,
@@ -260,7 +260,7 @@ implementations without violating Rust's orphan rules:
 
 ```rust
 // --- In upstream crate `my_lib` ---
-dtt! {
+du_t3::program! {
     decl zfn ListBinOp<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T>;
 
     zfn ApplyOp<
@@ -274,11 +274,10 @@ dtt! {
 }
 
 // --- In downstream crate `my_app` ---
-use dtt::prelude::*;
-use dtt_macros::dtt;
+du_t3::setup!();
 use my_lib::*;
 
-dtt! {
+du_t3::program! {
     /// Orphan-safe in `my_app`: `RevConcat::Body` is local to `my_app`.
     zfn as ListBinOp RevConcat<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T> {
         Concat::Call<T, L2, L1>

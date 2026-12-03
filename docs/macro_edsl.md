@@ -1,7 +1,8 @@
-# Architecture of `crates/dtt-macros`
+# Architecture of `crates/du-t3-macros`
 
-`crates/dtt-macros` implements the single `#[proc_macro] pub fn dtt(...)` entry
-point. It uses only `proc-macro2` and `quote` — **never `syn`** — and performs
+`crates/du-t3-macros` implements the single `#[proc_macro] pub fn program(...)`
+entry point, re-exported to users by the `du-t3` facade as `du_t3::program!`.
+It uses only `proc-macro2` and `quote` — **never `syn`** — and performs
 strictly local, syntactic compilation without any cross-item symbol table.
 
 ---
@@ -9,8 +10,8 @@ strictly local, syntactic compilation without any cross-item symbol table.
 ## 1. Module Layout
 
 ```text
-crates/dtt-macros/src/
-├── lib.rs             # Thin #[proc_macro] pub fn dtt(...) + doctests
+crates/du-t3-macros/src/
+├── lib.rs             # Thin #[proc_macro] pub fn program(...) + doctests
 ├── convention.rs      # Single source of truth for fixed ABI names
 ├── diagnostics.rs     # Spanned Error -> quote_spanned! compile_error!
 ├── syntax/
@@ -37,7 +38,7 @@ crates/dtt-macros/src/
 ```text
   proc_macro::TokenStream
             │
-            │  .into()  (lib.rs::dtt)
+            │  .into()  (lib.rs::program)
             ▼
   proc_macro2::TokenStream
             │
@@ -83,7 +84,7 @@ crates/dtt-macros/src/
                       ▼
   proc_macro2::TokenStream
             │
-            │  .into()  (lib.rs::dtt)
+            │  .into()  (lib.rs::program)
             ▼
   proc_macro::TokenStream
 ```
@@ -174,21 +175,29 @@ All analysis functions are pure, local transformations over AST nodes and
     and `emit_witness` are shared identically across both forms.
   - Per-module counter state `St` guarantees collision-free child module names
     (`_match_1`, `_match_2`, ..., `_block_0`, ..., `_struct_0`, ...).
-  - Every emitted module opens with `use super::*;` so `dtt::prelude::*` and
+  - Every emitted module opens with `use super::*;` so `du_t3::prelude::*` and
     sibling domains remain visible at any nesting depth.
-- **Empty block invariant**: `dtt! {}` parses to `Ok(vec![])` and expands to an
-  empty `TokenStream`.
+- **Self-contained lint allowances**: `emit::module_allow` stamps
+  `#[allow(non_snake_case, non_camel_case_types, type_alias_bounds)]` onto
+  every emitted module (`zenum`, `zstruct`, `decl zfn`, `zfn`, and `_match_k`).
+  Lint levels are inherited lexically, so nested `formation` / `intro` / `elim`
+  / `conv` / `_match_k_check` / `_block_k` / `_struct_k` submodules are covered
+  too, and `du_t3::program!` blocks compile warning-free with no crate-level
+  `#![allow(...)]` (rustc's `non_snake_case` also fires on module names such as
+  `pub mod Nat`).
+- **Empty block invariant**: `du_t3::program! {}` parses to `Ok(vec![])` and
+  expands to an empty `TokenStream`.
 
 ---
 
 ## 7. Known Syntactic Boundaries
 
-Because `dtt!` performs no cross-item lookup:
+Because `du_t3::program!` performs no cross-item lookup:
 - `Sig::Apply<...>` assumes `: Type` parameters precede the function term `F`,
   which precedes the term arguments (Type-first telescope convention).
 - Struct literals are recognized in `zfn` body and `match` arm body positions
   (not nested inside arbitrary sub-expressions).
 - Compute blocks (`{ let ...; expr }`) must terminate in an expression rather
   than a `match`.
-- Every `convention.rs` constant must stay aligned with `crates/dtt` and
-  `crates/dtt-driver`.
+- Every `convention.rs` constant must stay aligned with `crates/du-t3` and
+  `crates/du-t3-driver`.

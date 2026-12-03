@@ -100,7 +100,7 @@ upstream crate.
 
 ## 3. Calling Convention & Obligation Minting
 
-Inside `dtt!`, functions are invoked in two forms:
+Inside `du_t3::program!`, functions are invoked in two forms:
 
 | Form | Surface spelling | Minted `where`-clause obligation |
 |---|---|---|
@@ -186,7 +186,7 @@ mints a hidden `_struct_k` carrier module (see `docs/zstruct.md` §4 for the ful
 `ToSchema` example):
 
 ```rust
-dtt! {
+du_t3::program! {
     zfn MakeConfig<M: Mode::AsTrait>: Config::AsTrait {
         use Mode::*;
         match M as Mode::AsTrait {
@@ -241,7 +241,7 @@ pub mod _struct_0 {
 ### 7.1 `Double` (`zfn as NatOp`)
 
 ```rust
-dtt! {
+du_t3::program! {
     decl zfn NatOp<N: Nat::AsTrait>: Nat::AsTrait;
 
     zfn as NatOp Double<N: Nat::AsTrait>: Nat::AsTrait {
@@ -299,7 +299,7 @@ pub mod Double {
 ### 7.2 `Concat` (polymorphic `zfn as ListBinOp`)
 
 ```rust
-dtt! {
+du_t3::program! {
     zfn as ListBinOp Concat<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T> {
         use List::intro::*;
         match L1 as List::AsTrait<T> {
@@ -329,7 +329,7 @@ where
 ### 7.3 `AddThenDouble` (compute block `{ let ...; expr }`)
 
 ```rust
-dtt! {
+du_t3::program! {
     zfn AddThenDouble<A: Nat::AsTrait, B: Nat::AsTrait>: Nat::AsTrait {
         {
             let Sum: Nat::AsTrait = Add::Call<A, B>;
@@ -385,7 +385,7 @@ pub mod _block_0 {
 ### 7.4 `MapNat` (higher-order recursive function)
 
 ```rust
-dtt! {
+du_t3::program! {
     zfn MapNat<F: NatOp::AsTrait, L: List::AsTrait<Nat::AsType>>: List::AsTrait<Nat::AsType> {
         use List::intro::*;
         match L as List::AsTrait<Nat::AsType> {
@@ -412,7 +412,7 @@ where
 ### 7.5 `SmartConcat` (nested `match` inside `zfn as ListBinOp`)
 
 ```rust
-dtt! {
+du_t3::program! {
     zfn as ListBinOp SmartConcat<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T> {
         use List::intro::*;
         match L1 as List::AsTrait<T> {
@@ -435,7 +435,7 @@ clause.
 ### 7.6 `IsDoubleZero` (expression scrutinee)
 
 ```rust
-dtt! {
+du_t3::program! {
     zfn IsDoubleZero<N: Nat::AsTrait>: Mode::AsTrait {
         use Nat::intro::*;
         match Double::Call<N> as Nat::AsTrait {
@@ -463,7 +463,7 @@ where
 ### 7.7 `VecAppend` and constructive `VecHead` (ATB-indexed GADTs + large elimination)
 
 ```rust
-dtt! {
+du_t3::program! {
     zfn VecAppend<T: Type, V1: Vec::AsTrait<T>, V2: Vec::AsTrait<T>>:
         Vec::AsTrait<T, N = Add::Call<V1::N, V2::N>>
     {

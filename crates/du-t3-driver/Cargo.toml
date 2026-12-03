@@ -1,0 +1,20 @@
+[package]
+name = "du-t3-driver"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "du_t3_driver"
+
+[features]
+default = []
+driver = []
+
+[[bin]]
+name = "du-t3-driver"
+path = "src/main.rs"
+required-features = ["driver"]
+
+[dev-dependencies]
+du-t3 = { path = "../du-t3" }
+du-t3-corpus = { path = "../du-t3-corpus" }
