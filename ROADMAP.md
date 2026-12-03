@@ -1,0 +1,134 @@
+# `du-t3` Roadmap
+
+`du-t3` is a dependent-type-theory layer embedded in Rust where **`rustc` itself is the kernel**: `du_t3::program!` lowers surface syntax (`zenum`, `zstruct`, `decl zfn`, `zfn`, `zfn as Sig`) into a uniform `{formation, intro, elim, conv}` trait ABI checked directly by `rustc`'s trait solver.
+
+**Scope focus**: Deeply correct, ergonomic **type-level computation** and **runtime Rust interop** (indexed data structures, stateful records, dyn-compatible dispatch, lifetimes, Pi/Sigma, type classes, and first-class compiler/IDE/agent tooling). Formal theorem proving (`Eq` proof combinators, `Not`, `Decidable`, etc.) is intentionally postponed indefinitely until the rest of the language and tooling mature.
+
+**Design discipline**: Whenever designing a dependent-type-theory construct (Pi, Sigma, type classes, indexed records, eliminators), consult **Lean 4** and/or **Agda** (e.g., `#check {Domain}.rec`) and validate the emitted Rust ABI in an isolated `semantics_probes/` workspace before implementing in `crates/`.
+
+---
+
+## Step 0 — Rebrand & Single-Entrypoint Facade (`du-t3`)
+
+Make `du-t3` a single, idiomatic Cargo dependency (`du-t3 = "0.1"`) with minimal per-file boilerplate.
+
+- **Idiomatic crate layout** (matching `serde` + `serde_derive` / `tokio` + `tokio-macros`):
+  - `crates/du-t3` (lib `du_t3`): holds the minimal kernel (`Type`, `InferType`, `TypeCheck`, `AssertEq`, `Unit`, `Void`, `Dtt`, `prelude`), re-exports `pub use du_t3_macros::program;`, and provides `du_t3::setup!()`.
+  - `crates/du-t3-macros`: proc-macro crate exporting `#[proc_macro] pub fn program(...)`. No dependency on `du-t3`.
+  - `crates/du-t3-driver`: `rustc_driver` pass updated to discover `du_t3::Dtt::IsDtt`.
+  - `crates/du-t3-corpus`: workspace passing + UI-failing test suite (`publish = false`).
+- **Ergonomic boilerplate**:
+  - `du_t3::setup!();` at the top of a file expands to `use ::du_t3; use ::du_t3::prelude::*;`.
+  - `du_t3::program!` stamps `#[allow(non_snake_case, non_camel_case_types, type_alias_bounds)]` onto every emitted top-level module so users never need crate-wide `#![allow(...)]` for `du_t3::program!` definitions.
+- **Docs & agent guidelines**:
+  - Update `AGENTS.md` (new crate names, `du_t3::program!`, and the Lean 4 / Agda consultation guideline), `DESIGN.md`, `DIAGNOSTICS.md`, and `docs/`.
+
+---
+
+## Phase 1 — Surface Ergonomics & Practical Standard Library
+
+Remove day-to-day friction in `du_t3::program!` and ship batteries-included computational building blocks.
+
+### 1.1 Surface Language Improvements (`du-t3-macros`)
+- **Inferred `match` types (`TODOs.md`)**: Make `as Dom::AsTrait<...>` optional when matching an in-scope variable whose type is already in `ambient` (including inferring ATB index bindings `Idx = Scrut::Idx`). Keep explicit `as ...` for compound expression scrutinees or overrides.
+- **Full body composition**:
+  - Lift the `parse_braced_body` tail restriction (`Body::Lets(Vec<Let>, Box<Body>)`) so `{ let ...; match ... }` and `{ let ...; Dom::AsTrait { ... } }` compose cleanly.
+  - Support inline `StructLit` in expression positions (constructor args, call args, `let` RHSs).
+- **Ordinary Rust types & traits in parameter lists**:
+  - Make `: Bound` optional in `parse_params` (`<T>` unbounded or `<T: MyRustTrait>`), generalizing `ToSchema`-style Rust trait interop to `zenum`, `zstruct`, `decl zfn`, and `zfn` parameters without any artificial `Type` wrapper.
+- **Explicit `where` clauses**:
+  - Support trailing `where ...` bounds on `zfn`, `decl zfn`, and `zstruct` (for `AssertEq<...>`, Rust trait bounds, and complex preconditions).
+- **Module-attached literal & convenience macros**:
+  - `Nat::lit!(4)`, `List::lit![T; A, B, C]`, `Vec::lit![T; A, B, C]`.
+
+### 1.2 Practical Standard Library (`du_t3::std`, default feature `std-lib`)
+Computation-oriented domains and functions (no theorem-proving module):
+- **Core primitives**: `Bool` (`And`, `Or`, `Not`, `If`), `Nat` (`Add`, `Mul`, `Sub`, `Pred`, `EqNat`, `Lt`, `Le`, `Min`, `Max`), `Ordering`, `Option`, `Result`, `Pair`.
+- **Indexed collections**: `List<T>`, `Vec<T>: <N: Nat::AsTrait> -> Type` (`Append`, `Head`, `Tail`, `Zip`, `Map`, `Reverse`, `Index`), `Fin: <N: Nat::AsTrait> -> Type`.
+
+---
+
+## Phase 2 — Runtime Rust Interop, Lifetimes, Pi/Sigma & Type Classes
+
+Bridge compile-time type-level computation seamlessly to stateful runtime Rust, and build the advanced dependent-type foundations (validated against Lean 4 / Agda in `semantics_probes/`).
+
+### 2.1 `zstruct` 2.0 & Runtime Interop
+- **Stateful `Data<..., I>(pub I)` newtype**:
+  - Wrap a real owned value `I` (still zero-sized when `I` is a ZST, so zero overhead for pure type-level records).
+  - Emit `Data::new(inner: I) -> Self`, `Data::into_inner(self) -> I`, and `Deref` / `DerefMut` (or `as_ref` / `as_mut`).
+- **Instance methods & auto-emitted `AsDynTrait`**:
+  - Support `&self`, `&mut self`, and `self` methods inside `zstruct`.
+  - Automatically emit `{Dom}::AsDynTrait<Params...>` collecting all dyn-compatible methods + blanket `impl<..., T: AsTrait<...>> AsDynTrait<...> for T` for heterogeneous runtime storage (`Vec<Box<dyn Handler::AsDynTrait>>`, `&'static dyn Schema::AsDynTrait`).
+- **Module-attached items & runtime reification**:
+  - Default method bodies in `zstruct` and user `impl` blocks attached to generated modules.
+  - Runtime reification helpers lifting compile-time terms into runtime values/consts (e.g., `Nat::to_usize::<N>()`, `Bool::to_bool::<B>()`, generated runtime `enum` for finite `zenum`s).
+- **Lifetimes (`'a`) as first-class parameters**:
+  - Permit lifetime parameters on `zenum`, `zstruct`, `decl zfn`, and `zfn` (`AsTrait<'a, ...>`), enabling zero-copy borrowed records and lifetime-scoped typestate handles.
+
+### 2.2 Dependent Foundations & Type Classes (Lean 4 / Agda Guided)
+- **Pi types (full dependent functions)**:
+  - Ensure `decl zfn` / higher-order `Apply` cleanly supports return bounds depending on earlier term arguments and index projections.
+- **Sigma types (dependent records)**:
+  - ATB-indexed `zstruct`s and dependent fields where later field bounds reference earlier fields (`type N: Nat::AsTrait; type Items: Vec::AsTrait<T, N = Self::N>;`).
+- **Type classes**:
+  - Design and validate coherent type-class declarations & instance resolution inside `du_t3::program!`.
+  - Unlocks generic keyed / ordered structures such as `EqBool` / `Ord` / `Monoid`, `Dict<K, V>`, and dependent `HDict`.
+
+---
+
+## Phase 3 — Driver Distribution, Pretty Diagnostics, MCP & LSP
+
+Turn `du-t3-driver`'s `Program<'tcx>` + `InfCx` machinery into a first-class interactive developer experience for both humans and AI agents.
+
+### 3.1 Seamless Build Integration (`du-t3-driver` + `cargo-du-t3`)
+- **Thin passthrough shim (`du-t3-driver`)**:
+  - Zero-`rustc_private` front binary that inspects `argv`; if `--extern du_t3=` is absent (or it's a Cargo probe / build script / proc-macro), immediately `exec`s `argv[1]` (real `rustc`) with zero overhead and zero toolchain coupling.
+  - When `--extern du_t3=` is present, dispatches to `du-t3-driver-impl` for the full Phase 1/2A/2B/3 pass.
+- **Two idiomatic integration modes**:
+  - **Automatic `cargo build` / `rust-analyzer`** via per-repo `.cargo/config.toml` (`[build] rustc-workspace-wrapper = "du-t3-driver"`).
+  - **Zero-config CLI** via `cargo-du-t3` (`cargo du-t3 check`, `cargo du-t3 test`, `cargo du-t3 mcp`, `cargo du-t3 lsp`).
+- **Optional `build.rs` check** in `du-t3` (nudge or `require-driver` feature gate when `RUSTC_WORKSPACE_WRAPPER` is unset), while keeping plain stable `cargo build` 100% functional.
+
+### 3.2 Pretty DTT Term Printer
+- Shared renderer translating lowered `rustc` types back into clean surface syntax (`Succ<Succ<Zero>>` / `Nat::2`, `VecAppend::Call<...>`, `Dom::AsTrait<...>`) across Phase 2A/2B/3 diagnostics, MCP, and LSP.
+
+### 3.3 MCP Server (`cargo du-t3 mcp` / `du-t3-mcp`)
+- `list_program`: return all `zenum`s, `zstruct`s, `decl zfn`s, and `zfn`s in surface syntax.
+- `check_crate`: structured JSON diagnostics from Phase 2A/2B/3 (`kind`, surface span, expected vs. found DTT terms, paste-ready missing arm skeletons, SCT cycle path).
+- `normalize(expr)` & `check_eq(lhs, rhs)`: evaluate type-level expressions through `rustc`'s `InfCx` and return reduced surface terms.
+- `suggest_arms(dom)` & `inspect_goal(file, line, col)`: ambient bindings, expected return bound, and complete arm skeletons.
+
+### 3.4 LSP Server (`cargo du-t3 lsp` / `du-t3-lsp`)
+- Live Phase 2A/2B/3 squiggles on surface `du_t3::program!` spans.
+- Hover on `Callee::Call<...>` / `V::N` displaying inferred DTT type and normalized term.
+- Inlay hints for inferred match types, ATB index bindings, and reduced `let` bindings.
+- Code actions: fill missing match arms, insert explicit ATB index bindings, scaffold missing `zstruct` items.
+
+---
+
+## Phase 4 — Flagship Showcases
+
+End-to-end example crates validating the full stack:
+1. **Shape-checked Tensor / Matrix operations** (`Tensor<DType>: <Shape: List<Nat>> -> Type` wrapping runtime buffers via stateful `zstruct`).
+2. **Credit-/phase-indexed Protocol Handle** (ATB-indexed state machine + stateful `zstruct` holding a live connection + `&mut self` transitions).
+3. **Stack-depth-verified Bytecode Compiler** (`Instr: <In: Nat, Out: Nat> -> Type`).
+4. **Schema-driven Storage Registry** (`Vec<ColSpec, N>` + `AsDynTrait` heterogeneous runtime dispatch).
+
+---
+
+## Testing Strategy
+
+A layered test architecture where each layer can be run and debugged independently:
+
+1. **Layer 1 — Kernel & Proc-Macro Tests (`crates/du-t3`, `crates/du-t3-macros`)** — *100% stable Rust, runs in `cargo test`*:
+   - Compile-time kernel invariants and negative teeth in `crates/du-t3/src/teeth.rs`.
+   - Thin `du-t3-macros` doctests covering empty invocations, smoke expansion, and parser `compile_fail` diagnostics.
+2. **Layer 2 — Type-Level Pass/Fail Corpus (`crates/du-t3-corpus`)** — *100% stable Rust, runs in `cargo test`*:
+   - **Passing corpus** (`src/lib.rs` + `tests/pass.rs`): end-to-end `du_t3::program!` domains, functions, indexed GADTs, `zstruct` runtime methods / `AsDynTrait`, and cross-crate `zfn as Sig` tests.
+   - **UI failure suite** (`tests/fail.rs` + `tests/ui/*.rs`): compiles every negative fixture against freshly built workspace crates and asserts exact `rustc` error codes and diagnostic substrings.
+3. **Layer 3 — Driver E2E & Diagnostic Snapshots (`crates/du-t3-driver/tests/`)** — *runs under `--features driver`*:
+   - Invokes `du-t3-driver` directly and via `RUSTC_WORKSPACE_WRAPPER` on fixture crates (Phase 2A/2B/3 diagnostics, SCT termination, ATB enforcement, and passthrough on non-`du-t3` crates).
+   - Blessed `.stderr` / snapshot comparisons for pretty DTT diagnostic rendering so span or wording regressions show up as readable diffs.
+4. **Layer 4 — MCP & LSP Integration Tests (`crates/du-t3-driver/tests/{mcp,lsp}.rs`)** — *runs under `--features driver`*:
+   - **In-process handler tests**: call the underlying analysis service directly against fixture crates to test `list_program`, `normalize`, `check_eq`, hover, inlay hints, and code actions with fast feedback.
+   - **Black-box stdio protocol tests**: spawn `cargo du-t3 mcp` (newline-delimited JSON-RPC) and `cargo du-t3 lsp` (`Content-Length:` framed JSON-RPC: `initialize` → `didOpen` → `hover` / `codeAction` / `publishDiagnostics` → `shutdown`) over piped `stdin`/`stdout` and verify exact wire responses.
