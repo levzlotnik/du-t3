@@ -6,8 +6,11 @@
 //! inline struct literals, unbounded / Rust-trait-bounded parameters (as
 //! compute-block captures included), an ATB-indexed `zenum` with an unbounded
 //! index, explicit `where` clauses, module-attached `impl Dom { ... }` blocks
-//! (macros, associated `zfn`s with `Self`, pass-through Rust items), and the
-//! builtin literal macros.
+//! (macros, associated `zfn`s with `Self`, pass-through Rust items), the
+//! builtin literal macros, pass-through constants with shift operators and
+//! brace initializers, matches on indexed GADTs whose fields are bounded by
+//! another domain's `AsTrait`, and inline struct literals with explicit type
+//! arguments.
 //!
 //! Uses only the `du-t3` facade (`du_t3::setup!();` + `du_t3::program!`) and
 //! carries no crate-level `#![allow(...)]`.
@@ -618,4 +621,52 @@ fn impl_dom_blocks_and_builtin_literals() {
         assert_defeq::<Bool::OnlyTrue::Call<Bool::Tt>, Bool::Tt>();
     }
     check_local_domain();
+}
+
+#[test]
+fn pass_through_consts_with_operators_and_braces() {
+    /// Pass-through constants keep their shift operators and brace
+    /// initializers intact across crates.
+    fn check_consts() {
+        assert_eq!(Nat::MASK, 16);
+        assert_eq!(Nat::BLOCK, 8);
+        assert_eq!(Nat::SHIFTED_MASK, 33);
+        assert_eq!(Nat::PAIR, (16u8, true));
+    }
+    check_consts();
+}
+
+#[test]
+fn matches_on_gadts_with_astrait_bounded_fields() {
+    /// A match on `Fin`, whose `FZero` field is bounded by another domain's
+    /// `AsTrait`, counts the `FSucc` layers of a bounded index.
+    type ThirdOfFive = Fin::lit!(2 below 5);
+    type FirstOfOne = Fin::lit!(0 below 1);
+    assert_defeq::<FinDepth::Call<ThirdOfFive>, Two>();
+    assert_defeq::<FinDepth::Call<FirstOfOne>, Zero>();
+    assert_defeq::<FinDepth::Call<Fin::FSucc<Fin::FSucc<Fin::FSucc<Fin::FZero<Zero>>>>>, Three>();
+
+    /// A match on the index-`Type` GADT `Expr` reads fields bounded by
+    /// `Nat::AsTrait` and `Mode::AsTrait`, and recurses at a concrete index.
+    type SafeExpr = Expr::LitMode<Mode::Safe>;
+    type FastExpr = Expr::LitMode<Mode::Fast>;
+    type OneExpr = Expr::LitNat<One>;
+    type SumExpr = Expr::AddExpr<Expr::LitNat<One>, Expr::LitNat<Two>>;
+    assert_defeq::<ExprTag::Call<SafeExpr>, Mode::Safe>();
+    assert_defeq::<ExprTag::Call<FastExpr>, Mode::Fast>();
+    assert_defeq::<ExprTag::Call<OneExpr>, Mode::Fast>();
+    assert_defeq::<ExprTag::Call<SumExpr>, Mode::Fast>();
+}
+
+#[test]
+fn inline_struct_literal_with_type_arguments() {
+    /// An inline struct literal whose type arguments are spelled out builds
+    /// a `Pair` inside a constructor; the box is opened by narrowing the
+    /// payload to the pair's point judgement.
+    type Boxed12 = BoxPair::Call<One, List12>;
+    assert_defeq::<BoxedFst::Call<Boxed12>, One>();
+    assert_defeq::<BoxedSnd::Call<Boxed12>, List12>();
+    type BoxedEmpty = Boxed::Empty<Pair::AsType<Nat::AsType, List::AsType<Nat::AsType>>>;
+    assert_defeq::<BoxedFst::Call<BoxedEmpty>, Zero>();
+    assert_defeq::<BoxedSnd::Call<BoxedEmpty>, NilNat>();
 }

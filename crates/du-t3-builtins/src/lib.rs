@@ -68,7 +68,7 @@
 //! ```text
 //! 0 below 1  =>  FZero<Zero>
 //! 0 below 3  =>  FZero<Succ<Succ<Zero>>>
-//! 2 below 5  =>  FSucc<FSucc<FZero<Succ<Succ<Zero>>>>
+//! 2 below 5  =>  FSucc<FSucc<FZero<Succ<Succ<Zero>>>>>
 //! ```
 //!
 //! ```

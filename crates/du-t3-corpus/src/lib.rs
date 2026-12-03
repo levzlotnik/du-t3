@@ -150,6 +150,27 @@ du_t3::program! {
 
         /// The domain's name.
         pub const NAME: &'static str = "Nat";
+
+        /// A pass-through constant using the shift operator: its `<` is not an
+        /// opening angle bracket, so the item still ends at its `;`.
+        pub const MASK: u32 = 1 << 4;
+
+        /// A pass-through constant with a brace initializer holding a
+        /// statement: the brace is not the item's body, so the item still ends
+        /// at its `;`.
+        pub const BLOCK: u32 = {
+            let half = MASK >> 1;
+            half
+        };
+
+        /// A pass-through constant combining both forms.
+        pub const SHIFTED_MASK: u32 = { MASK } << 1 | 0b0001;
+
+        /// A pass-through generic type alias.
+        pub type PairOf<A, B> = (A, B);
+
+        /// A pass-through constant whose type is the generic alias.
+        pub const PAIR: PairOf<u8, bool> = (MASK as u8, true);
     }
 
     /// Bounded literals attached to `Fin`.
@@ -442,6 +463,74 @@ du_t3::program! {
         V3: Vec::AsTrait<T>,
     >: Vec::AsTrait<T, N = Add::Call<Add::Call<V1::N, V2::N>, V3::N>> {
         VecAppend::Call<T, VecAppend::Call<T, V1, V2>, V3>
+    }
+
+    /// The `FSucc` layers of a bounded index: a match on an indexed GADT
+    /// whose constructor field is bounded by another domain's `AsTrait`
+    /// (`FZero<K: Nat::AsTrait>`), restated verbatim in the witness.
+    zfn FinDepth<I: Fin::AsTrait>: Nat::AsTrait {
+        use super::Fin::intro::*;
+        match I as Fin::AsTrait<N: Nat::AsTrait = I::N> {
+            FZero<K: Nat::AsTrait> => Nat::Zero,
+            FSucc<Prev: Fin::AsTrait> => Nat::Succ<FinDepth::Call<Prev>>,
+        }
+    }
+
+    /// The tag of a typed expression: a match on an index-`Type` GADT with
+    /// fields bounded by `Nat::AsTrait` and `Mode::AsTrait`, and recursive
+    /// fields at a concrete index.
+    zfn ExprTag<E: Expr::AsTrait>: Mode::AsTrait {
+        use super::Expr::intro::*;
+        match E as Expr::AsTrait<T: Type = E::T> {
+            LitNat<N: Nat::AsTrait> => Mode::Fast,
+            LitMode<M: Mode::AsTrait> => M,
+            AddExpr<L: Expr::AsTrait<T = Nat::AsType>, R: Expr::AsTrait<T = Nat::AsType>> =>
+                ExprTag::Call<L>,
+        }
+    }
+
+    /// Boxes a `Pair<Nat, List<Nat>>` through an inline struct literal whose
+    /// type arguments are spelled out inside the constructor arguments.
+    zfn BoxPair<X: TypeCheck<Nat::AsType>, L: List::AsTrait<Nat::AsType>>:
+        Boxed::AsTrait<Pair::AsType<Nat::AsType, List::AsType<Nat::AsType>>>
+    {
+        Boxed::Full<
+            Pair::AsType<Nat::AsType, List::AsType<Nat::AsType>>,
+            Pair::AsTrait<Nat::AsType, List::AsType<Nat::AsType>> {
+                type Fst = X;
+                type Snd = L;
+            },
+        >
+    }
+
+    /// The first component of a boxed `Pair<Nat, List<Nat>>`, matching the
+    /// box and narrowing its payload to the pair's point judgement.
+    zfn BoxedFst<B: Boxed::AsTrait<Pair::AsType<Nat::AsType, List::AsType<Nat::AsType>>>>:
+        TypeCheck<Nat::AsType>
+    {
+        match B as Boxed::AsTrait<Pair::AsType<Nat::AsType, List::AsType<Nat::AsType>>> {
+            Boxed::Full<
+                Pair::AsType<Nat::AsType, List::AsType<Nat::AsType>>,
+                C: Pair::AsTrait<Nat::AsType, List::AsType<Nat::AsType>>
+            > => Pair::Fst<Nat::AsType, List::AsType<Nat::AsType>, C>,
+            Boxed::Empty<Pair::AsType<Nat::AsType, List::AsType<Nat::AsType>>> => Nat::Zero,
+        }
+    }
+
+    /// The second component of a boxed `Pair<Nat, List<Nat>>`. A polymorphic
+    /// `zstruct` projection only guarantees `TypeCheck<T>` for its field, so
+    /// the result is typed with the checking judgement rather than the point
+    /// judgement of `List`.
+    zfn BoxedSnd<B: Boxed::AsTrait<Pair::AsType<Nat::AsType, List::AsType<Nat::AsType>>>>:
+        TypeCheck<List::AsType<Nat::AsType>>
+    {
+        match B as Boxed::AsTrait<Pair::AsType<Nat::AsType, List::AsType<Nat::AsType>>> {
+            Boxed::Full<
+                Pair::AsType<Nat::AsType, List::AsType<Nat::AsType>>,
+                C: Pair::AsTrait<Nat::AsType, List::AsType<Nat::AsType>>
+            > => Pair::Snd<Nat::AsType, List::AsType<Nat::AsType>, C>,
+            Boxed::Empty<Pair::AsType<Nat::AsType, List::AsType<Nat::AsType>>> => List::Nil<Nat::AsType>,
+        }
     }
 
     /// Large-eliminating discriminator (`Zero => P`, `Succ<_> => Unit::AsType`)

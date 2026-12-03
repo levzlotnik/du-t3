@@ -39,20 +39,22 @@ Remove day-to-day friction in `du_t3::program!` and ship batteries-included comp
   - Make `: Bound` optional in `parse_params` (`<T>` unbounded or `<T: MyRustTrait>`), generalizing `ToSchema`-style Rust trait interop to `zenum`, `zstruct`, `decl zfn`, and `zfn` parameters without any artificial `Type` wrapper.
 - [x] **Explicit `where` clauses**:
   - Support trailing `where ...` bounds on `zfn`, `decl zfn`, and `zstruct` (for `AssertEq<...>`, Rust trait bounds, and complex preconditions).
-- [ ] **Module-attached `impl Dom { ... }` blocks & custom macros**:
+- [x] **Module-attached `impl Dom { ... }` blocks & custom macros**:
   - `impl Dom { ... }` / `impl<Params...> Dom<Params...> { ... }` inside the same `du_t3::program!` block as `zenum Dom` / `zstruct Dom` (rejecting any target not declared in that block).
-  - Supports `[pub] macro_rules! name { ... }` (cross-crate `pub` via hidden disambiguated `#[macro_export]` + `pub use`), associated `zfn` / `zfn as Sig` with `Self` receiver sugar (`Self` → `__Self: Dom::AsTrait<...>`), and pass-through Rust items (`pub fn`, `pub const`, `pub type`, trait `impl`s).
-- [ ] **Builtins & literal macros (`du-t3-builtins`)**:
+  - Supports `[pub] macro_rules! name { ... }` (cross-crate `pub` via hidden disambiguated `#[macro_export]` + `pub use`), associated `zfn` / `zfn as Sig` with `Self` receiver sugar (`Self` → `__Self: Dom::AsTrait<...>`), and pass-through Rust items (`pub fn`, `pub const`, `pub type`, trait `impl`s; `const` / `static` / `type` items end at their `;`, so shift operators and brace initializers pass through intact).
+- [x] **Builtins & literal macros (`du-t3-builtins`)**:
   - Dedicated proc-macro crate `crates/du-t3-builtins` (`builtin_nat_lit!`, `builtin_fin_lit!`; no `syn`).
-  - Ergonomic stdlib literal macros built via `impl Dom { pub macro_rules! lit ... }`: `Nat::lit!(4)`, `Fin::lit!(2 below 5)`, `List::lit![T; A, B, C]`, `Vec::lit![T; A, B, C]`.
+  - Ergonomic stdlib literal macros built via `impl Dom { pub macro_rules! lit ... }`: `Nat::lit!(4)`, `Fin::lit!(2 below 5)`, `List::lit![T; A, B, C]`, `Vec::lit![T; A, B, C]`, all `$crate`-relative so they expand from any crate without imports.
 
-### 1.2 Practical Standard Library (`du-t3-core` + `du-t3-std`, re-exported as `du_t3::std`)
+### 1.2 Practical Standard Library (`du-t3-core` + `du-t3-std`, re-exported as `du_t3::std`) — Done
 Clean crate graph keeping `du-t3` as the single user dependency:
-- `crates/du-t3-core`: minimal kernel (`Type`, `InferType`, `TypeCheck`, `AssertEq`, `Unit`, `Void`, `Dtt`, `prelude`).
-- `crates/du-t3-builtins`: builtin proc-macros (`builtin_nat_lit!`, `builtin_fin_lit!`).
-- `crates/du-t3-std`: standard library written in `du_t3::program!` using `impl Dom` associated operations (re-exported by `du-t3` as `du_t3::std` behind default feature `std`).
-- **Core primitives**: `Bool` (`And`, `Or`, `Not`, `If`), `Nat` (`Add`, `Mul`, `Sub`, `Pred`, `EqNat`, `Lt`, `Le`, `Min`, `Max`, `lit!(n)`), `Ordering`, `Option` (`IsSome`, `Map`, `UnwrapOr`), `Result` (`IsOk`, `Map`, `MapErr`), `Pair` (`Swap`, `Fst`, `Snd`).
-- **Indexed collections**: `List<T>` (`Append`, `Length`, `Map`, `Reverse`, `lit![T; ...]`), `Vec<T>: <N: Nat::AsTrait> -> Type` (`Append`, `Head`, `Tail`, `Zip`, `Map`, `Reverse`, `Index`, `lit![T; ...]`), `Fin: <N: Nat::AsTrait> -> Type` (`lit!(idx below bound)`).
+- [x] `crates/du-t3-core`: minimal kernel (`Type`, `InferType`, `TypeCheck`, `AssertEq`, `Unit`, `Void`, `Dtt`, `prelude`), re-exported wholesale by the facade.
+- [x] `crates/du-t3-builtins`: builtin proc-macros (`builtin_nat_lit!`, `builtin_fin_lit!`).
+- [x] `crates/du-t3-std`: standard library written entirely in `du_t3::program!` using `impl Dom` associated operations (re-exported by `du-t3` as `du_t3::std` behind the default `std` feature; `du-t3` builds without it via `--no-default-features`). It is computation-focused only — no `Eq`, `Not`-as-logic, or `Decidable`.
+- [x] **Core primitives**: `Bool` (`And`, `Or`, `Not`, `If`, `IfType`), `Nat` (`Add`, `Mul`, `Sub`, `Pred`, `EqNat`, `Lt`, `Le`, `Min`, `Max`, `Cmp`, `lit!(n)`), `Ordering` (`IsLess`, `IsEqual`, `IsGreater`, `Reverse`), `Option` (`IsSome`, `Map`, `UnwrapOr`), `Result` (`IsOk`, `Map`, `MapErr`), `Pair` (`Swap`).
+- [x] **Indexed collections**: `List<T>` (`Append`, `Length`, `Map`, `Snoc`, `Reverse`, `lit![T; ...]`), `Vec<T>: <N: Nat::AsTrait> -> Type` (`Append`, `Head`, `Tail`, `Zip`, `Map`, `Snoc`, `Reverse`, `Index`, `lit![T; ...]`), `Fin: <N: Nat::AsTrait> -> Type` (`lit!(idx below bound)`). `Vec::Index` matches on its `Fin` index, so it is structurally terminating with no equality reasoning; `Vec::Reverse` is defined through `Snoc` and preserves the length definitionally.
+- [x] **`Fn1`**: the one `decl zfn` signature (`Fn1<A, B, X: TypeCheck<A>>: TypeCheck<B>`) shared by every `Map` operation, so the functions are first-class, interchangeable terms.
+- Verification: `du-t3-std` compiles cleanly under `du-t3-driver` (exhaustiveness, strict arm bounds, explicit ATB bindings, closed world, Size-Change Termination, and the Phase 2B solver checks), covered by `crates/du-t3-driver/tests/driver.rs`.
 
 ---
 
@@ -128,12 +130,13 @@ End-to-end example crates validating the full stack:
 
 A layered test architecture where each layer can be run and debugged independently:
 
-1. **Layer 1 — Kernel & Proc-Macro Tests (`crates/du-t3`, `crates/du-t3-macros`)** — *100% stable Rust, runs in `cargo test`*:
-   - Compile-time kernel invariants and negative teeth in `crates/du-t3/src/teeth.rs`.
+1. **Layer 1 — Kernel & Proc-Macro Tests (`crates/du-t3-core`, `crates/du-t3-macros`)** — *100% stable Rust, runs in `cargo test`*:
+   - Compile-time kernel invariants and negative teeth in `crates/du-t3-core/src/teeth.rs`.
    - Thin `du-t3-macros` doctests covering empty invocations, smoke expansion, and parser `compile_fail` diagnostics.
-2. **Layer 2 — Type-Level Pass/Fail Corpus (`crates/du-t3-corpus`)** — *100% stable Rust, runs in `cargo test`*:
+2. **Layer 2 — Type-Level Pass/Fail Corpus (`crates/du-t3-corpus`) and Standard Library Suite (`crates/du-t3-std`)** — *100% stable Rust, runs in `cargo test`*:
    - **Passing corpus** (`src/lib.rs` + `tests/pass.rs`): end-to-end `du_t3::program!` domains, functions, indexed GADTs, `zstruct` runtime methods / `AsDynTrait`, and cross-crate `zfn as Sig` tests.
    - **UI failure suite** (`tests/fail.rs` + `tests/ui/*.rs`): compiles every negative fixture against freshly built workspace crates and asserts exact `rustc` error codes and diagnostic substrings.
+   - **Standard library suite** (`crates/du-t3-std/tests/std_pass.rs`, `std_collections_pass.rs`, `std_interop_pass.rs`): every domain, operation, and literal macro of `du_t3::std` checked with `AssertEq` from a downstream crate, including downstream `du_t3::program!` code that matches on and calls the upstream library domains.
 3. **Layer 3 — Driver E2E & Diagnostic Snapshots (`crates/du-t3-driver/tests/`)** — *runs under `--features driver`*:
    - Invokes `du-t3-driver` directly and via `RUSTC_WORKSPACE_WRAPPER` on fixture crates (Phase 2A/2B/3 diagnostics, SCT termination, ATB enforcement, and passthrough on non-`du-t3` crates).
    - Blessed `.stderr` / snapshot comparisons for pretty DTT diagnostic rendering so span or wording regressions show up as readable diffs.

@@ -9,11 +9,21 @@ name = "du_t3"
 # The single user-facing facade. The hand-written kernel lives in `du-t3-core`
 # and is re-exported wholesale (`du_t3::Type`, `du_t3::prelude`, `du_t3::Unit`,
 # `du_t3::Void`, `du_t3::Dtt`, ...), the builtin literal proc-macros in
-# `du-t3-builtins` (`du_t3::builtin_nat_lit!`, `du_t3::builtin_fin_lit!`), and
-# `du_t3::program!` is re-exported from `du-t3-macros`. `du_t3::setup!()` is
-# defined here. Rustc is the kernel, so nothing beyond these re-exports is
-# needed. Pinned to rustc 1.99.1 via the workspace `rust-toolchain.toml`.
+# `du-t3-builtins` (`du_t3::builtin_nat_lit!`, `du_t3::builtin_fin_lit!`), the
+# practical standard library in `du-t3-std` (re-exported as `du_t3::std` behind
+# the default `std` feature), and `du_t3::program!` is re-exported from
+# `du-t3-macros`. `du_t3::setup!()` is defined here. Rustc is the kernel, so
+# nothing beyond these re-exports is needed. Pinned to rustc 1.99.1 via the
+# workspace `rust-toolchain.toml`.
+[features]
+default = ["std"]
+# The practical standard library (`du_t3::std`: `Bool`, `Nat`, `Ordering`,
+# `Option`, `Result`, `Pair`, `List`, `Fin`, `Vec`). Disable it with
+# `default-features = false` for a kernel-only dependency.
+std = ["dep:du-t3-std"]
+
 [dependencies]
 du-t3-core = { path = "../du-t3-core" }
 du-t3-macros = { path = "../du-t3-macros" }
 du-t3-builtins = { path = "../du-t3-builtins" }
+du-t3-std = { path = "../du-t3-std", optional = true }

@@ -1,7 +1,8 @@
 //! `du_t3` — the single entry point for `du-t3`: the re-exported hand-written
 //! kernel (from `du-t3-core`, never macro-emitted), the builtin literal
-//! proc-macros (from `du-t3-builtins`), and the re-exported `program!`
-//! proc-macro (from `du-t3-macros`).
+//! proc-macros (from `du-t3-builtins`), the practical standard library (from
+//! `du-t3-std`, as `du_t3::std`), and the re-exported `program!` proc-macro
+//! (from `du-t3-macros`).
 //!
 //! Rustc's trait solver is the entire type checker. The kernel defines only
 //! the four judgement traits (`Type`, `InferType`, `TypeCheck`, `AssertEq`),
@@ -37,6 +38,51 @@
 //!
 //! fn main() {
 //!     assert_defeq::<Nat::Succ<Nat::Zero>, Nat::Succ<Nat::Zero>>();
+//! }
+//! ```
+//!
+//! # The Standard Library: `du_t3::std`
+//!
+//! Behind the default `std` feature, [`std`] re-exports the practical standard
+//! library of `du-t3-std`: `Bool`, `Ordering`, `Nat`, `Fin`, `Option`,
+//! `Result`, `Pair`, `List`, and `Vec`, with their operations as associated
+//! `zfn`s (`Nat::Add`, `List::Map`, `Vec::Reverse`, ...) and their literal
+//! macros (`Nat::lit!(4)`, `Fin::lit!(2 below 5)`, `List::lit![T; a, b]`,
+//! `Vec::lit![T; a, b]`). Every operation is itself written in
+//! `du_t3::program!`, so rustc checks it exactly as it checks user code. The
+//! literal macros spell every path with `$crate`, so they work from any crate
+//! without importing the constructors:
+//!
+//! ```
+//! du_t3::setup!();
+//! use du_t3::std::{Bool, List, Nat, Option, Result, Vec};
+//!
+//! fn assert_defeq<L: AssertEq<R>, R>() {}
+//!
+//! fn main() {
+//!     type Two = Nat::lit!(2);
+//!     type Three = Nat::lit!(3);
+//!     type Five = Nat::lit!(5);
+//!     assert_defeq::<Nat::Add::Call<Two, Three>, Five>();
+//!     assert_defeq::<Nat::EqNat::Call<Two, Two>, Bool::True>();
+//!
+//!     type Evens = List::lit![Nat::AsType; Nat::Zero, Two];
+//!     type EvensReversed = List::lit![Nat::AsType; Two, Nat::Zero];
+//!     assert_defeq::<List::Length::Call<Nat::AsType, Evens>, Two>();
+//!     assert_defeq::<List::Reverse::Call<Nat::AsType, Evens>, EvensReversed>();
+//!
+//!     type Ab = Vec::lit![Nat::AsType; Nat::lit!(9), Nat::lit!(8)];
+//!     type Ba = Vec::lit![Nat::AsType; Nat::lit!(8), Nat::lit!(9)];
+//!     type Abba = Vec::lit![Nat::AsType; Nat::lit!(9), Nat::lit!(8), Nat::lit!(8), Nat::lit!(9)];
+//!     assert_defeq::<Vec::Append::Call<Nat::AsType, Ab, Ba>, Abba>();
+//!     assert_defeq::<Vec::Reverse::Call<Nat::AsType, Ab>, Ba>();
+//!     assert_defeq::<Vec::Index::Call<Nat::AsType, Ab, du_t3::std::Fin::lit!(1 below 2)>, Nat::lit!(8)>();
+//!
+//!     type Some = Option::Some<Nat::AsType, Two>;
+//!     assert_defeq::<Option::IsSome::Call<Nat::AsType, Some>, Bool::True>();
+//!     assert_defeq::<Option::UnwrapOr::Call<Nat::AsType, Option::None<Nat::AsType>, Two>, Two>();
+//!     type OkTwo = Result::Ok<Nat::AsType, Nat::AsType, Two>;
+//!     assert_defeq::<Result::IsOk::Call<Nat::AsType, Nat::AsType, OkTwo>, Bool::True>();
 //! }
 //! ```
 //!
@@ -89,6 +135,17 @@
 /// `du_t3::` path (`du_t3::Type`, `du_t3::prelude`, `du_t3::Unit`,
 /// `du_t3::Void`, `du_t3::Dtt`, ...).
 pub use du_t3_core::*;
+
+/// The practical standard library, re-exported from `du-t3-std` behind the
+/// default `std` feature: the computation-focused domains `Bool`, `Ordering`,
+/// `Nat`, `Fin`, `Option`, `Result`, `Pair`, `List`, and `Vec`, their
+/// operations as associated `zfn`s (`Nat::Add`, `List::Map`, `Vec::Index`,
+/// ...), and their `$crate`-relative literal macros (`Nat::lit!(4)`,
+/// `Fin::lit!(2 below 5)`, `List::lit![T; a, b]`, `Vec::lit![T; a, b]`).
+/// Every domain is written in [`program!`](macro@program) over the kernel, so
+/// rustc's trait solver checks the library exactly as it checks user code.
+#[cfg(feature = "std")]
+pub use du_t3_std as std;
 
 /// The builtin literal proc-macros, re-exported from `du-t3-builtins`:
 /// [`builtin_nat_lit!(n, Zero, Succ)`](macro@builtin_nat_lit) expands `n`

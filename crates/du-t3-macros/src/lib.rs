@@ -289,6 +289,56 @@
 //!     }
 //! }
 //! ```
+//!
+//! # Pass-Through Rust Items
+//!
+//! An ordinary Rust item inside `impl Dom { ... }` is collected intact. A
+//! `const`, `static`, or `type` item ends at its `;`, so a brace initializer
+//! is not mistaken for a body, and the `<` of a shift or comparison operator
+//! never opens an angle-bracket level that would hide that `;`:
+//!
+//! ```
+//! use du_t3::prelude::*;
+//! use du_t3_macros::program;
+//!
+//! program! {
+//!     zenum Nat {
+//!         Zero,
+//!         Succ<N: Nat::AsTrait>,
+//!     }
+//!
+//!     impl Nat {
+//!         pub const MASK: u32 = 1 << 4;
+//!         pub const SHIFTED: u32 = (1u32 << (2 + 1)) | 0b0001_0000;
+//!         pub const BLOCK: u32 = { 1 };
+//!         pub const BLOCKED_MASK: u32 = { MASK } << 1;
+//!         pub const COMPARE: bool = MASK < 33;
+//!         pub const SIZES: usize = core::mem::size_of::<Vec<(u8, u16)>>();
+//!         pub type Name = &'static str;
+//!         pub type PairOf<A, B> = (A, B);
+//!         pub const NAME: Name = "Nat";
+//!         pub const PAIR: PairOf<u8, bool> = (1, true);
+//!         pub fn pair_of_two() -> PairOf<u8, u8> {
+//!             (2, 2)
+//!         }
+//!         pub trait ToUsize {
+//!             fn to_usize() -> usize;
+//!         }
+//!     }
+//! }
+//!
+//! fn main() {
+//!     assert_eq!(Nat::MASK, 16);
+//!     assert_eq!(Nat::SHIFTED, 24);
+//!     assert_eq!(Nat::BLOCK, 1);
+//!     assert_eq!(Nat::BLOCKED_MASK, 32);
+//!     assert!(Nat::COMPARE);
+//!     assert!(Nat::SIZES > 0);
+//!     assert_eq!(Nat::NAME, "Nat");
+//!     assert_eq!(Nat::PAIR, (1, true));
+//!     assert_eq!(Nat::pair_of_two(), (2, 2));
+//! }
+//! ```
 
 mod analyze;
 mod convention;

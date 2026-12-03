@@ -175,6 +175,10 @@ The hand-rolled parser operates directly on a flat `Vec<TokenTree>` inside
   - any other Rust item, collected by `Cur::take_rust_item` up to its first
     top-level `;` or `{ ... }` body (angle-depth aware), so `fn`, `const`,
     `type`, `trait`, `impl`, `use`, and `mod` items all pass through intact.
+    A `const`, `static`, or `type` item always ends at its `;`: a brace
+    initializer (`const X: u32 = { 1 };`) is an opaque group, never the item's
+    body, and a `<` that is the less-than or shift operator of a const
+    expression (`pub const MASK: u32 = 1 << 4;`) never opens an angle level.
   A nested `decl`, `zenum`, or `zstruct` inside an `impl` body is a spanned
   error.
 - **Composable compute blocks**: `parse_braced_body` collects `let` statements
@@ -262,6 +266,18 @@ All analysis functions are pure, local transformations over AST nodes and
     Nothing is inferred from the written value: the domain's own
     `Motive::type Idx` declaration is what checks the binding, so an index
     declared unbounded is bound unbounded too.
+  - Each arm field of a witness is restated with the bound the domain's
+    `Matcher` GAT declares for it. The one rewrite is the inverse of a
+    legitimate narrowing: an arm may write `Head: Nat::AsTrait` for a field
+    declared `TypeCheck<T>` when the scrutinee type fixes `T` to
+    `Nat::AsType` (`List::AsTrait<Nat::AsType>`), and the witness maps it back
+    to `TypeCheck<Nat::AsType>` — recognized by `Nat::AsType` being a
+    positional parameter of the scrutinee type. A field that the constructor
+    itself bounds with another domain's `AsTrait` (`Fin::FZero<K: Nat::AsTrait>`)
+    is restated verbatim, since its GAT forms `Nat::Succ<K>` and needs the
+    bound itself. Token streams are compared token by token (`same_tokens`),
+    never by their string form: `>>` may arrive as one joint pair or as two
+    tokens, and identifier equality in `proc_macro` includes the span.
   - `emit::assoc_type_decl` renders an associated type declaration whose
     bound may be empty — `type Name: Bound;`, or the bare `type Name;` — and
     is the single renderer for the `zenum` index associated types, the

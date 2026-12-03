@@ -9,16 +9,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::SystemTime;
 
-/// Anchor workspace crates so Cargo builds `du_t3`, `du_t3_macros`, and
-/// `du_t3_corpus` into `target/debug/deps` before this test runs (which also
-/// builds the kernel `du_t3_core` and the `du_t3_builtins` proc-macro crate
-/// that the facade links). The re-exported `du_t3::program!` reaches the
-/// proc-macro crate through the facade, so this crate needs no direct
-/// dependency on `du-t3-macros`.
+/// Anchor workspace crates so Cargo builds `du_t3`, `du_t3_macros`,
+/// `du_t3_corpus`, and the standard library `du_t3_std` into
+/// `target/debug/deps` before this test runs (which also builds the kernel
+/// `du_t3_core` and the `du_t3_builtins` proc-macro crate that the facade
+/// links). The re-exported `du_t3::program!` reaches the proc-macro crate
+/// through the facade, so this crate needs no direct dependency on
+/// `du-t3-macros`.
 fn anchor_deps() {
     du_t3::program! {};
     let _ = core::mem::size_of::<du_t3::Unit::AsType>();
     let _ = core::mem::size_of::<du_t3_corpus::Nat::Zero>();
+    let _ = core::mem::size_of::<du_t3::std::Nat::Zero>();
 }
 
 /// Find the newest artifact in `dir` matching `prefix*suffix`.
@@ -54,6 +56,11 @@ struct Env {
     kernel_rlib: PathBuf,
     macros_lib: PathBuf,
     corpus_rlib: PathBuf,
+    /// The direct dependencies of the `du-t3-std` sources (the kernel rlib
+    /// and the two proc-macro libraries), used to compile the standard
+    /// library itself under the driver exactly as Cargo does.
+    core_rlib: PathBuf,
+    builtins_lib: PathBuf,
     out_dir: PathBuf,
 }
 
@@ -64,6 +71,7 @@ impl Env {
         let exe = std::env::current_exe().expect("current test exe");
         let deps_dir = exe.parent().expect("deps dir").to_path_buf();
         let kernel_rlib = find_artifact(&deps_dir, "libdu_t3-", ".rlib");
+        let core_rlib = find_artifact(&deps_dir, "libdu_t3_core-", ".rlib");
         let macros_ext = if cfg!(target_os = "macos") {
             ".dylib"
         } else if cfg!(target_os = "windows") {
@@ -72,6 +80,7 @@ impl Env {
             ".so"
         };
         let macros_lib = find_artifact(&deps_dir, "libdu_t3_macros-", macros_ext);
+        let builtins_lib = find_artifact(&deps_dir, "libdu_t3_builtins-", macros_ext);
         let corpus_rlib = find_artifact(&deps_dir, "libdu_t3_corpus-", ".rlib");
         let out_dir = std::env::temp_dir().join("du-t3-driver-test-out");
         fs::create_dir_all(&out_dir).expect("create out dir");
@@ -81,8 +90,36 @@ impl Env {
             kernel_rlib,
             macros_lib,
             corpus_rlib,
+            core_rlib,
+            builtins_lib,
             out_dir,
         }
+    }
+
+    /// Compile the sources of `du-t3-std` under `du-t3-driver` against the
+    /// library's own direct dependencies, so every domain and operation of
+    /// the standard library passes the driver's Phase 2A/2B checks.
+    fn compile_std(&self) -> Output {
+        let src = workspace_root().join("crates/du-t3-std/src/lib.rs");
+        let out_file = self.out_dir.join("libdu_t3_std_driver_check.rmeta");
+        Command::new(&self.driver)
+            .arg("--edition=2024")
+            .arg("--crate-type=lib")
+            .arg("--crate-name=du_t3_std")
+            .arg("--emit=metadata")
+            .arg("-o")
+            .arg(&out_file)
+            .arg("-L")
+            .arg(format!("dependency={}", self.deps_dir.display()))
+            .arg("--extern")
+            .arg(format!("du_t3_core={}", self.core_rlib.display()))
+            .arg("--extern")
+            .arg(format!("du_t3_macros={}", self.macros_lib.display()))
+            .arg("--extern")
+            .arg(format!("du_t3_builtins={}", self.builtins_lib.display()))
+            .arg(src)
+            .output()
+            .expect("spawn du-t3-driver for du-t3-std")
     }
 
     /// Compile `src_file` with `du-t3-driver` linking `du_t3`, `du_t3_macros`,
@@ -859,5 +896,159 @@ pub const OK: bool = cfg!(du_t3_driver);
         out.status.success(),
         "wrapper compile with cfg(du_t3_driver) failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The standard library itself is written in `du_t3::program!`, so every one
+/// of its domains and operations is discovered and verified by the driver:
+/// exhaustiveness, strict arm bounds, explicit ATB index bindings, the closed
+/// world, Size-Change Termination (including `Reverse`, which recurses through
+/// `Snoc`, and `Index`, which recurses on its `Fin` index), and the Phase 2B
+/// solver checks. It must compile cleanly, with no diagnostic at all.
+#[test]
+fn std_compiles_cleanly_under_driver() {
+    let env = Env::new();
+    let out = env.compile_std();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "du-t3-std failed under du-t3-driver:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("warning") && !stderr.contains("[dtt]"),
+        "unexpected diagnostics for du-t3-std under du-t3-driver:\n{stderr}"
+    );
+}
+
+/// A downstream crate uses the standard library through the facade
+/// `du_t3::std`: its literal macros, its associated operations, and matches
+/// on its upstream domains (including the indexed `Vec` with an explicit
+/// `N = ...` binding) all pass the driver's checks.
+#[test]
+fn std_downstream_crate_under_driver() {
+    let env = Env::new();
+
+    let passing = r#"
+du_t3::setup!();
+use du_t3::std::{Bool, Fin, List, Nat, Option, Pair, Result, Vec};
+
+du_t3::program! {
+    /// The sum of a downstream vector of natural numbers.
+    zfn Total<V: Vec::AsTrait<Nat::AsType>>: Nat::AsTrait {
+        use du_t3::std::Vec::intro::*;
+        match V as Vec::AsTrait<Nat::AsType, N: Nat::AsTrait = V::N> {
+            VNil<Nat::AsType> => Nat::Zero,
+            VCons<Nat::AsType, Head: Nat::AsTrait, Tail: Vec::AsTrait<Nat::AsType>> =>
+                Nat::Add::Call<Head, Total::Call<Tail>>,
+        }
+    }
+}
+
+fn assert_defeq<L: AssertEq<R>, R>() {}
+pub fn checks() {
+    type Two = Nat::lit!(2);
+    type Three = Nat::lit!(3);
+    assert_defeq::<Nat::Add::Call<Two, Three>, Nat::lit!(5)>();
+    assert_defeq::<Nat::Mul::Call<Two, Three>, Nat::lit!(6)>();
+    assert_defeq::<Nat::Sub::Call<Nat::lit!(5), Two>, Three>();
+    assert_defeq::<Nat::Lt::Call<Two, Three>, Bool::True>();
+    assert_defeq::<Nat::EqNat::Call<Two, Two>, Bool::True>();
+
+    type Evens = List::lit![Nat::AsType; Nat::Zero, Two];
+    assert_defeq::<List::Reverse::Call<Nat::AsType, Evens>, List::lit![Nat::AsType; Two, Nat::Zero]>();
+
+    type Ab = Vec::lit![Nat::AsType; Nat::lit!(9), Nat::lit!(8)];
+    type Ba = Vec::lit![Nat::AsType; Nat::lit!(8), Nat::lit!(9)];
+    assert_defeq::<Vec::Reverse::Call<Nat::AsType, Ab>, Ba>();
+    assert_defeq::<Vec::Index::Call<Nat::AsType, Ab, Fin::lit!(1 below 2)>, Nat::lit!(8)>();
+    assert_defeq::<Vec::Index::Call<Nat::AsType, Ba, Fin::lit!(1 below 2)>, Nat::lit!(9)>();
+    assert_defeq::<
+        Vec::Index::Call<Nat::AsType, Vec::Append::Call<Nat::AsType, Ab, Ba>, Fin::lit!(2 below 4)>,
+        Nat::lit!(8),
+    >();
+    assert_defeq::<Total::Call<Ab>, Nat::lit!(17)>();
+
+    assert_defeq::<Option::IsSome::Call<Nat::AsType, Option::Some<Nat::AsType, Two>>, Bool::True>();
+    assert_defeq::<Option::UnwrapOr::Call<Nat::AsType, Option::None<Nat::AsType>, Two>, Two>();
+    assert_defeq::<
+        Result::IsOk::Call<Nat::AsType, Bool::AsType, Result::Err<Nat::AsType, Bool::AsType, Bool::True>>,
+        Bool::False,
+    >();
+
+    type Vec1 = Vec::lit![Nat::AsType; One];
+    type Vec3 = Vec::lit![Nat::AsType; Three];
+    type PairNat = Pair::AsType<Nat::AsType, Nat::AsType>;
+    type Zipped = Vec::Zip::Call<Nat::AsType, Nat::AsType, Vec3, Vec1>;
+    type ZHead = Vec::Head::Call<PairNat, Nat::Zero, Zipped>;
+    type Swapped = Pair::Swap::Call<Nat::AsType, Nat::AsType, ZHead>;
+    assert_defeq::<Pair::Fst<Nat::AsType, Nat::AsType, Swapped>, Three>();
+    assert_defeq::<Pair::Snd<Nat::AsType, Nat::AsType, Swapped>, One>();
+}
+type One = Nat::Succ<Nat::Zero>;
+"#;
+    let out = env.compile_inline("std_downstream_passing", passing, false);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "downstream use of du_t3::std should compile cleanly under du-t3-driver:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("warning") && !stderr.contains("[dtt]"),
+        "unexpected diagnostics for downstream use of du_t3::std:\n{stderr}"
+    );
+
+    let missing_arm = r#"
+du_t3::setup!();
+use du_t3::std::{Nat, Option};
+
+du_t3::program! {
+    zfn Partial<O: Option::AsTrait<Nat::AsType>>: Nat::AsTrait {
+        use du_t3::std::Option::intro::*;
+        match O as Option::AsTrait<Nat::AsType> {
+            Some<Nat::AsType, Val: Nat::AsTrait> => Val,
+        }
+    }
+}
+"#;
+    let out = env.compile_inline("std_downstream_missing_arm", missing_arm, false);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a non-exhaustive match on du_t3::std::Option should fail under du-t3-driver"
+    );
+    assert!(
+        stderr.contains("[dtt] non-exhaustive match") && stderr.contains("missing `None`"),
+        "expected the exhaustiveness diagnostic on the upstream Option domain:\n{stderr}"
+    );
+    for forbidden in ["E0046", "E0275"] {
+        assert!(
+            !stderr.contains(forbidden),
+            "did not expect `{forbidden}` (Phase 2A should have preempted it):\n{stderr}"
+        );
+    }
+
+    let missing_atb = r#"
+du_t3::setup!();
+use du_t3::std::{Nat, Vec};
+
+du_t3::program! {
+    zfn Length<V: Vec::AsTrait<Nat::AsType>>: Nat::AsTrait {
+        use du_t3::std::Vec::intro::*;
+        match V as Vec::AsTrait<Nat::AsType> {
+            VNil<Nat::AsType> => Nat::Zero,
+            VCons<Nat::AsType, Head: Nat::AsTrait, Tail: Vec::AsTrait<Nat::AsType>> => Nat::Zero,
+        }
+    }
+}
+"#;
+    let out = env.compile_inline("std_downstream_missing_atb", missing_atb, false);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "omitting `N = ...` on a match over du_t3::std::Vec should fail under du-t3-driver"
+    );
+    assert!(
+        stderr.contains("[dtt] match on indexed domain") && stderr.contains("must explicitly bind index `N`"),
+        "expected the ATB diagnostic on the upstream Vec domain:\n{stderr}"
     );
 }

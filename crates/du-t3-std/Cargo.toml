@@ -1,0 +1,22 @@
+[package]
+name = "du-t3-std"
+version.workspace = true
+edition.workspace = true
+
+# The practical, computation-focused standard library of `du-t3`, written
+# entirely in `du_t3_macros::program!` over the kernel of `du-t3-core`. The
+# builtin proc-macros of `du-t3-builtins` back the `lit!` literal macros and
+# are re-exported under a hidden name so `$crate::__du_t3_builtins::...` works
+# from any downstream crate. Users never depend on this crate directly: the
+# `du-t3` facade re-exports it as `du_t3::std` behind the default `std`
+# feature. No `syn`, no external runtime dependencies.
+[lib]
+name = "du_t3_std"
+
+[dependencies]
+du-t3-core = { path = "../du-t3-core" }
+du-t3-macros = { path = "../du-t3-macros" }
+du-t3-builtins = { path = "../du-t3-builtins" }
+
+[dev-dependencies]
+du-t3 = { path = "../du-t3" }

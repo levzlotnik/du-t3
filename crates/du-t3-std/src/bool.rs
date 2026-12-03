@@ -1,0 +1,62 @@
+//! `Bool`: the two-element domain of type-level booleans, with the logical
+//! connectives and the type-level conditional `If`.
+
+use du_t3_core::prelude::*;
+
+du_t3_macros::program! {
+    /// Booleans.
+    zenum Bool {
+        True,
+        False,
+    }
+
+    impl Bool {
+        /// Negation of the receiver.
+        zfn Not<Self>: Bool::AsTrait {
+            use Bool::intro::*;
+            match Self {
+                True => False,
+                False => True,
+            }
+        }
+
+        /// Conjunction with the receiver as the left operand.
+        zfn And<Self, Other: Bool::AsTrait>: Bool::AsTrait {
+            use Bool::intro::*;
+            match Self {
+                False => False,
+                True => Other,
+            }
+        }
+
+        /// Disjunction with the receiver as the left operand.
+        zfn Or<Self, Other: Bool::AsTrait>: Bool::AsTrait {
+            use Bool::intro::*;
+            match Self {
+                True => True,
+                False => Other,
+            }
+        }
+
+        /// The type-level conditional: `Then` when the receiver is `True`,
+        /// `Else` when it is `False`. Both branches check against the same
+        /// type `T`, and so does the result.
+        zfn If<T: Type, Self, Then: TypeCheck<T>, Else: TypeCheck<T>>: TypeCheck<T> {
+            use Bool::intro::*;
+            match Self {
+                True => Then,
+                False => Else,
+            }
+        }
+
+        /// Large elimination on the receiver: the type `Then` or `Else`
+        /// itself, so a `Bool` can select between two types.
+        zfn IfType<Self, Then: Type, Else: Type>: Type {
+            use Bool::intro::*;
+            match Self {
+                True => Then,
+                False => Else,
+            }
+        }
+    }
+}

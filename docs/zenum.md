@@ -153,6 +153,29 @@ When matching on a concrete specialization like `List::AsTrait<Nat::AsType>`
 `Head: Nat::AsTrait`. (See `docs/driver.md` for how `du-t3-driver` closes
 `InferType` and checks arm-bound narrowing.)
 
+### Fields bounded by another domain's `AsTrait`
+
+A constructor field that is itself bounded by an `AsTrait` — `Fin`'s
+`FZero<K: Nat::AsTrait>`, `Expr`'s `LitNat<N: Nat::AsTrait>` — is restated
+verbatim in the witness (`type FZero<K: Nat::AsTrait> = Unit::Tt;`), because
+the domain's own `Matcher` GAT forms `Nat::Succ<K>` from that field and needs
+the bound. The `TypeCheck<Dom::AsType>` mapping above applies only to the
+narrowing case, where the field is declared `TypeCheck<T>` and the scrutinee
+type supplies `Dom::AsType` for `T`:
+
+```rust
+du_t3::program! {
+    /// The `FSucc` layers of a bounded index.
+    zfn FinDepth<I: Fin::AsTrait>: Nat::AsTrait {
+        use Fin::intro::*;
+        match I as Fin::AsTrait<N: Nat::AsTrait = I::N> {
+            FZero<K: Nat::AsTrait> => Nat::Zero,
+            FSucc<Prev: Fin::AsTrait> => Nat::Succ<FinDepth::Call<Prev>>,
+        }
+    }
+}
+```
+
 ### Indexed witnesses
 
 For an ATB-indexed domain, the witness's motive is a family over the indices,

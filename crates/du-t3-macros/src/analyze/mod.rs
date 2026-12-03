@@ -453,6 +453,41 @@ pub fn collect_calls(ts: &TokenStream, scope: &[(Ident, TokenStream)]) -> Vec<Ob
     dedup_obligs(out)
 }
 
+/// Whether two token streams consist of the same tokens. Punctuation is
+/// compared by character only: a run such as `>>` may arrive as one joint
+/// pair or as separate tokens depending on how it was written, so the string
+/// form of a stream is not a reliable equality test.
+pub fn same_tokens(a: &TokenStream, b: &TokenStream) -> bool {
+    let mut left: Vec<TokenTree> = a.clone().into_iter().collect();
+    let mut right: Vec<TokenTree> = b.clone().into_iter().collect();
+    loop {
+        match (left.pop(), right.pop()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) => {
+                let equal = match (&x, &y) {
+                    (TokenTree::Punct(p), TokenTree::Punct(q)) => p.as_char() == q.as_char(),
+                    (TokenTree::Ident(i), TokenTree::Ident(j)) => i.to_string() == j.to_string(),
+                    (TokenTree::Literal(i), TokenTree::Literal(j)) => {
+                        i.to_string() == j.to_string()
+                    }
+                    (
+                        TokenTree::Group(g),
+                        TokenTree::Group(h),
+                    ) => {
+                        g.delimiter() == h.delimiter()
+                            && same_tokens(&g.stream(), &h.stream())
+                    }
+                    _ => false,
+                };
+                if !equal {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+}
+
 /// Deduplicate obligations while preserving first-seen order.
 pub fn dedup_obligs(obligs: Vec<Oblig>) -> Vec<Oblig> {
     let mut seen: Vec<String> = Vec::new();
@@ -1167,7 +1202,7 @@ pub fn recognize_inline_struct_lit(toks: &[TokenTree], i: usize) -> Option<Inlin
     let mut targs = Vec::new();
     if matches!(toks.get(i + idx), Some(TokenTree::Punct(p)) if p.as_char() == '<') {
         let end = angle_end(&toks[i..], idx)?;
-        let inner: TokenStream = toks[i + 1..i + end - 1].iter().cloned().collect();
+        let inner: TokenStream = toks[i + idx + 1..i + end - 1].iter().cloned().collect();
         targs = split_commas(&inner);
         idx = end;
     }

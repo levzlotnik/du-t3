@@ -13,7 +13,7 @@ use crate::analyze::{
     app, astrait_to_astype, capture_closure, collect_calls, collect_self_call_args,
     dedup_obligs, find_typecheck_arg, first_receiver_span, first_receiver_span_body,
     has_astrait, has_interface, is_type_bound, path_ts, recognize_inline_struct_lit,
-    rewrite_scope, scan_body, scan_match, scan_match_arms_and_ty, scan_struct_lit,
+    rewrite_scope, same_tokens, scan_body, scan_match, scan_match_arms_and_ty, scan_struct_lit,
     scrut_has_elim_no_atbs, single_ident, split_pat_args, split_scrut_type,
     strip_scrut_atb_bounds, subst_lets, subst_param, token_occurs, Oblig, ScrutType,
 };
@@ -1351,7 +1351,7 @@ fn is_recursive_arm_field(field_bound: &TokenStream, scrut: &ScrutType) -> bool 
     fb.params
         .iter()
         .zip(scrut.params.iter())
-        .all(|(a, b)| a.to_string() == b.to_string())
+        .all(|(a, b)| same_tokens(a, b))
 }
 
 /// Emit the `Unit`-motive exhaustiveness witness (`_match_k_check`) for one
@@ -1366,6 +1366,15 @@ fn is_recursive_arm_field(field_bound: &TokenStream, scrut: &ScrutType) -> bool 
 /// whatever bound it declares on its `type Idx` against the witness's
 /// `type Idx = Idx`, so an index declared unbounded is matched by writing its
 /// binding unbounded too.
+///
+/// Each arm field is restated with the bound the domain's `Matcher` GAT
+/// declares for it. An arm may narrow a field declared `TypeCheck<T>` to
+/// `Dom::AsTrait<...>` when the scrutinee specializes `T` to `Dom::AsType`
+/// (`Cons<Nat::AsType, Head: Nat::AsTrait, ...>`); the witness maps such a
+/// field back to `TypeCheck<Dom::AsType<...>>`, which is recognized by
+/// `Dom::AsType<...>` being a positional parameter of the scrutinee type. A
+/// field bounded by another domain's `AsTrait` outright (`Fin::FZero<K: Nat::AsTrait>`)
+/// is restated verbatim: its GAT forms `Succ<K>` and needs the bound itself.
 fn emit_witness(
     m: &Match,
     idx: usize,
@@ -1486,7 +1495,15 @@ fn emit_witness(
                 gat.push(quote! { #n: TypeCheck<#tc> });
             } else if has_astrait(b) {
                 let as_t = astrait_to_astype(b);
-                gat.push(quote! { #n: TypeCheck<#as_t> });
+                let narrows_scrutinee_param = st
+                    .params
+                    .iter()
+                    .any(|p| same_tokens(p, &as_t));
+                if narrows_scrutinee_param {
+                    gat.push(quote! { #n: TypeCheck<#as_t> });
+                } else {
+                    gat.push(quote! { #n: #b });
+                }
             } else {
                 gat.push(quote! { #n: #b });
             }
