@@ -156,10 +156,10 @@ impl Cur {
         }
     }
 
-    /// Collect tokens until top-level punctuation `c` (not consumed), tracking
-    /// angle-bracket depth so nested `<...>` commas/colons do not stop the
-    /// scan.
-    pub fn take_until_punct(&mut self, c: char) -> TokenStream {
+    /// Collect tokens until a top-level token satisfying `stop` (not
+    /// consumed), tracking angle-bracket depth so nested `<...>` tokens never
+    /// stop the scan.
+    fn take_until(&mut self, stop: impl Fn(&TokenTree) -> bool) -> TokenStream {
         let mut out = Vec::new();
         let mut depth: usize = 0;
         loop {
@@ -175,7 +175,7 @@ impl Cur {
                     out.push(self.toks[self.pos].clone());
                     self.pos += 1;
                 }
-                Some(TokenTree::Punct(p)) if p.as_char() == c && depth == 0 => break,
+                Some(t) if depth == 0 && stop(t) => break,
                 Some(_) => {
                     out.push(self.toks[self.pos].clone());
                     self.pos += 1;
@@ -185,50 +185,37 @@ impl Cur {
         out.into_iter().collect()
     }
 
-    /// Collect tokens until top-level identifier `kw` (not consumed), tracking
-    /// angle-bracket depth so `as` inside `<I as Trait>::Field` does not stop
-    /// the scan.
-    pub fn take_until_ident(&mut self, kw: &str) -> TokenStream {
-        let mut out = Vec::new();
-        let mut depth: usize = 0;
-        loop {
-            match self.peek() {
-                None => break,
-                Some(TokenTree::Punct(p)) if p.as_char() == '<' => {
-                    depth += 1;
-                    out.push(self.toks[self.pos].clone());
-                    self.pos += 1;
-                }
-                Some(TokenTree::Punct(p)) if p.as_char() == '>' && depth > 0 => {
-                    depth -= 1;
-                    out.push(self.toks[self.pos].clone());
-                    self.pos += 1;
-                }
-                Some(TokenTree::Ident(i)) if i == kw && depth == 0 => break,
-                Some(_) => {
-                    out.push(self.toks[self.pos].clone());
-                    self.pos += 1;
-                }
-            }
-        }
-        out.into_iter().collect()
+    /// Collect tokens until top-level punctuation `c` (not consumed), tracking
+    /// angle-bracket depth so nested `<...>` commas/colons do not stop the
+    /// scan.
+    pub fn take_until_punct(&mut self, c: char) -> TokenStream {
+        self.take_until(|t| matches!(t, TokenTree::Punct(p) if p.as_char() == c))
+    }
+
+    /// Collect tokens until top-level identifier `kw` or punctuation `c`
+    /// (neither consumed), tracking angle-bracket depth.
+    pub fn take_until_ident_or_punct(&mut self, kw: &str, c: char) -> TokenStream {
+        self.take_until(|t| match t {
+            TokenTree::Ident(i) => i == kw,
+            TokenTree::Punct(p) => p.as_char() == c,
+            _ => false,
+        })
+    }
+
+    /// Collect tokens until the next top-level `{ ... }` brace group or
+    /// top-level identifier `kw` (neither consumed).
+    pub fn take_until_brace_or_ident(&mut self, kw: &str) -> TokenStream {
+        self.take_until(|t| match t {
+            TokenTree::Group(g) => g.delimiter() == Delimiter::Brace,
+            TokenTree::Ident(i) => i == kw,
+            _ => false,
+        })
     }
 
     /// Collect tokens until the next top-level `{ ... }` brace group (not
     /// consumed).
     pub fn take_until_brace(&mut self) -> TokenStream {
-        let mut out = Vec::new();
-        loop {
-            match self.peek() {
-                None => break,
-                Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => break,
-                Some(_) => {
-                    out.push(self.toks[self.pos].clone());
-                    self.pos += 1;
-                }
-            }
-        }
-        out.into_iter().collect()
+        self.take_until(|t| matches!(t, TokenTree::Group(g) if g.delimiter() == Delimiter::Brace))
     }
 
     /// Collect all remaining tokens.

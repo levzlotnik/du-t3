@@ -76,16 +76,63 @@
 //! }
 //! ```
 //!
-//! A compute block ending in `match` instead of an expression is rejected:
+//! Compute blocks compose: `{ let ...; match ... }` lowers onto the block's
+//! `ComputeBlock`, and the tail `match` may infer its scrutinee type from the
+//! `let`-bound variable:
+//!
+//! ```
+//! use du_t3::prelude::*;
+//! use du_t3_macros::program;
+//!
+//! program! {
+//!     zenum Mode {
+//!         Fast,
+//!         Safe,
+//!     }
+//!
+//!     zfn Flip<M: Mode::AsTrait>: Mode::AsTrait {
+//!         use Mode::intro::*;
+//!         match M as Mode::AsTrait {
+//!             Fast => Safe,
+//!             Safe => Fast,
+//!         }
+//!     }
+//!
+//!     zfn FlipTwice<M: Mode::AsTrait>: Mode::AsTrait {
+//!         {
+//!             let Once: Mode::AsTrait = Flip::Call<M>;
+//!             match Once {
+//!                 Mode::Fast => Mode::Safe,
+//!                 Mode::Safe => Mode::Fast,
+//!             }
+//!         }
+//!     }
+//! }
+//!
+//! fn assert_defeq<L: AssertEq<R>, R>() {}
+//! fn main() {
+//!     assert_defeq::<FlipTwice::Call<Mode::Fast>, Mode::Fast>();
+//! }
+//! ```
+//!
+//! A `match` on a compound expression must name its scrutinee type; omitting
+//! `as Dom::AsTrait<...>` is a spanned error:
 //!
 //! ```compile_fail
-//! du_t3_macros::program! {
-//!     zfn Bad<N: Nat::AsTrait>: Nat::AsTrait {
-//!         {
-//!             let X: Nat::AsTrait = N;
-//!             match X as Nat::AsTrait {
-//!                 Zero => Zero,
-//!             }
+//! use du_t3::prelude::*;
+//! use du_t3_macros::program;
+//!
+//! program! {
+//!     zenum Mode {
+//!         Fast,
+//!         Safe,
+//!     }
+//!
+//!     zfn Bad<M: Mode::AsTrait>: Mode::AsTrait {
+//!         use Mode::intro::*;
+//!         match Mode::Safe {
+//!             Fast => Safe,
+//!             Safe => Fast,
 //!         }
 //!     }
 //! }

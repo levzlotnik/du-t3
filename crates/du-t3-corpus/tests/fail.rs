@@ -1,7 +1,9 @@
 //! Failing-compilation corpus runner: compiles every `.rs` fixture under
 //! `tests/ui/` against the freshly built `du_t3`, `du_t3_macros`, and
 //! `du_t3_corpus` crates using the pinned `rustc` toolchain and asserts that
-//! every fixture fails with its declared error codes and diagnostic substrings.
+//! every fixture fails with its declared error codes and diagnostic substrings
+//! (`//! EXPECT_ERROR:` / `//! EXPECT_SUBSTRING:`), and that no `//! EXPECT_ABSENT:`
+//! error code appears.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -48,21 +50,32 @@ struct Expectations {
     errors: Vec<String>,
     /// Expected verbatim substrings in `rustc` stderr.
     substrings: Vec<String>,
+    /// rustc error codes that must NOT appear in `rustc` stderr (e.g. a
+    /// solver overflow that a lowering was meant to avoid).
+    absent: Vec<String>,
 }
 
-/// Parse `//! EXPECT_ERROR:` and `//! EXPECT_SUBSTRING:` directives.
+/// Parse `//! EXPECT_ERROR:`, `//! EXPECT_SUBSTRING:`, and
+/// `//! EXPECT_ABSENT:` directives.
 fn parse_expectations(src: &str) -> Expectations {
     let mut errors = Vec::new();
     let mut substrings = Vec::new();
+    let mut absent = Vec::new();
     for line in src.lines() {
         let trimmed = line.trim();
         if let Some(code) = trimmed.strip_prefix("//! EXPECT_ERROR:") {
             errors.push(code.trim().to_string());
         } else if let Some(sub) = trimmed.strip_prefix("//! EXPECT_SUBSTRING:") {
             substrings.push(sub.trim().to_string());
+        } else if let Some(code) = trimmed.strip_prefix("//! EXPECT_ABSENT:") {
+            absent.push(code.trim().to_string());
         }
     }
-    Expectations { errors, substrings }
+    Expectations {
+        errors,
+        substrings,
+        absent,
+    }
 }
 
 #[test]
@@ -161,6 +174,15 @@ fn failing_corpus() {
             if !stderr.contains(sub) {
                 failures.push(format!(
                     "{}: expected substring `{sub}` in stderr.\n--- stderr ---\n{stderr}",
+                    fixture.display()
+                ));
+            }
+        }
+        for code in &exp.absent {
+            let needle = format!("error[{code}]");
+            if stderr.contains(&needle) {
+                failures.push(format!(
+                    "{}: did not expect `{needle}` in stderr.\n--- stderr ---\n{stderr}",
                     fixture.display()
                 ));
             }

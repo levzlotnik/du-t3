@@ -159,9 +159,14 @@ comparing normalized `<Rhs as InferType>::Type` against the expected domain
 without ever hitting `E0275`), then falling back to `evaluate_obligation`:
 
 6. **`ComputeBlock` `let` bindings** — catches `let S: Mode::AsTrait = Double::Call<N>;`
-   at the `let` span (preempting plain rustc's `E0275` overflow!).
+   at the `let` span (preempting plain rustc's `E0275` overflow!), including
+   blocks whose tail is a `match` or struct literal.
 7. **Expression scrutinees** — checks `match Expr as Dom::AsTrait<...>` at the
-   `match` span.
+   `match` span. The child's `Eval` obligation is looked up on the parent's
+   clause impls and on its `_block_k` / `_struct_k` impls, so a `match` that is
+   the tail of a compute block (or sits inside a literal value) is checked too.
+   Only the scrutinee domain's point judgement (`Dom::AsTrait<...>` /
+   `TypeCheck<...>`) is treated as a DTT expectation.
 8. **`zstruct` literal field RHSs** — checks each `type Field = Rhs;` directly
    at the field span.
 9. **`zfn` arm / body return RHSs** — checks each clause's `type Out = Rhs;`

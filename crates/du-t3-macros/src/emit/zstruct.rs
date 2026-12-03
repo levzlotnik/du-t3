@@ -5,11 +5,30 @@
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{quote, quote_spanned};
 
-use crate::analyze::{app, fn_param_names};
+use crate::analyze::{app, collect_calls, dedup_obligs, fn_param_names, Oblig};
 use crate::convention::names as abi;
 use crate::diagnostics::compile_error;
-use crate::emit::{angle, emit_formation_mod, impl_head, module_allow, phantom_tuple, ts_decls};
+use crate::emit::{
+    angle, emit_formation_mod, impl_head, module_allow, phantom_tuple, ts_decls, where_obligs,
+    where_ts,
+};
 use crate::syntax::{StructItem, Zstruct};
+
+/// The explicit `where` obligations of a `zstruct`: the normalized predicates
+/// plus the callee obligations of every `Callee::Call<...>` / `Sig::Apply<...>`
+/// they mention, so a predicate naming a `zfn` call stays well-formed on each
+/// parameterized item it rides (the same pattern as `decl zfn` and `zfn`).
+fn user_where_obligs(
+    telescope: &[(Ident, TokenStream)],
+    where_preds: &[TokenStream],
+    normalized: Vec<Oblig>,
+) -> Vec<Oblig> {
+    let mut out = normalized;
+    for p in where_preds {
+        out.extend(collect_calls(p, telescope));
+    }
+    dedup_obligs(out)
+}
 
 /// Render one record item's trait-position declaration.
 fn struct_item_decl(i: &StructItem) -> TokenStream {
@@ -32,7 +51,10 @@ fn struct_item_forward(i: &StructItem) -> Result<TokenStream, (Span, String)> {
     }
 }
 
-/// Emit one `zstruct` module.
+/// Emit one `zstruct` module. An explicit `where` clause is a well-formedness
+/// precondition on the domain's parameters, so it rides on every parameterized
+/// item of the domain (formation, `Interface`, `Data`, `elim`, `AsTrait`, the
+/// impls, and the projections) and is checked at every use site.
 pub fn emit_zstruct(s: &Zstruct) -> TokenStream {
     let dom = &s.name;
     let dom_str = dom.to_string();
@@ -50,8 +72,15 @@ pub fn emit_zstruct(s: &Zstruct) -> TokenStream {
     let has_elim = app(quote! { HasElim }, &names);
     let as_trait = app(quote! { AsTrait }, &names);
     let iface_ref = app(quote! { Interface }, &names);
+    let user_obligs = match where_obligs(&s.where_preds) {
+        Ok(obligs) => obligs,
+        Err(e) => return e.into_compile_error(),
+    };
+    let user_obligs = user_where_obligs(&params, &s.where_preds, user_obligs);
+    let user_where = where_ts(&user_obligs);
 
     let i_ident = Ident::new("I", Span::call_site());
+    let elim_m_ident = Ident::new("__M", Span::call_site());
     let data_generics: Vec<(Ident, TokenStream)> = params
         .iter()
         .cloned()
@@ -74,6 +103,7 @@ pub fn emit_zstruct(s: &Zstruct) -> TokenStream {
         abi::KIND_ZSTRUCT,
         &decl,
         &names,
+        &user_where,
     );
 
     let iface_decl_items: Vec<TokenStream> = s.items.iter().map(struct_item_decl).collect();
@@ -84,24 +114,24 @@ pub fn emit_zstruct(s: &Zstruct) -> TokenStream {
             use super::*;
 
             #[doc = "The record interface: the items, as a trait."]
-            pub trait Interface #generics {
+            pub trait Interface #generics #user_where {
                 #(#iface_decl_items)*
             }
 
             #[doc = "The data carrier of a field substitution."]
-            pub struct Data<#data_decl>(::core::marker::PhantomData<fn() -> #data_tuple>);
+            pub struct Data<#data_decl>(::core::marker::PhantomData<fn() -> #data_tuple>) #user_where;
 
             #[doc = "The carrier is sealed."]
-            #data_head seal::Sealed for #data_app {}
+            #data_head seal::Sealed for #data_app #user_where {}
 
             #[doc = "The carrier passes the gate."]
-            #data_head Gate for #data_app {}
+            #data_head Gate for #data_app #user_where {}
 
             #[doc = "The carrier is a canonical Zstruct term."]
-            #data_head Dtt::IsDttTerm<Dtt::MetaKind::Zstruct> for #data_app {}
+            #data_head Dtt::IsDttTerm<Dtt::MetaKind::Zstruct> for #data_app #user_where {}
 
             #[doc = "The carrier of a substitution infers the domain type."]
-            #data_head InferType for #data_app {
+            #data_head InferType for #data_app #user_where {
                 type Type = #as_type;
             }
         }
@@ -113,13 +143,13 @@ pub fn emit_zstruct(s: &Zstruct) -> TokenStream {
             use super::*;
 
             #[doc = "The motive family over points of the domain."]
-            pub trait Motive #generics {
+            pub trait Motive #generics #user_where {
                 #[doc = "The motive's value at a point."]
                 type At<P: #has_elim>: Type;
             }
 
             #[doc = "The match arms record: the single data arm, at the interface witness."]
-            pub trait Matcher #generics {
+            pub trait Matcher #generics #user_where {
                 #[doc = "The matcher's motive."]
                 type Motive: #motive;
 
@@ -128,9 +158,9 @@ pub fn emit_zstruct(s: &Zstruct) -> TokenStream {
             }
 
             #[doc = "The eliminator: every point of the domain eliminates."]
-            pub trait HasElim #generics : Sized {
+            pub trait HasElim #generics : Sized #user_where {
                 #[doc = "The eliminator's output, checked at the motive's value on Self."]
-                type Elim<M: #matcher>: TypeCheck<<M::Motive as #motive>::At<Self>>;
+                type Elim<#elim_m_ident: #matcher>: TypeCheck<<#elim_m_ident::Motive as #motive>::At<Self>>;
             }
         }
     };
@@ -138,7 +168,7 @@ pub fn emit_zstruct(s: &Zstruct) -> TokenStream {
     let as_trait_items: Vec<TokenStream> = s.items.iter().map(struct_item_decl).collect();
     let as_trait_decl = quote_spanned! { dom.span() =>
         #[doc = "The point judgement: gate, checking judgement, eliminator, DTT term marker, and the items together."]
-        pub trait AsTrait #generics : formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::IsDttTerm<Dtt::MetaKind::Zstruct> {
+        pub trait AsTrait #generics : formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::IsDttTerm<Dtt::MetaKind::Zstruct> #user_where {
             #(#as_trait_items)*
         }
     };
@@ -152,7 +182,7 @@ pub fn emit_zstruct(s: &Zstruct) -> TokenStream {
     }
     let forward = quote! {
         #[doc = "The carrier of a substitution is the point, and the items project through the interface witness."]
-        #data_head #as_trait for #data_app {
+        #data_head #as_trait for #data_app #user_where {
             #(#forward_items)*
         }
     };
@@ -163,8 +193,8 @@ pub fn emit_zstruct(s: &Zstruct) -> TokenStream {
             use super::*;
 
             #[doc = "The carrier eliminates to its arm at the interface witness."]
-            #data_head #has_elim for #data_app {
-                type Elim<M: #matcher> = M::Data<#i_ident>;
+            #data_head #has_elim for #data_app #user_where {
+                type Elim<#elim_m_ident: #matcher> = #elim_m_ident::Data<#i_ident>;
             }
         }
     };
@@ -182,7 +212,7 @@ pub fn emit_zstruct(s: &Zstruct) -> TokenStream {
             let proj_doc = format!("The {name} projection.");
             projections.push(quote! {
                 #[doc = #proj_doc]
-                pub type #name<#proj_decl> = <#d_ident as #as_trait>::#name;
+                pub type #name<#proj_decl> #user_where = <#d_ident as #as_trait>::#name;
             });
         }
     }

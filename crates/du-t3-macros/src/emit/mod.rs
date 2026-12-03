@@ -5,10 +5,13 @@ mod zenum;
 mod zfn;
 mod zstruct;
 
-use proc_macro2::{Ident, Span, TokenStream};
+use proc_macro2::{Ident, Span, TokenStream, TokenTree};
 use quote::{quote, quote_spanned};
 
-use crate::analyze::{app, Oblig};
+use crate::analyze::{angle_end, app, dedup_obligs, leading_path, Oblig};
+use crate::convention::names;
+use crate::diagnostics::Error;
+use crate::parse::split_commas;
 use crate::syntax::Item;
 
 /// Expand every parsed surface item into Rust module tokens. An empty item
@@ -43,9 +46,30 @@ pub(crate) fn angle(decl: &TokenStream) -> TokenStream {
     }
 }
 
-/// Render `(name, bound)` pairs as `Name: Bound, ...`.
+/// Render one associated type declaration anchored at `span`: `type Name: Bound;`
+/// when the bound is non-empty, else the bare `type Name;`. An unbounded
+/// parameter (empty `bound`) must never be spelled with a dangling `: ;`.
+pub(crate) fn assoc_type_decl(name: &Ident, bound: &TokenStream, span: Span) -> TokenStream {
+    if bound.is_empty() {
+        quote_spanned! { span => type #name; }
+    } else {
+        quote_spanned! { span => type #name: #bound; }
+    }
+}
+
+/// Render `(name, bound)` pairs as `Name: Bound, ...`; an empty bound renders
+/// as the bare parameter name `Name`.
 pub(crate) fn ts_decls(entries: &[(Ident, TokenStream)]) -> TokenStream {
-    let frags: Vec<TokenStream> = entries.iter().map(|(n, b)| quote! { #n: #b }).collect();
+    let frags: Vec<TokenStream> = entries
+        .iter()
+        .map(|(n, b)| {
+            if b.is_empty() {
+                quote! { #n }
+            } else {
+                quote! { #n: #b }
+            }
+        })
+        .collect();
     quote! { #(#frags),* }
 }
 
@@ -61,6 +85,79 @@ pub(crate) fn impl_head_spanned(decl: &TokenStream, span: Span) -> TokenStream {
 /// Render `impl` or `impl<...>`.
 pub(crate) fn impl_head(decl: &TokenStream) -> TokenStream {
     impl_head_spanned(decl, Span::call_site())
+}
+
+/// Whether a predicate has a top-level (depth-zero) single `:` subject
+/// separator, i.e. is already in `Subject: Bound` form.
+fn has_subject_colon(toks: &[TokenTree]) -> bool {
+    let mut depth = 0usize;
+    for (i, t) in toks.iter().enumerate() {
+        match t {
+            TokenTree::Punct(p) if p.as_char() == '<' => depth += 1,
+            TokenTree::Punct(p) if p.as_char() == '>' && depth > 0 => depth -= 1,
+            TokenTree::Punct(p)
+                if p.as_char() == ':' && depth == 0
+                    && !matches!(toks.get(i + 1), Some(TokenTree::Punct(q)) if q.as_char() == ':')
+                    && !matches!(i.checked_sub(1).map(|j| &toks[j]), Some(TokenTree::Punct(q)) if q.as_char() == ':') =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Normalize one explicit `where` predicate into `Subject: Bound` form. Rust
+/// `where` clauses require a subject, so a bare kernel judgement
+/// `AssertEq<L, R>` — whose subject is unambiguously its first type argument —
+/// is sugar for `L: AssertEq<R>`; any other subjectless predicate is rejected.
+/// Empty argument fragments (a trailing comma, as in `AssertEq<A, B,>`) are
+/// ignored when pairing the two arguments.
+pub(crate) fn normalize_where_pred(pred: &TokenStream) -> Result<TokenStream, Error> {
+    let toks: Vec<TokenTree> = pred.clone().into_iter().collect();
+    let span = toks.first().map(|t| t.span()).unwrap_or_else(Span::call_site);
+    if has_subject_colon(&toks) {
+        return Ok(pred.clone());
+    }
+    let bare = (|| {
+        let (segs, idx) = leading_path(&toks)?;
+        if segs.last()? != names::ASSERT_EQ {
+            return None;
+        }
+        if angle_end(&toks, idx)? != toks.len() {
+            return None;
+        }
+        let inner: TokenStream = toks[idx + 1..toks.len() - 1].iter().cloned().collect();
+        let mut args: Vec<TokenStream> = split_commas(&inner)
+            .into_iter()
+            .filter(|a| !a.is_empty())
+            .collect();
+        if args.len() != 2 {
+            return None;
+        }
+        let rhs = args.pop()?;
+        let lhs = args.pop()?;
+        let path: TokenStream = toks[..idx].iter().cloned().collect();
+        Some(quote! { #lhs: #path<#rhs> })
+    })();
+    bare.ok_or_else(|| {
+        Error::new(
+            span,
+            "du_t3::program!: `where` predicates need a subject: write `Subject: Bound` (a bare `AssertEq<L, R>` is accepted as `L: AssertEq<R>`)",
+        )
+    })
+}
+
+/// Render explicit `where` predicates as (normalized) obligations.
+pub(crate) fn where_obligs(preds: &[TokenStream]) -> Result<Vec<Oblig>, Error> {
+    let mut out = Vec::new();
+    for p in preds {
+        out.push(Oblig {
+            pred: normalize_where_pred(p)?,
+        });
+    }
+    Ok(dedup_obligs(out))
 }
 
 /// Render the `PhantomData` tuple payload: `()` for 0 args, `a` for 1 arg,
@@ -86,7 +183,9 @@ pub(crate) fn module_allow() -> TokenStream {
 
 /// Emit the uniform `pub mod formation` submodule shared by `zenum`,
 /// `zstruct`, and `decl zfn`, including the `Dtt::Meta::Interface` and
-/// `Dtt::IsDtt<Dtt::MetaKind::{Kind}>` registrations on `AsType`.
+/// `Dtt::IsDtt<Dtt::MetaKind::{Kind}>` registrations on `AsType`;
+/// `where_clause` (empty or `where ...`) rides on the type former and its
+/// impls.
 pub(crate) fn emit_formation_mod(
     dom_str: &str,
     dom_span: Span,
@@ -94,6 +193,7 @@ pub(crate) fn emit_formation_mod(
     meta_kind: &str,
     decl: &TokenStream,
     names: &[TokenStream],
+    where_clause: &TokenStream,
 ) -> TokenStream {
     let as_type = app(quote! { AsType }, names);
     let head = impl_head(decl);
@@ -101,26 +201,26 @@ pub(crate) fn emit_formation_mod(
     let as_type_struct = if names.is_empty() {
         quote_spanned! { dom_span =>
             #[doc = "The type former."]
-            pub struct AsType;
+            pub struct AsType #where_clause;
         }
     } else {
         let tuple = phantom_tuple(names);
         quote_spanned! { dom_span =>
             #[doc = "The type former, parameterized by the domain type parameters."]
-            pub struct AsType<#decl>(::core::marker::PhantomData<fn() -> #tuple>);
+            pub struct AsType<#decl>(::core::marker::PhantomData<fn() -> #tuple>) #where_clause;
         }
     };
     let as_type_impl = quote_spanned! { dom_span =>
         #[doc = "The former is a type."]
-        #head Type for #as_type {}
+        #head Type for #as_type #where_clause {}
 
         #[doc = "The former carries its DTT meta-kind."]
-        #head Dtt::Meta::Interface for #as_type {
+        #head Dtt::Meta::Interface for #as_type #where_clause {
             type Kind = Dtt::MetaKind::#kind_ident;
         }
 
         #[doc = "The former registers with the uniform DTT discovery trait."]
-        #head Dtt::IsDtt<Dtt::MetaKind::#kind_ident> for #as_type {}
+        #head Dtt::IsDtt<Dtt::MetaKind::#kind_ident> for #as_type #where_clause {}
     };
     let formation_doc = format!(
         "The formation position of {dom_str}: the seal, the gate, and the type former."

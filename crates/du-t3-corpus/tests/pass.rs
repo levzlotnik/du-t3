@@ -1,8 +1,11 @@
 //! Passing end-to-end integration tests for `du-t3-corpus`, compiled as a
 //! separate downstream crate to exercise cross-crate visibility, RFC 2451
 //! orphan safety (`RevConcat`), definitional equality, runtime `zstruct`
-//! items, higher-order application, expression scrutinees, and abstract
-//! parametric checks.
+//! items, higher-order application, expression scrutinees, abstract
+//! parametric checks, inferred `match` types, composable compute-block tails,
+//! inline struct literals, unbounded / Rust-trait-bounded parameters (as
+//! compute-block captures included), an ATB-indexed `zenum` with an unbounded
+//! index, and explicit `where` clauses.
 //!
 //! Uses only the `du-t3` facade (`du_t3::setup!();` + `du_t3::program!`) and
 //! carries no crate-level `#![allow(...)]`.
@@ -323,4 +326,130 @@ fn indexed_fin_eq_expr_and_void() {
         Void::Absurd<T, V>: TypeCheck<T>,
     {
     }
+}
+
+#[test]
+fn inferred_match_types() {
+    assert_defeq::<Triple::Call<One>, Three>();
+    assert_defeq::<Triple::Call<Two>, Six>();
+    assert_defeq::<Triple::Call<Zero>, Zero>();
+
+    type List3Then0 = List::Cons<Nat::AsType, Three, List::Cons<Nat::AsType, Zero, NilNat>>;
+    assert_defeq::<PairUp::Call<List12>, List3Then0>();
+    assert_defeq::<PairUp::Call<List1>, List2>();
+    type Seven = Nat::Succ<Six>;
+    type List7Then0 = List::Cons<Nat::AsType, Seven, List::Cons<Nat::AsType, Zero, NilNat>>;
+    assert_defeq::<PairUp::Call<List34>, List7Then0>();
+    assert_defeq::<PairUp::Call<NilNat>, List::Cons<Nat::AsType, Zero, NilNat>>();
+}
+
+#[test]
+fn compute_blocks_with_match_and_literal_tails() {
+    assert_defeq::<BlockMatch::Call<Zero>, Mode::Safe>();
+    assert_defeq::<BlockMatch::Call<One>, Mode::Fast>();
+
+    assert_defeq::<Config::Tag<BlockLit::Call<Mode::Fast>>, Mode::Fast>();
+    assert_defeq::<Config::Tag<BlockLit::Call<Mode::Safe>>, Mode::Safe>();
+    assert_eq!(<BlockLit::Call<Mode::Safe> as Config::AsTrait>::MAX_RETRIES, 7);
+    assert_eq!(<BlockLit::Call<Mode::Safe> as Config::AsTrait>::label(), "block");
+
+    type Seven = Nat::Succ<Six>;
+    assert_defeq::<NestedBlocks::Call<One, Two>, Seven>();
+    assert_defeq::<NestedBlocks::Call<Zero, One>, Three>();
+}
+
+#[test]
+fn inline_struct_literals() {
+    type Full = MakeFull::Call<Unit::Tt>;
+    assert_defeq::<Config::Tag<Unbox::Call<Full>>, Mode::Safe>();
+    assert_eq!(<Unbox::Call<Full> as Config::AsTrait>::MAX_RETRIES, 2);
+    assert_eq!(<Unbox::Call<Full> as Config::AsTrait>::label(), "inline");
+    assert_defeq::<Retag::Call<Unit::Tt>, Mode::Safe>();
+    assert_defeq::<LetLit::Call<Mode::Fast>, Mode::Safe>();
+    assert_defeq::<LetLit::Call<Mode::Safe>, Mode::Fast>();
+    type Nested = Unbox::Call<HolderItem::Call<NestedLit::Call<Mode::Fast>>>;
+    assert_defeq::<Config::Tag<Nested>, Mode::Fast>();
+    assert_eq!(<Nested as Config::AsTrait>::label(), "nested");
+    assert_defeq::<ScrutLit::Call<Unit::Tt>, Mode::Fast>();
+    type EmptyBox = Unbox::Call<Boxed::Empty<Config::AsType>>;
+    assert_defeq::<Config::Tag<EmptyBox>, Mode::Fast>();
+    assert_eq!(<EmptyBox as Config::AsTrait>::MAX_RETRIES, 9);
+    assert_eq!(<EmptyBox as Config::AsTrait>::label(), "empty");
+}
+
+#[test]
+fn unbounded_and_rust_trait_bounded_parameters() {
+    type Wrapped = Wrap::Wrapped<Nat::AsType, u8>;
+    assert_defeq::<ReWrap::Call<Nat::AsType, Wrap::Pure<Nat::AsType>>, Wrap::Pure<Nat::AsType>>();
+    assert_defeq::<ReWrap::Call<Nat::AsType, Wrapped>, Wrapped>();
+    fn check_wrap_debug<T: Type, W: Wrap::AsTrait<T>>() {}
+    check_wrap_debug::<Nat::AsType, Wrapped>();
+
+    assert_defeq::<UseRingOp::Call<u32, Ring::RingNil<u32>>, Ring::RingNil<u32>>();
+    type RingOf1 = Ring::RingCons<u32, bool, Ring::RingNil<u32>>;
+    assert_defeq::<UseRingOp::Call<u32, RingOf1>, RingOf1>();
+    fn check_ring_debug<K: core::fmt::Debug, R: Ring::AsTrait<K>>() {}
+    check_ring_debug::<u32, RingOf1>();
+
+    type HolderOfBool = MakeWrapHolder::Call<u32, bool>;
+    assert_eq!(<HolderOfBool as WrapHolder::AsTrait<u32, bool>>::WIDTH, 4);
+    fn check_holder_debug<T, E: core::fmt::Debug, H: WrapHolder::AsTrait<T, E>>() {}
+    check_holder_debug::<u32, bool, HolderOfBool>();
+    let passed = <HolderOfBool as WrapHolder::AsTrait<u32, bool>>::pass_through(7u32, true);
+    assert_eq!(passed, (7u32, true));
+}
+
+#[test]
+fn explicit_where_clauses() {
+    assert_defeq::<AddZeroId::Call<One>, One>();
+    assert_defeq::<Cloned::Call<One>, Two>();
+    assert_defeq::<SumTo::Call<Two>, Three>();
+    type Cloned8 = UseMkCloned::Call<u8>;
+    assert_defeq::<Config::Tag<Cloned8>, Mode::Safe>();
+    assert_eq!(<Cloned8 as Config::AsTrait>::label(), "cloned");
+
+    type R = MakeRefined::Call<u8>;
+    assert_eq!(<R as Refined::AsTrait<u8>>::CAP, 4);
+    fn check_debug<D: core::fmt::Debug>() {}
+    check_debug::<Refined::Item<u8, R>>();
+
+    assert_defeq::<
+        Refinement::Note<Mode::Safe, MakeRefinement::Call<Unit::Tt>>,
+        Zero,
+    >();
+
+    /// `zstruct` `where` clause naming a `zfn` call (bare `AssertEq` sugar
+    /// with a trailing comma), discharged at a concrete call site.
+    type DoubledAtZero = MakeDoubled::Call<Unit::Tt>;
+    assert_defeq::<Doubled::Note<Nat::Zero, DoubledAtZero>, Zero>();
+}
+
+#[test]
+fn unbounded_captures_in_compute_blocks() {
+    type PureNat = Wrap::Pure<Nat::AsType>;
+    type RingNilU8 = Ring::RingNil<u8>;
+    assert_defeq::<BlockUnbounded::Call<Nat::AsType, u8, RingNilU8>, PureNat>();
+
+    /// The unbounded `U` and the Rust-trait-bounded `K` ride as ordinary
+    /// generic parameters of the block, so the function is abstract in both.
+    fn check_block_abstract<U, K: core::fmt::Debug, R: Ring::AsTrait<K>, W: Wrap::AsTrait<U>>() {}
+    fn block_is_pure<U, K: core::fmt::Debug, R: Ring::AsTrait<K>>()
+    where
+        BlockUnbounded::Call<U, K, R>: AssertEq<Wrap::Pure<U>>,
+    {
+    }
+    check_block_abstract::<Nat::AsType, u8, RingNilU8, PureNat>();
+    block_is_pure::<Nat::AsType, u8, RingNilU8>();
+}
+
+#[test]
+fn indexed_zenum_with_unbounded_index() {
+    type Boxed = TagBox::Tagged<Nat::AsType, Mode::AsType>;
+    assert_defeq::<TagBoxId::Call<Nat::AsType, Boxed>, Boxed>();
+
+    /// The unbounded `Tag` index is inhabited by an arbitrary type-level value.
+    fn check_box<B: TagBox::AsTrait<Nat::AsType, Tag = Mode::AsType>>() {}
+    check_box::<Boxed>();
+
+    assert_defeq::<TagBoxId::Call<Nat::AsType, TagBoxId::Call<Nat::AsType, Boxed>>, Boxed>();
 }

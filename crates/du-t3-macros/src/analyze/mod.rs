@@ -1,9 +1,10 @@
 //! Purely local, syntactic analysis utilities: type-argument detection,
 //! bottom-up call/apply obligation collection, transitive capture closure,
-//! let-binding substitution, bound rewriting, and `zenum` constructor view
-//! extraction.
+//! let-binding substitution, bound rewriting, `zenum` constructor view
+//! extraction, inline struct-literal recognition, and ATB index-bound
+//! inference.
 
-use proc_macro2::{Delimiter, Group, Ident, Punct, Spacing, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Group, Ident, Punct, Spacing, Span, TokenStream, TokenTree};
 use quote::quote;
 
 use crate::convention::names;
@@ -56,15 +57,6 @@ pub fn single_ident(ts: &TokenStream) -> Option<Ident> {
 /// Whether a parameter bound is the kernel sort `Type`.
 pub fn is_type_bound(bound: &TokenStream) -> bool {
     single_ident(bound).is_some_and(|id| id == names::TYPE)
-}
-
-/// Syntactic type-argument detection at an obligation site: filter `args` to
-/// those naming types (in-scope `Type` params or paths ending in `AsType`).
-pub fn detect_targs(args: &[TokenStream], scope: &[(Ident, TokenStream)]) -> Vec<TokenStream> {
-    args.iter()
-        .filter(|a| is_type_arg(a, scope))
-        .cloned()
-        .collect()
 }
 
 /// Whether a single argument expression denotes a `Type`: an in-scope
@@ -190,18 +182,29 @@ pub fn apply_sigma(ts: &TokenStream, sigma: &[(String, Ident)]) -> TokenStream {
     out.into_iter().collect()
 }
 
-/// Rewrite occurrences of `names` into `Self::Name` projections for
-/// associated-type telescopes (`Domain`, `Capture`, `ComputeBlock`).
+/// Rewrite occurrences of `names` into `Self::Name` projections for the
+/// `let`-bound associated types of a `ComputeBlock` (their bounds, the block's
+/// result bound, and the result body of a block tail).
+/// An identifier that is an associated-type binding *label* (immediately
+/// followed by `=`, as in `Vec::AsTrait<T, N = ...>`) is a name, not a value,
+/// and is never rewritten.
 pub fn rewrite_scope(ts: &TokenStream, names_in_scope: &[Ident]) -> TokenStream {
     if names_in_scope.is_empty() {
         return ts.clone();
     }
     fn go(toks: Vec<TokenTree>, names_in_scope: &[Ident]) -> Vec<TokenTree> {
         let mut out: Vec<TokenTree> = Vec::new();
-        for t in toks {
-            match &t {
-                TokenTree::Ident(i) if names_in_scope.iter().any(|n| n == i) => {
-                    let n = i.clone();
+        for idx in 0..toks.len() {
+            let t = &toks[idx];
+            match t {
+                TokenTree::Ident(id)
+                    if names_in_scope.iter().any(|n| n == id)
+                        && !matches!(
+                            toks.get(idx + 1),
+                            Some(TokenTree::Punct(p)) if p.as_char() == '='
+                        ) =>
+                {
+                    let n = id.clone();
                     out.extend(quote! { Self::#n });
                 }
                 TokenTree::Group(g) => {
@@ -213,7 +216,7 @@ pub fn rewrite_scope(ts: &TokenStream, names_in_scope: &[Ident]) -> TokenStream 
                     outer.set_span(g.span());
                     out.push(outer);
                 }
-                _ => out.push(t),
+                _ => out.push(t.clone()),
             }
         }
         out
@@ -830,11 +833,12 @@ pub fn fn_param_names(sig: &TokenStream) -> Result<Vec<TokenStream>, String> {
 }
 
 /// Flatten all tokens referenced inside a `match` (its scrutinee, type, arm
-/// patterns, and arm bodies) for capture analysis.
-pub fn scan_match(m: &Match) -> TokenStream {
+/// patterns, and arm bodies) for capture analysis; `ty` is the resolved
+/// scrutinee type.
+pub fn scan_match(m: &Match, ty: &TokenStream) -> TokenStream {
     let mut ts = TokenStream::new();
     ts.extend(m.scrut.clone());
-    ts.extend(m.ty.clone());
+    ts.extend(ty.clone());
     for arm in &m.arms {
         for a in &arm.args {
             match a {
@@ -852,10 +856,11 @@ pub fn scan_match(m: &Match) -> TokenStream {
 /// Flatten all tokens inside the arms and type of a `match`, excluding its
 /// scrutinee expression (used when lowering an arbitrary scrutinee expression
 /// into a fresh `__Scrut` slot so the child match does not needlessly capture
-/// variables that only appear in the outer scrutinee expression).
-pub fn scan_match_arms_and_ty(m: &Match) -> TokenStream {
+/// variables that only appear in the outer scrutinee expression); `ty` is the
+/// resolved scrutinee type.
+pub fn scan_match_arms_and_ty(m: &Match, ty: &TokenStream) -> TokenStream {
     let mut ts = TokenStream::new();
-    ts.extend(m.ty.clone());
+    ts.extend(ty.clone());
     for arm in &m.arms {
         for a in &arm.args {
             match a {
@@ -874,8 +879,8 @@ pub fn scan_match_arms_and_ty(m: &Match) -> TokenStream {
 pub fn scan_body(body: &Body) -> TokenStream {
     match body {
         Body::Expr(e) => e.clone(),
-        Body::Match(inner) => scan_match(inner),
-        Body::Lets(lets, fin) => {
+        Body::Match(inner) => scan_match(inner, &inner.ty.clone().unwrap_or_default()),
+        Body::Lets(lets, tail) => {
             let mut ts = TokenStream::new();
             for l in lets {
                 let n = &l.name;
@@ -883,7 +888,7 @@ pub fn scan_body(body: &Body) -> TokenStream {
                 let r = &l.rhs;
                 ts.extend(quote! { #n: #b = #r; });
             }
-            ts.extend(fin.clone());
+            ts.extend(scan_body(tail));
             ts
         }
         Body::StructLit(sl) => scan_struct_lit(sl),
@@ -1009,10 +1014,14 @@ pub fn ctor_view(z: &Zenum, c: &Ctor) -> Option<CtorView> {
     for arg in &c.args {
         match arg {
             Arg::Typed { name, bound } => {
+                let is_declared_param = z
+                    .params
+                    .iter()
+                    .any(|p| p.name == *name && p.bound.to_string() == bound.to_string());
                 let is_coord = if ret_parsed.is_some() {
                     ret_param_idents.contains(&name.to_string()) && coords.len() < z.params.len()
                 } else {
-                    coord_slots_left > 0 && is_type_bound(bound)
+                    coord_slots_left > 0 && (is_type_bound(bound) || is_declared_param)
                 };
                 if is_coord {
                     let clean_bound = subst_idents(bound, &binder_map);
@@ -1081,5 +1090,94 @@ pub fn ctor_view(z: &Zenum, c: &Ctor) -> Option<CtorView> {
         ret_indices,
         sigma,
         fields,
+    })
+}
+
+/// Split a `::`-separated leading identifier path at the start of `toks`,
+/// returning its segments and the index just past the path.
+pub fn leading_path(toks: &[TokenTree]) -> Option<(Vec<Ident>, usize)> {
+    let TokenTree::Ident(first) = toks.first()? else {
+        return None;
+    };
+    let mut segs = vec![first.clone()];
+    let mut idx = 1usize;
+    loop {
+        let sep = matches!(toks.get(idx), Some(TokenTree::Punct(p)) if p.as_char() == ':')
+            && matches!(toks.get(idx + 1), Some(TokenTree::Punct(p)) if p.as_char() == ':');
+        if !sep {
+            break;
+        }
+        let TokenTree::Ident(next) = toks.get(idx + 2)? else {
+            return None;
+        };
+        segs.push(next.clone());
+        idx += 3;
+    }
+    Some((segs, idx))
+}
+
+/// Index just past the `<...>` group opening at `toks[open]` (which must be
+/// `<`), or `None` when the angle brackets are unbalanced.
+pub fn angle_end(toks: &[TokenTree], open: usize) -> Option<usize> {
+    if !matches!(toks.get(open), Some(TokenTree::Punct(p)) if p.as_char() == '<') {
+        return None;
+    }
+    let mut depth = 1usize;
+    let mut j = open + 1;
+    while j < toks.len() && depth > 0 {
+        match &toks[j] {
+            TokenTree::Punct(p) if p.as_char() == '<' => depth += 1,
+            TokenTree::Punct(p) if p.as_char() == '>' => depth -= 1,
+            _ => {}
+        }
+        j += 1;
+    }
+    (depth == 0).then_some(j)
+}
+
+/// An inline struct literal `Path::AsTrait [<TArgs>]? { items }` recognized
+/// inside an expression token stream.
+pub struct InlineStructLit {
+    /// Span of the leading domain path identifier.
+    pub span: Span,
+    /// Domain path segments preceding `AsTrait`.
+    pub dom: Vec<Ident>,
+    /// Type arguments, in order.
+    pub targs: Vec<TokenStream>,
+    /// Inner tokens of the literal's brace group.
+    pub items: TokenStream,
+    /// Token index just past the literal.
+    pub end: usize,
+}
+
+/// Recognize an inline struct literal `Path::AsTrait [<TArgs>]? { items }`
+/// starting at `toks[i]`, without consuming anything.
+pub fn recognize_inline_struct_lit(toks: &[TokenTree], i: usize) -> Option<InlineStructLit> {
+    let (mut segs, mut idx) = leading_path(&toks[i..])?;
+    let last = segs.last()?.to_string();
+    if last != names::AS_TRAIT || segs.len() < 2 {
+        return None;
+    }
+    let span = segs[0].span();
+    segs.pop();
+    let mut targs = Vec::new();
+    if matches!(toks.get(i + idx), Some(TokenTree::Punct(p)) if p.as_char() == '<') {
+        let end = angle_end(&toks[i..], idx)?;
+        let inner: TokenStream = toks[i + 1..i + end - 1].iter().cloned().collect();
+        targs = split_commas(&inner);
+        idx = end;
+    }
+    let TokenTree::Group(g) = toks.get(i + idx)? else {
+        return None;
+    };
+    if g.delimiter() != Delimiter::Brace {
+        return None;
+    }
+    Some(InlineStructLit {
+        span,
+        dom: segs,
+        targs,
+        items: g.stream(),
+        end: i + idx + 1,
     })
 }

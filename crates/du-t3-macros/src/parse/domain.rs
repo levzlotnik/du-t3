@@ -1,13 +1,14 @@
 //! Parsers for domain declarations (`zenum`, `zstruct`, `decl zfn`) and
 //! shared parameter/argument lists.
 
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::{Span, TokenStream, TokenTree};
 
 use crate::diagnostics::Error;
 use crate::parse::cursor::{split_commas, Cur};
 use crate::syntax::{Arg, Ctor, DeclZfn, Param, StructItem, Zenum, Zstruct};
 
-/// Parse a `<Name: Bound, ...>` parameter list.
+/// Parse a `<Name[: Bound], ...>` parameter list; the bound may be omitted
+/// (`<T>`), yielding an empty `bound`.
 pub fn parse_params(cur: &mut Cur) -> Result<Vec<Param>, Error> {
     let span = cur.span();
     let inner = cur
@@ -17,19 +18,55 @@ pub fn parse_params(cur: &mut Cur) -> Result<Vec<Param>, Error> {
     for frag in split_commas(&inner) {
         let mut c = Cur::new(frag);
         let name = c.expect_next_ident("expected parameter name")?;
-        c.expect_punct(':', "in parameter")?;
-        let bound = c.take_rest();
-        if bound.is_empty() {
-            return Err(Error::new(c.span(), "expected parameter bound after `:`"));
-        }
+        let bound = if c.eat_punct(':') {
+            let bound = c.take_rest();
+            if bound.is_empty() {
+                return Err(Error::new(c.span(), "expected parameter bound after `:`"));
+            }
+            bound
+        } else {
+            let rest = c.take_rest();
+            if !rest.is_empty() {
+                return Err(Error::new(
+                    first_span(&rest),
+                    "expected `:` or the end of the parameter",
+                ));
+            }
+            TokenStream::new()
+        };
         params.push(Param { name, bound });
     }
     Ok(params)
 }
 
+/// Leading token span of a token stream, falling back to the call site.
+fn first_span(ts: &TokenStream) -> Span {
+    ts.clone()
+        .into_iter()
+        .next()
+        .map(|t| t.span())
+        .unwrap_or_else(Span::call_site)
+}
+
+/// Parse an optional trailing `where Pred1, Pred2, ...` clause, collecting
+/// its predicates with `take_preds` (which stops at the following item).
+pub fn parse_where(
+    cur: &mut Cur,
+    take_preds: impl FnOnce(&mut Cur) -> TokenStream,
+) -> Vec<TokenStream> {
+    if cur.eat_ident("where") {
+        split_commas(&take_preds(cur))
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
 /// Parse one constructor or match-pattern argument: `Name: Bounds` vs bare
 /// type expression. A single `:` (not `::`) after a leading identifier marks a
-/// typed argument.
+/// typed argument, whose bound must be non-empty (`Head:` alone is an error).
 pub fn parse_arg(frag: TokenStream) -> Result<Arg, Error> {
     let toks: Vec<TokenTree> = frag.clone().into_iter().collect();
     if toks.len() >= 2 {
@@ -38,6 +75,12 @@ pub fn parse_arg(frag: TokenStream) -> Result<Arg, Error> {
             matches!(toks.get(2), Some(TokenTree::Punct(p)) if p.as_char() == ':');
         if second_is_colon && !third_is_colon {
             if let TokenTree::Ident(name) = &toks[0] {
+                if toks.len() == 2 {
+                    return Err(Error::new(
+                        toks[1].span(),
+                        "expected bound after `:` in argument",
+                    ));
+                }
                 let bound: TokenStream = toks[2..].to_vec().into_iter().collect();
                 return Ok(Arg::Typed {
                     name: name.clone(),
@@ -112,7 +155,8 @@ pub fn parse_zenum(c: &mut Cur) -> Result<Zenum, Error> {
     })
 }
 
-/// Parse one `zstruct` domain.
+/// Parse one `zstruct` domain, with optional `<Params...>` and optional
+/// trailing `where` predicates.
 pub fn parse_zstruct(c: &mut Cur) -> Result<Zstruct, Error> {
     let name = c.expect_next_ident("expected zstruct name")?;
     let params = if c.peek_punct('<') {
@@ -120,6 +164,7 @@ pub fn parse_zstruct(c: &mut Cur) -> Result<Zstruct, Error> {
     } else {
         Vec::new()
     };
+    let where_preds = parse_where(c, |c| c.take_until_brace());
     let body = c.expect_brace("expected zstruct body")?;
     let mut b = Cur::new(body);
     let mut items = Vec::new();
@@ -133,22 +178,30 @@ pub fn parse_zstruct(c: &mut Cur) -> Result<Zstruct, Error> {
     Ok(Zstruct {
         name,
         params,
+        where_preds,
         items,
     })
 }
 
-/// Parse one item inside a `zstruct` body.
+/// Parse one item inside a `zstruct` body. A `type` field must declare its
+/// bound and a `const` item its type: nothing between `:` and `;` is an error.
 fn parse_struct_item(b: &mut Cur) -> Result<StructItem, Error> {
     if b.eat_ident("type") {
         let name = b.expect_next_ident("expected field name")?;
         b.expect_punct(':', "after field name")?;
         let bound = b.take_until_punct(';');
+        if bound.is_empty() {
+            return Err(Error::new(b.span(), "expected bound after `:` in zstruct item"));
+        }
         b.expect_punct(';', "after field bound")?;
         Ok(StructItem::Type { name, bound })
     } else if b.eat_ident("const") {
         let name = b.expect_next_ident("expected const name")?;
         b.expect_punct(':', "after const name")?;
         let ty = b.take_until_punct(';');
+        if ty.is_empty() {
+            return Err(Error::new(b.span(), "expected type after `:` in zstruct item"));
+        }
         b.expect_punct(';', "after const type")?;
         Ok(StructItem::Const { name, ty })
     } else if b.eat_ident("fn") {
@@ -164,7 +217,7 @@ fn parse_struct_item(b: &mut Cur) -> Result<StructItem, Error> {
     }
 }
 
-/// Parse one `decl zfn` signature.
+/// Parse one `decl zfn` signature, with an optional trailing `where` clause.
 pub fn parse_decl_zfn(c: &mut Cur) -> Result<DeclZfn, Error> {
     let name = c.expect_next_ident("expected decl zfn name")?;
     let args = if c.peek_punct('<') {
@@ -173,7 +226,16 @@ pub fn parse_decl_zfn(c: &mut Cur) -> Result<DeclZfn, Error> {
         Vec::new()
     };
     c.expect_punct(':', "before decl result type")?;
-    let ret = c.take_until_punct(';');
+    let ret = c.take_until_ident_or_punct("where", ';');
+    let where_preds = parse_where(c, |c| c.take_until_punct(';'));
     c.expect_punct(';', "after decl zfn")?;
-    Ok(DeclZfn { name, args, ret })
+    if ret.is_empty() {
+        return Err(Error::new(c.span(), "expected result type before `where`"));
+    }
+    Ok(DeclZfn {
+        name,
+        args,
+        ret,
+        where_preds,
+    })
 }

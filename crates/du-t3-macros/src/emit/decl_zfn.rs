@@ -8,7 +8,8 @@ use quote::{quote, quote_spanned};
 use crate::analyze::{app, collect_calls, dedup_obligs, is_type_bound, Oblig};
 use crate::convention::names as abi;
 use crate::emit::{
-    angle, emit_formation_mod, impl_head, module_allow, phantom_tuple, ts_decls, where_ts,
+    angle, emit_formation_mod, impl_head, module_allow, phantom_tuple, ts_decls, where_obligs,
+    where_ts,
 };
 use crate::syntax::DeclZfn;
 
@@ -55,6 +56,7 @@ pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
         abi::KIND_DECL_ZFN,
         &targ_decl,
         &targs,
+        &TokenStream::new(),
     );
 
     let i_ident = Ident::new("I", Span::call_site());
@@ -155,6 +157,13 @@ pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
         sig_obligs.extend(collect_calls(b, &telescope));
     }
     sig_obligs.extend(collect_calls(&d.ret, &telescope));
+    for p in &d.where_preds {
+        sig_obligs.extend(collect_calls(p, &telescope));
+    }
+    match where_obligs(&d.where_preds) {
+        Ok(user) => sig_obligs.extend(user),
+        Err(e) => return e.into_compile_error(),
+    }
     let sig_obligs = dedup_obligs(sig_obligs);
     let sig_where = where_ts(&sig_obligs);
 
@@ -162,7 +171,7 @@ pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
     let eval_applied = app(quote! { Eval }, &names);
     let ret = &d.ret;
     let eval_trait = quote! {
-        #[doc = "The function-space judgement: evaluation over all arguments."]
+        #[doc = "The function-space judgement: evaluation over all arguments; explicit `where` predicates ride here and check at every call site."]
         pub trait Eval #eval_generics #sig_where {
             #[doc = "The output judgement."]
             type Out: #ret;

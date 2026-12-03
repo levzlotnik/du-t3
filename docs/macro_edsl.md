@@ -19,8 +19,8 @@ crates/du-t3-macros/src/
 ├── parse/
 │   ├── mod.rs         # parse_items (top-level dispatch)
 │   ├── cursor.rs      # Angle-bracket-aware Cur with Span tracking
-│   ├── domain.rs      # parse_zenum, parse_zstruct, parse_decl_zfn, params/args
-│   └── zfn.rs         # parse_zfn, parse_match, parse_braced_body, try_struct_lit
+│   ├── domain.rs      # parse_zenum, parse_zstruct, parse_decl_zfn, params/args, where
+│   └── zfn.rs         # parse_zfn, parse_match (optional `as`), parse_braced_body, try_struct_lit
 ├── analyze/
 │   └── mod.rs         # Pure local analysis & token rewriting helpers
 └── emit/
@@ -73,7 +73,7 @@ crates/du-t3-macros/src/
                       │    │     └── emit::decl_zfn::emit_decl_zfn ──▶ pub mod Sig { ..., Lambda, Eval<AllArgs...>, Apply }
                       │    │
                       │    └── Item::Zfn(Zfn)
-                      │          ├── FnKind { sig, telescope, ret, sig_obligs, self_sig } + St { block_counter, match_counter, struct_counter }
+                      │          ├── FnKind { sig, telescope, ret, sig_obligs, user_obligs, self_sig } + St { block_counter, match_counter, struct_counter }
                       │          ├── analyze::{collect_calls, collect_self_call_args, capture_closure, subst_param, subst_lets, rewrite_scope}
                       │          └── emit::zfn::emit_zfn
                       │                ├── Direct param match ──▶ Body: Eval<...> clauses + _match_0_check
@@ -97,17 +97,19 @@ crates/du-t3-macros/src/
 Item
  ├── Zenum   { name: Ident, params: Vec<Param>, indices: Vec<Param>, ctors: Vec<Ctor> }
  │            └── Ctor { name: Ident, args: Vec<Arg>, ret: Option<TokenStream> }
- ├── Zstruct { name: Ident, params: Vec<Param>, items: Vec<StructItem> }
+ ├── Zstruct { name: Ident, params: Vec<Param>, where_preds: Vec<TokenStream>, items: Vec<StructItem> }
  │            └── StructItem::{ Type{name,bound} | Const{name,ty} | Fn{name,sig} }
- ├── DeclZfn { name: Ident, args: Vec<Param>, ret: TokenStream }
+ ├── DeclZfn { name: Ident, args: Vec<Param>, ret: TokenStream, where_preds: Vec<TokenStream> }
  └── Zfn     { name: Ident, sig: Option<Vec<Ident>>, args: Vec<Param>, ret: TokenStream,
-               uses: Vec<TokenStream>, body: Body }
+               where_preds: Vec<TokenStream>, uses: Vec<TokenStream>, body: Body }
+
+Param ::= { name: Ident, bound: TokenStream }      (* empty `bound` = omitted *)
 
 Body
  ├── Expr(TokenStream)
- ├── Match(Match { span: Span, scrut: TokenStream, ty: TokenStream, arms: Vec<Arm> })
+ ├── Match(Match { span: Span, scrut: TokenStream, ty: Option<TokenStream>, arms: Vec<Arm> })
  │          └── Arm { ctor: Vec<Ident>, args: Vec<Arg>, body: Body }
- ├── Lets(Vec<Let { name, bound, rhs }>, TokenStream)
+ ├── Lets(Vec<Let { name, bound, rhs }>, Box<Body>)   (* the tail is any body form *)
  └── StructLit(StructLit { dom: Vec<Ident>, targs: Vec<TokenStream>, items: Vec<LitItem> })
                 └── LitItem::{ Type{name,rhs} | Const{name,ty,rhs} | Fn{name,sig,body} }
 ```
@@ -124,13 +126,26 @@ The hand-rolled parser operates directly on a flat `Vec<TokenTree>` inside
   surfaces via `quote_spanned! { span => compile_error!(#msg); }` directly on
   the offending token.
 - **Angle-bracket depth tracking**:
-  - `take_until_punct(c)` and `split_commas(ts)` track `<`/`>` depth so commas
-    and colons inside nested generics never split prematurely.
-  - `take_until_ident("as")` tracks `<`/`>` depth so qualified-projection
-    scrutinees like `match <I as Pair::Interface<T1, T2>>::Fst as Nat::AsTrait`
-    stop at the outer `as` rather than the inner `as`.
+  - `take_until_punct(c)`, `take_until_ident_or_punct`, `take_until_brace`,
+    and `take_until_brace_or_ident` share one depth-aware scanner
+    (`Cur::take_until`) so commas and colons inside nested generics never
+    split prematurely, and `where` / `as` keywords inside `<...>` are ignored.
+  - `take_until_brace_or_ident("as")` stops at the outer `as` *or* the arm
+    block, so qualified-projection scrutinees like
+    `match <I as Pair::Interface<T1, T2>>::Fst as Nat::AsTrait` parse cleanly
+    and the `as ...` annotation is simply optional.
   - `take_angle()` normalizes inner closing `>` tokens to `Spacing::Alone` so
     nested `>>` never fuses into a right-shift operator.
+- **Optional parameter bounds and `where` clauses**: `parse_params` accepts
+  `Name` without `: Bound` (an empty `bound`), and `parse_where` collects the
+  predicates of an optional trailing `where` clause on `zfn`, `decl zfn`, and
+  `zstruct`. A `:` that is followed by nothing is an error wherever a bound
+  is mandatory — a parameter (`T:`), a `let` binding (`let X: = Y;`), a
+  constructor or match-pattern argument (`Head:`), and a `zstruct` item
+  (`type Tag:;`) — so no dangling `: ;` can ever reach the emitters.
+- **Composable compute blocks**: `parse_braced_body` collects `let` statements
+  and then parses the tail with the ordinary `parse_body_form`, so a block may
+  end in an expression, a `match`, a struct literal, or a nested block.
 - **Attribute skipping**: `skip_attrs()` skips `#[...]` (including `///` doc
   comments) at top-level items, `zenum` constructors, `zstruct` items, match
   arms, and struct-literal items.
@@ -151,13 +166,14 @@ All analysis functions are pure, local transformations over AST nodes and
 | Function | Input → Output | Purpose |
 |---|---|---|
 | `ctor_view` | `(&Zenum, &Ctor) → Option<CtorView>` | Separates uniform parameter coordinates from fields, desugars fresh index binders (`Tail: Vec::AsTrait<T, N = NPrev>` → `NPrev ↦ Tail::N`), resolves `ret_indices`, computes `sigma`, and rewrites `Dom::*` self-references to `super::*`. |
-| `is_type_arg` / `detect_targs` | `(&[TokenStream], scope) → Vec<TokenStream>` | Syntactically identifies `: Type` arguments for `Sig::Apply` and `_block_k::ComputeBlock`: either an in-scope `Type`-bound identifier or a path ending in `::AsType`. |
-| `collect_calls` / `collect_self_call_args` | `(&TokenStream, scope) → Vec<Oblig>` | Bottom-up (inner-first) scan finding every `Path::Call<...>` (`Callee::Body: Callee::Eval<...>`) and `Path::Apply<...>` (`F: Sig::Eval<...>`) occurrence, plus self-call argument extraction for instantiating signature obligations. |
+| `is_type_arg` | `(&TokenStream, scope) → bool` | Syntactically identifies a `: Type` argument for `Sig::Apply`: an in-scope `Type`-bound identifier or a path ending in `::AsType`. Unbounded and Rust-trait-bounded parameters are not `Type` arguments. |
+| `collect_calls` / `collect_self_call_args` | `(&TokenStream, scope) → Vec<Oblig>` | Bottom-up (inner-first) scan finding every `Path::Call<...>` (`Callee::Body: Callee::Eval<...>`) and `Path::Apply<...>` (`F: Sig::Eval<...>`) occurrence, plus self-call argument extraction for instantiating signature obligations (and explicit `where` predicates) at recursive call sites. |
 | `capture_closure` | `(&TokenStream, ambient) → Vec<(Ident, TokenStream)>` | Fixed-point transitive closure of ambient variables mentioned in a scan (including variables referenced inside bounds of captured variables), preserving declaration order. |
 | `subst_param` / `subst_idents` | `(&TokenStream, ...) → TokenStream` | Substitutes matched parameter `Param` with `Ctor<...>` and qualifies `Param::Idx` projections as `<Ctor<...> as Dom::HasElim<Params...>>::Idx` in remaining bounds. |
-| `rewrite_scope` | `(&TokenStream, &[Ident]) → TokenStream` | Rewrites in-scope term names to `Self::Name` inside `_block_k`'s `Capture` and `ComputeBlock` trait definitions. |
-| `subst_lets` | `(&TokenStream, &[Let]) → TokenStream` | Transitively substitutes earlier `let` identifiers with their right-hand sides for `ComputeBlock`'s `where`-clause (avoiding `E0275` on `Self::LetVar`). |
+| `rewrite_scope` | `(&TokenStream, &[Ident]) → TokenStream` | Rewrites `let`-bound names to `Self::Name` inside `_block_k`'s `ComputeBlock` let bounds and the result bound (and the result body of a block tail). An identifier that is an ATB binding label (`N = ...`) is a name, not a value, and is never rewritten. |
+| `subst_lets` | `(&TokenStream, &[Let]) → TokenStream` | Transitively substitutes earlier `let` identifiers with their right-hand sides for `ComputeBlock`'s `where`-clause (avoiding `E0275` on `Self::LetVar`), including the obligations of a `match` / struct-literal block tail. |
 | `split_scrut_type` | `&TokenStream → Option<ScrutType>` | Splits `Path::AsTrait<Params..., Idx [: Bound] = Value, ...>` into its domain path, positional params, and ATB index bindings. |
+| `recognize_inline_struct_lit` | `(&[TokenTree], usize) → Option<InlineStructLit>` | Recognizes an inline `Path::AsTrait [<TArgs>]? { items }` starting at a token position, without consuming anything. |
 | `fn_param_names` | `&TokenStream → Result<Vec<TokenStream>, String>` | Extracts parameter identifiers from a `zstruct` runtime `fn` signature for `AsTrait` → `Interface` forwarding. |
 
 ---
@@ -169,10 +185,38 @@ All analysis functions are pure, local transformations over AST nodes and
   (`seal::Sealed`, `Gate`, `AsType`, `impl Type`, `Dtt::IsDtt`), guaranteeing
   identical formation layout across all domains.
 - **Unified `zfn` / `zfn as Sig` lowering (`emit/zfn.rs`)**:
-  - `FnKind { sig, telescope, ret, sig_obligs, self_sig }` abstracts the header
-    and clause head (`impl Eval<...> for Body` vs. `impl Sig::Eval<...> for Body`),
-    while `lower_body`, `lower_nested_match`, `lower_block`, `lower_struct_lit`,
-    and `emit_witness` are shared identically across both forms.
+  - `FnKind { sig, telescope, ret, sig_obligs, user_obligs, self_sig }`
+    abstracts the header and clause head (`impl Eval<...> for Body` vs.
+    `impl Sig::Eval<...> for Body`), while `lower_body`,
+    `lower_nested_match`, `lower_block`, `lower_struct_lit`,
+    `rewrite_inline_struct_lits`, and `emit_witness` are shared identically
+    across both forms.
+  - `resolve_match_ty` resolves a match's scrutinee type before lowering: the
+    explicit `as ...` annotation, or the ambient bound of a bare scrutinee
+    variable (parameters, arm bindings, `let` bindings) when it is omitted.
+  - A compute block's tail is lowered with the captures and the `let` bindings
+    as its ambient scope, then spelled twice: `Self::Name` inside the result
+    body, the substituted right-hand sides in the `where`-clause. Every
+    capture rides as a generic parameter of `Capture` / `ComputeBlock` with
+    its own surface bound (`emit::ts_decls`), so unbounded and
+    Rust-trait-bounded parameters are captured exactly like bounded ones.
+  - An exhaustiveness witness on an ATB-indexed domain gives each bound index
+    a motive parameter carrying exactly the bound written on its binding
+    (`Idx: Bound = Expr`), or none when the binding omits it (`Idx = Expr`).
+    Nothing is inferred from the written value: the domain's own
+    `Motive::type Idx` declaration is what checks the binding, so an index
+    declared unbounded is bound unbounded too.
+  - `emit::assoc_type_decl` renders an associated type declaration whose
+    bound may be empty — `type Name: Bound;`, or the bare `type Name;` — and
+    is the single renderer for the `zenum` index associated types, the
+    compute-block `let` bounds, and the block result, so a dangling
+    `type Name: ;` is never emitted.
+  - Explicit `where` predicates are kept apart from telescope / return
+    obligations (`user_obligs`): they ride *every* clause, with the scrutinee
+    replaced by the arm's constructor, and are re-established at recursive
+    self-call sites. `emit::normalize_where_pred` turns a bare kernel
+    `AssertEq<L, R>` into `L: AssertEq<R>` (Rust `where` clauses need a
+    subject) and rejects any other bare predicate.
   - Per-module counter state `St` guarantees collision-free child module names
     (`_match_1`, `_match_2`, ..., `_block_0`, ..., `_struct_0`, ...).
   - Every emitted module opens with `use super::*;` so `du_t3::prelude::*` and
@@ -195,9 +239,12 @@ All analysis functions are pure, local transformations over AST nodes and
 Because `du_t3::program!` performs no cross-item lookup:
 - `Sig::Apply<...>` assumes `: Type` parameters precede the function term `F`,
   which precedes the term arguments (Type-first telescope convention).
-- Struct literals are recognized in `zfn` body and `match` arm body positions
-  (not nested inside arbitrary sub-expressions).
-- Compute blocks (`{ let ...; expr }`) must terminate in an expression rather
-  than a `match`.
+- An inferred `match` scrutinee type must be a bare in-scope variable; a
+  compound expression scrutinee must name `as Dom::AsTrait<...>`.
+- Inline struct literals are recognized in expression positions (constructor
+  and call arguments, `let` right-hand sides, literal fields, scrutinees).
+  Runtime `fn` bodies of a struct literal are never entered.
+- A `where` predicate must have a subject (`Subject: Bound`), except for the
+  bare kernel judgement `AssertEq<L, R>`.
 - Every `convention.rs` constant must stay aligned with `crates/du-t3` and
   `crates/du-t3-driver`.

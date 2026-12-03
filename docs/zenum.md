@@ -10,7 +10,7 @@ constructors inhabit the type level and support exhaustive pattern matching.
 ```ebnf
 zenum      ::= doc_attr* "zenum" Ident type_params? (":" type_params "->" "Type")? "{" ctor_list? "}"
 type_params ::= "<" param ("," param)* ","? ">"
-param      ::= Ident ":" bound
+param      ::= Ident (":" bound)?        (* the bound may be omitted: `<T>` *)
 ctor_list  ::= ctor ("," ctor)* ","?
 ctor       ::= doc_attr* Ident ("<" arg ("," arg)* ","? ">")? ("=>" ret_type)?
 arg        ::= Ident ":" bound          (* typed field or parameter coordinate *)
@@ -24,14 +24,20 @@ ret_arg    ::= type_tokens              (* positional parameter coordinate *)
 
 - **Uniform parameters vs. ATB indices**:
   - Uniform parameters `<Params...>` (left of `:`) may carry **any** bound
-    (`T: Type`, `M: Mode::AsTrait`, etc.) and remain fixed across all
-    constructors; they live on `AsType`, `AsTrait`, `HasElim`, `Motive`, and
-    `Matcher`.
+    (`T: Type`, `M: Mode::AsTrait`, `K: core::fmt::Debug`, etc.) or none at
+    all (`<T>`); they remain fixed across all constructors and live on
+    `AsType`, `AsTrait`, `HasElim`, `Motive`, and `Matcher`. Only `: Type`
+    parameters are DTT *type* arguments; an unbounded or Rust-trait-bounded
+    parameter is an ordinary generic parameter of the domain.
   - Varying indices `: <Indices...> -> Type` (right of `:`) vary per
     constructor via `=> Dom::AsTrait<Params..., Idx = Expr, ...>`. They live as
     generic parameters on `AsType<Params..., Indices...>`, as associated types
     on `HasElim<Params...>` and `Motive<Params...>`, and as GAT parameters on
-    `Matcher<Params...>::Motive<Indices...>`.
+    `Matcher<Params...>::Motive<Indices...>`. An index bound may be omitted
+    (`zenum TagBox<T: Type>: <Tag> -> Type` declares an **unbounded** index,
+    inhabited by any type-level value): its associated types then carry no
+    bound (`type Tag;`), and a `match` binds it without a bound too
+    (`Tag = B::Tag`), exactly as it was declared (see §5).
 - **Fresh index-binder sugar**:
   Inside a constructor field bound like
   `Tail: Vec::AsTrait<T, N = NPrev>`, if `NPrev` is a fresh single identifier
@@ -42,7 +48,8 @@ ret_arg    ::= type_tokens              (* positional parameter coordinate *)
   index constraints such as `L: Expr::AsTrait<T = Nat::AsType>` stay verbatim.
 - **Bare vs. typed coordinates**:
   - Writing `Nil<T>` inside `zenum List<T: Type>` reuses `T`'s bound (`Type`)
-    from the domain header automatically.
+    from the domain header automatically — also for unbounded and
+    Rust-trait-bounded parameters (`RingNil<K>` inside `zenum Ring<K: core::fmt::Debug>`).
   - Writing `Cons<S: Type, Head: TypeCheck<S>, Tail: List::AsTrait<S>> => List::AsTrait<S>`
     introduces a fresh coordinate `S` and maps `S -> T` via the explicit `=>`
     result type (`sigma` substitution).
@@ -55,6 +62,8 @@ ret_arg    ::= type_tokens              (* positional parameter coordinate *)
   recognized as recursive and receives an inductive-hypothesis parameter
   `IH_{field}` in `Matcher` and a recursive `<field as HasElim>::Elim<M>` call
   in `conv`.
+- **Ordinary Rust fields**: A field may carry a plain Rust trait bound
+  (`Wrapped<T, X: core::fmt::Debug>`); it is matched like any other field.
 - **Empty `zenum`s**: `zenum Void {}` is valid; `intro` is empty and `Matcher`
   has only `type Motive`.
 
@@ -73,12 +82,14 @@ contract:
 2. **`pub mod intro`** (+ `pub use intro::{Ctor1, Ctor2, ...};`):
    - For each constructor: `pub struct Ctor<...>`, `impl seal::Sealed`,
      `impl Gate`, and `impl InferType { type Type = AsType<ret_coords>; }`.
-3. **`pub mod elim`** (+ `pub use elim::{HasElim, Matcher, Motive};`):
-   - `pub trait Motive<Params...> { type At<P: HasElim<Params...>>: Type; }`
-   - `pub trait Matcher<Params...>`: carries `type Motive: Motive<Params...>;`
+3. **`pub mod elim`** (+ `pub use elim::{HasElim, Matcher, Motive};`) —
+   exactly three traits:
+   - `pub trait Motive<Params...> { type Idx_k: Bound_k; ... type At<P: HasElim<Params..., Idx = Self::Idx, ...>>: Type; }`
+     (an unbounded index gives a bare `type Idx_k;`)
+   - `pub trait Matcher<Params...>`: carries `type Motive<Idx...>: Motive<Params..., Idx... = Idx...>;`
      plus **one inlined GAT arm per constructor** whose parameters are all
      constructor fields first, followed by all inductive hypotheses `IH_{field}`.
-   - `pub trait HasElim<Params...>: Sized { type Elim<M: Matcher<Params...>>: TypeCheck<<M::Motive as Motive<Params...>>::At<Self>>; }`
+   - `pub trait HasElim<Params...>: Sized { type Idx_k: Bound_k; ... type Elim<M: Matcher<Params...>>: TypeCheck<<M::Motive<Self::Idx...> as Motive<Params...>>::At<Self>>; }`
 4. **Module-root point judgement**:
    - `pub trait AsTrait<Params...>: Gate + TypeCheck<AsType<Params...>> + HasElim<Params...> {}`
    - Blanket `impl<Params..., Term: Gate + TypeCheck<AsType<Params...>> + HasElim<Params...>> AsTrait<Params...> for Term {}`
@@ -137,6 +148,49 @@ When matching on a concrete specialization like `List::AsTrait<Nat::AsType>`
 `List::Matcher<Nat::AsType>::Cons`, while the actual `Eval` clause retains
 `Head: Nat::AsTrait`. (See `docs/driver.md` for how `du-t3-driver` closes
 `InferType` and checks arm-bound narrowing.)
+
+### Indexed witnesses
+
+For an ATB-indexed domain, the witness's motive is a family over the indices,
+so `Motive<Params..., Idx...>` and the matcher's `Motive<Idx...>` GAT declare one
+parameter per bound index. Each parameter carries exactly the bound written on
+the corresponding index binding — nothing is inferred from the written value:
+
+- `Idx: Bound = Expr` bounds the parameter with that `Bound`.
+- `Idx = Expr` leaves the parameter unbounded.
+
+`{Dom}::Motive` itself then checks whatever bound it declares on its own
+`type Idx` against the witness's `type Idx = Idx`, so a binding is written the
+way its index was declared. Matching `Vec::AsTrait<T, N: Nat::AsTrait = V::N>`
+emits:
+
+```rust
+#[allow(dead_code)]
+mod _match_0_check {
+    use super::*;
+
+    struct Motive<T, N>(::core::marker::PhantomData<fn() -> (T, N)>);
+    impl<T: Type, N: Nat::AsTrait> Vec::Motive<T> for Motive<T, N> {
+        type N = N;
+        type At<P: Vec::HasElim<T, N = Self::N>> = Unit::AsType;
+    }
+
+    struct Matcher<T>(::core::marker::PhantomData<fn() -> T>);
+    impl<T: Type> Vec::Matcher<T> for Matcher<T> {
+        type Motive<N: Nat::AsTrait> = Motive<T, N>;
+        type VNil = Unit::Tt;
+        type VCons<Head: TypeCheck<T>, Tail: Vec::AsTrait<T>, IH_Tail: TypeCheck<Unit::AsType>> = Unit::Tt;
+    }
+}
+```
+
+For an index declared unbounded (`zenum TagBox<T: Type>: <Tag> -> Type`, so
+`type Tag;` on `TagBox::Motive<T>`), the binding is written unbounded too —
+`match B as TagBox::AsTrait<T, Tag = B::Tag>` — and the same witness shape drops
+both bounds (`impl<T: Type, Tag> TagBox::Motive<T> for Motive<T, Tag>` and
+`type Motive<Tag> = Motive<T, Tag>;`). Writing a bounded index without its bound
+fails in the witness with `E0277`, where rustc names the declared bound
+(`required by a bound in \`Vec::Motive::N\``).
 
 ---
 
@@ -483,8 +537,9 @@ pub mod Vec {
 
 ## 5. Using a `zenum` in `match`
 
-Inside any `zfn`, a `match` explicitly names the scrutinee expression and its
-domain point judgement (`as Dom::AsTrait<TArgs...>`):
+Inside any `zfn`, a `match` names the scrutinee expression; its domain point
+judgement (`as Dom::AsTrait<TArgs...>`) may be omitted when the scrutinee is an
+in-scope variable, in which case the variable's own bound is inherited:
 
 ```rust
 du_t3::program! {
@@ -530,9 +585,53 @@ du_t3::program! {
 }
 ```
 
+### Inferred scrutinee types
+
+When the scrutinee is a bare in-scope variable — a `zfn` parameter, an
+arm-pattern binding, or a `let` binding — the `as Dom::AsTrait<...>` annotation
+can be dropped; the match inherits the variable's bound verbatim:
+
+```rust
+du_t3::program! {
+    /// `match L` inherits `L: List::AsTrait<Nat::AsType>`, and the nested
+    /// `match Tail` inherits `Tail: List::AsTrait<Nat::AsType>` from the arm.
+    zfn DoubleAll<L: List::AsTrait<Nat::AsType>>: List::AsTrait<Nat::AsType> {
+        use List::intro::*;
+        match L {
+            Nil<Nat::AsType> => Nil<Nat::AsType>,
+            Cons<Nat::AsType, Head: Nat::AsTrait, Tail: List::AsTrait<Nat::AsType>> =>
+                Cons<Nat::AsType, Double::Call<Head>, DoubleAll::Call<Tail>>,
+        }
+    }
+
+    /// Matching an arm binding: `K` is bound by the `Succ` pattern.
+    zfn IsOne<N: Nat::AsTrait>: Mode::AsTrait {
+        use Nat::intro::*;
+        use Mode::intro::*;
+        match N {
+            Zero => Safe,
+            Succ<K: Nat::AsTrait> => match K {
+                Zero => Fast,
+                Succ<J: Nat::AsTrait> => Safe,
+            },
+        }
+    }
+}
+```
+
+A compound expression still needs the explicit form (`match Double::Call<N> as
+Nat::AsTrait`); omitting it is a spanned `compile_error!`. For ATB-indexed
+domains, an inherited bound that carries no index binding (`V: Vec::AsTrait<T>`)
+does not satisfy `du-t3-driver`'s Phase 2A rule: write the index explicitly
+(`match V as Vec::AsTrait<T, N = ...>`).
+
 Pattern constructors may be written unqualified (`Zero`, `Cons`, when brought
 into scope via `use Nat::*;`) or qualified (`Nat::Zero`, `List::Cons`).
 When matching an ATB-indexed `zenum` inside `du_t3::program!`, every declared index must
-be bound via `Idx [: Bound] = Expr` (`: Bound` may be omitted when inferable
-from an in-scope variable or `...::AsType`); `du-t3-driver` enforces this rule in
-Phase 2A.
+be bound via `Idx [: Bound] = Expr`; `du-t3-driver` enforces this rule in
+Phase 2A. Write each binding the way its index was declared (§3): an index
+declared with a bound keeps it (`N: Nat::AsTrait = V::N`), and an index
+declared unbounded is bound without one (`Tag = B::Tag` for
+`zenum TagBox<T: Type>: <Tag> -> Type`). Nothing is inferred from the written
+value — `Motive`'s own `type Idx` declaration is what checks the binding — so a
+bounded index written without its bound fails in the witness with `E0277`.

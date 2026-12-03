@@ -1,23 +1,28 @@
 //! Emission for clause-functions (`zfn` and `zfn as Sig`) under the
 //! `Body: Eval<AllArgs...>` ABI: direct clauses, pattern matches (including
-//! ATB-indexed `zenum` matches, arbitrary scrutinee expressions, and nested
-//! matches), `ComputeBlock` `let`-telescopes, `_struct_k` struct-literal
-//! carriers, and `Unit`-motive `Matcher` exhaustiveness witnesses.
+//! ATB-indexed `zenum` matches, arbitrary scrutinee expressions, inferred
+//! scrutinee types, and nested matches), `ComputeBlock` `let`-telescopes with
+//! composable tails, `_struct_k` struct-literal carriers (both whole-body and
+//! inline in expressions), explicit `where` predicates, and `Unit`-motive
+//! `Matcher` exhaustiveness witnesses.
 
-use proc_macro2::{Ident, Span, TokenStream};
+use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream, TokenTree};
 use quote::{format_ident, quote, quote_spanned};
 
 use crate::analyze::{
-    app, astrait_to_astype, capture_closure, collect_calls, collect_self_call_args, dedup_obligs,
-    detect_targs, find_typecheck_arg, has_astrait, has_interface, is_type_arg, is_type_bound,
-    path_ts, rewrite_scope, scan_match, scan_match_arms_and_ty, scan_struct_lit,
-    scrut_has_elim_no_atbs, single_ident, split_pat_args, split_scrut_type, strip_scrut_atb_bounds,
-    subst_lets, subst_param, token_occurs, Oblig, ScrutType,
+    app, astrait_to_astype, capture_closure, collect_calls, collect_self_call_args,
+    dedup_obligs, find_typecheck_arg, has_astrait, has_interface, is_type_bound, path_ts,
+    recognize_inline_struct_lit, rewrite_scope, scan_body, scan_match, scan_match_arms_and_ty,
+    scan_struct_lit, scrut_has_elim_no_atbs, single_ident, split_pat_args, split_scrut_type,
+    strip_scrut_atb_bounds, subst_lets, subst_param, token_occurs, Oblig, ScrutType,
 };
+use crate::convention::names;
 use crate::diagnostics::{compile_error, Error};
 use crate::emit::{
-    angle, impl_head, impl_head_spanned, module_allow, phantom_tuple, ts_decls, where_ts,
+    angle, assoc_type_decl, impl_head, impl_head_spanned, module_allow, phantom_tuple, ts_decls,
+    where_obligs, where_ts,
 };
+use crate::parse::parse_lit_items;
 use crate::syntax::{Arm, Body, Let, LitItem, Match, StructLit, Zfn};
 
 /// Extract the leading token span of a `TokenStream`, falling back to `fallback`.
@@ -33,14 +38,14 @@ fn body_span(b: &Body, fallback: Span) -> Span {
     match b {
         Body::Expr(e) => first_span(e, fallback),
         Body::Match(m) => m.span,
-        Body::Lets(lets, fin) => lets
+        Body::Lets(lets, tail) => lets
             .first()
-            .map_or_else(|| first_span(fin, fallback), |l| l.span),
+            .map_or_else(|| body_span(tail, fallback), |l| l.span),
         Body::StructLit(sl) => sl.span,
     }
 }
 
-/// Collect signature obligations from parameter bounds and return bound.
+/// Collect signature obligations from parameter bounds and the return bound.
 fn collect_sig_obligs(telescope: &[(Ident, TokenStream)], ret: &TokenStream) -> Vec<Oblig> {
     let mut out = Vec::new();
     for (_, b) in telescope {
@@ -48,6 +53,20 @@ fn collect_sig_obligs(telescope: &[(Ident, TokenStream)], ret: &TokenStream) -> 
     }
     out.extend(collect_calls(ret, telescope));
     dedup_obligs(out)
+}
+
+/// The explicit `where` obligations of a `zfn`: the normalized predicates plus
+/// the callee obligations of every call they mention (those calls must be
+/// well-formed wherever the predicates ride, including each match clause).
+fn user_where_obligs(
+    telescope: &[(Ident, TokenStream)],
+    where_preds: &[TokenStream],
+) -> Result<Vec<Oblig>, Error> {
+    let mut out = where_obligs(where_preds)?;
+    for p in where_preds {
+        out.extend(collect_calls(p, telescope));
+    }
+    Ok(dedup_obligs(out))
 }
 
 /// Emit the uniform `Dtt::Meta::Interface` + `Dtt::IsDtt<Dtt::MetaKind::Zfn>`
@@ -173,10 +192,69 @@ struct FnKind {
     telescope: Vec<(Ident, TokenStream)>,
     /// Declared result bound.
     ret: TokenStream,
-    /// Obligations from this module's own parameter and return bounds.
+    /// Obligations derived from this module's own parameter and return bounds
+    /// (callee calls in the signature).
     sig_obligs: Vec<Oblig>,
+    /// Explicit user `where` predicates of the top-level `zfn`, together with
+    /// the callee obligations of the calls they mention (empty for minted
+    /// child modules, whose callers already carry them). Unlike telescope and
+    /// return obligations they always ride each clause, in scrutinee-substituted
+    /// form, so the predicates stay well-formed there.
+    user_obligs: Vec<Oblig>,
     /// Enclosing top-level `zfn` signature for self-call obligation instantiation.
     self_sig: SelfSig,
+}
+
+impl FnKind {
+    /// All signature obligations (derived, then explicit), deduplicated.
+    fn all_sig_obligs(&self) -> Vec<Oblig> {
+        let mut all = self.sig_obligs.clone();
+        all.extend(self.user_obligs.iter().cloned());
+        dedup_obligs(all)
+    }
+}
+
+/// Resolve the scrutinee type of a `match`: the explicit `as ...` type, or
+/// the ambient bound of a bare scrutinee variable when `as ...` is omitted.
+fn resolve_match_ty(
+    m: &Match,
+    ambient: &[(Ident, TokenStream)],
+) -> Result<TokenStream, Error> {
+    if let Some(ty) = &m.ty {
+        return Ok(ty.clone());
+    }
+    let Some(id) = single_ident(&m.scrut) else {
+        return Err(Error::new(
+            first_span(&m.scrut, m.span),
+            "du_t3::program!: `match` on an expression requires an explicit scrutinee type: write `match <expr> as Dom::AsTrait<...>`",
+        ));
+    };
+    let Some((_, bound)) = ambient.iter().find(|(n, _)| n == &id) else {
+        return Err(Error::new(
+            id.span(),
+            format!(
+                "du_t3::program!: cannot infer the scrutinee type of `{id}` (it is not an in-scope variable); write `match {id} as Dom::AsTrait<...>`"
+            ),
+        ));
+    };
+    if bound.is_empty() {
+        return Err(Error::new(
+            id.span(),
+            format!(
+                "du_t3::program!: cannot infer match scrutinee type for unbounded variable `{id}`; write `match {id} as Dom::AsTrait<...>`"
+            ),
+        ));
+    }
+    if split_scrut_type(bound).is_none() {
+        return Err(Error::new(
+            id.span(),
+            format!(
+                "du_t3::program!: cannot infer the scrutinee type of `{id}` from its bound `{}`, which is not `Domain::AsTrait<...>`; write `match {id} as Dom::AsTrait<...>`",
+                bound.to_string()
+            ),
+        ));
+    }
+    Ok(bound.clone())
 }
 
 /// Emit one `zfn` or `zfn as Sig` module.
@@ -187,28 +265,39 @@ pub fn emit_zfn(f: &Zfn) -> TokenStream {
         .map(|p| (p.name.clone(), p.bound.clone()))
         .collect();
     let sig_obligs = collect_sig_obligs(&telescope, &f.ret);
-    let self_sig = SelfSig::from_zfn(&f.name, &telescope, &sig_obligs);
+    let user_obligs = match user_where_obligs(&telescope, &f.where_preds) {
+        Ok(obligs) => obligs,
+        Err(e) => return e.into_compile_error(),
+    };
+    let mut all_obligs = sig_obligs.clone();
+    all_obligs.extend(user_obligs.iter().cloned());
+    let self_sig = SelfSig::from_zfn(&f.name, &telescope, &dedup_obligs(all_obligs));
     let kind = FnKind {
         sig: f.sig.clone(),
         telescope: telescope.clone(),
         ret: f.ret.clone(),
         sig_obligs,
+        user_obligs,
         self_sig,
     };
     if let Body::Match(m) = &f.body {
         if let Some(id) = single_ident(&m.scrut) {
             if let Some(scrut_slot) = telescope.iter().position(|(n, _)| *n == id) {
-                let atb_names = split_scrut_type(&m.ty)
+                let ty = match resolve_match_ty(m, &telescope) {
+                    Ok(ty) => ty,
+                    Err(e) => return e.into_compile_error(),
+                };
+                let atb_names = split_scrut_type(&ty)
                     .map(|st| st.atbs.iter().map(|a| a.name.to_string()).collect::<Vec<_>>())
                     .unwrap_or_default();
                 let meta = top_zfn_meta(&f.sig, Some(scrut_slot), &atb_names);
-                return emit_match_module(&f.name, &kind, Some(scrut_slot), m, 0, &f.uses, &meta);
+                return emit_match_module(&f.name, &kind, Some(scrut_slot), m, &ty, 0, &f.uses, &meta);
             }
         }
     }
     let header = match &f.sig {
         Some(_) => zfn_as_header_items(&kind, f.name.span()),
-        None => zfn_header_items(&kind.telescope, &kind.ret, &kind.sig_obligs),
+        None => zfn_header_items(&kind.telescope, &kind.ret, &kind.all_sig_obligs()),
     };
     let mut st = St::new();
     let (out, body_obligs, mods) = match lower_body(&f.body, &kind, &telescope, &kind.ret, &mut st)
@@ -217,6 +306,7 @@ pub fn emit_zfn(f: &Zfn) -> TokenStream {
         Err(e) => return e.into_compile_error(),
     };
     let mut obligs = kind.sig_obligs.clone();
+    obligs.extend(kind.user_obligs.iter().cloned());
     obligs.extend(body_obligs);
     let obligs = dedup_obligs(obligs);
     let bspan = body_span(&f.body, f.name.span());
@@ -259,13 +349,13 @@ pub fn emit_zfn(f: &Zfn) -> TokenStream {
 fn zfn_header_items(
     telescope: &[(Ident, TokenStream)],
     ret: &TokenStream,
-    sig_obligs: &[Oblig],
+    obligs: &[Oblig],
 ) -> TokenStream {
     let decl = ts_decls(telescope);
     let arg_names: Vec<TokenStream> = telescope.iter().map(|(n, _)| quote! { #n }).collect();
     let eval_generics = angle(&decl);
     let eval_applied = app(quote! { Eval }, &arg_names);
-    let sig_where = where_ts(sig_obligs);
+    let sig_where = where_ts(obligs);
     quote! {
         #[doc = "The canonical clause-function body marker."]
         pub struct Body;
@@ -312,7 +402,7 @@ fn zfn_as_header_items(kind: &FnKind, span: Span) -> TokenStream {
     let arg_names: Vec<TokenStream> = telescope.iter().map(|(n, _)| quote! { #n }).collect();
     let all_decls = ts_decls(telescope);
     let all_generics = angle(&all_decls);
-    let sig_where = where_ts(&kind.sig_obligs);
+    let sig_where = where_ts(&kind.all_sig_obligs());
 
     let iface_ref = app(quote! { #sig::Interface }, &targs);
     let lam_args: Vec<TokenStream> = targs
@@ -418,27 +508,36 @@ fn wrap_zfn_module(
 
 /// Emit a module owning the clauses of one match (the `zfn` module itself for
 /// match 0, or a `_match_k` child module for nested / expression-scrutinee
-/// matches).
+/// matches); `scrut_ty` is the resolved scrutinee type.
+#[allow(clippy::too_many_arguments)]
 fn emit_match_module(
     module: &Ident,
     kind: &FnKind,
     scrut_slot: Option<usize>,
     m: &Match,
+    scrut_ty: &TokenStream,
     match_idx: usize,
     uses: &[TokenStream],
     meta: &str,
 ) -> TokenStream {
     let header = match &kind.sig {
         Some(_) => zfn_as_header_items(kind, module.span()),
-        None => zfn_header_items(&kind.telescope, &kind.ret, &kind.sig_obligs),
+        None => zfn_header_items(&kind.telescope, &kind.ret, &kind.all_sig_obligs()),
     };
-    let witness = emit_witness(m, match_idx, scrut_slot, &kind.telescope, &kind.sig_obligs);
+    let witness = emit_witness(
+        m,
+        match_idx,
+        scrut_slot,
+        &kind.telescope,
+        scrut_ty,
+        &kind.all_sig_obligs(),
+    );
 
     let mut st = St::new();
     let mut clauses: Vec<TokenStream> = Vec::new();
     let mut child_mods: Vec<TokenStream> = Vec::new();
     for (i, arm) in m.arms.iter().enumerate() {
-        let clause = match emit_clause(kind, scrut_slot, &m.ty, m.span, arm, &mut st, &mut child_mods)
+        let clause = match emit_clause(kind, scrut_slot, scrut_ty, m.span, arm, &mut st, &mut child_mods)
         {
             Ok(c) => c,
             Err(e) => e.into_compile_error(),
@@ -575,6 +674,13 @@ fn emit_clause(
             obligs.push(ob.clone());
         }
     }
+    for ob in &kind.user_obligs {
+        let pred = match &scrut_ident_name {
+            Some(sn) => subst_param(&ob.pred, sn, &ctor_app, Some(&dom_has_elim_base)),
+            None => ob.pred.clone(),
+        };
+        obligs.push(Oblig { pred });
+    }
     obligs.extend(body_obligs);
     let obligs = dedup_obligs(obligs);
 
@@ -598,7 +704,8 @@ fn emit_clause(
 
 /// Lower any body form (expression, nested or expression-scrutinee match,
 /// `let` compute block, or struct literal) to `(output_expr, obligations,
-/// child_modules)`.
+/// child_modules)`. Inline struct literals inside expressions are minted as
+/// sibling `_struct_k` carrier modules here.
 fn lower_body(
     b: &Body,
     kind: &FnKind,
@@ -608,21 +715,70 @@ fn lower_body(
 ) -> Result<(TokenStream, Vec<Oblig>, Vec<TokenStream>), Error> {
     match b {
         Body::Expr(e) => {
-            let mut obligs = kind.self_sig.instantiate_self_calls(e);
-            obligs.extend(collect_calls(e, ambient));
-            Ok((e.clone(), dedup_obligs(obligs), Vec::new()))
+            let (e, mut obligs, mods) = rewrite_inline_struct_lits(e, ambient, &kind.self_sig, st)?;
+            let mut all = kind.self_sig.instantiate_self_calls(&e);
+            all.extend(collect_calls(&e, ambient));
+            all.extend(obligs.drain(..));
+            Ok((e, dedup_obligs(all), mods))
         }
         Body::Match(inner) => lower_nested_match(inner, kind, ambient, ret_bound, st),
-        Body::Lets(lets, fin) => {
+        Body::Lets(lets, tail) => {
             if lets.is_empty() {
-                let mut obligs = kind.self_sig.instantiate_self_calls(fin);
-                obligs.extend(collect_calls(fin, ambient));
-                return Ok((fin.clone(), dedup_obligs(obligs), Vec::new()));
+                return lower_body(tail, kind, ambient, ret_bound, st);
             }
-            Ok(lower_block(lets, fin, ambient, ret_bound, &kind.self_sig, st))
+            lower_block(lets, tail, kind, ambient, ret_bound, st)
         }
-        Body::StructLit(sl) => Ok(lower_struct_lit(sl, ambient, &kind.self_sig, st)),
+        Body::StructLit(sl) => lower_struct_lit(sl, ambient, &kind.self_sig, st),
     }
+}
+
+/// Rewrite every inline struct literal `Dom::AsTrait [<TArgs>]? { ... }` inside
+/// expression `ts` into `Dom::Data<TArgs..., _struct_k::Carrier<Caps...>>`,
+/// minting the carrier modules and returning their `Carrier: Interface`
+/// obligations. Brace groups that are not struct literals (notably `fn` bodies
+/// of an already-parsed struct literal) are never entered.
+fn rewrite_inline_struct_lits(
+    ts: &TokenStream,
+    ambient: &[(Ident, TokenStream)],
+    self_sig: &SelfSig,
+    st: &mut St,
+) -> Result<(TokenStream, Vec<Oblig>, Vec<TokenStream>), Error> {
+    let toks: Vec<TokenTree> = ts.clone().into_iter().collect();
+    let mut out: Vec<TokenTree> = Vec::new();
+    let mut obligs: Vec<Oblig> = Vec::new();
+    let mut mods: Vec<TokenStream> = Vec::new();
+    let mut i = 0usize;
+    while i < toks.len() {
+        if let Some(rec) = recognize_inline_struct_lit(&toks, i) {
+            let items = parse_lit_items(rec.items)?;
+            let sl = StructLit {
+                span: rec.span,
+                dom: rec.dom,
+                targs: rec.targs,
+                items,
+            };
+            let (data, o, m) = lower_struct_lit(&sl, ambient, self_sig, st)?;
+            let data_toks: Vec<TokenTree> = data.into_iter().collect();
+            out.extend(data_toks);
+            obligs.extend(o);
+            mods.extend(m);
+            i = rec.end;
+            continue;
+        }
+        match &toks[i] {
+            TokenTree::Group(g) if g.delimiter() != Delimiter::Brace => {
+                let (inner, o, m) = rewrite_inline_struct_lits(&g.stream(), ambient, self_sig, st)?;
+                let mut outer = TokenTree::Group(Group::new(g.delimiter(), inner));
+                outer.set_span(g.span());
+                out.push(outer);
+                obligs.extend(o);
+                mods.extend(m);
+            }
+            _ => out.push(toks[i].clone()),
+        }
+        i += 1;
+    }
+    Ok((out.into_iter().collect(), obligs, mods))
 }
 
 /// Lower a nested match or a match whose scrutinee is an arbitrary expression
@@ -639,7 +795,8 @@ fn lower_nested_match(
     st.match_counter = k;
     let module = format_ident!("_match_{}", k);
 
-    let scrut_parsed = split_scrut_type(&inner.ty).ok_or_else(|| {
+    let scrut_ty = resolve_match_ty(inner, ambient)?;
+    let scrut_parsed = split_scrut_type(&scrut_ty).ok_or_else(|| {
         Error::new(
             inner.span,
             "du_t3::program!: scrutinee type must be `Domain::AsTrait<...>`",
@@ -659,9 +816,9 @@ fn lower_nested_match(
     let ambient_ident = single_ident(&inner.scrut)
         .filter(|id| ambient.iter().any(|(n, _)| n == id));
 
-    let (telescope, scrut_slot, out_args, mut obligs, match_meta) = match ambient_ident {
+    let (telescope, scrut_slot, out_args, mut obligs, scrut_mods, match_meta) = match ambient_ident {
         Some(scrut_id) => {
-            let mut scan = scan_match(inner);
+            let mut scan = scan_match(inner, &scrut_ty);
             scan.extend(ret_bound.clone());
             scan.extend(quote! { #scrut_id });
             let telescope = capture_closure(&scan, ambient);
@@ -679,12 +836,15 @@ fn lower_nested_match(
             let meta = format!(
                 "kind=match;mode=nested;scrut={scrut_id};scrut_slot={scrut_slot}{atb_suffix}"
             );
-            (telescope, scrut_slot, out_args, Vec::new(), meta)
+            (telescope, scrut_slot, out_args, Vec::new(), Vec::new(), meta)
         }
         None => {
-            let mut scrut_obligs = kind.self_sig.instantiate_self_calls(&inner.scrut);
-            scrut_obligs.extend(collect_calls(&inner.scrut, ambient));
-            let mut scan = scan_match_arms_and_ty(inner);
+            let (scrut, mut scrut_obligs, scrut_mods) =
+                rewrite_inline_struct_lits(&inner.scrut, ambient, &kind.self_sig, st)?;
+            let mut tail_obligs = kind.self_sig.instantiate_self_calls(&scrut);
+            tail_obligs.extend(collect_calls(&scrut, ambient));
+            scrut_obligs.append(&mut tail_obligs);
+            let mut scan = scan_match_arms_and_ty(inner, &scrut_ty);
             scan.extend(ret_bound.clone());
             let mut telescope = capture_closure(&scan, ambient);
             let scrut_param = Ident::new("__Scrut", inner.span);
@@ -693,12 +853,12 @@ fn lower_nested_match(
             let scrut_slot = telescope.len();
             let stripped_ty = strip_scrut_atb_bounds(&scrut_parsed);
             telescope.push((scrut_param, stripped_ty));
-            out_args.push(inner.scrut.clone());
-            let scrut_str = inner.scrut.to_string().replace(['\n', ';'], " ");
+            out_args.push(scrut.clone());
+            let scrut_str = scrut.to_string().replace(['\n', ';'], " ");
             let meta = format!(
                 "kind=match;mode=expr_scrut;scrut={scrut_str};scrut_slot={scrut_slot}{atb_suffix}"
             );
-            (telescope, scrut_slot, out_args, scrut_obligs, meta)
+            (telescope, scrut_slot, out_args, scrut_obligs, scrut_mods, meta)
         }
     };
 
@@ -708,6 +868,7 @@ fn lower_nested_match(
         telescope: telescope.clone(),
         ret: ret_bound.clone(),
         sig_obligs: inner_sig_obligs,
+        user_obligs: Vec::new(),
         self_sig: kind.self_sig.clone(),
     };
     let module_ts = emit_match_module(
@@ -715,6 +876,7 @@ fn lower_nested_match(
         &inner_kind,
         Some(scrut_slot),
         inner,
+        &scrut_ty,
         k,
         &[],
         &match_meta,
@@ -724,17 +886,21 @@ fn lower_nested_match(
     obligs.push(Oblig {
         pred: quote! { #module::Body: #ev },
     });
-    Ok((out, dedup_obligs(obligs), vec![module_ts]))
+    let mut mods = scrut_mods;
+    mods.push(module_ts);
+    Ok((out, dedup_obligs(obligs), mods))
 }
 
 /// Lower a struct literal into an anonymous `_struct_k` carrier module and
-/// evaluate to `Dom::Data<TArgs..., _struct_k::Carrier<Caps...>>`.
+/// evaluate to `Dom::Data<TArgs..., _struct_k::Carrier<Caps...>>`. Inline
+/// struct literals nested in the literal's `type` / `const` values are minted
+/// as further sibling carriers (runtime `fn` bodies are never entered).
 fn lower_struct_lit(
     sl: &StructLit,
     ambient: &[(Ident, TokenStream)],
     self_sig: &SelfSig,
     st: &mut St,
-) -> (TokenStream, Vec<Oblig>, Vec<TokenStream>) {
+) -> Result<(TokenStream, Vec<Oblig>, Vec<TokenStream>), Error> {
     let k = st.struct_counter;
     st.struct_counter = k + 1;
     let module = format_ident!("_struct_{}", k);
@@ -743,16 +909,47 @@ fn lower_struct_lit(
     let caps = capture_closure(&scan, ambient);
 
     let mut rhs_obligs: Vec<Oblig> = Vec::new();
+    let mut mods: Vec<TokenStream> = Vec::new();
+    let mut items: Vec<LitItem> = Vec::new();
     for item in &sl.items {
-        let rhs = match item {
-            LitItem::Type { rhs, .. } => rhs,
-            LitItem::Const { rhs, .. } => rhs,
-            LitItem::Fn { body, .. } => body,
-        };
-        rhs_obligs.extend(self_sig.instantiate_self_calls(rhs));
-        rhs_obligs.extend(collect_calls(rhs, ambient));
+        match item {
+            LitItem::Type { name, rhs } => {
+                let (rhs, mut o, mut m) = rewrite_inline_struct_lits(rhs, ambient, self_sig, st)?;
+                rhs_obligs.append(&mut o);
+                mods.append(&mut m);
+                rhs_obligs.extend(self_sig.instantiate_self_calls(&rhs));
+                rhs_obligs.extend(collect_calls(&rhs, ambient));
+                items.push(LitItem::Type {
+                    name: name.clone(),
+                    rhs,
+                });
+            }
+            LitItem::Const { name, ty, rhs } => {
+                let (rhs, mut o, mut m) = rewrite_inline_struct_lits(rhs, ambient, self_sig, st)?;
+                rhs_obligs.append(&mut o);
+                mods.append(&mut m);
+                rhs_obligs.extend(self_sig.instantiate_self_calls(&rhs));
+                rhs_obligs.extend(collect_calls(&rhs, ambient));
+                items.push(LitItem::Const {
+                    name: name.clone(),
+                    ty: ty.clone(),
+                    rhs,
+                });
+            }
+            LitItem::Fn { body, .. } => {
+                rhs_obligs.extend(self_sig.instantiate_self_calls(body));
+                rhs_obligs.extend(collect_calls(body, ambient));
+                items.push(item.clone());
+            }
+        }
     }
     let rhs_obligs = dedup_obligs(rhs_obligs);
+    let sl = StructLit {
+        span: sl.span,
+        dom: sl.dom.clone(),
+        targs: sl.targs.clone(),
+        items,
+    };
 
     let cap_names: Vec<TokenStream> = caps.iter().map(|(n, _)| quote! { #n }).collect();
     let dom = path_ts(&sl.dom);
@@ -766,10 +963,12 @@ fn lower_struct_lit(
         pred: quote! { #carrier: #iface },
     };
 
-    let module_ts = emit_struct_module(&module, sl, &caps, &rhs_obligs);
+    let module_ts = emit_struct_module(&module, &sl, &caps, &rhs_obligs);
     let mut obligs = rhs_obligs;
     obligs.push(iface_oblig);
-    (data, dedup_obligs(obligs), vec![module_ts])
+    let mut all_mods = mods;
+    all_mods.push(module_ts);
+    Ok((data, dedup_obligs(obligs), all_mods))
 }
 
 /// Emit one `_struct_k` carrier module.
@@ -835,133 +1034,145 @@ fn emit_struct_module(
     }
 }
 
-/// Lower a `let` compute block into a `_block_k` module.
+/// Lower a `let` compute block into a `_block_k` module whose result form
+/// (`tail`) may be an expression, a `match`, a struct literal, or a nested
+/// block.
+///
+/// Inside `impl ComputeBlock for LocalCapture<Caps...>` the captures are the
+/// impl's own generic parameters (spelled bare) and the `let` bindings are the
+/// associated types `Self::Name`. The tail is therefore lowered with the
+/// captures and the `let` bindings as its ambient scope, and then spelled
+/// twice: the result body keeps `Self::Name`, while the `where`-clause
+/// obligations substitute each `let` name by its (rewritten) right-hand side
+/// (referencing `Self::Name` in an impl's own `where`-clause triggers
+/// `E0275`).
 fn lower_block(
     lets: &[Let],
-    fin: &TokenStream,
+    tail: &Body,
+    kind: &FnKind,
     ambient: &[(Ident, TokenStream)],
     ret: &TokenStream,
-    self_sig: &SelfSig,
     st: &mut St,
-) -> (TokenStream, Vec<Oblig>, Vec<TokenStream>) {
+) -> Result<(TokenStream, Vec<Oblig>, Vec<TokenStream>), Error> {
     let mut scan = TokenStream::new();
     for l in lets {
         let b = &l.bound;
         let r = &l.rhs;
         scan.extend(quote! { #b #r });
     }
-    scan.extend(fin.clone());
+    scan.extend(scan_body(tail));
     scan.extend(ret.clone());
 
     let caps = capture_closure(&scan, ambient);
+    let let_names: Vec<Ident> = lets.iter().map(|l| l.name.clone()).collect();
+
+    let mut inner_ambient: Vec<(Ident, TokenStream)> = caps.clone();
+    inner_ambient.extend(lets.iter().map(|l| (l.name.clone(), l.bound.clone())));
 
     let mut obligs: Vec<Oblig> = Vec::new();
+    let mut mods: Vec<TokenStream> = Vec::new();
+    let mut lets_sub: Vec<Let> = Vec::new();
+    let mut inline_obligs: Vec<Oblig> = Vec::new();
     for l in lets {
-        let rhs_sub = subst_lets(&l.rhs, lets);
-        obligs.extend(self_sig.instantiate_self_calls(&rhs_sub));
+        let (rhs, o, mut inline_mods) =
+            rewrite_inline_struct_lits(&l.rhs, &inner_ambient, &kind.self_sig, st)?;
+        mods.append(&mut inline_mods);
+        let rhs_sub = subst_lets(&rhs, &lets_sub);
+        obligs.extend(kind.self_sig.instantiate_self_calls(&rhs_sub));
         obligs.extend(collect_calls(&rhs_sub, ambient));
+        lets_sub.push(Let {
+            span: l.span,
+            name: l.name.clone(),
+            bound: l.bound.clone(),
+            rhs,
+        });
+        inline_obligs.extend(o);
     }
-    let fin_sub = subst_lets(fin, lets);
-    obligs.extend(self_sig.instantiate_self_calls(&fin_sub));
-    obligs.extend(collect_calls(&fin_sub, ambient));
+    for ob in inline_obligs {
+        obligs.push(Oblig {
+            pred: subst_lets(&ob.pred, &lets_sub),
+        });
+    }
+
+    let (tail_out, tail_obligs, mut tail_mods) =
+        lower_body(tail, kind, &inner_ambient, ret, st)?;
+    mods.append(&mut tail_mods);
+    let tail_body = rewrite_scope(&tail_out, &let_names);
+    for ob in tail_obligs {
+        obligs.push(Oblig {
+            pred: subst_lets(&ob.pred, &lets_sub),
+        });
+    }
     let obligs = dedup_obligs(obligs);
 
     let k = st.block_counter;
     st.block_counter = k + 1;
     let module = format_ident!("_block_{}", k);
 
-    let module_ts = emit_block_module(&module, &caps, lets, fin, ret, &obligs);
+    let module_ts = emit_block_module(&module, &caps, &lets_sub, &tail_body, ret, &obligs);
 
     let cap_names: Vec<TokenStream> = caps.iter().map(|(n, _)| quote! { #n }).collect();
     let local_capture = app(quote! { #module::LocalCapture }, &cap_names);
-    let block_targs = detect_targs(&cap_names, ambient);
-    let compute_ref = app(quote! { #module::ComputeBlock }, &block_targs);
+    let compute_ref = app(quote! { #module::ComputeBlock }, &cap_names);
     let out = quote! { <#local_capture as #compute_ref>::__Return };
     let oblig = Oblig {
         pred: quote! { #local_capture: #compute_ref },
     };
-    (out, vec![oblig], vec![module_ts])
+    Ok((out, vec![oblig], vec![module_ts].into_iter().chain(mods).collect()))
 }
 
-/// Emit one `_block_k` compute-block module.
+/// Emit one `_block_k` compute-block module; `lets` carries the (rewritten)
+/// right-hand sides and `tail` the result form already spelled with
+/// `Self::Name` for the `let` bindings.
+///
+/// Every captured ambient variable rides as a generic parameter — with its own
+/// surface bound, bare when unbounded — on `Capture`, `ComputeBlock`, and the
+/// impls, so a capture is always named directly (never an opaque `Self::Name`
+/// projection), even when it is mentioned inside another capture's bound or
+/// is an unbounded / Rust-trait-bounded parameter. Only the `let` bindings are
+/// associated types of `ComputeBlock`.
 fn emit_block_module(
     module: &Ident,
     caps: &[(Ident, TokenStream)],
     lets: &[Let],
-    fin: &TokenStream,
+    tail: &TokenStream,
     ret: &TokenStream,
     obligs: &[Oblig],
 ) -> TokenStream {
-    let targ_caps: Vec<Ident> = caps
-        .iter()
-        .filter(|(_, b)| is_type_bound(b))
-        .map(|(n, _)| n.clone())
-        .collect();
-    let other_caps: Vec<(Ident, TokenStream)> = caps
-        .iter()
-        .filter(|(_, b)| !is_type_bound(b))
-        .cloned()
-        .collect();
-    let targ_decl = ts_decls(
-        &targ_caps
-            .iter()
-            .map(|n| (n.clone(), quote! { Type }))
-            .collect::<Vec<_>>(),
-    );
-    let targ_ref: Vec<TokenStream> = targ_caps.iter().map(|n| quote! { #n }).collect();
-
-    let other_cap_names: Vec<Ident> = other_caps.iter().map(|(n, _)| n.clone()).collect();
-    let capture_items: Vec<TokenStream> = other_caps
-        .iter()
-        .enumerate()
-        .map(|(i, (n, b))| {
-            let earlier = &other_cap_names[..i];
-            let b = rewrite_scope(b, earlier);
-            quote! { type #n: #b; }
-        })
-        .collect();
+    let caps_decl = ts_decls(caps);
+    let cap_names: Vec<TokenStream> = caps.iter().map(|(n, _)| quote! { #n }).collect();
 
     let let_names: Vec<Ident> = lets.iter().map(|l| l.name.clone()).collect();
-    let mut scope_names = other_cap_names.clone();
-    scope_names.extend(let_names.iter().cloned());
     let block_items: Vec<TokenStream> = lets
         .iter()
         .enumerate()
         .map(|(i, l)| {
-            let n = &l.name;
-            let earlier: Vec<Ident> = scope_names[..other_cap_names.len() + i].to_vec();
-            let b = rewrite_scope(&l.bound, &earlier);
-            quote_spanned! { l.span => type #n: #b; }
+            let b = rewrite_scope(&l.bound, &let_names[..i]);
+            assoc_type_decl(&l.name, &b, l.span)
         })
         .collect();
-    let ret_rw = rewrite_scope(ret, &scope_names);
+    let ret_rw = rewrite_scope(ret, &let_names);
 
-    let capture_def = if targ_caps.is_empty() {
+    let capture_def = if caps.is_empty() {
         quote! { Capture }
     } else {
-        quote! { Capture<#targ_decl> }
+        quote! { Capture<#caps_decl> }
     };
-    let capture_ref = app(quote! { Capture }, &targ_ref);
-    let compute_def = if targ_caps.is_empty() {
+    let capture_ref = app(quote! { Capture }, &cap_names);
+    let compute_def = if caps.is_empty() {
         quote! { ComputeBlock }
     } else {
-        quote! { ComputeBlock<#targ_decl> }
+        quote! { ComputeBlock<#caps_decl> }
     };
-    let compute_ref = app(quote! { ComputeBlock }, &targ_ref);
+    let compute_ref = app(quote! { ComputeBlock }, &cap_names);
 
-    let caps_decl = ts_decls(caps);
-    let caps_args: Vec<TokenStream> = caps.iter().map(|(n, _)| quote! { #n }).collect();
-    let caps_applied = app(quote! { LocalCapture }, &caps_args);
+    let caps_applied = app(quote! { LocalCapture }, &cap_names);
     let local_capture_decl = if caps.is_empty() {
         quote! { pub struct LocalCapture; }
     } else {
-        let caps_tuple = phantom_tuple(&caps_args);
+        let caps_tuple = phantom_tuple(&cap_names);
         quote! { pub struct LocalCapture<#caps_decl>(::core::marker::PhantomData<fn() -> #caps_tuple>); }
     };
-    let capture_impl_items: Vec<TokenStream> = other_caps
-        .iter()
-        .map(|(n, _)| quote! { type #n = #n; })
-        .collect();
 
     let head = impl_head(&caps_decl);
     let where_clause = where_ts(obligs);
@@ -975,12 +1186,13 @@ fn emit_block_module(
             quote_spanned! { l.span => type #n = #rhs; }
         })
         .collect();
-    let fin_rw = rewrite_scope(fin, &let_names);
     let block_span = lets
         .first()
-        .map_or_else(|| first_span(fin, Span::call_site()), |l| l.span);
-    let fin_span = first_span(fin, block_span);
-    let fin_item = quote_spanned! { fin_span => type __Return = #fin_rw; };
+        .map_or_else(|| first_span(tail, Span::call_site()), |l| l.span);
+    let tail_span = first_span(tail, block_span);
+    let tail_item = quote_spanned! { tail_span => type __Return = #tail; };
+    let return_ident = Ident::new(names::BLOCK_RETURN, block_span);
+    let return_decl = assoc_type_decl(&return_ident, &ret_rw, block_span);
     let lets_csv = let_names
         .iter()
         .map(|i| i.to_string())
@@ -1000,32 +1212,28 @@ fn emit_block_module(
             #[doc(hidden)]
             pub const __DTT_META: &str = #meta;
 
-            #[doc = "The captures from the enclosing scope: `Type` parameters as generic trait parameters, the rest as associated types."]
-            pub trait #capture_def {
-                #(#capture_items)*
-            }
+            #[doc = "The context of the block: every captured ambient variable rides as a generic parameter carrying its own bound."]
+            pub trait #capture_def {}
 
             #[doc = "The block telescope: the let-bound values, then the result."]
             pub trait #compute_def: #capture_ref {
                 #(#block_items)*
 
                 #[doc = "The block's result."]
-                type __Return: #ret_rw;
+                #return_decl
             }
 
             #[doc = "The local capture record."]
             #local_capture_decl
 
             #[doc = "The record is a substitution for the captures."]
-            #head #capture_ref for #caps_applied {
-                #(#capture_impl_items)*
-            }
+            #head #capture_ref for #caps_applied {}
 
             #[doc = "The block: earlier let names are substituted by their right-hand sides in the where-clauses; the bodies keep their Self spellings."]
             #head #compute_ref for #caps_applied #where_clause {
                 #(#compute_items)*
 
-                #fin_item
+                #tail_item
             }
         }
     }
@@ -1057,15 +1265,25 @@ fn is_recursive_arm_field(field_bound: &TokenStream, scrut: &ScrutType) -> bool 
 
 /// Emit the `Unit`-motive exhaustiveness witness (`_match_k_check`) for one
 /// match, implementing the real `{Dom}::Motive` and `{Dom}::Matcher` (supporting
-/// both non-indexed domains and ATB-indexed GADTs).
+/// both non-indexed domains and ATB-indexed GADTs); `scrut_ty` is the resolved
+/// scrutinee type.
+///
+/// For an ATB-indexed domain, an index binding written as `Idx: Bound = Expr`
+/// bounds the witness's motive parameter with that `Bound`, while an index
+/// binding written without one (`Idx = Expr`) leaves the parameter unbounded.
+/// Nothing is inferred from the written value: `{Dom}::Motive` itself checks
+/// whatever bound it declares on its `type Idx` against the witness's
+/// `type Idx = Idx`, so an index declared unbounded is matched by writing its
+/// binding unbounded too.
 fn emit_witness(
     m: &Match,
     idx: usize,
     scrut_slot: Option<usize>,
     telescope: &[(Ident, TokenStream)],
+    scrut_ty: &TokenStream,
     sig_obligs: &[Oblig],
 ) -> TokenStream {
-    let st = match split_scrut_type(&m.ty) {
+    let st = match split_scrut_type(scrut_ty) {
         Some(v) => v,
         None => {
             return compile_error(
@@ -1086,30 +1304,12 @@ fn emit_witness(
     let p_gen_ref: Vec<TokenStream> = p_gens.iter().map(|(n, _)| quote! { #n }).collect();
     let p_gen_head = impl_head(&p_gen_decl);
 
-    let mut idx_decls: Vec<(Ident, TokenStream)> = Vec::new();
-    for atb in &st.atbs {
-        let bound = if let Some(b) = &atb.bound {
-            b.clone()
-        } else if let Some(id) = single_ident(&atb.value) {
-            match telescope.iter().find(|(n, _)| *n == id) {
-                Some((_, b)) => b.clone(),
-                None => {
-                    return compile_error(
-                        atb.name.span(),
-                        "du_t3::program!: cannot infer index bound locally; write `Idx: Bound = Expr`",
-                    );
-                }
-            }
-        } else if is_type_arg(&atb.value, telescope) {
-            quote! { Type }
-        } else {
-            return compile_error(
-                atb.name.span(),
-                "du_t3::program!: cannot infer index bound locally; write `Idx: Bound = Expr`",
-            );
-        };
-        idx_decls.push((atb.name.clone(), bound));
-    }
+    let indexed = !st.atbs.is_empty();
+    let idx_decls: Vec<(Ident, TokenStream)> = st
+        .atbs
+        .iter()
+        .map(|a| (a.name.clone(), a.bound.clone().unwrap_or_default()))
+        .collect();
 
     let motive_gens: Vec<(Ident, TokenStream)> = p_gens
         .iter()
@@ -1138,7 +1338,7 @@ fn emit_witness(
     let motive_path = app(quote! { #dom::Motive }, param_args);
     let matcher_path = app(quote! { #dom::Matcher }, param_args);
 
-    let has_elim_at_self_idx = if idx_decls.is_empty() {
+    let has_elim_at_self_idx = if !indexed {
         app(quote! { #dom::HasElim }, param_args)
     } else {
         let mut args = param_args.clone();
@@ -1153,11 +1353,22 @@ fn emit_witness(
         .map(|(inm, _)| quote! { type #inm = #inm; })
         .collect();
 
-    let matcher_motive_item = if idx_decls.is_empty() {
+    let matcher_motive_item = if !indexed {
         quote! { type Motive = #motive_struct; }
     } else {
         let idx_decl_ts = ts_decls(&idx_decls);
         quote! { type Motive<#idx_decl_ts> = #motive_struct; }
+    };
+
+    let local_motive = quote! {
+        #[doc = "The Unit motive."]
+        #motive_decl
+
+        #[doc = "The motive's value is Unit::AsType at every point."]
+        #motive_gen_head #motive_path for #motive_struct {
+            #(#motive_idx_items)*
+            type At<P: #has_elim_at_self_idx> = Unit::AsType;
+        }
     };
 
     let mut distinct: Vec<&Arm> = Vec::new();
@@ -1186,7 +1397,7 @@ fn emit_witness(
                 let as_t = astrait_to_astype(b);
                 gat.push(quote! { #n: TypeCheck<#as_t> });
             } else {
-                return compile_error(n.span(), "du_t3::program!: unsupported arm-field bound");
+                gat.push(quote! { #n: #b });
             }
         }
         for (n, b) in &typed {
@@ -1254,14 +1465,7 @@ fn emit_witness(
         mod #wname {
             use super::*;
 
-            #[doc = "The Unit motive."]
-            #motive_decl
-
-            #[doc = "The motive's value is Unit::AsType at every point."]
-            #motive_gen_head #motive_path for #motive_struct {
-                #(#motive_idx_items)*
-                type At<P: #has_elim_at_self_idx> = Unit::AsType;
-            }
+            #local_motive
 
             #[doc = "The complete matcher."]
             #matcher_decl

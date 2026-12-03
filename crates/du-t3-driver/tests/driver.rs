@@ -196,6 +196,11 @@ fn proactive_phase2_preempts_ui_fixtures() {
             &["E0275", "_block_0"],
         ),
         (
+            "bad_let_bound_in_block_match.rs",
+            &["[dtt] let binding `S`", "Mode::AsTrait", "Nat::AsType"],
+            &["E0275", "E0271"],
+        ),
+        (
             "bad_scrutinee_expr_type.rs",
             &["[dtt] match scrutinee", "Mode::AsTrait", "Nat::AsType"],
             &["E0275", "_match_1"],
@@ -359,6 +364,247 @@ du_t3::program! {
         stderr.contains("[dtt] match on indexed domain")
             && stderr.contains("must explicitly bind index `N`"),
         "unexpected stderr:\n{stderr}"
+    );
+
+    let missing_vec_atb_inferred = r#"
+du_t3::setup!();
+use du_t3_corpus::Nat;
+
+du_t3::program! {
+    zfn MissingIndexAtbInferred<T: Type, V: du_t3_corpus::Vec::AsTrait<T>>: Nat::AsTrait {
+        use du_t3_corpus::Vec::intro::*;
+        match V {
+            VNil<T> => Nat::Zero,
+            VCons<T, Head: TypeCheck<T>, Tail: du_t3_corpus::Vec::AsTrait<T>> => Nat::Zero,
+        }
+    }
+}
+"#;
+    let out = env.compile_inline(
+        "cw_missing_vec_atb_inferred",
+        missing_vec_atb_inferred,
+        true,
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "inferred `match V` without the `N = ...` ATB should fail under du-t3-driver"
+    );
+    assert!(
+        stderr.contains("[dtt] match on indexed domain")
+            && stderr.contains("must explicitly bind index `N`"),
+        "the inferred form must fire the same Phase 2A error as the explicit one:\n{stderr}"
+    );
+    for forbidden in ["E0046", "E0275"] {
+        assert!(
+            !stderr.contains(forbidden),
+            "did not expect `{forbidden}` (Phase 2A should have preempted it):\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn surface_features_under_driver() {
+    let env = Env::new();
+
+    let passing = r#"
+du_t3::setup!();
+use du_t3_corpus::*;
+
+du_t3::program! {
+    zenum Boxed<T: Type> {
+        Empty<T>,
+        Full<T, C: TypeCheck<T>>,
+    }
+
+    /// Inferred `match` on a parameter.
+    zfn Triple<N: Nat::AsTrait>: Nat::AsTrait {
+        match N {
+            Nat::Zero => Nat::Zero,
+            Nat::Succ<K: Nat::AsTrait> => Nat::Succ<Nat::Succ<Nat::Succ<Triple::Call<K>>>>,
+        }
+    }
+    /// `{ let ...; match ... }` with an inferred scrutinee type on the `let`.
+    zfn FlipTwice<N: Nat::AsTrait>: Mode::AsTrait {
+        {
+            let Once: Mode::AsTrait = IsDoubleZero::Call<N>;
+            match Once {
+                Mode::Fast => Mode::Safe,
+                Mode::Safe => Mode::Fast,
+            }
+        }
+    }
+
+    /// Inline struct literal in a constructor argument.
+    zfn MakeFull<U: Unit::AsTrait>: Boxed::AsTrait<Config::AsType> {
+        Boxed::Full<Config::AsType, Config::AsTrait {
+            type Tag = Mode::Safe;
+            const MAX_RETRIES: usize = 2;
+            fn label() -> &'static str { "inline" }
+        }>
+    }
+
+    /// `where` precondition riding every clause.
+    zfn Guarded<N: Nat::AsTrait>: Mode::AsTrait
+    where
+        AssertEq<Add::Call<N, Nat::Zero>, N>,
+    {
+        match N {
+            Nat::Zero => Mode::Safe,
+            Nat::Succ<K: Nat::AsTrait> => Mode::Fast,
+        }
+    }
+}
+
+fn assert_defeq<L: AssertEq<R>, R>() {}
+pub fn checks() {
+    type One = Nat::Succ<Nat::Zero>;
+    type Three = Nat::Succ<Nat::Succ<One>>;
+    assert_defeq::<Triple::Call<One>, Three>();
+    assert_defeq::<FlipTwice::Call<Nat::Zero>, Mode::Safe>();
+    assert_defeq::<Guarded::Call<One>, Mode::Fast>();
+}
+"#;
+    let out = env.compile_inline("surface_passing", passing, true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "surface features should compile cleanly under du-t3-driver:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("warning"),
+        "unexpected warnings under du-t3-driver:\n{stderr}"
+    );
+
+    let bad_let_in_block_match = r#"
+du_t3::setup!();
+use du_t3_corpus::*;
+
+du_t3::program! {
+    zfn BadLetBlockMatch<N: Nat::AsTrait>: Mode::AsTrait {
+        {
+            let S: Mode::AsTrait = Double::Call<N>;
+            match S {
+                Mode::Fast => Mode::Safe,
+                Mode::Safe => Mode::Fast,
+            }
+        }
+    }
+}
+"#;
+    let out = env.compile_inline("surface_bad_let", bad_let_in_block_match, true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "bad let in a match-tailed block should fail");
+    assert!(
+        stderr.contains("[dtt] let binding `S`")
+            && stderr.contains("Mode::AsTrait")
+            && stderr.contains("Nat::AsType"),
+        "expected the let binding diagnostic:\n{stderr}"
+    );
+    for forbidden in ["E0275", "E0271", "E0277"] {
+        assert!(
+            !stderr.contains(forbidden),
+            "did not expect `{forbidden}` (Phase 2B should have preempted it):\n{stderr}"
+        );
+    }
+
+    let bad_tail_scrutinee = r#"
+du_t3::setup!();
+use du_t3_corpus::*;
+
+du_t3::program! {
+    zfn BadTailScrutinee<N: Nat::AsTrait>: Mode::AsTrait {
+        {
+            let Keep: Mode::AsTrait = Mode::Safe;
+            match Double::Call<N> as Mode::AsTrait {
+                Mode::Fast => Keep,
+                Mode::Safe => Keep,
+            }
+        }
+    }
+}
+"#;
+    let out = env.compile_inline("surface_bad_tail_scrut", bad_tail_scrutinee, true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "ill-typed expression scrutinee in a block tail should fail"
+    );
+    assert!(
+        stderr.contains("[dtt] match scrutinee")
+            && stderr.contains("Mode::AsTrait")
+            && stderr.contains("Nat::AsType"),
+        "expected the scrutinee diagnostic on the block-tail match:\n{stderr}"
+    );
+    for forbidden in ["E0275", "E0271", "E0277"] {
+        assert!(
+            !stderr.contains(forbidden),
+            "did not expect `{forbidden}` (Phase 2B should have preempted it):\n{stderr}"
+        );
+    }
+
+    let incomplete_inline_literal = r#"
+du_t3::setup!();
+use du_t3_corpus::*;
+
+du_t3::program! {
+    zenum Boxed<T: Type> {
+        Empty<T>,
+        Full<T, C: TypeCheck<T>>,
+    }
+
+    zfn MakeFull<U: Unit::AsTrait>: Boxed::AsTrait<Config::AsType> {
+        Boxed::Full<Config::AsType, Config::AsTrait {
+            type Tag = Mode::Safe;
+        }>
+    }
+}
+"#;
+    let out = env.compile_inline(
+        "surface_incomplete_inline",
+        incomplete_inline_literal,
+        true,
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "incomplete inline struct literal should fail"
+    );
+    assert!(
+        stderr.contains("[dtt] incomplete")
+            && stderr.contains("`const MAX_RETRIES`")
+            && stderr.contains("`fn label`"),
+        "expected the incomplete-literal diagnostic:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("E0046"),
+        "did not expect `E0046` (Phase 2A should have preempted it):\n{stderr}"
+    );
+
+    let non_exhaustive_inferred = r#"
+du_t3::setup!();
+use du_t3_corpus::*;
+
+du_t3::program! {
+    zfn MissingArm<N: Nat::AsTrait>: Mode::AsTrait {
+        use Nat::intro::*;
+        use Mode::intro::*;
+        match N {
+            Nat::Zero => Mode::Fast,
+        }
+    }
+}
+"#;
+    let out = env.compile_inline("surface_missing_arm", non_exhaustive_inferred, true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "non-exhaustive inferred match should fail under du-t3-driver"
+    );
+    assert!(
+        stderr.contains("[dtt] non-exhaustive match")
+            && stderr.contains("missing `Succ`"),
+        "expected the exhaustiveness diagnostic:\n{stderr}"
     );
 }
 

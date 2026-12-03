@@ -90,11 +90,15 @@ zenum Vec<T: Type>: <N: Nat::AsTrait> -> Type {
 ```
 
 - Uniform domain parameters (`<Params...>`) may carry any bound (not only
-  `: Type`) and live on `AsType`, `AsTrait`, `HasElim`, `Motive`, and `Matcher`.
+  `: Type`) or none at all (`<T>`) and live on `AsType`, `AsTrait`, `HasElim`,
+  `Motive`, and `Matcher`.
 - Varying indices (`: <Indices...> -> Type`) live as generic parameters on
   `AsType<Params..., Indices...>` and as associated types on `HasElim<Params...>`
   and `Motive<Params...>`, while `Matcher<Params...>` carries the GAT
-  `type Motive<Indices...>: Motive<Params..., Idx = Idx, ...>;`.
+  `type Motive<Indices...>: Motive<Params..., Idx = Idx, ...>;`. An index bound
+  may be omitted (`zenum TagBox<T: Type>: <Tag> -> Type`), in which case its
+  associated types are declared bare (`type Tag;`) and a `match` binds it
+  without a bound too (`Tag = B::Tag`).
 - `AsTrait<Params...>` always carries `formation::Gate + HasElim<Params...> + TypeCheck<AsType<Params..., Self::Idx, ...>> + Dtt::IsDttTerm<Dtt::MetaKind::Zenum>`.
 - Fresh binder sugar (`Tail: Vec::AsTrait<T, N = NPrev>`) desugars to
   `Tail: super::AsTrait<T>` with `NPrev ↦ Tail::N` in the constructor's `=>`
@@ -125,6 +129,9 @@ zstruct Config {
   `pub type Tag<D: AsTrait> = <D as AsTrait>::Tag;`.
 - Runtime `const` and `fn` items are accessed directly through
   `<Term as Dom::AsTrait<...>>::CONST` / `::func(...)`.
+- An optional `where` clause (`zstruct Dom<...> where Preds { ... }`) is a
+  well-formedness precondition on the parameters and rides every
+  parameterized item of the domain (checked at each use site).
 
 ### 3.3 `decl zfn`
 
@@ -141,6 +148,8 @@ decl zfn ListBinOp<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::A
     orphan-safe in any crate!).
   - Forwarding blanket on `Lambda<TArgs..., I>` delegating to `I: Eval<AllArgs...>`.
   - `pub type Apply<TArgs..., F: AsTrait<TArgs...>, TermArgs...> where <sig_obligs> = <F as Eval<AllArgs...>>::Out;`.
+- An optional `where` clause adds call-site preconditions to `Eval` and `Apply`;
+  a bare `AssertEq<L, R>` predicate is sugar for `L: AssertEq<R>`.
 
 ---
 
@@ -182,26 +191,43 @@ Surface syntax:
   associated index projections `Scrut::Idx` in remaining bounds qualified as
   `<Ctor<...> as Dom::HasElim<Params...>>::Idx`).
 - **Indexed ATBs:** when matching an indexed `zenum` (like `Vec`, `Fin`, `Eq`,
-  `Expr`), users bind each index via `Idx [: Bound] = Expr` (`: Bound` may be
-  omitted when inferable from an in-scope variable or `...::AsType`).
-  `_match_k_check` checks the scrutinee against the written ATB via
+  `Expr`), users bind each index via `Idx [: Bound] = Expr`. The exhaustiveness
+  witness gives each bound index a motive parameter carrying exactly the bound
+  that was written — none when it was omitted — and nothing is inferred from the
+  written value: `{Dom}::Motive`'s own `type Idx` declaration checks the
+  binding, so an index declared unbounded is bound unbounded too, and a bounded
+  index written without its bound fails with `E0277` in the witness.
+  `_match_k_check` checks the scrutinee against the written ATBs via
   `_scrut_atb_check`, and `du-t3-driver` rejects indexed `zenum` matches inside
   `du_t3::program!` that omit any declared index binding.
 - **Expression scrutinees & nested matches:** lower to a standalone child module
   `_match_k` capturing needed ambient variables plus a `__Scrut` slot when the
   scrutinee is not a bare ambient identifier.
+- **Inferred scrutinee types:** `as Dom::AsTrait<...>` may be omitted when the
+  scrutinee is a bare in-scope variable (a `zfn` parameter, an arm pattern
+  binding, or a `let` binding); the variable's `Domain::AsTrait<...>` bound is
+  inherited verbatim. Compound expressions must keep the explicit form.
 - **Exhaustiveness witness (`_match_k_check`):** every match emits a private
   `mod _match_k_check` implementing `Dom::Motive<Params...>` at `Unit::AsType`
   and `Dom::Matcher<Params...>` with every arm returning `Unit::Tt`. A missing
   arm fails here with `E0046`; a wrong field bound fails with `E0271`.
 
-### 4.4 Compute blocks (`{ let ...; expr }`)
+### 4.4 Compute blocks (`{ let ...; body }`)
 
 Braced `let` telescopes lower to a child module `_block_k` containing:
-- `trait Capture<TArgs...>` (captured ambient variables),
-- `trait ComputeBlock<TArgs...>: Capture<TArgs...>` (each `let` binding as an
+- `trait Capture<Caps...>` (the block's context: every captured ambient
+  variable as a generic parameter carrying its own surface bound — unbounded
+  and Rust-trait-bounded parameters included),
+- `trait ComputeBlock<Caps...>: Capture<Caps...>` (each `let` binding as an
   associated type plus `type __Return: Ret;`),
 - `struct LocalCapture<Caps...>` implementing `Capture` and `ComputeBlock`.
+
+Captures are therefore always named directly inside the block's bounds, never as
+opaque `Self::Name` projections, so a capture may be mentioned inside another
+capture's bound.
+
+The tail is any body form (an expression, a `match`, a struct literal, or a
+nested block) and is lowered with the captures and the `let` bindings in scope.
 
 Inside `impl ComputeBlock`'s `where`-clause, earlier `let` names are
 transitively substituted with their right-hand sides (avoiding `Self::LetVar`
@@ -213,7 +239,14 @@ cycles that would trigger `E0275`), while the associated-type bodies keep
 Struct literals lower to a child module `_struct_k` with a `Carrier<Caps...>`
 struct (closed transitively over ambient bounds) implementing
 `Dom::Interface<TArgs...>`. The expression evaluates to
-`Dom::Data<TArgs..., _struct_k::Carrier<Caps...>>`.
+`Dom::Data<TArgs..., _struct_k::Carrier<Caps...>>`. The same lowering applies
+to inline literals written inside expressions (constructor arguments, call
+arguments, `let` right-hand sides, literal fields, scrutinees).
+
+Explicit `where` clauses on `zfn`, `zfn as Sig`, and `decl zfn` are call-site
+preconditions: they ride `Eval` / `Call` / `Apply` and every match clause (with
+the scrutinee replaced by the arm's constructor), and are re-established at
+recursive self-call sites.
 
 ---
 

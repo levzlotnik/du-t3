@@ -37,6 +37,10 @@ separate type-checking kernel.
    associated types on a `Domain` trait. This eliminates unnormalized `Self::Arg`
    projections in dependent return bounds (preventing `E0275` solver overflow
    across recursive indexed functions like `VecAppend` and `VecZip`).
+   The same rule governs compute blocks: every captured ambient variable is a
+   generic parameter of `Capture<Caps...>` / `ComputeBlock<Caps...>` carrying
+   its own surface bound (unbounded and Rust-trait-bounded parameters
+   included); only the `let` bindings are associated types.
 
 ---
 

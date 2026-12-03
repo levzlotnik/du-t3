@@ -7,7 +7,7 @@ use quote::{format_ident, quote, quote_spanned};
 use crate::analyze::{app, apply_sigma, ctor_view, is_self_astrait, rewrite_self};
 use crate::convention::names as abi;
 use crate::diagnostics::compile_error;
-use crate::emit::{angle, emit_formation_mod, impl_head, module_allow, phantom_tuple, ts_decls};
+use crate::emit::{angle, assoc_type_decl, emit_formation_mod, impl_head, module_allow, phantom_tuple, ts_decls};
 use crate::syntax::{Ctor, Zenum};
 
 /// Emit one `zenum` module carrying the uniform `{formation, intro, elim,
@@ -58,6 +58,7 @@ pub fn emit_zenum(z: &Zenum) -> TokenStream {
         abi::KIND_ZENUM,
         &formation_decl,
         &formation_names,
+        &TokenStream::new(),
     );
 
     let intro_items: Vec<TokenStream> = z.ctors.iter().map(|c| emit_intro_ctor(z, c)).collect();
@@ -81,9 +82,10 @@ pub fn emit_zenum(z: &Zenum) -> TokenStream {
         .iter()
         .map(|(n, b)| {
             let doc = format!("The `{n}` index associated type.");
+            let decl = assoc_type_decl(n, b, n.span());
             quote! {
                 #[doc = #doc]
-                type #n: #b;
+                #decl
             }
         })
         .collect();

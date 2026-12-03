@@ -12,8 +12,10 @@ matched on, and projected at both type level and runtime.
 ## 1. Abstract Syntax
 
 ```ebnf
-zstruct     ::= doc_attr* "zstruct" Ident type_params? "{" struct_item* "}"
+zstruct     ::= doc_attr* "zstruct" Ident type_params? where_clause? "{" struct_item* "}"
 type_params ::= "<" param ("," param)* ","? ">"
+param       ::= Ident (":" bound)?        (* the bound may be omitted: `<T>` *)
+where_clause ::= "where" predicate ("," predicate)*
 struct_item ::= doc_attr* (
                   "type"  Ident ":" bound ";"
                 | "const" Ident ":" rust_ty ";"
@@ -23,7 +25,13 @@ struct_item ::= doc_attr* (
 
 ### Rules
 
-- **Parameters**: Optional `<T1: Type, T2: Type, ...>` domain type parameters.
+- **Parameters**: Optional `<T1: Type, T2: Type, ...>` domain parameters. A
+  bound may be any ordinary Rust trait bound (`<T: Clone>`) or omitted
+  entirely (`<T>`); only `: Type` parameters are DTT type arguments.
+- **`where` clause**: An optional `where ...` after the parameters is a
+  well-formedness precondition on the domain's parameters; it rides every
+  parameterized item of the domain and is therefore checked at every use site
+  (see §5).
 - **Items**: Any mix of `type`, `const`, and `fn` items:
   - `type` items may carry DTT bounds (`TypeCheck<T1>`, `Mode::AsTrait`),
     ordinary Rust trait bounds (`Entity + ?Sized`), or dependent `Self::`
@@ -105,8 +113,8 @@ pub mod Pair {
         }
 
         pub trait HasElim<T1: Type, T2: Type>: Sized {
-            type Elim<M: Matcher<T1, T2>>: TypeCheck<
-                <M::Motive as Motive<T1, T2>>::At<Self>,
+            type Elim<__M: Matcher<T1, T2>>: TypeCheck<
+                <__M::Motive as Motive<T1, T2>>::At<Self>,
             >;
         }
     }
@@ -130,7 +138,7 @@ pub mod Pair {
         use super::*;
 
         impl<T1: Type, T2: Type, I: Interface<T1, T2>> HasElim<T1, T2> for Data<T1, T2, I> {
-            type Elim<M: Matcher<T1, T2>> = M::Data<I>;
+            type Elim<__M: Matcher<T1, T2>> = __M::Data<I>;
         }
     }
 
@@ -319,11 +327,97 @@ Each match arm mints its own `_struct_0`, `_struct_1`, `_struct_2` carrier
 module (`pub struct Carrier;` when no enclosing variables are captured) and
 returns `Schema::Data<_struct_k::Carrier>`.
 
+### Inline literals in expression positions
+
+Struct literals also compose inside expressions — in constructor arguments,
+call arguments, `let` right-hand sides, fields of other literals, and `match`
+scrutinees — without needing a dedicated body position:
+
+```rust
+du_t3::program! {
+    zenum Boxed<T: Type> {
+        Empty<T>,
+        Full<T, C: TypeCheck<T>>,
+    }
+
+    zfn MakeFull<U: Unit::AsTrait>: Boxed::AsTrait<Config::AsType> {
+        Boxed::Full<Config::AsType, Config::AsTrait {
+            type Tag = Mode::Safe;
+            const MAX_RETRIES: usize = 2;
+            fn label() -> &'static str { "inline" }
+        }>
+    }
+
+    /// A `let`-bound literal, projected by the tail `match`.
+    zfn LetLit<M: Mode::AsTrait>: Mode::AsTrait {
+        {
+            let C: Config::AsTrait = Config::AsTrait {
+                type Tag = M;
+                const MAX_RETRIES: usize = 1;
+                fn label() -> &'static str { "let" }
+            };
+            match Config::Tag<C> as Mode::AsTrait {
+                Mode::Fast => Mode::Safe,
+                Mode::Safe => Mode::Fast,
+            }
+        }
+    }
+}
+```
+
+Each inline literal is rewritten to `Dom::Data<TArgs..., _struct_k::Carrier<Caps...>>`
+with exactly the same `_struct_k` lowering as a whole-body literal (see
+Example 1), minted as a sibling module under the enclosing `zfn`.
+
 ---
 
-## 5. Using Projections
+## 5. `where` Clauses
 
-### 5.1 Inside `zfn`
+An optional `where` clause after the parameters is a well-formedness
+precondition on the domain's parameters:
+
+```rust
+du_t3::program! {
+    /// Exists only for `Mode::Safe`.
+    zstruct Refinement<M: Mode::AsTrait> where M: AssertEq<Mode::Safe> {
+        type Note: Nat::AsTrait;
+    }
+
+    zfn MakeRefinement<U: Unit::AsTrait>: Refinement::AsTrait<Mode::Safe> {
+        Refinement::AsTrait<Mode::Safe> {
+            type Note = Nat::Zero;
+        }
+    }
+}
+```
+
+The predicates ride every parameterized item of the domain — `AsType`,
+`Interface`, `Data`, `Motive`, `Matcher`, `HasElim`, `AsTrait`, the impls, and
+the projection aliases — so the domain can only be formed, implemented, or
+eliminated for parameters satisfying them. As for Rust traits, where clauses
+are not implied at use sites: a generic function over
+`H: Refinement::AsTrait<M>` must also know `M: AssertEq<Mode::Safe>` to name
+the domain's items. A bare kernel judgement `AssertEq<L, R>` is accepted as
+sugar for `L: AssertEq<R>` (a trailing comma is tolerated: `where AssertEq<L, R,>`),
+and the callee obligations of any `zfn` call named in a predicate ride along
+with it, exactly as on `decl zfn` and `zfn`:
+
+```rust
+du_t3::program! {
+    /// Exists only where `N` is a fixed point of `Double`.
+    zstruct Doubled<N: Nat::AsTrait> where AssertEq<N, Double::Call<Nat::Zero>,> {
+        type Note: Nat::AsTrait;
+    }
+}
+```
+
+Other predicates need a subject (`T: Clone`).
+
+---
+
+## 6. Using Projections
+
+### 6.1 Inside `zfn`
 
 Because `Dom::AsTrait` re-declares every `type`, `const`, and `fn` item of
 `Dom::Interface` and `Data<..., I>` forwards them directly onto `AsTrait`,
@@ -374,7 +468,7 @@ of a `zstruct`. There are two equivalent ways to project directly from
 > specifically need the underlying `I: Interface` witness, though projection
 > never requires it.
 
-### 5.2 In Userspace Rust Code
+### 6.2 In Userspace Rust Code
 
 From ordinary Rust code, a `zstruct` term `Cfg` (whether manually constructed
 via `Data<Witness>` or computed via `MakeConfig::Call<Mode::Safe>`) exposes:

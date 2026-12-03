@@ -35,6 +35,9 @@ pub mod names {
     pub const TYPE_CHECK: &str = "TypeCheck";
     /// Kernel inference judgement.
     pub const INFER_TYPE: &str = "InferType";
+    /// Kernel definitional-equality judgement (its subject is the first type
+    /// argument, so a bare `AssertEq<L, R>` predicate means `L: AssertEq<R>`).
+    pub const ASSERT_EQ: &str = "AssertEq";
     /// Kernel unit domain module.
     pub const UNIT: &str = "Unit";
     /// Kernel unit constructor.
@@ -79,7 +82,7 @@ pub mod names {
     pub const MATCHER: &str = "Matcher";
     /// Eliminator trait (`{Dom}::HasElim<...>: Sized`).
     pub const HAS_ELIM: &str = "HasElim";
-    /// Eliminator GAT (`type Elim<M: Matcher>`).
+    /// The eliminator GAT (`type Elim<M: Matcher>`).
     pub const ELIM_GAT: &str = "Elim";
 
     /// Record / function-body interface trait (`{Dom}::Interface<...>`).

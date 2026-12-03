@@ -12,6 +12,7 @@ use crate::syntax::Item;
 use cursor::Cur;
 
 pub use cursor::split_commas;
+pub(crate) use zfn::parse_lit_items;
 
 /// Parse a whole `program! { ... }` block into top-level surface items.
 pub fn parse_items(ts: TokenStream) -> Result<Vec<Item>, Error> {

@@ -199,6 +199,30 @@ fn assoc_type_bounds<'tcx>(
     out
 }
 
+/// Whether `bound_tr` is the DTT point judgement of the scrutinee domain
+/// `scrut_dom_id`: its `Dom::AsTrait<...>`, or a `TypeCheck<T>` whose `T` is
+/// not known to belong to a different domain. Every other bound on the
+/// scrutinee slot (the implicit `Sized`, Rust trait bounds) is left to rustc.
+fn is_scrut_point_judgement<'tcx>(
+    prog: &Program<'tcx>,
+    scrut_dom_id: DefId,
+    bound_tr: ty::TraitRef<'tcx>,
+) -> bool {
+    if prog.as_trait_to_domain.get(&bound_tr.def_id) == Some(&scrut_dom_id) {
+        return true;
+    }
+    if bound_tr.def_id != prog.kernel.type_check {
+        return false;
+    }
+    match bound_tr.args.types().nth(1).map(|t| t.kind()) {
+        Some(TyKind::Adt(adt, _)) => {
+            prog.as_type_to_domain.get(&adt.did()) == Some(&scrut_dom_id)
+        }
+        Some(TyKind::Param(_)) | None => true,
+        _ => false,
+    }
+}
+
 /// Run all Phase 2B targeted trait-solver checks (inner-before-outer).
 pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
     check_compute_blocks(tcx, prog);
@@ -271,7 +295,10 @@ fn check_compute_blocks<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
     }
 }
 
-/// Check 7 — Expression scrutinees (`match Expr as Dom::AsTrait<...>`).
+/// Check 7 — Expression scrutinees (`match Expr as Dom::AsTrait<...>`). The
+/// child's `Eval` obligation rides the parent's clause impls directly, or the
+/// parent's `_block_k` / `_struct_k` impls when the match is a block tail or
+/// nested inside a literal value.
 fn check_expr_scrutinees<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
     for &fn_id in &prog.local_fn_order {
         let Some(zfn) = prog.functions.get(&fn_id) else {
@@ -295,8 +322,20 @@ fn check_expr_scrutinees<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
         };
         let fn_name = display_fn_name(tcx, prog, parent_fn);
 
-        for clause in &parent_fn.clauses {
-            let impl_did = clause.impl_def_id.to_def_id();
+        let carrier_impls: Vec<rustc_hir::def_id::LocalDefId> = parent_fn
+            .blocks
+            .iter()
+            .map(|blk| blk.impl_def_id)
+            .chain(parent_fn.struct_lits.iter().map(|sl| sl.impl_def_id))
+            .collect();
+        let impl_ids = parent_fn
+            .clauses
+            .iter()
+            .map(|clause| clause.impl_def_id)
+            .chain(carrier_impls);
+
+        for impl_local in impl_ids {
+            let impl_did = impl_local.to_def_id();
             let env = compat::param_env(tcx, impl_did);
             for (pred_clause, _) in compat::explicit_predicates_of(tcx, impl_did) {
                 let ty::ClauseKind::Trait(tp) = pred_clause.kind().skip_binder() else {
@@ -317,6 +356,9 @@ fn check_expr_scrutinees<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
                         continue;
                     };
                     if ind_tp.self_ty() != scrut_ty {
+                        continue;
+                    }
+                    if !is_scrut_point_judgement(prog, scrut_dom_id, ind_tp.trait_ref) {
                         continue;
                     }
                     let res = check_rhs_against_bound(tcx, prog, env, scrut_ty, ind_tp.trait_ref);

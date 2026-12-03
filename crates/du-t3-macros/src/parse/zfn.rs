@@ -7,10 +7,11 @@ use proc_macro2::{Ident, TokenStream};
 use crate::convention::names;
 use crate::diagnostics::Error;
 use crate::parse::cursor::{parse_path, split_commas, Cur};
-use crate::parse::domain::{parse_arg, parse_params};
+use crate::parse::domain::{parse_arg, parse_params, parse_where};
 use crate::syntax::{Arm, Body, Let, LitItem, Match, StructLit, Zfn};
 
-/// Parse one `zfn` or `zfn as Sig` item.
+/// Parse one `zfn` or `zfn as Sig` item, with an optional trailing `where`
+/// clause between the result type and the body.
 pub fn parse_zfn(c: &mut Cur) -> Result<Zfn, Error> {
     let sig = if c.eat_ident("as") {
         Some(parse_path(c, "expected signature path after `as`")?)
@@ -23,7 +24,11 @@ pub fn parse_zfn(c: &mut Cur) -> Result<Zfn, Error> {
     }
     let args = parse_params(c)?;
     c.expect_punct(':', "before zfn result type")?;
-    let ret = c.take_until_brace();
+    let ret = c.take_until_brace_or_ident("where");
+    let where_preds = parse_where(c, |c| c.take_until_brace());
+    if ret.is_empty() {
+        return Err(Error::new(c.span(), "expected result type before the body"));
+    }
     let body_ts = c.expect_brace("expected zfn body")?;
     let mut b = Cur::new(body_ts);
     let mut uses = Vec::new();
@@ -42,6 +47,7 @@ pub fn parse_zfn(c: &mut Cur) -> Result<Zfn, Error> {
         sig,
         args,
         ret,
+        where_preds,
         uses,
         body,
     })
@@ -126,8 +132,9 @@ fn try_struct_lit(c: &mut Cur) -> Result<Option<StructLit>, Error> {
     }))
 }
 
-/// Parse the items of a struct literal.
-fn parse_lit_items(inner: TokenStream) -> Result<Vec<LitItem>, Error> {
+/// Parse the items of a struct literal (also used for inline struct literals
+/// found inside expressions).
+pub(crate) fn parse_lit_items(inner: TokenStream) -> Result<Vec<LitItem>, Error> {
     let mut c = Cur::new(inner);
     let mut items = Vec::new();
     while !c.eof() {
@@ -164,22 +171,28 @@ fn parse_lit_items(inner: TokenStream) -> Result<Vec<LitItem>, Error> {
     Ok(items)
 }
 
-/// Parse one `match <scrut_expr> as <Dom::AsTrait<...>> { arms }`.
+/// Parse one `match <scrut_expr> [as Dom::AsTrait<...>] { arms }`. The
+/// scrutinee type is optional: when `as ...` is omitted it is inferred from
+/// the ambient bound of the scrutinee variable during lowering.
 fn parse_match(c: &mut Cur) -> Result<Match, Error> {
     let span = c.span();
     c.expect_ident("match", "to begin match expression")?;
-    let scrut = c.take_until_ident("as");
+    let scrut = c.take_until_brace_or_ident("as");
     if scrut.is_empty() {
         return Err(Error::new(
             c.span(),
             "expected scrutinee expression after `match`",
         ));
     }
-    c.expect_ident("as", "after match scrutinee expression")?;
-    let ty = c.take_until_brace();
-    if ty.is_empty() {
-        return Err(Error::new(c.span(), "expected scrutinee type after `as`"));
-    }
+    let ty = if c.eat_ident("as") {
+        let ty = c.take_until_brace();
+        if ty.is_empty() {
+            return Err(Error::new(c.span(), "expected scrutinee type after `as`"));
+        }
+        Some(ty)
+    } else {
+        None
+    };
     let arms_ts = c.expect_brace("expected match arms")?;
     let mut a = Cur::new(arms_ts);
     let mut arms = Vec::new();
@@ -222,7 +235,10 @@ fn parse_match(c: &mut Cur) -> Result<Match, Error> {
 }
 
 /// Parse a braced compute block: zero or more `let Name: Bound = Rhs;`
-/// bindings followed by the result expression.
+/// bindings followed by the result form (an expression, a `match`, a struct
+/// literal, or a nested braced block). A `let` binding must declare its bound:
+/// `let X: = Y;` (nothing between `:` and `=`) is a spanned error, since the
+/// bound is what `ComputeBlock` checks the right-hand side against.
 fn parse_braced_body(inner: TokenStream) -> Result<Body, Error> {
     let mut c = Cur::new(inner);
     let mut lets = Vec::new();
@@ -232,6 +248,12 @@ fn parse_braced_body(inner: TokenStream) -> Result<Body, Error> {
         let name = c.expect_next_ident("expected let binding name")?;
         c.expect_punct(':', "after let binding name")?;
         let bound = c.take_until_punct('=');
+        if bound.is_empty() {
+            return Err(Error::new(
+                c.span(),
+                "expected bound after `:` in `let` binding",
+            ));
+        }
         c.expect_punct('=', "after let binding bound")?;
         let rhs = c.take_until_punct(';');
         c.expect_punct(';', "after let binding value")?;
@@ -242,19 +264,15 @@ fn parse_braced_body(inner: TokenStream) -> Result<Body, Error> {
             rhs,
         });
     }
-    let rest = c.take_rest();
-    let probe = Cur::new(rest.clone());
-    if probe.peek_ident("match") {
-        return Err(Error::new(
-            probe.span(),
-            "a compute block must end in an expression, not a match",
-        ));
-    }
-    if rest.is_empty() {
+    if c.eof() {
         return Err(Error::new(
             c.span(),
-            "a compute block must end in a result expression",
+            "a compute block must end in a result expression or `match`",
         ));
     }
-    Ok(Body::Lets(lets, rest))
+    let tail = parse_body_form(&mut c, false)?;
+    if !c.eof() {
+        return Err(Error::new(c.span(), "trailing tokens after compute block"));
+    }
+    Ok(Body::Lets(lets, Box::new(tail)))
 }

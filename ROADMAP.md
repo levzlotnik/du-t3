@@ -30,15 +30,16 @@ Make `du-t3` a single, idiomatic Cargo dependency (`du-t3 = "0.1"`) with minimal
 Remove day-to-day friction in `du_t3::program!` and ship batteries-included computational building blocks.
 
 ### 1.1 Surface Language Improvements (`du-t3-macros`)
-- **Inferred `match` types (`TODOs.md`)**: Make `as Dom::AsTrait<...>` optional when matching an in-scope variable whose type is already in `ambient` (including inferring ATB index bindings `Idx = Scrut::Idx`). Keep explicit `as ...` for compound expression scrutinees or overrides.
-- **Full body composition**:
+- [x] **Inferred `match` types (`TODOs.md`)**: Make `as Dom::AsTrait<...>` optional when matching an in-scope variable whose type is already in `ambient` (including inferring ATB index bindings `Idx = Scrut::Idx`). Keep explicit `as ...` for compound expression scrutinees or overrides.
+  *(Done except index inference for an indexed variable with no index binding in scope, which stays with `du-t3-driver` Phase 2A — see `TODOs.md`.)*
+- [x] **Full body composition**:
   - Lift the `parse_braced_body` tail restriction (`Body::Lets(Vec<Let>, Box<Body>)`) so `{ let ...; match ... }` and `{ let ...; Dom::AsTrait { ... } }` compose cleanly.
   - Support inline `StructLit` in expression positions (constructor args, call args, `let` RHSs).
-- **Ordinary Rust types & traits in parameter lists**:
+- [x] **Ordinary Rust types & traits in parameter lists**:
   - Make `: Bound` optional in `parse_params` (`<T>` unbounded or `<T: MyRustTrait>`), generalizing `ToSchema`-style Rust trait interop to `zenum`, `zstruct`, `decl zfn`, and `zfn` parameters without any artificial `Type` wrapper.
-- **Explicit `where` clauses**:
+- [x] **Explicit `where` clauses**:
   - Support trailing `where ...` bounds on `zfn`, `decl zfn`, and `zstruct` (for `AssertEq<...>`, Rust trait bounds, and complex preconditions).
-- **Module-attached literal & convenience macros**:
+- [ ] **Module-attached literal & convenience macros**:
   - `Nat::lit!(4)`, `List::lit![T; A, B, C]`, `Vec::lit![T; A, B, C]`.
 
 ### 1.2 Practical Standard Library (`du_t3::std`, default feature `std-lib`)

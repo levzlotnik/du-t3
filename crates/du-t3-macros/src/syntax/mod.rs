@@ -34,6 +34,8 @@ pub struct Zstruct {
     pub name: Ident,
     /// The domain type parameters.
     pub params: Vec<Param>,
+    /// Explicit trailing `where` predicates, in declaration order.
+    pub where_preds: Vec<TokenStream>,
     /// The record items, in declaration order.
     pub items: Vec<StructItem>,
 }
@@ -72,6 +74,8 @@ pub struct DeclZfn {
     pub args: Vec<Param>,
     /// The declared result bound.
     pub ret: TokenStream,
+    /// Explicit trailing `where` predicates, in declaration order.
+    pub where_preds: Vec<TokenStream>,
 }
 
 /// A clause-function: standalone or implementing a declared signature.
@@ -84,6 +88,8 @@ pub struct Zfn {
     pub args: Vec<Param>,
     /// The declared result bound.
     pub ret: TokenStream,
+    /// Explicit trailing `where` predicates, in declaration order.
+    pub where_preds: Vec<TokenStream>,
     /// Leading `use ...;` items inside the function body.
     pub uses: Vec<TokenStream>,
     /// The body form: a match, a let block, a struct literal, or a direct
@@ -91,11 +97,12 @@ pub struct Zfn {
     pub body: Body,
 }
 
-/// A named parameter with its bound (`Name: Bound`).
+/// A named parameter with its bound (`Name: Bound`). An empty `bound` is an
+/// unbounded parameter (`Name`).
 pub struct Param {
     /// The parameter name.
     pub name: Ident,
-    /// The parameter bound.
+    /// The parameter bound (empty when omitted).
     pub bound: TokenStream,
 }
 
@@ -132,8 +139,10 @@ pub enum Body {
     Expr(TokenStream),
     /// A pattern match on an in-scope scrutinee.
     Match(Match),
-    /// A braced `let` compute block followed by its result expression.
-    Lets(Vec<Let>, TokenStream),
+    /// A braced `let` compute block: zero or more bindings followed by the
+    /// result form (an expression, a `match`, a struct literal, or a nested
+    /// `let` block).
+    Lets(Vec<Let>, Box<Body>),
     /// A struct literal: `Dom::AsTrait<TArgs...> { items }`.
     StructLit(StructLit),
 }
@@ -151,6 +160,7 @@ pub struct StructLit {
 }
 
 /// One item inside a struct literal.
+#[derive(Clone)]
 pub enum LitItem {
     /// A type field assignment: `type Name = Rhs;`.
     Type {
@@ -186,8 +196,10 @@ pub struct Match {
     /// The scrutinee expression (either a parameter identifier or an arbitrary
     /// type-level expression such as `Callee::Call<...>` or `<I as ...>::Field`).
     pub scrut: TokenStream,
-    /// The scrutinee point-judgement type (`Domain::AsTrait<...>`).
-    pub ty: TokenStream,
+    /// The scrutinee point-judgement type (`Domain::AsTrait<...>`), or `None`
+    /// when the `as Domain::AsTrait<...>` annotation is omitted and the type
+    /// is inferred from the scrutinee variable's ambient bound.
+    pub ty: Option<TokenStream>,
     /// The match arms, in declaration order.
     pub arms: Vec<Arm>,
 }
