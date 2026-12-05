@@ -3,11 +3,14 @@
 //! Phase 3 `DttEmitter`, and `RUSTC_WORKSPACE_WRAPPER` protocol).
 
 #![cfg(feature = "driver")]
+#![cfg_attr(feature = "driver", feature(rustc_private))]
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::SystemTime;
+
+use du_t3_driver::diag::{DiagKind, DttDiagnostic, Severity};
 
 /// Anchor workspace crates so Cargo builds `du_t3`, `du_t3_macros`,
 /// `du_t3_corpus`, and the standard library `du_t3_std` into
@@ -122,28 +125,45 @@ impl Env {
             .expect("spawn du-t3-driver for du-t3-std")
     }
 
-    /// Compile `src_file` with `du-t3-driver` linking `du_t3`, `du_t3_macros`,
-    /// and optionally `du_t3_corpus`.
-    fn compile(&self, crate_name: &str, src_file: &Path, with_corpus: bool) -> Output {
+    /// Build the plain `rustc` argument vector for `src_file`, linking
+    /// `du_t3`, `du_t3_macros`, and optionally `du_t3_corpus`.
+    fn compile_args(&self, crate_name: &str, src_file: &Path, with_corpus: bool) -> Vec<String> {
         let out_file = self.out_dir.join(format!("lib{crate_name}.rmeta"));
-        let mut cmd = Command::new(&self.driver);
-        cmd.arg("--edition=2024")
-            .arg("--crate-type=lib")
-            .arg(format!("--crate-name={crate_name}"))
-            .arg("--emit=metadata")
-            .arg("-o")
-            .arg(&out_file)
-            .arg("-L")
-            .arg(format!("dependency={}", self.deps_dir.display()))
-            .arg("--extern")
-            .arg(format!("du_t3={}", self.kernel_rlib.display()))
-            .arg("--extern")
-            .arg(format!("du_t3_macros={}", self.macros_lib.display()));
+        let mut args: Vec<String> = vec![
+            "--color=never".to_string(),
+            "--edition=2024".to_string(),
+            "--crate-type=lib".to_string(),
+            format!("--crate-name={crate_name}"),
+            "--emit=metadata".to_string(),
+            "-o".to_string(),
+            out_file.display().to_string(),
+            "-L".to_string(),
+            format!("dependency={}", self.deps_dir.display()),
+            "--extern".to_string(),
+            format!("du_t3={}", self.kernel_rlib.display()),
+            "--extern".to_string(),
+            format!("du_t3_macros={}", self.macros_lib.display()),
+        ];
         if with_corpus {
-            cmd.arg("--extern")
-                .arg(format!("du_t3_corpus={}", self.corpus_rlib.display()));
+            args.push("--extern".to_string());
+            args.push(format!("du_t3_corpus={}", self.corpus_rlib.display()));
         }
-        cmd.arg(src_file).output().expect("spawn du-t3-driver")
+        args.push(src_file.display().to_string());
+        args
+    }
+
+    /// Build the `du-t3-driver` command for `src_file`.
+    fn compile_command(&self, crate_name: &str, src_file: &Path, with_corpus: bool) -> Command {
+        let mut cmd = Command::new(&self.driver);
+        cmd.args(self.compile_args(crate_name, src_file, with_corpus));
+        cmd
+    }
+
+    /// Compile `src_file` with `du-t3-driver`.
+    fn compile(&self, crate_name: &str, src_file: &Path, with_corpus: bool) -> Output {
+        self.compile_command(crate_name, src_file, with_corpus)
+            .output()
+            .expect("spawn du-t3-driver")
     }
 
     /// Write an inline Rust fixture to `out_dir` and compile it with
@@ -173,6 +193,92 @@ fn unique_temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("du-t3-{tag}-{}-{stamp}", std::process::id()));
     fs::create_dir_all(&dir).expect("create temp dir");
     dir
+}
+
+/// Normalize an unstable hash in rustc's `long-type-<hash>.txt` note path.
+fn normalize_long_type_hash(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(index) = rest.find("long-type-") {
+        let split = index + "long-type-".len();
+        out.push_str(&rest[..split]);
+        let tail = &rest[split..];
+        let digits = tail
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(tail.len());
+        if digits > 0 {
+            out.push_str("<HASH>");
+        }
+        rest = &tail[digits..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Normalize driver stderr into a stable snapshot: replace the workspace root
+/// and the shared temp output directory, collapse long-type hashes, and strip
+/// trailing whitespace per line.
+fn normalize_stderr(raw: &str, workspace: &Path, out_dir: &Path) -> String {
+    let mut text = raw
+        .replace(&workspace.display().to_string(), "<WORKSPACE>")
+        .replace(&out_dir.display().to_string(), "<TMP>");
+    text = normalize_long_type_hash(&text);
+    let mut out = String::new();
+    for line in text.lines() {
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+/// The snapshots directory under `tests/`.
+fn snapshots_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots")
+}
+
+/// Produce a compact line diff for snapshot failures.
+fn snapshot_diff(expected: &str, actual: &str) -> String {
+    let expected_lines: Vec<&str> = expected.lines().collect();
+    let actual_lines: Vec<&str> = actual.lines().collect();
+    let max = expected_lines.len().max(actual_lines.len());
+    for index in 0..max {
+        let want = expected_lines.get(index);
+        let got = actual_lines.get(index);
+        if want != got {
+            return format!(
+                "first difference at line {}:\n  expected: {:?}\n  actual:   {:?}",
+                index + 1,
+                want,
+                got
+            );
+        }
+    }
+    "snapshots differ only in trailing whitespace".to_string()
+}
+
+/// Compare `actual` against the blessed snapshot `name`, updating the file
+/// only when `UPDATE_SNAPSHOTS=1`.
+fn assert_snapshot(name: &str, actual: &str) {
+    let dir = snapshots_dir();
+    let path = dir.join(name);
+    if std::env::var("UPDATE_SNAPSHOTS").as_deref() == Ok("1") {
+        fs::create_dir_all(&dir).expect("create snapshots dir");
+        fs::write(&path, actual).expect("write snapshot");
+        return;
+    }
+    let expected = fs::read_to_string(&path).unwrap_or_else(|err| {
+        panic!(
+            "missing snapshot {} ({err}); re-run with UPDATE_SNAPSHOTS=1",
+            path.display()
+        )
+    });
+    assert!(
+        expected == actual,
+        "snapshot mismatch for {}:\n{}\n\n--- actual ---\n{}",
+        path.display(),
+        snapshot_diff(&expected, actual),
+        actual
+    );
 }
 
 /// A tiny external Cargo package that depends on `du-t3` with the
@@ -1476,5 +1582,308 @@ du_t3::program! {
     assert!(
         stderr.contains("[dtt] match on indexed domain") && stderr.contains("must explicitly bind index `N`"),
         "expected the ATB diagnostic on the upstream Vec domain:\n{stderr}"
+    );
+}
+
+/// The inline fixture for the missing-ATB snapshot and JSON tests.
+const MISSING_ATB_VEC_FIXTURE: &str = r#"
+du_t3::setup!();
+use du_t3_corpus::Nat;
+
+du_t3::program! {
+    zfn MissingIndexAtb<T: Type, V: du_t3_corpus::Vec::AsTrait<T>>: Nat::AsTrait {
+        use du_t3_corpus::Vec::intro::*;
+        match V as du_t3_corpus::Vec::AsTrait<T> {
+            VNil<T> => Nat::Zero,
+            VCons<T, Head: TypeCheck<T>, Tail: du_t3_corpus::Vec::AsTrait<T>> => Nat::Zero,
+        }
+    }
+}
+"#;
+
+/// The inline Ping/Pong mutual-recursion fixture for SCT tests.
+const SCT_MUTUAL_CYCLE_FIXTURE: &str = r#"
+du_t3::setup!();
+use du_t3_corpus::Nat;
+
+du_t3::program! {
+    zfn Ping<N: Nat::AsTrait>: Nat::AsTrait {
+        Pong::Call<N>
+    }
+
+    zfn Pong<N: Nat::AsTrait>: Nat::AsTrait {
+        Ping::Call<N>
+    }
+}
+"#;
+
+/// An inline fixture that mismatches `Nat`, `Fin`, `List`, and `Vec` literals,
+/// proving that the structured `pretty_ty` renderer folds real `Ty<'tcx>`
+/// values back into surface literals.
+const LITERAL_FOLD_FIXTURE: &str = r#"
+du_t3::setup!();
+
+type Three = du_t3::std::Nat::lit!(3);
+type Two = du_t3::std::Nat::lit!(2);
+type L3 = du_t3::std::List::lit![du_t3::std::Nat::AsType; Three, Two, Three];
+type V3 = du_t3::std::Vec::lit![du_t3::std::Nat::AsType; Three, Two, Three];
+type F13 = du_t3::std::Fin::lit!(1 below 3);
+
+du_t3::program! {
+    zfn LitMismatch<U: Unit::AsTrait>: du_t3::std::Nat::AsTrait {
+        {
+            let N: TypeCheck<Three> = du_t3::std::Nat::lit!(4);
+            let L: TypeCheck<L3> = du_t3::std::List::lit![du_t3::std::Nat::AsType; Two];
+            let V: TypeCheck<V3> = du_t3::std::Vec::lit![du_t3::std::Nat::AsType; Two];
+            let F: TypeCheck<F13> = du_t3::std::Fin::lit!(0 below 3);
+            du_t3::std::Nat::Zero
+        }
+    }
+}
+"#;
+
+/// An inline fixture whose body returns a `Fn1` application projection from a
+/// mismatched function, so Phase 2B renders it through the driver-gated
+/// `pretty_ty` in exact surface argument order.
+const FN1_APPLY_FIXTURE: &str = r#"
+du_t3::setup!();
+use du_t3::std::Fn1;
+use du_t3_corpus::Mode;
+
+du_t3::program! {
+    /// A mismatched return type: the body is a `Fn1` application projection.
+    zfn BadApply<T: Type, U: Type, F: Fn1::AsTrait<T, U>, Head: TypeCheck<T>>: Mode::AsTrait {
+        Fn1::Apply<T, U, F, Head>
+    }
+}
+"#;
+
+/// Layer 3 blessed `.stderr` snapshots: exact normalized driver output for
+/// missing arms, missing ATB bindings, Phase 2B let bounds, SCT cycles, and
+/// Phase 3 `AssertEq` enrichment.
+#[test]
+fn diagnostic_stderr_snapshots() {
+    let env = Env::new();
+    let workspace = workspace_root();
+    let ui_dir = workspace.join("crates/du-t3-corpus/tests/ui");
+
+    let check = |name: &str, out: Output| {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success(),
+            "{name}: fixture unexpectedly compiled cleanly:\n{stderr}"
+        );
+        let normalized = normalize_stderr(&stderr, &workspace, &env.out_dir);
+        assert_snapshot(name, &normalized);
+    };
+
+    check(
+        "missing_arm_vec.stderr",
+        env.compile(
+            "snap_missing_arm_vec",
+            &ui_dir.join("missing_arm_vec.rs"),
+            true,
+        ),
+    );
+    check(
+        "missing_atb_vec.stderr",
+        env.compile_inline("snap_missing_atb_vec", MISSING_ATB_VEC_FIXTURE, true),
+    );
+    check(
+        "bad_let_bound_recursive_preemption.stderr",
+        env.compile(
+            "snap_bad_let_bound_recursive_preemption",
+            &ui_dir.join("bad_let_bound_recursive_preemption.rs"),
+            true,
+        ),
+    );
+    check(
+        "sct_mutual_cycle.stderr",
+        env.compile_inline("snap_sct_mutual_cycle", SCT_MUTUAL_CYCLE_FIXTURE, true),
+    );
+    check(
+        "nonvacuity_wrong_assert_eq.stderr",
+        env.compile(
+            "snap_nonvacuity_wrong_assert_eq",
+            &ui_dir.join("nonvacuity_wrong_assert_eq.rs"),
+            true,
+        ),
+    );
+}
+
+/// In-process structured diagnostics: repeated worker-thread `rustc_driver`
+/// runs, full-field `serde` round-tripping, and end-to-end `pretty_ty` folding
+/// (including exact `Fn1::Apply<...>` surface argument order).
+#[test]
+fn in_process_diagnostics_and_pretty_printer() {
+    let env = Env::new();
+    let ui_dir = workspace_root().join("crates/du-t3-corpus/tests/ui");
+
+    let args = env.compile_args(
+        "proc_missing_arm_vec",
+        &ui_dir.join("missing_arm_vec.rs"),
+        true,
+    );
+    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    assert!(!ok, "missing_arm_vec should fail in-process");
+    let missing = diags
+        .iter()
+        .find(|diag| diag.kind == DiagKind::MissingMatchArm)
+        .unwrap_or_else(|| panic!("missing MissingMatchArm diagnostic: {diags:?}"));
+    assert_eq!(missing.severity, Severity::Error);
+    let span = missing
+        .span
+        .as_ref()
+        .unwrap_or_else(|| panic!("missing arm diagnostic has no span: {missing:?}"));
+    assert!(
+        span.file.ends_with("missing_arm_vec.rs"),
+        "unexpected span file: {span:?}"
+    );
+    assert!(span.line > 0 && span.col > 0, "unexpected span: {span:?}");
+    let suggestion = missing
+        .suggestion
+        .as_ref()
+        .unwrap_or_else(|| panic!("missing arm diagnostic has no suggestion: {missing:?}"));
+    assert!(
+        suggestion.replacement.contains("VNil"),
+        "missing-arm suggestion should be paste-ready: {suggestion:?}"
+    );
+    assert!(
+        missing
+            .help
+            .as_deref()
+            .is_some_and(|help| help.contains("VNil")),
+        "missing arm diagnostic should carry help: {missing:?}"
+    );
+    assert!(
+        missing.notes.iter().any(|note| note == "`VNil`"),
+        "missing arm diagnostic should carry its missing-name note: {missing:?}"
+    );
+
+    let json = serde_json::to_string(&diags).expect("serialize structured diagnostics");
+    let round_trip: Vec<DttDiagnostic> =
+        serde_json::from_str(&json).expect("deserialize structured diagnostics");
+    assert_eq!(round_trip, diags, "diagnostics must round-trip through JSON");
+    assert!(
+        !json.contains("\"span\":null"),
+        "absent spans must be omitted from the wire form: {json}"
+    );
+
+    let args = env.compile_args(
+        "proc_bad_let_recursive",
+        &ui_dir.join("bad_let_bound_recursive_preemption.rs"),
+        true,
+    );
+    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    assert!(!ok, "bad_let_bound should fail in-process");
+    let bad_let = diags
+        .iter()
+        .find(|diag| diag.kind == DiagKind::LetBoundMismatch)
+        .unwrap_or_else(|| panic!("missing LetBoundMismatch diagnostic: {diags:?}"));
+    assert!(
+        bad_let
+            .expected
+            .as_deref()
+            .is_some_and(|expected| expected.contains("Mode::AsTrait")),
+        "unexpected expected term: {bad_let:?}"
+    );
+    assert!(
+        bad_let
+            .found
+            .as_deref()
+            .is_some_and(|found| found.contains("Nat::AsType")),
+        "unexpected found term: {bad_let:?}"
+    );
+    assert!(
+        bad_let.message.contains("Double::Call<N>"),
+        "the message must render the callee in surface syntax: {bad_let:?}"
+    );
+    let json = serde_json::to_string(&diags).expect("serialize expected/found diagnostics");
+    let round_trip: Vec<DttDiagnostic> =
+        serde_json::from_str(&json).expect("deserialize expected/found diagnostics");
+    assert_eq!(
+        round_trip, diags,
+        "diagnostics with expected/found must round-trip through JSON"
+    );
+
+    let file = env.out_dir.join("proc_sct_mutual_cycle.rs");
+    fs::write(&file, SCT_MUTUAL_CYCLE_FIXTURE).expect("write SCT fixture");
+    let args = env.compile_args("proc_sct_mutual_cycle", &file, true);
+    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    assert!(!ok, "SCT mutual cycle should fail in-process");
+    let cycle = diags
+        .iter()
+        .find(|diag| diag.kind == DiagKind::NonTermination)
+        .unwrap_or_else(|| panic!("missing NonTermination diagnostic: {diags:?}"));
+    assert!(
+        cycle
+            .notes
+            .iter()
+            .any(|note| note == "cycle: Ping -> Pong -> Ping"),
+        "unexpected SCT cycle notes: {cycle:?}"
+    );
+
+    let args = env.compile_args(
+        "proc_nonvacuity_wrong_assert_eq",
+        &ui_dir.join("nonvacuity_wrong_assert_eq.rs"),
+        true,
+    );
+    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    assert!(!ok, "nonvacuity fixture should fail in-process");
+    let assert_eq = diags
+        .iter()
+        .find(|diag| diag.kind == DiagKind::AssertEqMismatch)
+        .unwrap_or_else(|| panic!("missing AssertEqMismatch diagnostic: {diags:?}"));
+    let expected = assert_eq
+        .expected
+        .as_deref()
+        .unwrap_or_else(|| panic!("AssertEq diagnostic lacks expected: {assert_eq:?}"));
+    let found = assert_eq
+        .found
+        .as_deref()
+        .unwrap_or_else(|| panic!("AssertEq diagnostic lacks found: {assert_eq:?}"));
+    for term in [expected, found] {
+        assert!(
+            !term.contains("::intro::") && !term.contains("::formation::"),
+            "pretty term still contains ABI segments: {term}"
+        );
+    }
+    assert!(
+        expected.contains("Nat::lit!("),
+        "Peano literals must fold in the expected term: {expected}"
+    );
+
+    let file = env.out_dir.join("proc_literal_fold.rs");
+    fs::write(&file, LITERAL_FOLD_FIXTURE).expect("write literal-fold fixture");
+    let args = env.compile_args("proc_literal_fold", &file, false);
+    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    assert!(!ok, "literal-fold fixture should fail in-process");
+    let expected_terms: Vec<&str> = diags
+        .iter()
+        .filter_map(|diag| diag.expected.as_deref())
+        .collect();
+    for needle in [
+        "Nat::lit!(3)",
+        "List::lit![",
+        "Vec::lit![",
+        "Fin::lit!(1 below 3)",
+    ] {
+        assert!(
+            expected_terms.iter().any(|term| term.contains(needle)),
+            "pretty_ty did not fold `{needle}` end-to-end: {expected_terms:?}"
+        );
+    }
+
+    let file = env.out_dir.join("proc_fn1_apply.rs");
+    fs::write(&file, FN1_APPLY_FIXTURE).expect("write Fn1 apply fixture");
+    let args = env.compile_args("proc_fn1_apply", &file, true);
+    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    assert!(!ok, "Fn1 apply fixture should fail in-process");
+    assert!(
+        diags.iter().any(|diag| {
+            diag.message
+                .contains("Fn1::Apply<T, U, F, Head>")
+        }),
+        "pretty_ty must render `Fn1::Apply<T, U, F, Head>` in exact surface order: {diags:?}"
     );
 }

@@ -11,6 +11,8 @@
 use rustc_middle::ty::{self, GenericArgsRef, TyCtxt, TyKind};
 
 use crate::compat;
+use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
+use crate::pretty;
 use crate::program::{Domain, Program, ZfnDef, ZfnKind};
 
 /// User-facing enclosing function name.
@@ -28,7 +30,7 @@ fn display_fn_name<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, zfn: &ZfnDef<'
 
 /// Check constructor membership and strict pattern-variable bounds across all
 /// local matching functions.
-pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
+pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     let sized_did = tcx.lang_items().sized_trait();
 
     for &fn_id in &prog.local_fn_order {
@@ -58,26 +60,30 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
                 Some(&(owner_dom, _)) => {
                     let ctor_name = compat::clean_def_path(tcx, ctor_did);
                     let owner_name = compat::clean_def_path(tcx, owner_dom);
-                    tcx.dcx()
-                        .struct_span_err(
-                            clause.span,
-                            format!(
-                                "[dtt] constructor `{ctor_name}` belongs to `{owner_name}`, not scrutinee domain `{scrut_dom_name}` in `{fn_name}`"
-                            ),
-                        )
-                        .emit();
+                    let message = format!(
+                        "[dtt] constructor `{ctor_name}` belongs to `{owner_name}`, not scrutinee domain `{scrut_dom_name}` in `{fn_name}`"
+                    );
+                    tcx.dcx().struct_span_err(clause.span, message.clone()).emit();
+                    sink.push(
+                        DttDiagnostic::error(DiagKind::WrongArmConstructor, message)
+                            .with_span(diag::span_info(tcx.sess.source_map(), clause.span))
+                            .with_expected(scrut_dom_name.clone())
+                            .with_found(owner_name.clone()),
+                    );
                     continue;
                 }
                 None => {
                     let ctor_name = compat::clean_def_path(tcx, ctor_did);
-                    tcx.dcx()
-                        .struct_span_err(
-                            clause.span,
-                            format!(
-                                "[dtt] `{ctor_name}` is not a constructor of `{scrut_dom_name}` in `{fn_name}`"
-                            ),
-                        )
-                        .emit();
+                    let message = format!(
+                        "[dtt] `{ctor_name}` is not a constructor of `{scrut_dom_name}` in `{fn_name}`"
+                    );
+                    tcx.dcx().struct_span_err(clause.span, message.clone()).emit();
+                    sink.push(
+                        DttDiagnostic::error(DiagKind::WrongArmConstructor, message)
+                            .with_span(diag::span_info(tcx.sess.source_map(), clause.span))
+                            .with_expected(scrut_dom_name.clone())
+                            .with_found(ctor_name),
+                    );
                     continue;
                 }
             }
@@ -163,13 +169,13 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
                             .generics_of(clause.impl_def_id)
                             .param_at(*param_idx as usize, tcx)
                             .name;
-                        let written_str = format_trait_ref(tcx, *w_tr);
+                        let written_str = pretty::pretty_trait_ref(tcx, *w_tr);
                         let expected_str = if expected_for_param.is_empty() {
                             "<none>".to_string()
                         } else {
                             expected_for_param
                                 .iter()
-                                .map(|tr| format_trait_ref(tcx, *tr))
+                                .map(|tr| pretty::pretty_trait_ref(tcx, *tr))
                                 .collect::<Vec<_>>()
                                 .join(" + ")
                         };
@@ -179,16 +185,26 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
                         } else {
                             *w_span
                         };
-                        let mut err = tcx.dcx().struct_span_err(
-                            span,
-                            format!(
-                                "[dtt] match arm bound mismatch on `{param_name}` in `{ctor_name}` arm of `{fn_name}`: wrote `{written_str}`, but `{ctor_name}` declares `{expected_str}`"
-                            ),
+                        let message = format!(
+                            "[dtt] match arm bound mismatch on `{param_name}` in `{ctor_name}` arm of `{fn_name}`: wrote `{written_str}`, but `{ctor_name}` declares `{expected_str}`"
                         );
-                        err.help(format!(
+                        let help = format!(
                             "change `{param_name}`'s bound to `{expected_str}` (extra or mismatched arm bounds are forbidden in DTT)"
-                        ));
+                        );
+                        let mut err = tcx.dcx().struct_span_err(span, message.clone());
+                        err.help(help.clone());
                         err.emit();
+                        sink.push(
+                            DttDiagnostic::error(DiagKind::ArmBoundMismatch, message)
+                                .with_span(diag::span_info(tcx.sess.source_map(), span))
+                                .with_expected(expected_str.clone())
+                                .with_found(written_str)
+                                .with_suggestion(
+                                    format!("bind `{param_name}` as `{expected_str}`"),
+                                    expected_str,
+                                )
+                                .with_help(help),
+                        );
                     }
                 }
             }
@@ -256,20 +272,4 @@ fn type_args_match<'tcx>(
     let t_tys: Vec<_> = trait_args.types().skip(1).collect();
     let a_tys: Vec<_> = as_type_args.types().collect();
     t_tys == a_tys
-}
-
-/// Format a trait ref (excluding `Self`) in clean DTT notation.
-fn format_trait_ref<'tcx>(tcx: TyCtxt<'tcx>, tr: ty::TraitRef<'tcx>) -> String {
-    let path = compat::clean_def_path(tcx, tr.def_id);
-    let args: Vec<String> = tr
-        .args
-        .types()
-        .skip(1)
-        .map(|t| compat::format_dtt_ty(tcx, t))
-        .collect();
-    if args.is_empty() {
-        path
-    } else {
-        format!("{path}<{}>", args.join(", "))
-    }
 }

@@ -9,6 +9,7 @@ use rustc_middle::ty::{self, GenericArg, Ty, TyCtxt, TyKind};
 use rustc_span::Span;
 
 use crate::compat;
+use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
 use crate::program::{Program, ZfnKind};
 
 /// Size-change ordering between a caller parameter slot and a callee argument
@@ -271,10 +272,11 @@ fn extract_edges<'tcx>(
 
 /// Verify structural termination of all local DTT clause-functions and helper
 /// modules via Size-Change Termination.
-pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
+pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     let mut node_arity: HashMap<DefId, usize> = HashMap::new();
     let mut node_span: HashMap<DefId, Span> = HashMap::new();
     let mut node_order: Vec<DefId> = Vec::new();
+    let mut direct_edges: Vec<(DefId, DefId)> = Vec::new();
 
     for &fn_id in &prog.local_fn_order {
         let Some(zfn) = prog.functions.get(&fn_id) else {
@@ -322,18 +324,21 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
         };
         for c in &zfn.clauses {
             for e in extract_edges(tcx, prog, fn_id, c.impl_def_id, c.eval_args, &node_arity) {
+                direct_edges.push((e.from, e.to));
                 push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
             }
         }
         for blk in &zfn.blocks {
             let mid = blk.mod_id.to_def_id();
             for e in extract_edges(tcx, prog, mid, blk.impl_def_id, blk.carrier_args, &node_arity) {
+                direct_edges.push((e.from, e.to));
                 push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
             }
         }
         for sl in &zfn.struct_lits {
             let mid = sl.mod_id.to_def_id();
             for e in extract_edges(tcx, prog, mid, sl.impl_def_id, sl.carrier_args, &node_arity) {
+                direct_edges.push((e.from, e.to));
                 push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
             }
         }
@@ -386,15 +391,105 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
             .copied()
             .unwrap_or_else(|| tcx.def_span(root));
         let fn_name = compat::clean_def_path(tcx, root);
-        let mut err = tcx.dcx().struct_span_err(
-            span,
-            format!(
-                "[dtt] potential non-termination in `{fn_name}`: recursive call cycle has no strictly decreasing structural parameter"
-            ),
+        let cycle = shortest_cycle(tcx, prog, root, &direct_edges);
+        let cycle_note = format!("cycle: {cycle}");
+        let message = format!(
+            "[dtt] potential non-termination in `{fn_name}`: recursive call cycle has no strictly decreasing structural parameter"
         );
-        err.help("ensure every recursive call passes a strictly smaller pattern-bound subterm along some parameter");
+        let help = "ensure every recursive call passes a strictly smaller pattern-bound subterm along some parameter";
+        let mut err = tcx.dcx().struct_span_err(span, message.clone());
+        err.help(help);
+        err.note(cycle_note.clone());
         err.emit();
+        sink.push(
+            DttDiagnostic::error(DiagKind::NonTermination, message)
+                .with_span(diag::span_info(tcx.sess.source_map(), span))
+                .with_found(cycle)
+                .with_help(help)
+                .with_notes(vec![cycle_note]),
+        );
     }
+}
+
+/// Find a shortest cycle starting and ending at `root` over the direct call
+/// graph, lifting internal `_match_k` / `_block_k` / `_struct_k` nodes to their
+/// enclosing user function and collapsing trivial self-hops.
+fn shortest_cycle<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    root: DefId,
+    direct_edges: &[(DefId, DefId)],
+) -> String {
+    let mut adj: HashMap<DefId, Vec<DefId>> = HashMap::new();
+    for &(from, to) in direct_edges {
+        let a = top_level_owner(prog, from);
+        let b = top_level_owner(prog, to);
+        if a == b {
+            continue;
+        }
+        adj.entry(a).or_default().push(b);
+    }
+    for neighbors in adj.values_mut() {
+        let mut seen_neighbors: HashSet<DefId> = HashSet::new();
+        neighbors.retain(|neighbor| seen_neighbors.insert(*neighbor));
+    }
+
+    let mut best: Option<Vec<DefId>> = None;
+    if let Some(successors) = adj.get(&root) {
+        for &start in successors {
+            let mut visited: HashSet<DefId> = HashSet::new();
+            let mut prev: HashMap<DefId, DefId> = HashMap::new();
+            let mut queue: VecDeque<DefId> = VecDeque::new();
+            visited.insert(start);
+            queue.push_back(start);
+            let mut found = false;
+            while let Some(current) = queue.pop_front() {
+                if current == root {
+                    found = true;
+                    break;
+                }
+                if let Some(nexts) = adj.get(&current) {
+                    for &next in nexts {
+                        if visited.insert(next) {
+                            prev.insert(next, current);
+                            queue.push_back(next);
+                        }
+                    }
+                }
+            }
+            if !found {
+                continue;
+            }
+            let mut reversed = Vec::new();
+            let mut current = root;
+            let mut reached = true;
+            while current != start {
+                let Some(&previous) = prev.get(&current) else {
+                    reached = false;
+                    break;
+                };
+                reversed.push(previous);
+                current = previous;
+            }
+            if !reached {
+                continue;
+            }
+            reversed.reverse();
+            let mut full = vec![root];
+            full.extend(reversed);
+            full.push(root);
+            if best.as_ref().is_none_or(|b| full.len() < b.len()) {
+                best = Some(full);
+            }
+        }
+    }
+
+    let cycle = best.filter(|path| path.len() >= 3).unwrap_or_else(|| vec![root, root]);
+    cycle
+        .iter()
+        .map(|&node| compat::clean_def_path(tcx, node))
+        .collect::<Vec<_>>()
+        .join(" -> ")
 }
 
 /// Walk up `_match_k` / `_block_k` / `_struct_k` ownership to the enclosing

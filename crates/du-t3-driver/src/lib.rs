@@ -16,6 +16,19 @@
 //!   `zstruct` field RHSs, and `zfn` arm return RHSs.
 //! - **Phase 3 (`emitter`)**: `DttEmitter` wrapper for remaining userspace
 //!   `analysis` diagnostics (concrete `AssertEq`, external calls, `E0603`).
+//! - **`pretty`**: the shared DTT term printer folding lowered `rustc` types
+//!   back into surface syntax (always-available string helpers plus
+//!   `driver`-gated `Ty<'tcx>` renderers).
+//! - **`diag`**: the `rustc_private`-free structured `DttDiagnostic` data model
+//!   and thread-safe in-memory [`diag::DiagSink`] shared by the in-process
+//!   service layer, MCP, and LSP (no subprocess and no temporary JSON files).
+//!
+//! Two entry points exist for the `driver`-gated compiler pass:
+//! - `run` executes `rustc` on the current process and prints to stderr (the
+//!   `du-t3-driver-impl` CLI).
+//! - `run_collecting` runs `rustc_driver` on a fresh worker thread with a
+//!   silent emitter and returns the structured diagnostics directly as typed
+//!   Rust values, so library callers never spawn a subprocess.
 
 #![cfg_attr(feature = "driver", feature(rustc_private))]
 
@@ -40,6 +53,9 @@ extern crate rustc_span;
 #[cfg(feature = "driver")]
 extern crate rustc_trait_selection;
 
+pub mod diag;
+pub mod pretty;
+
 #[cfg(feature = "driver")]
 mod callbacks;
 #[cfg(feature = "driver")]
@@ -58,12 +74,79 @@ pub const BUILT_RUSTC_VERSION: &str = match option_env!("DU_T3_RUSTC_VERSION") {
 };
 
 /// Execute `du-t3-driver` with the given `rustc`-compatible argument vector.
+///
+/// `args` includes the leading program name, exactly as received by the
+/// `du-t3-driver-impl` binary.
 #[cfg(feature = "driver")]
 pub fn run(args: &[String]) -> std::process::ExitCode {
     rustc_driver::catch_with_exit_code(|| {
-        let mut cb = callbacks::DttCallbacks;
+        let mut cb = callbacks::DttCallbacks::new();
         rustc_driver::run_compiler(args, &mut cb);
     })
+}
+
+/// Detect the active rustc sysroot when `--sysroot` is absent.
+#[cfg(feature = "driver")]
+fn detect_sysroot() -> Option<String> {
+    if let Ok(sysroot) = std::env::var("SYSROOT") {
+        if !sysroot.is_empty() {
+            return Some(sysroot);
+        }
+    }
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let out = std::process::Command::new(rustc)
+        .args(["--print", "sysroot"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8(out.stdout).ok()?.trim().to_string())
+}
+
+/// Run the DTT compiler pass in-process and return its structured diagnostics.
+///
+/// `args` is a plain `rustc`-style argument vector *without* a leading program
+/// name (the same shape accepted by `Cargo`/`rustc` after the executable).
+/// `--sysroot` is injected automatically when absent, and a fresh worker thread
+/// runs `rustc_driver` with a silent emitter, so repeated calls neither leak
+/// thread-local compiler state nor write to the caller's stdout/stderr.
+///
+/// Returns `(succeeded, diagnostics)`, where `succeeded` is `true` only when
+/// `rustc_driver` completed without aborting on errors.
+#[cfg(feature = "driver")]
+pub fn run_collecting(args: &[String]) -> (bool, Vec<diag::DttDiagnostic>) {
+    let mut rustc_args = Vec::with_capacity(args.len() + 3);
+    rustc_args.push("du-t3-driver".to_string());
+    rustc_args.extend_from_slice(args);
+    let has_sysroot = rustc_args
+        .iter()
+        .any(|a| a == "--sysroot" || a.starts_with("--sysroot="));
+    if !has_sysroot {
+        if let Some(sysroot) = detect_sysroot() {
+            rustc_args.push("--sysroot".to_string());
+            rustc_args.push(sysroot);
+        }
+    }
+
+    let sink = diag::DiagSink::new();
+    let worker_sink = sink.clone();
+    let worker = std::thread::Builder::new()
+        .name("du-t3-rustc".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            let mut cb = callbacks::DttCallbacks::collecting(worker_sink);
+            rustc_driver::catch_fatal_errors(|| {
+                rustc_driver::run_compiler(&rustc_args, &mut cb);
+            })
+            .is_ok()
+        });
+
+    let succeeded = match worker {
+        Ok(handle) => handle.join().unwrap_or(false),
+        Err(_) => false,
+    };
+    (succeeded, sink.snapshot())
 }
 
 /// Pass straight through to plain `rustc_driver` (no DTT callbacks) — used for

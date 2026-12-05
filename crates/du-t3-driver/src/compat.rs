@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use rustc_ast::ast::LitKind;
 use rustc_errors::annotate_snippet_emitter_writer::AnnotateSnippetEmitter;
-use rustc_errors::emitter::stderr_destination;
-use rustc_errors::{ColorConfig, DiagInner};
+use rustc_errors::emitter::{Destination, stderr_destination};
+use rustc_errors::{AutoStream, ColorChoice, ColorConfig, DiagInner};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::Defaultness;
 use rustc_hir::def_id::{CrateNum, DefId, LocalDefId, LocalModId, LOCAL_CRATE};
@@ -308,6 +308,17 @@ pub fn make_snippet_emitter(color: ColorConfig, sm: Arc<SourceMap>) -> AnnotateS
     AnnotateSnippetEmitter::new(stderr_destination(color)).sm(Some(sm))
 }
 
+/// Construct an `AnnotateSnippetEmitter` that discards all rendered text while
+/// still carrying the `SourceMap` needed to resolve spans.
+///
+/// Used by [`crate::run_collecting`] so in-process library calls never write to
+/// stdout/stderr, while `DttEmitter` still records structured diagnostics.
+pub fn make_silent_snippet_emitter(sm: Arc<SourceMap>) -> AnnotateSnippetEmitter {
+    let writer: Box<dyn std::io::Write + Send> = Box::new(std::io::sink());
+    let destination: Destination = AutoStream::new(writer, ColorChoice::Never);
+    AnnotateSnippetEmitter::new(destination).sm(Some(sm))
+}
+
 /// Extract plain concatenated message text from a `DiagInner` for diagnostic
 /// classification.
 pub fn diag_plain_text(diag: &DiagInner) -> String {
@@ -329,54 +340,8 @@ pub fn diag_plain_text(diag: &DiagInner) -> String {
     out
 }
 
-/// Pretty-print a `Ty<'tcx>` in clean DTT surface notation (stripping
-/// `::intro::`, `::formation::`, and redundant internal segments).
-pub fn format_dtt_ty<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> String {
-    match ty.kind() {
-        TyKind::Adt(adt, args) => {
-            let path = clean_def_path(tcx, adt.did());
-            let ty_args: Vec<String> = args.types().map(|t| format_dtt_ty(tcx, t)).collect();
-            if ty_args.is_empty() {
-                path
-            } else {
-                format!("{path}<{}>", ty_args.join(", "))
-            }
-        }
-        TyKind::Alias(_, alias) => {
-            if let ty::AliasTyKind::Projection { def_id } = alias.kind {
-                let assoc_name = tcx.item_name(def_id);
-                let trait_id = tcx.parent(def_id);
-                let trait_name = tcx.opt_item_name(trait_id).map(|s| s.as_str().to_string());
-                if assoc_name.as_str() == "Out" && trait_name.as_deref() == Some("Eval") {
-                    let fn_mod = tcx.parent(trait_id);
-                    let fn_path = clean_def_path(tcx, fn_mod);
-                    let self_ty = alias.self_ty();
-                    if let TyKind::Adt(_, ind_args) = self_ty.kind() {
-                        let call_args: Vec<String> =
-                            ind_args.types().map(|t| format_dtt_ty(tcx, t)).collect();
-                        if !call_args.is_empty() {
-                            return format!("{fn_path}::Call<{}>", call_args.join(", "));
-                        }
-                    }
-                }
-            }
-            format_dtt_string(&ty.to_string())
-        }
-        TyKind::Param(p) => p.name.as_str().to_string(),
-        _ => format_dtt_string(&ty.to_string()),
-    }
-}
+/// Pretty-print a `Ty<'tcx>` in clean DTT surface notation.
+pub use crate::pretty::pretty_ty as format_dtt_ty;
 
-/// Render a `DefId` path stripped of internal `::intro::` / `::formation::` /
-/// `::elim::` segments.
-pub fn clean_def_path(tcx: TyCtxt<'_>, def_id: DefId) -> String {
-    format_dtt_string(&tcx.def_path_str(def_id))
-}
-
-/// Strip internal uniform-ABI submodule noise from a formatted Rust path/type
-/// string.
-pub fn format_dtt_string(raw: &str) -> String {
-    raw.replace("::intro::", "::")
-        .replace("::formation::", "::")
-        .replace("::elim::", "::")
-}
+/// Render a `DefId` path stripped of internal ABI segments.
+pub use crate::pretty::clean_def_path;

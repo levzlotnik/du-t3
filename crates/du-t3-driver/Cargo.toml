@@ -23,6 +23,11 @@ required-features = ["driver"]
 name = "cargo-du-t3"
 path = "src/bin/cargo_du_t3.rs"
 
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
 [dev-dependencies]
 du-t3 = { path = "../du-t3" }
 du-t3-corpus = { path = "../du-t3-corpus" }
+serde_json = "1"

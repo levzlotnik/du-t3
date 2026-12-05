@@ -1,0 +1,10 @@
+error: [dtt] match on indexed domain `du_t3_corpus::Vec` in `MissingIndexAtb` must explicitly bind index `N` via `N = ...`
+ --> <TMP>/snap_missing_atb_vec.rs:6:9
+  |
+6 |     zfn MissingIndexAtb<T: Type, V: du_t3_corpus::Vec::AsTrait<T>>: Nat::AsTrait {
+  |         ^^^^^^^^^^^^^^^
+  |
+  = help: write `du_t3_corpus::Vec::AsTrait<..., N = ...>` in the `match ... as ...` scrutinee type
+
+error: aborting due to 1 previous error
+

@@ -9,10 +9,11 @@
 use rustc_middle::ty::{TyCtxt, TyKind};
 
 use crate::compat;
+use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
 use crate::program::Program;
 
 /// Verify closed `InferType` and sealed `Gate` invariants across `Program`.
-pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
+pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     for imp in &prog.infer_type_impls {
         let Some(target_ty) = imp.target_ty else {
             continue;
@@ -34,16 +35,22 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
         if !is_canonical {
             let dom_name = compat::clean_def_path(tcx, dom_id);
             let self_str = compat::format_dtt_ty(tcx, imp.self_ty);
-            let mut err = tcx.dcx().struct_span_err(
-                imp.span,
-                format!(
-                    "[dtt] rogue `InferType` impl for `{self_str}` targeting sealed DTT domain `{dom_name}`"
-                ),
+            let message = format!(
+                "[dtt] rogue `InferType` impl for `{self_str}` targeting sealed DTT domain `{dom_name}`"
             );
-            err.note(format!(
+            let note = format!(
                 "only canonical introductions inside `{dom_name}::intro` may inhabit `{dom_name}::AsType`"
-            ));
+            );
+            let mut err = tcx.dcx().struct_span_err(imp.span, message.clone());
+            err.note(note.clone());
             err.emit();
+            sink.push(
+                DttDiagnostic::error(DiagKind::ClosedWorldViolation, message)
+                    .with_span(diag::span_info(tcx.sess.source_map(), imp.span))
+                    .with_expected(dom_name)
+                    .with_found(self_str)
+                    .with_help(note),
+            );
         }
     }
 
@@ -59,16 +66,22 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
         if !is_canonical {
             let dom_name = compat::clean_def_path(tcx, imp.dom_id);
             let self_str = compat::format_dtt_ty(tcx, imp.self_ty);
-            let mut err = tcx.dcx().struct_span_err(
-                imp.span,
-                format!(
-                    "[dtt] cannot implement sealed DTT domain `{dom_name}` externally for `{self_str}`"
-                ),
+            let message = format!(
+                "[dtt] cannot implement sealed DTT domain `{dom_name}` externally for `{self_str}`"
             );
-            err.note(format!(
+            let note = format!(
                 "`{dom_name}` is closed: its inhabitants are fixed to its canonical declarations"
-            ));
+            );
+            let mut err = tcx.dcx().struct_span_err(imp.span, message.clone());
+            err.note(note.clone());
             err.emit();
+            sink.push(
+                DttDiagnostic::error(DiagKind::ClosedWorldViolation, message)
+                    .with_span(diag::span_info(tcx.sess.source_map(), imp.span))
+                    .with_expected(dom_name)
+                    .with_found(self_str)
+                    .with_help(note),
+            );
         }
     }
 }

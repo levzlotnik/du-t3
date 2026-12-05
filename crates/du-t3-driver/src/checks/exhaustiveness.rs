@@ -8,9 +8,10 @@ use std::collections::HashMap;
 
 use rustc_hir::def_id::DefId;
 use rustc_middle::ty::{TyCtxt, TyKind};
-use rustc_span::Span;
+use rustc_span::{Span, Symbol};
 
 use crate::compat;
+use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
 use crate::program::{CtorDef, Domain, Program, ZfnDef, ZfnKind};
 
 /// Display name of the user-facing function owning `zfn` (unwrapping `_match_k`
@@ -78,7 +79,7 @@ fn ctor_skeleton(tcx: TyCtxt<'_>, ctor: &CtorDef) -> String {
 }
 
 /// Check exhaustiveness and duplicate arms across all local matching functions.
-pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
+pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     for &fn_id in &prog.local_fn_order {
         let Some(zfn) = prog.functions.get(&fn_id) else {
             continue;
@@ -107,13 +108,20 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
             let ctor_did = adt.did();
             if let Some(&first_span) = seen.get(&ctor_did) {
                 let ctor_name = tcx.item_name(ctor_did);
-                let mut err = tcx.dcx().struct_span_err(
-                    clause.span,
-                    format!("[dtt] duplicate match arm for `{ctor_name}` in `{fn_name}`"),
-                );
+                let message =
+                    format!("[dtt] duplicate match arm for `{ctor_name}` in `{fn_name}`");
+                let deterministic =
+                    "DTT clause-functions must be deterministic: each constructor may appear at most once";
+                let mut err = tcx.dcx().struct_span_err(clause.span, message.clone());
                 err.span_note(first_span, format!("first `{ctor_name}` arm defined here"));
-                err.note("DTT clause-functions must be deterministic: each constructor may appear at most once");
+                err.note(deterministic);
                 err.emit();
+                sink.push(
+                    DttDiagnostic::error(DiagKind::DuplicateMatchArm, message)
+                        .with_span(diag::span_info(tcx.sess.source_map(), clause.span))
+                        .with_help(deterministic)
+                        .with_notes(vec![format!("first `{ctor_name}` arm defined here")]),
+                );
             } else {
                 seen.insert(ctor_did, clause.span);
             }
@@ -122,30 +130,43 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
         match dom {
             Domain::Zenum(z) => {
                 if !z.indices.is_empty() {
-                    let missing_atbs: Vec<String> = z
+                    let missing_indices: Vec<&Symbol> = z
                         .indices
                         .iter()
                         .filter(|idx| !zfn.match_atbs.contains(idx))
-                        .map(|idx| format!("`{idx}`"))
                         .collect();
+                    let missing_atbs: Vec<String> =
+                        missing_indices.iter().map(|idx| format!("`{idx}`")).collect();
                     if !missing_atbs.is_empty() {
-                        let example_atbs: Vec<String> = z
-                            .indices
+                        let example_atbs: Vec<String> = missing_indices
                             .iter()
                             .map(|idx| format!("{idx} = ..."))
                             .collect();
-                        let mut err = tcx.dcx().struct_span_err(
-                            zfn.span,
-                            format!(
-                                "[dtt] match on indexed domain `{dom_name}` in `{fn_name}` must explicitly bind index {} via `Idx = ...`",
-                                missing_atbs.join(", ")
-                            ),
+                        let message = format!(
+                            "[dtt] match on indexed domain `{dom_name}` in `{fn_name}` must explicitly bind index {} via `{}`",
+                            missing_atbs.join(", "),
+                            example_atbs.join(", ")
                         );
-                        err.help(format!(
+                        let help = format!(
                             "write `{dom_name}::AsTrait<..., {}>` in the `match ... as ...` scrutinee type",
                             example_atbs.join(", ")
-                        ));
+                        );
+                        let mut err = tcx.dcx().struct_span_err(zfn.span, message.clone());
+                        err.help(help.clone());
                         err.emit();
+                        sink.push(
+                            DttDiagnostic::error(DiagKind::MissingAtb, message)
+                                .with_span(diag::span_info(tcx.sess.source_map(), zfn.span))
+                                .with_suggestion(
+                                    "bind the missing index in the scrutinee type",
+                                    format!(
+                                        "{dom_name}::AsTrait<..., {}>",
+                                        example_atbs.join(", ")
+                                    ),
+                                )
+                                .with_help(help)
+                                .with_notes(missing_atbs.clone()),
+                        );
                     }
                 }
 
@@ -159,32 +180,43 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
                         missing.iter().map(|c| format!("`{}`", c.name)).collect();
                     let skeletons: Vec<String> =
                         missing.iter().map(|c| ctor_skeleton(tcx, c)).collect();
-                    let mut err = tcx.dcx().struct_span_err(
-                        zfn.span,
-                        format!(
-                            "[dtt] non-exhaustive match on `{dom_name}` in `{fn_name}`: missing {}",
-                            missing_names.join(", ")
-                        ),
+                    let message = format!(
+                        "[dtt] non-exhaustive match on `{dom_name}` in `{fn_name}`: missing {}",
+                        missing_names.join(", ")
                     );
-                    err.help(format!(
+                    let help = format!(
                         "add the missing arm(s):\n    {}",
                         skeletons.join(",\n    ")
-                    ));
+                    );
+                    let mut err = tcx.dcx().struct_span_err(zfn.span, message.clone());
+                    err.help(help.clone());
                     err.emit();
+                    sink.push(
+                        DttDiagnostic::error(DiagKind::MissingMatchArm, message)
+                            .with_span(diag::span_info(tcx.sess.source_map(), zfn.span))
+                            .with_suggestion("add the missing arm(s)", skeletons.join(",\n    "))
+                            .with_help(help)
+                            .with_notes(missing_names.clone()),
+                    );
                 }
             }
             Domain::Zstruct(s) => {
                 if !seen.contains_key(&s.data) {
-                    let mut err = tcx.dcx().struct_span_err(
-                        zfn.span,
-                        format!(
-                            "[dtt] non-exhaustive match on `{dom_name}` in `{fn_name}`: missing `Data`"
-                        ),
+                    let message = format!(
+                        "[dtt] non-exhaustive match on `{dom_name}` in `{fn_name}`: missing `Data`"
                     );
-                    err.help(format!(
-                        "add the `Data` arm: `{dom_name}::Data<..., I: {dom_name}::Interface<...>> => ...`"
-                    ));
+                    let replacement =
+                        format!("{dom_name}::Data<..., I: {dom_name}::Interface<...>> => ...");
+                    let help = format!("add the `Data` arm: `{replacement}`");
+                    let mut err = tcx.dcx().struct_span_err(zfn.span, message.clone());
+                    err.help(help.clone());
                     err.emit();
+                    sink.push(
+                        DttDiagnostic::error(DiagKind::MissingMatchArm, message)
+                            .with_span(diag::span_info(tcx.sess.source_map(), zfn.span))
+                            .with_suggestion("add the missing `Data` arm", replacement)
+                            .with_help(help),
+                    );
                 }
             }
             Domain::DeclZfn(_) => {}

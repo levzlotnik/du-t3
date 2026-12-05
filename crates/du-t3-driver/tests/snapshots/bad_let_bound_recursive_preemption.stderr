@@ -1,0 +1,8 @@
+error: [dtt] let binding `S` in `BadLetRecursive` expects `du_t3_corpus::Mode::AsTrait`, but `du_t3_corpus::Double::Call<N>` has type `du_t3_corpus::Nat::AsType`
+  --> <WORKSPACE>/crates/du-t3-corpus/tests/ui/bad_let_bound_recursive_preemption.rs:14:13
+   |
+14 |             let S: Mode::AsTrait = Double::Call<N>;
+   |             ^^^
+
+error: aborting due to 1 previous error
+

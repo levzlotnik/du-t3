@@ -9,10 +9,27 @@ use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::Symbol;
 
 use crate::compat;
+use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
+use crate::pretty;
 use crate::program::{Domain, Program, ZfnKind};
 
+/// Build a paste-ready skeleton for one missing `zstruct` item.
+fn item_skeleton<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    item: &crate::program::StructItemDef,
+) -> String {
+    match item.kind {
+        ty::AssocKind::Type { .. } => format!("type {} = ...;", item.name),
+        ty::AssocKind::Const { .. } => {
+            let ty = compat::type_of(tcx, item.def_id);
+            format!("const {}: {} = ...;", item.name, pretty::pretty_ty(tcx, ty))
+        }
+        ty::AssocKind::Fn { .. } => format!("fn {}() -> ... {{ ... }}", item.name),
+    }
+}
+
 /// Check every local `_struct_k` literal for missing `zstruct` items.
-pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
+pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     for &fn_id in &prog.local_fn_order {
         let Some(zfn) = prog.functions.get(&fn_id) else {
             continue;
@@ -56,18 +73,32 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
 
             if !missing.is_empty() {
                 let dom_name = compat::clean_def_path(tcx, dom_id);
-                let mut err = tcx.dcx().struct_span_err(
-                    sl.span,
-                    format!(
-                        "[dtt] incomplete `{dom_name}` literal in `{fn_name}`: missing {}",
-                        missing.join(", ")
-                    ),
+                let message = format!(
+                    "[dtt] incomplete `{dom_name}` literal in `{fn_name}`: missing {}",
+                    missing.join(", ")
                 );
-                err.help(format!(
+                let help = format!(
                     "provide all items declared by `zstruct {dom_name}`: {}",
                     missing.join(", ")
-                ));
+                );
+                let skeleton = zs
+                    .items
+                    .iter()
+                    .filter(|item| !item.has_default && !provided.contains(&item.name))
+                    .map(|item| item_skeleton(tcx, item))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let mut err = tcx.dcx().struct_span_err(sl.span, message.clone());
+                err.help(help.clone());
                 err.emit();
+                sink.push(
+                    DttDiagnostic::error(DiagKind::IncompleteStructLiteral, message)
+                        .with_span(diag::span_info(tcx.sess.source_map(), sl.span))
+                        .with_expected(dom_name)
+                        .with_suggestion("add the missing item(s)", skeleton)
+                        .with_help(help)
+                        .with_notes(missing),
+                );
             }
         }
     }

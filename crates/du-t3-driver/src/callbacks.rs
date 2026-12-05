@@ -7,20 +7,61 @@ use rustc_middle::ty::TyCtxt;
 
 use crate::checks;
 use crate::compat;
+use crate::diag::DiagSink;
 use crate::emitter::DttEmitter;
 use crate::program::Program;
 
 /// Driver callbacks enforcing proactive DTT checks before `analysis` runs and
 /// enriching remaining Phase 3 diagnostics when `analysis` runs.
-pub struct DttCallbacks;
+pub struct DttCallbacks {
+    /// Shared in-memory structured diagnostic sink.
+    sink: DiagSink,
+    /// When set, rendered rustc text is discarded (in-process library calls).
+    silent: bool,
+}
+
+impl DttCallbacks {
+    /// Create callbacks with a fresh [`DiagSink`] and normal stderr rendering.
+    pub fn new() -> Self {
+        Self {
+            sink: DiagSink::new(),
+            silent: false,
+        }
+    }
+
+    /// Create callbacks that share `sink` and discard all rendered text.
+    ///
+    /// Used by [`crate::run_collecting`] so library calls never spam the
+    /// caller's stdout/stderr while still collecting structured diagnostics.
+    pub fn collecting(sink: DiagSink) -> Self {
+        Self {
+            sink,
+            silent: true,
+        }
+    }
+}
+
+impl Default for DttCallbacks {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Callbacks for DttCallbacks {
     fn config(&mut self, config: &mut interface::Config) {
         let color = config.opts.color;
+        let silent = self.silent;
+        let sink = self.sink.clone();
         config.psess_created = Some(Box::new(move |psess| {
             let sm = psess.clone_source_map();
-            let inner = compat::make_snippet_emitter(color, sm);
-            psess.dcx().set_emitter(Box::new(DttEmitter::new(inner)));
+            let inner = if silent {
+                compat::make_silent_snippet_emitter(sm)
+            } else {
+                compat::make_snippet_emitter(color, sm)
+            };
+            psess
+                .dcx()
+                .set_emitter(Box::new(DttEmitter::new(inner, sink.clone())));
         }));
     }
 
@@ -37,7 +78,7 @@ impl Callbacks for DttCallbacks {
             return Compilation::Continue;
         };
 
-        checks::run_all(tcx, &prog);
+        checks::run_all(tcx, &prog, &self.sink);
 
         if tcx.dcx().has_errors().is_some() {
             Compilation::Stop

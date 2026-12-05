@@ -11,18 +11,19 @@ mod termination;
 
 use rustc_middle::ty::TyCtxt;
 
+use crate::diag::DiagSink;
 use crate::program::Program;
 
 /// Run all Phase 2A structural checks, followed by Phase 2B targeted solver
 /// checks when Phase 2A reported no structural errors.
-pub fn run_all<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
-    exhaustiveness::check(tcx, prog);
-    arm_bounds::check(tcx, prog);
-    struct_lits::check(tcx, prog);
-    closed_world::check(tcx, prog);
-    termination::check(tcx, prog);
+pub fn run_all<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
+    exhaustiveness::check(tcx, prog, sink);
+    arm_bounds::check(tcx, prog, sink);
+    struct_lits::check(tcx, prog, sink);
+    closed_world::check(tcx, prog, sink);
+    termination::check(tcx, prog, sink);
 
     if tcx.dcx().has_errors().is_none() {
-        solver::check(tcx, prog);
+        solver::check(tcx, prog, sink);
     }
 }
