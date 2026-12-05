@@ -12,8 +12,16 @@ driver = []
 
 [[bin]]
 name = "du-t3-driver"
-path = "src/main.rs"
+path = "src/bin/du_t3_driver.rs"
+
+[[bin]]
+name = "du-t3-driver-impl"
+path = "src/bin/du_t3_driver_impl.rs"
 required-features = ["driver"]
+
+[[bin]]
+name = "cargo-du-t3"
+path = "src/bin/cargo_du_t3.rs"
 
 [dev-dependencies]
 du-t3 = { path = "../du-t3" }

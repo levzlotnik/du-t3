@@ -189,9 +189,40 @@ pub use du_t3_macros::program;
 ///     assert_defeq::<Nat::Zero, Nat::Zero>();
 /// }
 /// ```
+///
+/// When the opt-in `require-driver` feature is enabled, `setup!` additionally
+/// emits a `compile_error!` unless the crate is compiled under
+/// `du-t3-driver` (recognized by the `du_t3_driver` cfg). Plain stable
+/// `cargo build` keeps working because the feature is off by default.
+#[cfg(not(feature = "require-driver"))]
 #[macro_export]
 macro_rules! setup {
     () => {
         use $crate::prelude::*;
+    };
+}
+
+/// Import the `du_t3` prelude with one line, requiring `du-t3-driver`.
+///
+/// This is the `require-driver` variant of [`setup!`](macro@setup): it imports
+/// exactly the same prelude, and additionally emits a `compile_error!` unless
+/// the crate is compiled under `du-t3-driver` (the `du_t3_driver` cfg). Run via
+/// `cargo du-t3 check` / `cargo du-t3 test`, or configure
+/// `[build] rustc-workspace-wrapper = "du-t3-driver"` in `.cargo/config.toml`.
+///
+/// The diagnostic expands to no item name, so `setup!` remains safe to invoke
+/// more than once in the same module.
+#[cfg(feature = "require-driver")]
+#[macro_export]
+macro_rules! setup {
+    () => {
+        use $crate::prelude::*;
+        #[allow(unexpected_cfgs)]
+        #[cfg(not(du_t3_driver))]
+        ::core::compile_error!(
+            "du-t3 feature `require-driver` is enabled, but `du-t3-driver` is not active. \
+             Run via `cargo du-t3 check` / `cargo du-t3 test` or configure \
+             `[build] rustc-workspace-wrapper = \"du-t3-driver\"` in `.cargo/config.toml`."
+        );
     };
 }

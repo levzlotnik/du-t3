@@ -1,7 +1,7 @@
 //! Version-isolated `rustc_private` compatibility layer (rustc 1.99.1).
 //!
 //! Every `rustc_*` API that tends to churn across compiler releases lives in
-//! this module so the rest of `du-t3-driver` (`program.rs`, `checks/*`,
+//! this module so the rest of `du-t3-driver` (`program/`, `checks/*`,
 //! `emitter.rs`) works against a small, uniform surface.
 
 use std::sync::Arc;
