@@ -2,30 +2,30 @@
 
 `du-t3` is a dependent-type-theory layer embedded in Rust where **`rustc` itself is the kernel**: `du_t3::program!` lowers surface syntax (`zenum`, `zstruct`, `decl zfn`, `zfn`, `zfn as Sig`) into a uniform `{formation, intro, elim, conv}` trait ABI checked directly by `rustc`'s trait solver.
 
-**Scope focus**: Deeply correct, ergonomic **type-level computation** and **runtime Rust interop** (indexed data structures, stateful records, dyn-compatible dispatch, lifetimes, Pi/Sigma, type classes, and first-class compiler/IDE/agent tooling). Formal theorem proving (`Eq` proof combinators, `Not`, `Decidable`, etc.) is intentionally postponed indefinitely until the rest of the language and tooling mature.
+**Scope focus**: Deeply correct, ergonomic **type-level computation** and **runtime Rust interop** (indexed data structures, stateful records, dyn-compatible dispatch, lifetimes, Lean-4-faithful Pi/Sigma, and first-class compiler/IDE/agent tooling). Formal theorem proving (`Eq` proof combinators, `Not`, `Decidable`, etc.) is intentionally postponed indefinitely until the rest of the language and tooling mature.
 
-**Design discipline**: Whenever designing a dependent-type-theory construct (Pi, Sigma, type classes, indexed records, eliminators), consult **Lean 4** and/or **Agda** (e.g., `#check {Domain}.rec`) and validate the emitted Rust ABI in an isolated `semantics_probes/` workspace before implementing in `crates/`.
+**Design discipline**: Whenever designing a dependent-type-theory construct (Pi, Sigma, indexed families, eliminators), consult **Lean 4** and/or **Agda** (e.g., `#check {Domain}.rec`) and validate the emitted Rust ABI in an isolated `semantics_probes/` workspace before implementing in `crates/`.
 
 ---
 
-## Step 0 — Rebrand & Single-Entrypoint Facade (`du-t3`)
+## Step 0 — Rebrand & Single-Entrypoint Facade (`du-t3`) — Done
 
 Make `du-t3` a single, idiomatic Cargo dependency (`du-t3 = "0.1"`) with minimal per-file boilerplate.
 
-- **Idiomatic crate layout** (matching `serde` + `serde_derive` / `tokio` + `tokio-macros`):
-  - `crates/du-t3` (lib `du_t3`): holds the minimal kernel (`Type`, `InferType`, `TypeCheck`, `AssertEq`, `Unit`, `Void`, `Dtt`, `prelude`), re-exports `pub use du_t3_macros::program;`, and provides `du_t3::setup!()`.
+- [x] **Idiomatic crate layout** (matching `serde` + `serde_derive` / `tokio` + `tokio-macros`):
+  - `crates/du-t3` (lib `du_t3`): single user-facing facade re-exporting `du_t3_core::*`, `du_t3_macros::program`, builtins, `du_t3::setup!()`, and `du_t3::std`.
   - `crates/du-t3-macros`: proc-macro crate exporting `#[proc_macro] pub fn program(...)`. No dependency on `du-t3`.
-  - `crates/du-t3-driver`: `rustc_driver` pass updated to discover `du_t3::Dtt::IsDtt`.
+  - `crates/du-t3-driver`: `rustc_driver` pass updated to discover `du_t3_core::Dtt::IsDtt`.
   - `crates/du-t3-corpus`: workspace passing + UI-failing test suite (`publish = false`).
-- **Ergonomic boilerplate**:
+- [x] **Ergonomic boilerplate**:
   - `du_t3::setup!();` at the top of a file expands to `use ::du_t3::prelude::*;`. `du_t3::...` paths already resolve through the extern prelude, so `setup!` deliberately does not bind the name `du_t3` — emitting `use ::du_t3;` would collide with an explicit `use du_t3;` (or a repeated `setup!`) with `E0252`.
   - `du_t3::program!` stamps `#[allow(non_snake_case, non_camel_case_types, type_alias_bounds)]` onto every emitted top-level module so users never need crate-wide `#![allow(...)]` for `du_t3::program!` definitions.
-- **Docs & agent guidelines**:
-  - Update `AGENTS.md` (new crate names, `du_t3::program!`, and the Lean 4 / Agda consultation guideline), `DESIGN.md`, `DIAGNOSTICS.md`, and `docs/`.
+- [x] **Docs & agent guidelines**:
+  - Updated `AGENTS.md` (with Lean 4 / Agda consultation guideline), `DESIGN.md`, `DIAGNOSTICS.md`, and `docs/`.
 
 ---
 
-## Phase 1 — Surface Ergonomics & Practical Standard Library
+## Phase 1 — Surface Ergonomics, Practical Standard Library & Macro Modularization — Done
 
 Remove day-to-day friction in `du_t3::program!` and ship batteries-included computational building blocks.
 
@@ -55,14 +55,15 @@ Clean crate graph keeping `du-t3` as the single user dependency:
 - [x] **Indexed collections**: `List<T>` (`Append`, `Length`, `Map`, `Snoc`, `Reverse`, `lit![T; ...]`), `Vec<T>: <N: Nat::AsTrait> -> Type` (`Append`, `Head`, `Tail`, `Zip`, `Map`, `Snoc`, `Reverse`, `Index`, `lit![T; ...]`), `Fin: <N: Nat::AsTrait> -> Type` (`lit!(idx below bound)`). `Vec::Index` matches on its `Fin` index, so it is structurally terminating with no equality reasoning; `Vec::Reverse` is defined through `Snoc` and preserves the length definitionally.
 - [x] **`Fn1`**: the one `decl zfn` signature (`Fn1<A, B, X: TypeCheck<A>>: TypeCheck<B>`) shared by every `Map` operation, so the functions are first-class, interchangeable terms.
 - Verification: `du-t3-std` compiles cleanly under `du-t3-driver` (exhaustiveness, strict arm bounds, explicit ATB bindings, closed world, Size-Change Termination, and the Phase 2B solver checks), covered by `crates/du-t3-driver/tests/driver.rs`.
+- [x] **Macro crate modularization**: decomposed `crates/du-t3-macros/src/` into 51 focused modules (`tokens.rs`, `syntax/`, `parse/`, `analyze/`, `emit/{domain,zfn}/`) with strict layer boundaries and zero `analyze → parse/emit` leaks.
 
 ---
 
-## Phase 2 — Runtime Rust Interop, Lifetimes, Pi/Sigma & Type Classes
+## Phase 2 — Runtime Rust Interop, Lifetimes & Lean-4-Faithful Pi / Sigma
 
-Bridge compile-time type-level computation seamlessly to stateful runtime Rust, and build the advanced dependent-type foundations (validated against Lean 4 / Agda in `semantics_probes/`).
+Bridge compile-time type-level computation seamlessly to stateful runtime Rust, keeping the core language strictly minimal (4 constructs: `zenum`, `zstruct`, `decl zfn`, `zfn` + `impl Dom`).
 
-### 2.1 `zstruct` 2.0 & Runtime Interop
+### 2.1 `zstruct` 2.0 & Runtime Interop — Done
 - [x] **Stateful `Data<..., I>(pub I)` newtype**:
   - [x] Wrap a real owned value `I` (still zero-sized when `I` is a ZST, so zero overhead for pure type-level records).
   - [x] Emit `Data::new(inner: I) -> Self`, `Data::into_inner(self) -> I`, `as_inner` / `as_inner_mut`, and `Deref` / `DerefMut`.
@@ -77,14 +78,12 @@ Bridge compile-time type-level computation seamlessly to stateful runtime Rust, 
   - [x] PhantomData spells a lifetime as `&'a ()`; captures thread ambient lifetimes through `_match_k` / `_block_k` / `_struct_k`, and `du-t3-driver` skips lifetime generic arguments without panicking.
   - [x] Enables zero-copy borrowed records (`Borrowed<'a>` returning `&'a str`) and lifetime-scoped typestate handles.
 
-### 2.2 Dependent Foundations & Type Classes (Lean 4 / Agda Guided)
-- **Pi types (full dependent functions)**:
-  - Ensure `decl zfn` / higher-order `Apply` cleanly supports return bounds depending on earlier term arguments and index projections.
-- **Sigma types (dependent records)**:
-  - ATB-indexed `zstruct`s and dependent fields where later field bounds reference earlier fields (`type N: Nat::AsTrait; type Items: Vec::AsTrait<T, N = Self::N>;`).
-- **Type classes**:
-  - Design and validate coherent type-class declarations & instance resolution inside `du_t3::program!`.
-  - Unlocks generic keyed / ordered structures such as `EqBool` / `Ord` / `Monoid`, `Dict<K, V>`, and dependent `HDict`.
+### 2.2 Pi & Sigma Verification (Lean 4 Aligned)
+Following Lean 4's kernel discipline:
+- **No `zclass` / `zimpl` domain kind**: type classes are ordinary `zstruct` dictionaries passed explicitly as arguments (optionally paired with a plain Rust trait impl on `T` for Rust-coherent canonical lookup).
+- **No ATB-indexed `zstruct` syntax**: `zstruct` (= Lean `structure`) takes uniform `<Params...>` and dependent fields only; only `zenum` (= Lean `inductive`) takes varying `: <Indices...> -> Type`.
+- [ ] **Pi & Sigma completeness tests & polish**:
+  - Corpus + driver tests for dependent `decl zfn` (return bounds referencing term params, index projections, and `Call<...>`) and dependent-field Sigma `zstruct`s (`type Len: Nat::AsTrait; type Items: Vec::AsTrait<T, N = Self::Len>;`), plus `collect_calls` on `zstruct` field bounds when a field bound invokes a `zfn`.
 
 ---
 
