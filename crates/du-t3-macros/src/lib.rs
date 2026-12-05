@@ -346,6 +346,7 @@ mod diagnostics;
 mod emit;
 mod parse;
 mod syntax;
+mod tokens;
 
 use proc_macro::TokenStream;
 

@@ -171,6 +171,26 @@ du_t3::program! {
 
         /// A pass-through constant whose type is the generic alias.
         pub const PAIR: PairOf<u8, bool> = (MASK as u8, true);
+
+        /// A pass-through braced import list: `use` is `;`-terminated, so the
+        /// braces never truncate the item.
+        pub use core::mem::{size_of, size_of_val};
+
+        /// A pass-through `const unsafe fn`: the `const` modifier does not
+        /// make the item `;`-terminated, so it keeps its brace body.
+        pub const unsafe fn unsafe_id(x: u32) -> u32 {
+            x
+        }
+
+        /// A pass-through `const extern "C" fn`: same shape, with an ABI.
+        pub const extern "C" fn extern_id(x: u32) -> u32 {
+            x
+        }
+
+        /// Pass-through constants whose initializer compares with `<`.
+        pub const LOW: u8 = 3;
+        pub const HIGH: u8 = 9;
+        pub const ORDERED: bool = LOW < HIGH;
     }
 
     /// Bounded literals attached to `Fin`.

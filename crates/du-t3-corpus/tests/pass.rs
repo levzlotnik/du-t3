@@ -75,6 +75,32 @@ du_t3::program! {
         zfn OnlyTrue<Self: Bool::AsTrait + AssertEq<Bool::Tt>>: Bool::AsTrait {
             Self
         }
+
+        /// A compound receiver bound with an inferred `match Self`: the match
+        /// picks the `Bool::AsTrait` conjunct out of
+        /// `Bool::AsTrait + TypeCheck<Bool::AsType>`.
+        zfn OnlyTrueNot<Self: Bool::AsTrait + TypeCheck<Bool::AsType>>: Bool::AsTrait {
+            match Self {
+                Bool::Tt => Bool::Ff,
+                Bool::Ff => Bool::Tt,
+            }
+        }
+    }
+
+    /// A GADT indexed by an ATB-bound `Type`, whose payload is checked at the
+    /// `Nat` type former the index is fixed to.
+    zenum OfType: <T: Type> -> Type {
+        Of<X: TypeCheck<Nat::AsType>> => OfType::AsTrait<T = Nat::AsType>,
+    }
+
+    /// Reads an `OfType`: the arm field `X: Nat::AsTrait` narrows against the
+    /// ATB-bound `T = Nat::AsType`, so the witness restates
+    /// `TypeCheck<Nat::AsType>`.
+    zfn OfTypeTag<O: OfType::AsTrait<T = Nat::AsType>>: Bool::AsTrait {
+        use OfType::intro::*;
+        match O as OfType::AsTrait<T: Type = Nat::AsType> {
+            Of<X: Nat::AsTrait> => Bool::Tt,
+        }
     }
 }
 
@@ -619,8 +645,24 @@ fn impl_dom_blocks_and_builtin_literals() {
         assert_defeq::<Bool::Or::Call<Bool::Tt, Bool::Ff>, Bool::Tt>();
         assert_defeq::<Bool::Or::Call<Bool::Ff, Bool::Tt>, Bool::Tt>();
         assert_defeq::<Bool::OnlyTrue::Call<Bool::Tt>, Bool::Tt>();
+        assert_defeq::<Bool::OnlyTrueNot::Call<Bool::Tt>, Bool::Ff>();
     }
     check_local_domain();
+
+    /// An inferred `match Self` under the compound receiver bound
+    /// `Self: Bool::AsTrait + TypeCheck<Bool::AsType>`.
+    fn check_compound_self_bound() {
+        assert_defeq::<Bool::OnlyTrueNot::Call<Bool::Tt>, Bool::Ff>();
+    }
+    check_compound_self_bound();
+}
+
+#[test]
+fn atb_bound_type_index_narrowing() {
+    /// The arm field `X: Nat::AsTrait` narrows against the ATB-bound
+    /// `T = Nat::AsType`, so the witness restates `TypeCheck<Nat::AsType>`.
+    type OfZero = OfType::Of<Nat::Zero>;
+    assert_defeq::<OfTypeTag::Call<OfZero>, Bool::Tt>();
 }
 
 #[test]
@@ -632,6 +674,12 @@ fn pass_through_consts_with_operators_and_braces() {
         assert_eq!(Nat::BLOCK, 8);
         assert_eq!(Nat::SHIFTED_MASK, 33);
         assert_eq!(Nat::PAIR, (16u8, true));
+        assert!(Nat::ORDERED);
+        assert_eq!(Nat::LOW, 3);
+        assert_eq!(Nat::size_of::<u32>(), 4);
+        assert_eq!(Nat::size_of_val(&Nat::HIGH), 1);
+        assert_eq!(unsafe { Nat::unsafe_id(7) }, 7);
+        assert_eq!(Nat::extern_id(9), 9);
     }
     check_consts();
 }

@@ -1,0 +1,158 @@
+//! Emission for `zstruct` record domains: uniform `{formation, intro, elim,
+//! conv}` contract, `Interface`, `Data` carrier, item-forwarding `AsTrait`,
+//! and top-level type-field projections.
+
+mod data;
+mod elim;
+mod items;
+
+use proc_macro2::{Ident, Span, TokenStream};
+use quote::{quote, quote_spanned};
+
+use crate::analyze::Oblig;
+use crate::convention::names as abi;
+use crate::emit::domain::formation::emit_formation_mod;
+use crate::emit::oblig::user_where_obligs;
+use crate::emit::render::{angle, impl_head, module_allow, phantom_tuple, ts_decls, where_ts};
+use crate::tokens::app;
+use crate::syntax::{StructItem, Zstruct};
+
+/// Emit one `zstruct` module, followed by the lowered items of the
+/// `impl Dom { ... }` blocks attached to it (`attached`). An explicit `where`
+/// clause is a well-formedness precondition on the domain's parameters, so it
+/// rides on every parameterized item of the domain (formation, `Interface`,
+/// `Data`, `elim`, `AsTrait`, the impls, and the projections) and is checked
+/// at every use site.
+pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
+    let dom = &s.name;
+    let dom_str = dom.to_string();
+    let params = crate::syntax::Param::telescope(&s.params);
+    let decl = ts_decls(&params);
+    let names: Vec<TokenStream> = params.iter().map(|(n, _)| quote! { #n }).collect();
+    let generics = angle(&decl);
+    let as_type = app(quote! { AsType }, &names);
+    let motive = app(quote! { Motive }, &names);
+    let matcher = app(quote! { Matcher }, &names);
+    let has_elim = app(quote! { HasElim }, &names);
+    let as_trait = app(quote! { AsTrait }, &names);
+    let iface_ref = app(quote! { Interface }, &names);
+    let user_obligs: Vec<Oblig> = match user_where_obligs(&params, &s.where_preds) {
+        Ok(obligs) => obligs,
+        Err(e) => return e.into_compile_error(),
+    };
+    let user_where = where_ts(&user_obligs);
+
+    let i_ident = Ident::new("I", Span::call_site());
+    let data_generics: Vec<(Ident, TokenStream)> = params
+        .iter()
+        .cloned()
+        .chain(std::iter::once((i_ident.clone(), iface_ref.clone())))
+        .collect();
+    let data_decl = ts_decls(&data_generics);
+    let data_names: Vec<TokenStream> = names
+        .iter()
+        .cloned()
+        .chain(std::iter::once(quote! { #i_ident }))
+        .collect();
+    let data_app = app(quote! { Data }, &data_names);
+    let data_tuple = phantom_tuple(&data_names);
+    let data_head = impl_head(&data_decl);
+
+    let formation = emit_formation_mod(
+        &dom_str,
+        dom.span(),
+        "data carriers",
+        abi::KIND_ZSTRUCT,
+        &decl,
+        &names,
+        &user_where,
+    );
+
+    let config = data::DataConfig {
+        dom_span: dom.span(),
+        generics: &generics,
+        data_decl: &data_decl,
+        data_app: &data_app,
+        data_tuple: &data_tuple,
+        data_head: &data_head,
+        as_type: &as_type,
+        as_trait: &as_trait,
+        has_elim: &has_elim,
+        matcher: &matcher,
+        user_where: &user_where,
+        items: &s.items,
+    };
+    let intro = data::emit_intro_mod(&config);
+    let elim = elim::emit_elim_mod(&elim::ElimConfig {
+        generics: &generics,
+        motive: &motive,
+        matcher: &matcher,
+        has_elim: &has_elim,
+        iface_ref: &iface_ref,
+        data_app: &data_app,
+        user_where: &user_where,
+    });
+
+    let as_trait_items: Vec<TokenStream> = s.items.iter().map(items::struct_item_decl).collect();
+    let as_trait_decl = quote_spanned! { dom.span() =>
+        #[doc = "The point judgement: gate, checking judgement, eliminator, DTT term marker, and the items together."]
+        pub trait AsTrait #generics : formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::IsDttTerm<Dtt::MetaKind::Zstruct> #user_where {
+            #(#as_trait_items)*
+        }
+    };
+
+    let forward = data::emit_forward_impl(&config);
+    let conv = data::emit_conv_mod(&config);
+
+    let d_ident = Ident::new("D", Span::call_site());
+    let proj_generics: Vec<(Ident, TokenStream)> = params
+        .iter()
+        .cloned()
+        .chain(std::iter::once((d_ident.clone(), as_trait.clone())))
+        .collect();
+    let proj_decl = ts_decls(&proj_generics);
+    let mut projections: Vec<TokenStream> = Vec::new();
+    for i in &s.items {
+        if let StructItem::Type { name, .. } = i {
+            let proj_doc = format!("The {name} projection.");
+            projections.push(quote! {
+                #[doc = #proj_doc]
+                pub type #name<#proj_decl> #user_where = <#d_ident as #as_trait>::#name;
+            });
+        }
+    }
+
+    let module_allow = module_allow();
+    let zstruct_doc = format!(
+        "The {dom_str} domain: formation, introduction, elimination, conversion, the point judgement with items, and top-level projections."
+    );
+    quote! {
+        #[doc = #zstruct_doc]
+        #module_allow
+        pub mod #dom {
+            use super::*;
+
+            #formation
+
+            pub use formation::AsType;
+
+            #intro
+
+            pub use intro::{Data, Interface};
+
+            #elim
+
+            pub use elim::{HasElim, Matcher, Motive};
+
+            #as_trait_decl
+
+            #forward
+
+            #conv
+
+            #(#projections)*
+
+            #attached
+        }
+    }
+}

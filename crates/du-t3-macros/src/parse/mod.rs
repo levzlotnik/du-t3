@@ -1,9 +1,13 @@
 //! Hand-rolled parser (no `syn`): turns `program! { ... }` tokens into the
 //! surface AST with spanned error diagnostics.
 
-pub mod cursor;
+mod body;
+mod common;
+mod cursor;
 mod domain;
 mod impl_block;
+mod rust_item;
+mod struct_lit;
 mod zfn;
 
 use proc_macro2::TokenStream;
@@ -12,8 +16,7 @@ use crate::diagnostics::Error;
 use crate::syntax::Item;
 use cursor::Cur;
 
-pub use cursor::split_commas;
-pub(crate) use zfn::parse_lit_items;
+pub(crate) use struct_lit::parse_lit_items;
 
 /// Parse a whole `program! { ... }` block into top-level surface items.
 pub fn parse_items(ts: TokenStream) -> Result<Vec<Item>, Error> {

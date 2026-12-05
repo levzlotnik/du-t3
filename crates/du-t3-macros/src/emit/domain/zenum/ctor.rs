@@ -1,0 +1,102 @@
+//! `zenum` constructor emitters: the introduction items (struct, seal, gate,
+//! term marker, inferred type) and the conversion-position `HasElim` impl.
+
+use proc_macro2::{Ident, Span, TokenStream};
+use quote::{quote, quote_spanned};
+
+use crate::analyze::{rewrite_self, CtorView};
+use crate::emit::render::{impl_head, phantom_tuple, ts_decls};
+use crate::syntax::{Ctor, Zenum};
+use crate::tokens::app;
+
+/// Emit one constructor's introduction items (`struct`, `Sealed`, `Gate`,
+/// `IsDttTerm`, `InferType`).
+pub fn emit_intro_ctor(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
+    let dom = z.name.to_string();
+    let cname = &c.name;
+    let decl = ts_decls(&view.generics);
+    let names: Vec<TokenStream> = view.generics.iter().map(|(n, _)| quote! { #n }).collect();
+    let applied = app(quote! { #cname }, &names);
+    let head = impl_head(&decl);
+    let field = if names.is_empty() {
+        TokenStream::new()
+    } else {
+        let tuple = phantom_tuple(&names);
+        quote! { (::core::marker::PhantomData<fn() -> #tuple>) }
+    };
+    let infer_args: Vec<TokenStream> = view
+        .ret_coords
+        .iter()
+        .cloned()
+        .chain(
+            view.ret_indices
+                .iter()
+                .map(|(_, val)| rewrite_self(val, &dom)),
+        )
+        .collect();
+    let infer_target = app(quote! { AsType }, &infer_args);
+    let ctor_doc = format!("The {cname} constructor.");
+    let sealed_doc = format!("The {cname} constructor is sealed.");
+    let gate_doc = format!("The {cname} constructor passes the gate.");
+    let term_doc = format!("The {cname} constructor is a canonical Zenum term.");
+    let infer_doc = format!("The {cname} constructor infers the {dom} type.");
+    quote_spanned! { cname.span() =>
+        #[doc = #ctor_doc]
+        pub struct #applied #field;
+
+        #[doc = #sealed_doc]
+        #head seal::Sealed for #applied {}
+
+        #[doc = #gate_doc]
+        #head Gate for #applied {}
+
+        #[doc = #term_doc]
+        #head Dtt::IsDttTerm<Dtt::MetaKind::Zenum> for #applied {}
+
+        #[doc = #infer_doc]
+        #head InferType for #applied {
+            type Type = #infer_target;
+        }
+    }
+}
+
+/// Emit one constructor's conversion-position `HasElim` impl.
+pub fn emit_conv_impl(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
+    let dom = z.name.to_string();
+    let cname = &c.name;
+    let decl = ts_decls(&view.generics);
+    let names: Vec<TokenStream> = view.generics.iter().map(|(n, _)| quote! { #n }).collect();
+    let applied = app(quote! { #cname }, &names);
+    let head = impl_head(&decl);
+    let haselim = app(quote! { HasElim }, &view.ret_coords);
+    let matcher = app(quote! { Matcher }, &view.ret_coords);
+    let m = Ident::new("__M", Span::call_site());
+
+    let idx_impls: Vec<TokenStream> = view
+        .ret_indices
+        .iter()
+        .map(|(iname, val)| {
+            let val_rw = rewrite_self(val, &dom);
+            quote! { type #iname = #val_rw; }
+        })
+        .collect();
+
+    let mut elim_args: Vec<TokenStream> = Vec::new();
+    for (fname, _) in &view.fields {
+        elim_args.push(quote! { #fname });
+    }
+    for (fname, raw_bound) in &view.fields {
+        if crate::analyze::is_self_astrait(raw_bound, &dom) {
+            elim_args.push(quote! { <#fname as #haselim>::Elim<#m> });
+        }
+    }
+    let elim_rhs = app(quote! { #m::#cname }, &elim_args);
+    let doc = format!("The eliminator on the {cname} constructor.");
+    quote! {
+        #[doc = #doc]
+        #head #haselim for #applied {
+            #(#idx_impls)*
+            type Elim<#m: #matcher> = #elim_rhs;
+        }
+    }
+}

@@ -5,33 +5,20 @@
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{quote, quote_spanned};
 
-use crate::analyze::{app, collect_calls, dedup_obligs, is_type_bound, Oblig};
+use crate::analyze::{collect_calls, dedup_obligs, partition_telescope, Oblig};
 use crate::convention::names as abi;
-use crate::emit::{
-    angle, emit_formation_mod, impl_head, module_allow, phantom_tuple, ts_decls, where_obligs,
-    where_ts,
-};
+use crate::emit::domain::formation::emit_formation_mod;
+use crate::emit::oblig::user_where_obligs;
+use crate::emit::render::{angle, impl_head, module_allow, phantom_tuple, ts_decls, where_ts};
 use crate::syntax::DeclZfn;
+use crate::tokens::app;
 
 /// Emit one `decl zfn` module.
 pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
     let dom = &d.name;
     let dom_str = dom.to_string();
-    let telescope: Vec<(Ident, TokenStream)> = d
-        .args
-        .iter()
-        .map(|p| (p.name.clone(), p.bound.clone()))
-        .collect();
-    let targ_idents: Vec<Ident> = telescope
-        .iter()
-        .filter(|(_, b)| is_type_bound(b))
-        .map(|(n, _)| n.clone())
-        .collect();
-    let others: Vec<(Ident, TokenStream)> = telescope
-        .iter()
-        .filter(|(_, b)| !is_type_bound(b))
-        .cloned()
-        .collect();
+    let telescope = crate::syntax::Param::telescope(&d.args);
+    let (targ_idents, others) = partition_telescope(&telescope);
     let targs: Vec<TokenStream> = targ_idents.iter().map(|n| quote! { #n }).collect();
     let targ_decl = ts_decls(
         &targ_idents
@@ -157,13 +144,11 @@ pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
         sig_obligs.extend(collect_calls(b, &telescope));
     }
     sig_obligs.extend(collect_calls(&d.ret, &telescope));
-    for p in &d.where_preds {
-        sig_obligs.extend(collect_calls(p, &telescope));
-    }
-    match where_obligs(&d.where_preds) {
-        Ok(user) => sig_obligs.extend(user),
+    let user = match user_where_obligs(&telescope, &d.where_preds) {
+        Ok(user) => user,
         Err(e) => return e.into_compile_error(),
-    }
+    };
+    sig_obligs.extend(user);
     let sig_obligs = dedup_obligs(sig_obligs);
     let sig_where = where_ts(&sig_obligs);
 

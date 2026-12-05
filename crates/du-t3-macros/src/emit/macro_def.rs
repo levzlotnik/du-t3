@@ -1,27 +1,13 @@
-//! Emission for module-attached `impl Dom { ... }` blocks: the same-block
-//! target diagnostic, `[pub] macro_rules!` lowering (a hidden `#[macro_export]`
-//! macro re-exported under its surface name), associated `zfn` modules with
-//! the `Self` receiver sugar, and pass-through Rust items.
+//! Lowering of `[pub] macro_rules!` items attached to a domain inside
+//! `impl Dom { ... }`: a hidden definition re-imported under the surface name,
+//! with a deterministic per-body hash keeping same-name macros in different
+//! modules apart.
 
-use proc_macro2::{Ident, TokenStream};
+use proc_macro2::{Ident, TokenStream, TokenTree};
 use quote::{format_ident, quote_spanned};
 
-use crate::analyze::desugar_associated;
 use crate::convention::names;
-use crate::diagnostics::compile_error;
-use crate::emit::zfn;
-use crate::syntax::{ImplBlock, ImplItem, MacroDef, Param, RustItem};
-
-/// The spanned `compile_error!` for an `impl` block whose target is neither a
-/// `zenum` nor a `zstruct` declared in the same `program!` block.
-pub fn unknown_target(target: &Ident) -> TokenStream {
-    compile_error(
-        target.span(),
-        &format!(
-            "impl block target `{target}` must be a `zenum` or `zstruct` declared in the same `du_t3::program!` block"
-        ),
-    )
-}
+use crate::syntax::MacroDef;
 
 /// Deterministic 64-bit FNV-1a hash of `(Dom, name, body)`, rendered as 16
 /// hex digits: two modules of the same crate attaching different bodies to
@@ -35,34 +21,30 @@ fn macro_hash(dom: &Ident, name: &Ident, body: &TokenStream) -> String {
     format!("{hash:016x}")
 }
 
-/// Lower every item of one `impl Dom { ... }` block into the items emitted
-/// inside `pub mod Dom`, in declaration order. `indices` are the ATB indices
-/// the target `zenum` declares (empty for a `zstruct`); their bounds
-/// complete the index bindings of a refined receiver's scrutinee type.
-pub fn emit_impl_block(blk: &ImplBlock, indices: &[Param]) -> TokenStream {
-    let mut inside = TokenStream::new();
-    for item in &blk.items {
-        match item {
-            ImplItem::Macro(m) => inside.extend(emit_macro(&blk.target, m)),
-            ImplItem::Zfn(f) => {
-                let mut f = f.clone();
-                match desugar_associated(&mut f, blk, indices) {
-                    Ok(()) => inside.extend(zfn::emit_zfn_in(&f, &blk.target)),
-                    Err(e) => inside.extend(e.into_compile_error()),
-                }
-            }
-            ImplItem::Rust(RustItem { attrs, tokens }) => {
-                let span = tokens
-                    .clone()
-                    .into_iter()
-                    .next()
-                    .map(|t| t.span())
-                    .unwrap_or(blk.span);
-                inside.extend(quote_spanned! { span => #attrs #tokens });
+/// Split leading attributes into `#[doc = ...]` attributes and everything
+/// else, so docs can ride a `pub use` re-export while the definition stays
+/// hidden.
+fn split_doc_attrs(attrs: &TokenStream) -> (TokenStream, TokenStream) {
+    let toks: Vec<TokenTree> = attrs.clone().into_iter().collect();
+    let mut docs: Vec<TokenTree> = Vec::new();
+    let mut rest: Vec<TokenTree> = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        if matches!(&toks[i], TokenTree::Punct(p) if p.as_char() == '#') {
+            if let Some(TokenTree::Group(g)) = toks.get(i + 1) {
+                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                let is_doc = matches!(inner.first(), Some(TokenTree::Ident(id)) if id == "doc");
+                let target = if is_doc { &mut docs } else { &mut rest };
+                target.push(toks[i].clone());
+                target.push(toks[i + 1].clone());
+                i += 2;
+                continue;
             }
         }
+        rest.push(toks[i].clone());
+        i += 1;
     }
-    inside
+    (docs.into_iter().collect(), rest.into_iter().collect())
 }
 
 /// Lower one `[pub] macro_rules! name { ... }`:
@@ -76,20 +58,22 @@ pub fn emit_impl_block(blk: &ImplBlock, indices: &[Param]) -> TokenStream {
 ///   bare: rustc denies every *path-based* reference to a macro-expanded
 ///   `#[macro_export]` macro of the current crate (future-incompatibility lint
 ///   `macro_expanded_macro_exports_accessed_by_absolute_paths`), and that
-///   lint ignores local `#[allow]`s inside the expansion.
+///   lint ignores local `#[allow]`s inside the expansion. The surface doc
+///   attributes ride the `#[doc(inline)] pub use` re-export (not the hidden
+///   definition), so `cargo doc` documents `Dom::name!` under the name users
+///   call.
 /// - private: defined inside `Dom` under a hidden name and re-imported as
 ///   `name` with `pub(crate) use`, so `Dom::name!(...)` works crate-wide.
 ///   The hidden name is required: inside a macro expansion, re-importing a
 ///   `macro_rules!` under the very name it was defined with is rejected
 ///   (`E0252`), unlike the same idiom in plain source.
-fn emit_macro(dom: &Ident, m: &MacroDef) -> TokenStream {
+pub fn emit_macro(dom: &Ident, m: &MacroDef) -> TokenStream {
     let MacroDef {
         attrs,
         is_pub,
         name,
         body,
     } = m;
-    let attrs = attrs.clone();
     let body = body.clone();
     let exported = format_ident!(
         "{}",
@@ -102,14 +86,18 @@ fn emit_macro(dom: &Ident, m: &MacroDef) -> TokenStream {
         )
     );
     if *is_pub {
+        let (docs, rest) = split_doc_attrs(attrs);
         quote_spanned! { name.span() =>
-            #attrs
+            #rest
             #[doc(hidden)]
             #[macro_export]
             macro_rules! #exported { #body }
+            #docs
+            #[doc(inline)]
             pub use #exported as #name;
         }
     } else {
+        let attrs = attrs.clone();
         quote_spanned! { name.span() =>
             #attrs
             #[doc(hidden)]

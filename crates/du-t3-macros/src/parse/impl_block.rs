@@ -3,10 +3,12 @@
 use proc_macro2::{Span, TokenStream, TokenTree};
 
 use crate::diagnostics::Error;
-use crate::parse::cursor::{split_commas, Cur};
-use crate::parse::domain::parse_params;
+use crate::parse::common::parse_params;
+use crate::parse::cursor::Cur;
+use crate::parse::rust_item::take_rust_item;
 use crate::parse::zfn::parse_zfn;
 use crate::syntax::{ImplBlock, ImplItem, MacroDef, RustItem};
+use crate::tokens::split_commas;
 
 /// Parse one `impl [<Params...>] Dom [<Args...>] { items }` block. The target
 /// is a bare identifier optionally followed by `<...>` domain arguments; the
@@ -78,7 +80,7 @@ fn parse_impl_item(b: &mut Cur, attrs: TokenStream) -> Result<ImplItem, Error> {
     }
     Ok(ImplItem::Rust(RustItem {
         attrs,
-        tokens: b.take_rust_item()?,
+        tokens: take_rust_item(b)?,
     }))
 }
 
