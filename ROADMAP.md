@@ -91,25 +91,28 @@ Following Lean 4's kernel discipline:
 
 Turn `du-t3-driver`'s `Program<'tcx>` + `InfCx` machinery into a first-class interactive developer experience for both humans and AI agents.
 
-### 3.1 Seamless Build Integration (`du-t3-driver` + `cargo-du-t3`)
-- **Thin passthrough shim (`du-t3-driver`)**:
-  - Zero-`rustc_private` front binary that inspects `argv`; if `--extern du_t3=` is absent (or it's a Cargo probe / build script / proc-macro), immediately `exec`s `argv[1]` (real `rustc`) with zero overhead and zero toolchain coupling.
-  - When `--extern du_t3=` is present, dispatches to `du-t3-driver-impl` for the full Phase 1/2A/2B/3 pass.
-- **Two idiomatic integration modes**:
+### 3.1 Seamless Build Integration (`du-t3-driver` + `cargo-du-t3`) — Done
+- [x] **Thin passthrough shim (`du-t3-driver`)**:
+  - Zero-`rustc_private` front binary that inspects `argv`; if `--extern du_t3=` / `du_t3_core=` is absent (or it's a Cargo probe / build script / proc-macro), immediately `exec`s `argv[1]` (real `rustc`) with zero overhead and zero toolchain coupling.
+  - When `--extern du_t3=` / `du_t3_core=` is present (or `DU_T3_DRIVER_FORCE=1`), dispatches to `du-t3-driver-impl` for the full Phase 1/2A/2B/3 pass.
+- [x] **Two idiomatic integration modes**:
   - **Automatic `cargo build` / `rust-analyzer`** via per-repo `.cargo/config.toml` (`[build] rustc-workspace-wrapper = "du-t3-driver"`).
-  - **Zero-config CLI** via `cargo-du-t3` (`cargo du-t3 check`, `cargo du-t3 test`, `cargo du-t3 mcp`, `cargo du-t3 lsp`).
-- **Optional `build.rs` check** in `du-t3` (nudge or `require-driver` feature gate when `RUSTC_WORKSPACE_WRAPPER` is unset), while keeping plain stable `cargo build` 100% functional.
+  - **Zero-config CLI** via `cargo-du-t3` (`cargo du-t3 check`, `cargo du-t3 test`, `cargo du-t3 build`, plus `mcp` / `lsp` in 3.3–3.4).
+- [x] **Opt-in `require-driver` feature** on `du-t3` (enforced via `du_t3::setup!()` so it works cleanly across external path/registry deps under `RUSTC_WORKSPACE_WRAPPER`), while keeping plain stable `cargo build` 100% functional by default.
 
-### 3.2 Pretty DTT Term Printer
-- Shared renderer translating lowered `rustc` types back into clean surface syntax (`Succ<Succ<Zero>>` / `Nat::2`, `VecAppend::Call<...>`, `Dom::AsTrait<...>`) across Phase 2A/2B/3 diagnostics, MCP, and LSP.
+### 3.2 Pretty DTT Term Printer & In-Memory `DttDiagnostic`
+- Shared renderer translating lowered `rustc` types back into clean surface syntax (`Nat::lit!(n)`, `Fin::lit!(i below n)`, `List::lit![...]`, `Vec::lit![...]`, `Callee::Call<...>`, `Sig::Apply<'a..., targs..., F, others...>`, `V::Idx`) across Phase 2A/2B/3 diagnostics, MCP, and LSP.
+- Library-first in-memory `DttDiagnostic` + `DiagSink` and `run_collecting` worker-thread execution (zero subprocess JSON files).
 
-### 3.3 MCP Server (`cargo du-t3 mcp` / `du-t3-mcp`)
+### 3.3 In-Process Analysis Service & MCP Server (`cargo du-t3 mcp --project-dir .`)
+- Shared `du_t3_driver::service` library calling `rustc_driver` directly in-process on fresh worker threads (cached dependency context + per-edit crate recompilation + in-memory `FileLoader` probes — zero subprocess JSON IPC).
 - `list_program`: return all `zenum`s, `zstruct`s, `decl zfn`s, and `zfn`s in surface syntax.
-- `check_crate`: structured JSON diagnostics from Phase 2A/2B/3 (`kind`, surface span, expected vs. found DTT terms, paste-ready missing arm skeletons, SCT cycle path).
+- `check_crate`: structured diagnostics from Phase 2A/2B/3 (`kind`, surface span, expected vs. found DTT terms, paste-ready missing arm skeletons, SCT cycle path).
 - `normalize(expr)` & `check_eq(lhs, rhs)`: evaluate type-level expressions through `rustc`'s `InfCx` and return reduced surface terms.
 - `suggest_arms(dom)` & `inspect_goal(file, line, col)`: ambient bindings, expected return bound, and complete arm skeletons.
 
-### 3.4 LSP Server (`cargo du-t3 lsp` / `du-t3-lsp`)
+### 3.4 LSP Server (`cargo du-t3 lsp`)
+- Reuses `du_t3_driver::service` directly in-process over `Content-Length:` stdio JSON-RPC (with in-memory `FileLoader` support for unsaved editor buffers):
 - Live Phase 2A/2B/3 squiggles on surface `du_t3::program!` spans.
 - Hover on `Callee::Call<...>` / `V::N` displaying inferred DTT type and normalized term.
 - Inlay hints for inferred match types, ATB index bindings, and reduced `let` bindings.
@@ -124,6 +127,29 @@ End-to-end example crates validating the full stack:
 2. **Credit-/phase-indexed Protocol Handle** (ATB-indexed state machine + stateful `zstruct` holding a live connection + `&mut self` transitions).
 3. **Stack-depth-verified Bytecode Compiler** (`Instr: <In: Nat, Out: Nat> -> Type`).
 4. **Schema-driven Storage Registry** (`Vec<ColSpec, N>` + `AsDynTrait` heterogeneous runtime dispatch).
+
+*(Note: Phase 2.2 Pi & Sigma polish is parked until after Phase 4.)*
+
+---
+
+## Phase 5 — Productization, Multi-Version `compat/` Matrix & Distribution
+
+Make `du-t3` turnkey for both Nix and non-Nix Rust developers and effortless to wire into Claude Code, OpenCode, and editors.
+
+### 5.1 Crates.io Publication (100% Stable Library DAG)
+- Add dual `MIT OR Apache-2.0` license files, `[workspace.package]` publishing metadata (`license`, `repository`, `keywords`, `categories`), crate-level `description` / `README.md`, and dual `version` + `path` internal deps.
+- Verify with `cargo package --list` and `cargo publish --dry-run` (keeping `du-t3-corpus` as `publish = false`).
+- Publish bottom-up: `du-t3-core` → `du-t3-macros` & `du-t3-builtins` → `du-t3-std` → `du-t3` (single user dependency) → `du-t3-driver`.
+
+### 5.2 Multi-Version `rustc_private` Compatibility Matrix (`compat/`)
+- Refactor `crates/du-t3-driver/src/compat.rs` into range-based version backends (`compat/mod.rs` + `compat/rustc_<start>_<end>.rs`) selected by `build.rs` via `rustc -vV` `(major, minor)` cfgs.
+- Keep 100% of `rustc_private` version churn quarantined behind the fixed `compat` facade so adding support for a new 6-week Rust release is a deterministic, agent-automatable PR validated against the Layer 3 & Layer 4 suites.
+- Teach the `du-t3-driver` shim to inspect active `rustc -vV` against `BUILT_RUSTC_VERSION` and dispatch to a matching versioned `du-t3-driver-impl` (or print an actionable one-line install hint).
+
+### 5.3 Binary Distribution, Nix Flake & Agent Setup UX
+- **Non-Nix Rust users**: GitHub Actions release matrix building precompiled tarballs across target triples and recent stable `rustc` versions, wired to `[package.metadata.binstall]` so `cargo binstall du-t3-driver` installs `cargo-du-t3`, `du-t3-driver`, and `du-t3-driver-impl` in one command.
+- **Nix users**: Repo-root `flake.nix` pinning exact `rustc` + `rustc-dev` + `rust-src` + glibc rpath (`packages.default` + `devShells.default`) for zero-friction hermetic builds and downstream flake consumption.
+- **Turnkey MCP / LSP docs**: Copy-paste Claude Code, OpenCode, VS Code, and Neovim configs (`cargo du-t3 mcp --project-dir .` and `cargo du-t3 lsp`).
 
 ---
 
