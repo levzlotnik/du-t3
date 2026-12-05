@@ -250,6 +250,9 @@ fn bounded_binding(binding: &TokenStream, indices: &[Param]) -> TokenStream {
 pub fn desugar_associated(f: &mut Zfn, blk: &ImplBlock, indices: &[Param]) -> Result<(), Error> {
     let dom = &blk.target;
     let as_trait = |args: &[TokenStream]| app(quote! { #dom::AsTrait }, args);
+    let mut lifetimes = blk.lifetimes.clone();
+    lifetimes.extend(f.lifetimes.drain(..));
+    f.lifetimes = lifetimes;
     let mut args: Vec<Param> = Vec::with_capacity(blk.params.len() + f.args.len());
     args.extend(blk.params.iter().cloned());
     let mut receiver_ty: Option<TokenStream> = None;

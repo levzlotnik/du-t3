@@ -3,7 +3,7 @@
 //! `decl zfn` signatures.
 
 use crate::diagnostics::Error;
-use crate::parse::common::{parse_arg, parse_params, parse_where};
+use crate::parse::common::{parse_arg, parse_generics, parse_params, parse_where};
 use crate::parse::cursor::Cur;
 use crate::syntax::{Ctor, DeclZfn, StructItem, Zenum, Zstruct};
 use crate::tokens::split_commas;
@@ -39,10 +39,10 @@ fn parse_ctor(mut c: Cur) -> Result<Ctor, Error> {
 /// indexed `: <Indices...> -> Type` signature.
 pub fn parse_zenum(c: &mut Cur) -> Result<Zenum, Error> {
     let name = c.expect_next_ident("expected zenum name")?;
-    let params = if c.peek_punct('<') {
-        parse_params(c)?
+    let (lifetimes, params) = if c.peek_punct('<') {
+        parse_generics(c)?
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     let indices = if c.eat_punct(':') {
         let idx = parse_params(c)?;
@@ -65,6 +65,7 @@ pub fn parse_zenum(c: &mut Cur) -> Result<Zenum, Error> {
     }
     Ok(Zenum {
         name,
+        lifetimes,
         params,
         indices,
         ctors,
@@ -75,10 +76,10 @@ pub fn parse_zenum(c: &mut Cur) -> Result<Zenum, Error> {
 /// trailing `where` predicates.
 pub fn parse_zstruct(c: &mut Cur) -> Result<Zstruct, Error> {
     let name = c.expect_next_ident("expected zstruct name")?;
-    let params = if c.peek_punct('<') {
-        parse_params(c)?
+    let (lifetimes, params) = if c.peek_punct('<') {
+        parse_generics(c)?
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     let where_preds = parse_where(c, |c| c.take_until_brace());
     let body = c.expect_brace("expected zstruct body")?;
@@ -93,6 +94,7 @@ pub fn parse_zstruct(c: &mut Cur) -> Result<Zstruct, Error> {
     }
     Ok(Zstruct {
         name,
+        lifetimes,
         params,
         where_preds,
         items,
@@ -122,9 +124,27 @@ fn parse_struct_item(b: &mut Cur) -> Result<StructItem, Error> {
         Ok(StructItem::Const { name, ty })
     } else if b.eat_ident("fn") {
         let name = b.expect_next_ident("expected fn name")?;
-        let sig = b.take_until_punct(';');
-        b.expect_punct(';', "after fn signature")?;
-        Ok(StructItem::Fn { name, sig })
+        let sig = b.take_until_semi_or_brace();
+        if b.peek_punct(';') {
+            b.pos += 1;
+            Ok(StructItem::Fn {
+                name,
+                sig,
+                default_body: None,
+            })
+        } else if b.peek_brace() {
+            let body = b.expect_brace("expected the fn default body")?;
+            Ok(StructItem::Fn {
+                name,
+                sig,
+                default_body: Some(body),
+            })
+        } else {
+            Err(Error::new(
+                b.span(),
+                "expected `;` or a `{ ... }` default body after the fn signature",
+            ))
+        }
     } else {
         Err(Error::new(
             b.span(),
@@ -136,10 +156,10 @@ fn parse_struct_item(b: &mut Cur) -> Result<StructItem, Error> {
 /// Parse one `decl zfn` signature, with an optional trailing `where` clause.
 pub fn parse_decl_zfn(c: &mut Cur) -> Result<DeclZfn, Error> {
     let name = c.expect_next_ident("expected decl zfn name")?;
-    let args = if c.peek_punct('<') {
-        parse_params(c)?
+    let (lifetimes, args) = if c.peek_punct('<') {
+        parse_generics(c)?
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     c.expect_punct(':', "before decl result type")?;
     let ret = c.take_until_ident_or_punct("where", ';');
@@ -150,6 +170,7 @@ pub fn parse_decl_zfn(c: &mut Cur) -> Result<DeclZfn, Error> {
     }
     Ok(DeclZfn {
         name,
+        lifetimes,
         args,
         ret,
         where_preds,

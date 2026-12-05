@@ -9,7 +9,10 @@ use crate::analyze::{collect_calls, dedup_obligs, partition_telescope, Oblig};
 use crate::convention::names as abi;
 use crate::emit::domain::formation::emit_formation_mod;
 use crate::emit::oblig::user_where_obligs;
-use crate::emit::render::{angle, impl_head, module_allow, phantom_tuple, ts_decls, where_ts};
+use crate::emit::render::{
+    angle, decls_with_lifetimes, impl_head, life_names, life_phantoms, module_allow, phantom_tuple,
+    where_ts,
+};
 use crate::syntax::DeclZfn;
 use crate::tokens::app;
 
@@ -17,24 +20,29 @@ use crate::tokens::app;
 pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
     let dom = &d.name;
     let dom_str = dom.to_string();
+    let lifetimes = &d.lifetimes;
     let telescope = crate::syntax::Param::telescope(&d.args);
     let (targ_idents, others) = partition_telescope(&telescope);
     let targs: Vec<TokenStream> = targ_idents.iter().map(|n| quote! { #n }).collect();
-    let targ_decl = ts_decls(
-        &targ_idents
-            .iter()
-            .map(|n| (n.clone(), quote! { Type }))
-            .collect::<Vec<_>>(),
-    );
+    let targ_entries: Vec<(Ident, TokenStream)> = targ_idents
+        .iter()
+        .map(|n| (n.clone(), quote! { Type }))
+        .collect();
+    let targ_decl = decls_with_lifetimes(lifetimes, &targ_entries);
     let targ_generics = angle(&targ_decl);
-    let decl = ts_decls(&telescope);
-    let names: Vec<TokenStream> = telescope.iter().map(|(n, _)| quote! { #n }).collect();
-    let as_type = app(quote! { AsType }, &targs);
-    let motive = app(quote! { Motive }, &targs);
-    let matcher = app(quote! { Matcher }, &targs);
-    let has_elim = app(quote! { HasElim }, &targs);
-    let as_trait = app(quote! { AsTrait }, &targs);
-    let iface_ref = app(quote! { Interface }, &targs);
+    let mut all_targs: Vec<TokenStream> = life_names(lifetimes);
+    all_targs.extend(targs.iter().cloned());
+    let decl = decls_with_lifetimes(lifetimes, &telescope);
+    let mut names: Vec<TokenStream> = life_names(lifetimes);
+    names.extend(telescope.iter().map(|(n, _)| quote! { #n }));
+    let as_type = app(quote! { AsType }, &all_targs);
+    let motive = app(quote! { Motive }, &all_targs);
+    let matcher = app(quote! { Matcher }, &all_targs);
+    let has_elim = app(quote! { HasElim }, &all_targs);
+    let as_trait = app(quote! { AsTrait }, &all_targs);
+    let iface_ref = app(quote! { Interface }, &all_targs);
+    let mut targ_phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
+    targ_phantoms.extend(targs.iter().cloned());
 
     let formation = emit_formation_mod(
         &dom_str,
@@ -42,24 +50,26 @@ pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
         "lambdas",
         abi::KIND_DECL_ZFN,
         &targ_decl,
-        &targs,
+        &all_targs,
+        &targ_phantoms,
         &TokenStream::new(),
     );
 
     let i_ident = Ident::new("I", Span::call_site());
-    let lam_generics: Vec<(Ident, TokenStream)> = targ_idents
-        .iter()
-        .map(|n| (n.clone(), quote! { Type }))
-        .chain(std::iter::once((i_ident.clone(), iface_ref.clone())))
-        .collect();
-    let lam_decl = ts_decls(&lam_generics);
-    let lam_names: Vec<TokenStream> = targs
+    let lam_generics: Vec<(Ident, TokenStream)> = targ_entries
         .iter()
         .cloned()
-        .chain(std::iter::once(quote! { #i_ident }))
+        .chain(std::iter::once((i_ident.clone(), iface_ref.clone())))
         .collect();
+    let lam_decl = decls_with_lifetimes(lifetimes, &lam_generics);
+    let mut lam_names: Vec<TokenStream> = life_names(lifetimes);
+    lam_names.extend(targs.iter().cloned());
+    lam_names.push(quote! { #i_ident });
     let lam_app = app(quote! { Lambda }, &lam_names);
-    let lam_tuple = phantom_tuple(&lam_names);
+    let mut lam_phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
+    lam_phantoms.extend(targs.iter().cloned());
+    lam_phantoms.push(quote! { #i_ident });
+    let lam_tuple = phantom_tuple(&lam_phantoms);
     let lam_head = impl_head(&lam_decl);
 
     let intro = quote! {
@@ -163,13 +173,13 @@ pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
         }
     };
 
-    let blanket_generics: Vec<(Ident, TokenStream)> = targ_idents
+    let blanket_generics: Vec<(Ident, TokenStream)> = targ_entries
         .iter()
-        .map(|n| (n.clone(), quote! { Type }))
+        .cloned()
         .chain(std::iter::once((i_ident.clone(), iface_ref.clone())))
         .chain(others.iter().cloned())
         .collect();
-    let blanket_decl = ts_decls(&blanket_generics);
+    let blanket_decl = decls_with_lifetimes(lifetimes, &blanket_generics);
     let blanket_head = impl_head(&blanket_decl);
     let mut blanket_obligs = vec![Oblig {
         pred: quote! { #i_ident: #eval_applied },
@@ -184,13 +194,13 @@ pub fn emit_decl_zfn(d: &DeclZfn) -> TokenStream {
     };
 
     let f_ident = Ident::new("F", Span::call_site());
-    let apply_generics: Vec<(Ident, TokenStream)> = targ_idents
+    let apply_generics: Vec<(Ident, TokenStream)> = targ_entries
         .iter()
-        .map(|n| (n.clone(), quote! { Type }))
+        .cloned()
         .chain(std::iter::once((f_ident.clone(), as_trait.clone())))
         .chain(others.iter().cloned())
         .collect();
-    let apply_decl = ts_decls(&apply_generics);
+    let apply_decl = decls_with_lifetimes(lifetimes, &apply_generics);
     let apply = quote! {
         #[doc = "The higher-order application alias."]
         pub type Apply<#apply_decl> #sig_where = <#f_ident as #eval_applied>::Out;

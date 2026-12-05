@@ -56,5 +56,28 @@ du_t3_macros::program! {
                 Greater => Less,
             }
         }
+
+        /// Runtime reification of a type-level ordering.
+        pub trait Reify {
+            /// The ordering's value.
+            const VALUE: ::core::cmp::Ordering;
+        }
+
+        impl Reify for Less {
+            const VALUE: ::core::cmp::Ordering = ::core::cmp::Ordering::Less;
+        }
+
+        impl Reify for Equal {
+            const VALUE: ::core::cmp::Ordering = ::core::cmp::Ordering::Equal;
+        }
+
+        impl Reify for Greater {
+            const VALUE: ::core::cmp::Ordering = ::core::cmp::Ordering::Greater;
+        }
+
+        /// Reifies `O` as a `core::cmp::Ordering` at compile time.
+        pub const fn to_ordering<O: Reify>() -> ::core::cmp::Ordering {
+            O::VALUE
+        }
     }
 }

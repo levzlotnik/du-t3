@@ -29,6 +29,14 @@ pub fn path_ts(segs: &[Ident]) -> TokenStream {
     out.into_iter().collect()
 }
 
+/// Whether `ts` is exactly one lifetime token (`'a`, `'static`).
+pub fn is_lifetime(ts: &TokenStream) -> bool {
+    let mut iter = ts.clone().into_iter();
+    matches!(iter.next(), Some(TokenTree::Punct(p)) if p.as_char() == '\'')
+        && matches!(iter.next(), Some(TokenTree::Ident(_)))
+        && iter.next().is_none()
+}
+
 /// Extract the single identifier if `ts` consists of exactly one `Ident`.
 pub fn single_ident(ts: &TokenStream) -> Option<Ident> {
     let mut iter = ts.clone().into_iter();

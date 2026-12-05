@@ -6,12 +6,15 @@ use proc_macro2::{Ident, TokenStream, TokenTree};
 use quote::{quote, quote_spanned};
 
 use crate::analyze::{
-    capture_closure, collect_calls, dedup_obligs, recognize_inline_struct_lit, scan_struct_lit,
-    Oblig,
+    capture_closure, capture_lifetimes, collect_calls, dedup_obligs, recognize_inline_struct_lit,
+    scan_struct_lit, Oblig,
 };
 use crate::diagnostics::Error;
-use crate::emit::render::{impl_head, phantom_tuple, ts_decls, where_ts};
+use crate::emit::render::{
+    decls_with_lifetimes, impl_head, life_names, life_phantoms, phantom_tuple, where_ts,
+};
 use crate::emit::zfn::ctx::{Lowered, Lowering, Recursion};
+use crate::syntax::LifetimeParam;
 use crate::emit::zfn::meta::{meta_const, struct_lit_meta};
 use crate::parse::parse_lit_items;
 use crate::syntax::{LitItem, StructLit};
@@ -31,6 +34,7 @@ pub fn lower_struct_lit(
 
     let scan = scan_struct_lit(sl);
     let caps = capture_closure(&scan, ambient);
+    let cap_lifetimes = capture_lifetimes(&scan, &caps, &recursion.lifetimes);
 
     let mut rhs_obligs: Vec<Oblig> = Vec::new();
     let mut items: Vec<LitItem> = Vec::new();
@@ -74,7 +78,8 @@ pub fn lower_struct_lit(
         items,
     };
 
-    let cap_names: Vec<TokenStream> = caps.iter().map(|(n, _)| quote! { #n }).collect();
+    let mut cap_names: Vec<TokenStream> = life_names(&cap_lifetimes);
+    cap_names.extend(caps.iter().map(|(n, _)| quote! { #n }));
     let dom = path_ts(&sl.dom);
     let carrier = app(quote! { #module::Carrier }, &cap_names);
     let mut data_args: Vec<TokenStream> = sl.targs.clone();
@@ -86,7 +91,7 @@ pub fn lower_struct_lit(
         pred: quote! { #carrier: #iface },
     };
 
-    let module_ts = emit_struct_module(&module, &sl, &caps, &rhs_obligs);
+    let module_ts = emit_struct_module(&module, &sl, &cap_lifetimes, &caps, &rhs_obligs);
     ctx.push_mod(module_ts);
     let mut obligs = rhs_obligs;
     obligs.push(iface_oblig);
@@ -100,6 +105,7 @@ pub fn lower_struct_lit(
 fn emit_struct_module(
     module: &Ident,
     sl: &StructLit,
+    lifetimes: &[LifetimeParam],
     caps: &[(Ident, TokenStream)],
     rhs_obligs: &[Oblig],
 ) -> TokenStream {
@@ -110,13 +116,16 @@ fn emit_struct_module(
         .map(|s| s.to_string())
         .collect::<Vec<_>>()
         .join("::");
-    let decl = ts_decls(caps);
-    let cap_names: Vec<TokenStream> = caps.iter().map(|(n, _)| quote! { #n }).collect();
+    let decl = decls_with_lifetimes(lifetimes, caps);
+    let mut cap_names: Vec<TokenStream> = life_names(lifetimes);
+    cap_names.extend(caps.iter().map(|(n, _)| quote! { #n }));
     let carrier = app(quote! { Carrier }, &cap_names);
-    let carrier_decl = if caps.is_empty() {
+    let carrier_decl = if decl.is_empty() {
         quote! { pub struct Carrier; }
     } else {
-        let tuple = phantom_tuple(&cap_names);
+        let mut phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
+        phantoms.extend(caps.iter().map(|(n, _)| quote! { #n }));
+        let tuple = phantom_tuple(&phantoms);
         quote! { pub struct Carrier<#decl>(::core::marker::PhantomData<fn() -> #tuple>); }
     };
     let head = impl_head(&decl);

@@ -58,5 +58,24 @@ du_t3_macros::program! {
                 False => Else,
             }
         }
+
+        /// Runtime reification of a type-level boolean.
+        pub trait Reify {
+            /// The boolean's value.
+            const VALUE: bool;
+        }
+
+        impl Reify for True {
+            const VALUE: bool = true;
+        }
+
+        impl Reify for False {
+            const VALUE: bool = false;
+        }
+
+        /// Reifies `B` as a `bool` at compile time.
+        pub const fn to_bool<B: Reify>() -> bool {
+            B::VALUE
+        }
     }
 }

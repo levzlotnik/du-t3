@@ -19,7 +19,7 @@ crates/du-t3-macros/src/
 ├── diagnostics.rs     # Spanned Error -> quote_spanned! compile_error!
 ├── syntax/
 │   ├── mod.rs         # Item + re-exports of the surface AST
-│   ├── params.rs      # Param, Arg, Telescope
+│   ├── params.rs      # Param, LifetimeParam, Arg, Telescope
 │   ├── domain.rs      # Zenum, Ctor, Zstruct, StructItem, DeclZfn
 │   ├── zfn.rs         # Zfn, Body, Match, Arm, Let, StructLit, LitItem
 │   └── attached.rs    # ImplBlock, ImplItem, MacroDef, RustItem
@@ -27,7 +27,7 @@ crates/du-t3-macros/src/
 │   ├── mod.rs         # parse_items (top-level dispatch, incl. `impl`)
 │   ├── cursor.rs      # Angle-bracket-aware Cur with Span tracking
 │   ├── rust_item.rs   # take_rust_item: pass-through item scanner
-│   ├── common.rs      # parse_path, parse_params, parse_where, parse_arg
+│   ├── common.rs      # parse_path, parse_generics (lifetimes + params), parse_where, parse_arg
 │   ├── domain.rs      # parse_zenum, parse_zstruct, parse_decl_zfn
 │   ├── zfn.rs         # parse_zfn (header, where, uses)
 │   ├── body.rs        # parse_body_form: match, braced let block, expression
@@ -35,17 +35,17 @@ crates/du-t3-macros/src/
 │   └── impl_block.rs  # parse_impl_block: [pub] macro_rules!, associated zfn, pass-through items
 ├── analyze/
 │   ├── mod.rs         # Re-exports only (never imports parse or emit)
-│   ├── telescope.rs   # is_type_bound, is_type_arg, partition_telescope, split_pat_args, fn_param_names
+│   ├── telescope.rs   # is_type_bound, is_type_arg, partition_telescope, split_pat_args, fn_forward / fn_generic_params
 │   ├── rewrite.rs     # rewrite_self, apply_sigma, rewrite_scope, subst_lets, subst_idents, subst_param
 │   ├── calls.rs       # unified Call/Apply scanner + Oblig + dedup_obligs
-│   ├── capture.rs     # token_occurs, capture_closure, scan_* flatteners
+│   ├── capture.rs     # token_occurs, capture_closure, capture_lifetimes, scan_* flatteners
 │   ├── scrut.rs       # ScrutType, split_scrut_type, resolve_match_ty, arm_field_bound, astrait_conjunct
 │   ├── ctor.rs        # CtorView, ctor_view, desugar_field_binders
 │   ├── inline_lit.rs  # InlineStructLit, recognize_inline_struct_lit
 │   └── receiver.rs    # Self receiver sugar: __Self parameter, impl telescope, Self rewrite
 └── emit/
     ├── mod.rs         # expand(&[Item]) + same-block domain lookup and attached-item merging
-    ├── render.rs      # where_ts, angle, assoc_type_decl, ts_decls, impl_head*, phantom_tuple, module_allow
+    ├── render.rs      # where_ts, angle, assoc_type_decl, ts_decls, decls_with_lifetimes, life_names / life_phantoms, impl_head*, phantom_tuple, module_allow
     ├── oblig.rs       # normalize_where_pred, where_obligs, unified user_where_obligs
     ├── attached.rs    # impl Dom: target diagnostic, associated zfn, pass-through items
     ├── macro_def.rs   # [pub] macro_rules! lowering (hidden definition + documented re-export)
@@ -59,9 +59,10 @@ crates/du-t3-macros/src/
     │   │   └── elim.rs       # inlined Matcher arms
     │   └── zstruct/
     │       ├── mod.rs        # emit_zstruct
-    │       ├── items.rs      # record item decl / forwarding renderers
+    │       ├── items.rs      # Interface / AsTrait item decls + receiver-aware forwarding
     │       ├── elim.rs       # elim module
-    │       └── data.rs       # intro module, AsTrait forward, conv
+    │       ├── data.rs       # stateful Data newtype, accessors, AsTrait forward, conv
+    │       └── dyn_trait.rs  # object-safe AsDynTrait trait + blanket impl
     └── zfn/
         ├── mod.rs            # emit_zfn/_in, Nesting, wrap_zfn_module, emit_match_module, lower_body
         ├── ctx.rs            # Form, Lowered, Lowering counters/sink, Recursion, FnKind
@@ -152,20 +153,22 @@ crates/du-t3-macros/src/
 
 ```text
 Item
- ├── Zenum   { name: Ident, params: Vec<Param>, indices: Vec<Param>, ctors: Vec<Ctor> }
+ ├── Zenum   { name: Ident, lifetimes: Vec<LifetimeParam>, params: Vec<Param>, indices: Vec<Param>, ctors: Vec<Ctor> }
  │            └── Ctor { name: Ident, args: Vec<Arg>, ret: Option<TokenStream> }
- ├── Zstruct { name: Ident, params: Vec<Param>, where_preds: Vec<TokenStream>, items: Vec<StructItem> }
- │            └── StructItem::{ Type{name,bound} | Const{name,ty} | Fn{name,sig} }
- ├── DeclZfn { name: Ident, args: Vec<Param>, ret: TokenStream, where_preds: Vec<TokenStream> }
- ├── Zfn     { attrs: TokenStream, name: Ident, sig: Option<Vec<Ident>>, args: Vec<Param>, ret: TokenStream,
+ ├── Zstruct { name: Ident, lifetimes: Vec<LifetimeParam>, params: Vec<Param>, where_preds: Vec<TokenStream>, items: Vec<StructItem> }
+ │            └── StructItem::{ Type{name,bound} | Const{name,ty} | Fn{name,sig,default_body: Option<TokenStream>} }
+ ├── DeclZfn { name: Ident, lifetimes: Vec<LifetimeParam>, args: Vec<Param>, ret: TokenStream, where_preds: Vec<TokenStream> }
+ ├── Zfn     { attrs: TokenStream, name: Ident, lifetimes: Vec<LifetimeParam>, sig: Option<Vec<Ident>>, args: Vec<Param>, ret: TokenStream,
  │             where_preds: Vec<TokenStream>, uses: Vec<TokenStream>, body: Body }
- └── Impl    { span: Span, params: Vec<Param>, target: Ident, target_args: Vec<TokenStream>, items: Vec<ImplItem> }
+ └── Impl    { span: Span, lifetimes: Vec<LifetimeParam>, params: Vec<Param>, target: Ident, target_args: Vec<TokenStream>, items: Vec<ImplItem> }
               └── ImplItem::{ Macro(MacroDef { attrs, is_pub, name, body })
                              | Zfn(Zfn)
                              | Rust(RustItem { attrs, tokens }) }
 
 Param ::= { name: Ident, bound: TokenStream }
           (* empty `bound` = omitted; in a zfn telescope `Self<Refinements...>` keeps its refinements in `bound` *)
+LifetimeParam ::= { name: Ident, bound: Option<TokenStream> }
+                 (* `'a` / `'a: 'b`; rendered as `&'a ()` inside a PhantomData tuple *)
 
 Body
  ├── Expr(TokenStream)
@@ -198,10 +201,13 @@ The hand-rolled parser operates directly on a flat `Vec<TokenTree>` inside
     and the `as ...` annotation is simply optional.
   - `take_angle()` normalizes inner closing `>` tokens to `Spacing::Alone` so
     nested `>>` never fuse into a right-shift operator.
-- **Optional parameter bounds and `where` clauses**: `parse_params` accepts
-  `Name` without `: Bound` (an empty `bound`), and `parse_where` collects the
-  predicates of an optional trailing `where` clause on `zfn`, `decl zfn`, and
-  `zstruct`. A `:` that is followed by nothing is an error wherever a bound
+- **Generics: lifetimes + optional parameter bounds and `where` clauses**:
+  `parse_generics` splits a `<...>` list into leading lifetime parameters
+  (`'a`, `'a: 'b`) and type parameters, and `parse_params` accepts `Name`
+  without `: Bound` (an empty `bound`). `parse_where` collects the predicates
+  of an optional trailing `where` clause on `zfn`, `decl zfn`, and `zstruct`.
+  A `zstruct` `fn` item may end at `;` or carry a `{ ... }` default body. A `:`
+  that is followed by nothing is an error wherever a bound
   is mandatory — a parameter (`T:`), a `let` binding (`let X: = Y;`), a
   constructor or match-pattern argument (`Head:`), and a `zstruct` item
   (`type Tag:;`) — so no dangling `: ;` can ever reach the emitters. Only the
@@ -256,6 +262,7 @@ All analysis functions are pure, local transformations over AST nodes and
 | `is_type_arg` | `(&TokenStream, scope) → bool` | Syntactically identifies a `: Type` argument for `Sig::Apply`: an in-scope `Type`-bound identifier or a path ending in `::AsType`. Unbounded and Rust-trait-bounded parameters are not `Type` arguments. |
 | `collect_calls` / `collect_self_call_args` | `(&TokenStream, scope) → Vec<Oblig>` | Both are thin views over one bottom-up (inner-first) `calls::scan_call_sites` walk: `collect_calls` lowers every `Path::Call<...>` (`Callee::Body: Callee::Eval<...>`) and `Path::Apply<...>` (`F: Sig::Eval<...>`); `collect_self_call_args` extracts the argument lists of recursive `SelfName::Call<...>` sites for instantiating signature obligations (and explicit `where` predicates). |
 | `capture_closure` | `(&TokenStream, ambient) → Vec<(Ident, TokenStream)>` | Fixed-point transitive closure of ambient variables mentioned in a scan (including variables referenced inside bounds of captured variables), preserving declaration order. |
+| `capture_lifetimes` | `(&TokenStream, caps, lifetimes) → Vec<LifetimeParam>` | Ambient lifetimes mentioned by a block / carrier scan, either directly or inside a captured type variable's bound; an occurrence is a `Punct('\'')` followed by the lifetime's identifier. |
 | `subst_param` / `subst_idents` | `(&TokenStream, ...) → TokenStream` | Substitutes matched parameter `Param` with `Ctor<...>` and qualifies `Param::Idx` projections as `<Ctor<...> as Dom::HasElim<Params...>>::Idx` in remaining bounds. All rewrites that recurse through delimited groups ride the `tokens::rewrite_groups` engine. |
 | `rewrite_scope` | `(&TokenStream, &[Ident]) → TokenStream` | Rewrites `let`-bound names to `Self::Name` inside `_block_k`'s `ComputeBlock` let bounds and the result bound (and the result body of a block tail). An identifier that is an ATB binding label (`N = ...`) is a name, not a value, and is never rewritten. |
 | `subst_lets` | `(&TokenStream, &[Let]) → TokenStream` | Transitively substitutes earlier `let` identifiers with their right-hand sides for `ComputeBlock`'s `where`-clause (avoiding `E0275` on `Self::LetVar`), including the obligations of a `match` / struct-literal block tail. |
@@ -263,7 +270,7 @@ All analysis functions are pure, local transformations over AST nodes and
 | `astrait_conjunct` / `resolve_match_ty` | `&TokenStream → Option<TokenStream>` / `(&Match, ambient) → Result<TokenStream, Error>` | Splits a top-level `+` conjunction (`Self: Dom::AsTrait<...> + ExtraBound`) and picks its `Dom::AsTrait<...>` conjunct, which an inferred `match` uses as its scrutinee type. `resolve_scrut` parses that type once into a `ResolvedScrut`. |
 | `arm_field_bound` | `(&TokenStream, &ScrutType) → TokenStream` | Maps one match-arm field bound to the bound its `Unit`-motive witness restates: an arm `Dom::AsTrait<...>` narrowing a `TypeCheck<T>` field is mapped back to `TypeCheck<Dom::AsType<...>>` when the scrutinee fixes `T` through a positional parameter **or an ATB-bound `Type` index**; `Interface` witnesses, recursive fields, and other-domain `AsTrait` bounds are restated verbatim. |
 | `recognize_inline_struct_lit` | `(&[TokenTree], usize) → Option<InlineStructLit>` | Recognizes an inline `Path::AsTrait [<TArgs>]? { items }` starting at a token position, without consuming anything. |
-| `fn_param_names` | `&TokenStream → Result<Vec<TokenStream>, String>` | Extracts parameter identifiers from a `zstruct` runtime `fn` signature for `AsTrait` → `Interface` forwarding. |
+| `fn_forward` | `&TokenStream → Result<(Receiver, Vec<TokenStream>), String>` | Extracts the receiver kind (`&self`, `&mut self`, `self`, …) and the non-receiver parameter identifiers from a `zstruct` runtime `fn` signature, so `AsTrait` forwards through `self.0` (with receiver) or `I::name` (associated). `fn_generic_params` supplies a forwarding turbofish for generic methods. |
 | `desugar_associated` | `(&mut Zfn, &ImplBlock, &[Param]) → Result<(), Error>` | Applies the `Self` receiver sugar of an associated `zfn`: `Self` becomes the parameter `__Self: Dom::AsTrait<target_args...>` (refined by `Self<...>`, or replaced by an explicit `Self: Bound`), every other `Self` in bounds, `where` predicates, `use` items, and the body becomes `__Self` (runtime `fn` bodies are never entered), an inferred `match Self` receives the receiver's point judgement — the `Dom::AsTrait<...>` conjunct of a compound `Self: Dom::AsTrait<...> + ExtraBound` — as its scrutinee type (with the domain's declared index bounds completing any unbounded `Idx = ...` binding), the `impl` parameters are prepended to the telescope, and a parameter that redeclares one of them is rejected. |
 
 ---
@@ -274,7 +281,9 @@ All analysis functions are pure, local transformations over AST nodes and
   (`emit::domain::formation::emit_formation_mod`)**: `zenum`, `zstruct`, and
   `decl zfn` all invoke the same helper to emit `pub mod formation`
   (`seal::Sealed`, `Gate`, `AsType`, `impl Type`, `Dtt::IsDtt`), guaranteeing
-  identical formation layout across all domain kinds.
+  identical formation layout across all domain kinds. The helper takes the
+  lifetime-aware declaration, the application argument list, and a parallel
+  `PhantomData` list (`&'a ()` for lifetimes).
 - **Module-attached `impl Dom { ... }` blocks (`emit/mod.rs::expand` +
   `emit/attached.rs` + `emit/macro_def.rs`)**: every `impl` block is matched, by name, against the
   `zenum` / `zstruct` declared in the same `program!` block; a target that
@@ -293,7 +302,7 @@ All analysis functions are pure, local transformations over AST nodes and
     ordinary `zfn` lowering under `Nesting::InDomain` (below).
   - Rust items: emitted verbatim with their attributes.
 - **Unified `zfn` / `zfn as Sig` lowering (`emit/zfn/`)**:
-  - `FnKind { form, telescope, ret, sig_obligs, user_obligs, recursion }`
+  - `FnKind { form, lifetimes, telescope, ret, sig_obligs, user_obligs, recursion }`
     abstracts the header and clause head (`impl Eval<...> for Body` vs.
     `impl Sig::Eval<...> for Body`), while `lower_body`,
     `lower_nested_match`, `lower_block`, `lower_struct_lit`,
@@ -317,6 +326,9 @@ All analysis functions are pure, local transformations over AST nodes and
     capture rides as a generic parameter of `Capture` / `ComputeBlock` with
     its own surface bound (`emit::render::ts_decls`), so unbounded and
     Rust-trait-bounded parameters are captured exactly like bounded ones.
+    Ambient lifetimes mentioned by the block are captured first
+    (`capture_lifetimes`), and `decls_with_lifetimes` / `life_phantoms` order
+    them before type parameters and spell them `&'a ()` in `PhantomData`.
   - An exhaustiveness witness on an ATB-indexed domain gives each bound index
     a motive parameter carrying exactly the bound written on its binding
     (`Idx: Bound = Expr`), or none when the binding omits it (`Idx = Expr`).

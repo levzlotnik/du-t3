@@ -12,14 +12,16 @@ matched on, and projected at both type level and runtime.
 ## 1. Abstract Syntax
 
 ```ebnf
-zstruct     ::= doc_attr* "zstruct" Ident type_params? where_clause? "{" struct_item* "}"
-type_params ::= "<" param ("," param)* ","? ">"
-param       ::= Ident (":" bound)?        (* the bound may be omitted: `<T>` *)
+zstruct     ::= doc_attr* "zstruct" Ident generics? where_clause? "{" struct_item* "}"
+generics    ::= "<" generic ("," generic)* ","? ">"
+generic     ::= lifetime (":" lifetime)?
+              | Ident (":" bound)?        (* the bound may be omitted: `<T>` *)
+lifetime    ::= "'" Ident
 where_clause ::= "where" predicate ("," predicate)*
 struct_item ::= doc_attr* (
                   "type"  Ident ":" bound ";"
                 | "const" Ident ":" rust_ty ";"
-                | "fn"    Ident "(" fn_params? ")" ("->" rust_ty)? ";"
+                | "fn"    Ident "(" fn_params? ")" ("->" rust_ty)? (";" | "{" body "}")
                 )
 ```
 
@@ -28,6 +30,12 @@ struct_item ::= doc_attr* (
 - **Parameters**: Optional `<T1: Type, T2: Type, ...>` domain parameters. A
   bound may be any ordinary Rust trait bound (`<T: Clone>`) or omitted
   entirely (`<T>`); only `: Type` parameters are DTT type arguments.
+- **Lifetimes**: Lifetime parameters (`'a`, `'a: 'b`) may precede the type
+  parameters (`zstruct Borrowed<'a>`). They are emitted before type parameters
+  on every item (`AsType<'a, ...>`, `AsTrait<'a, ...>`, `AsDynTrait<'a, ...>`,
+  `Interface<'a, ...>`, `Data<'a, ...>`, `Motive`, `Matcher`, `HasElim`, and the
+  projections), so a record can hold and return a borrow (`fn get(&self) ->
+  &'a str`). Inside `PhantomData`, a lifetime is spelled `&'a ()`.
 - **`where` clause**: An optional `where ...` after the parameters is a
   well-formedness precondition on the domain's parameters; it rides every
   parameterized item of the domain and is therefore checked at every use site
@@ -39,7 +47,16 @@ struct_item ::= doc_attr* (
   - `const` items may reference `Self::` associated types (e.g.,
     `const GENERATOR: Self::Generator;`).
   - `fn` parameters must be named (`fn foo(x: usize) -> usize;`) so the
-    generated `AsTrait` impl can forward `I::foo(x)` cleanly.
+    generated `AsTrait` impl can forward the call cleanly.
+  - `fn` items take an optional receiver: `&self`, `&mut self`, `self`,
+    `mut self`, `&'a self`, or `&'a mut self`. A receiver forwards through the
+    stored value (`self.0.foo(...)`); a receiverless associated `fn` forwards
+    through the witness type (`I::foo(...)`).
+  - `fn` items may supply a **default body** (`fn foo(&self) -> String { ... }`).
+    The body is emitted on `Interface`, so an `impl Dom::Interface for MyType`
+    inherits it unless it overrides it; `AsTrait` always re-declares the
+    signature and forwards through the witness, so `Data<MyType>` calls the
+    concrete implementation (defaulted or overridden).
 
 ---
 
@@ -87,9 +104,19 @@ pub mod Pair {
         }
 
         /// Sealed canonical carrier wrapping any `Interface` witness `I`.
+        /// The stored value is public; when `I` is a ZST the carrier is
+        /// zero-sized, so pure type-level records keep zero overhead.
+        #[repr(transparent)]
         pub struct Data<T1: Type, T2: Type, I: Interface<T1, T2>>(
+            pub I,
             ::core::marker::PhantomData<fn() -> (T1, T2, I)>,
         );
+        impl<T1: Type, T2: Type, I: Interface<T1, T2>> Data<T1, T2, I> {
+            pub const fn new(inner: I) -> Self { Self(inner, ::core::marker::PhantomData) }
+            pub fn into_inner(self) -> I { self.0 }
+            pub fn as_inner(&self) -> &I { &self.0 }
+            pub fn as_inner_mut(&mut self) -> &mut I { &mut self.0 }
+        }
         impl<T1: Type, T2: Type, I: Interface<T1, T2>> seal::Sealed for Data<T1, T2, I> {}
         impl<T1: Type, T2: Type, I: Interface<T1, T2>> Gate for Data<T1, T2, I> {}
         impl<T1: Type, T2: Type, I: Interface<T1, T2>> InferType for Data<T1, T2, I> {
@@ -171,6 +198,60 @@ impl<I: Interface> AsTrait for Data<I> {
 }
 ```
 
+### Stateful runtime records and `AsDynTrait`
+
+`Data` stores a real value `I`, so a `zstruct` can be both a type-level record
+and a stateful runtime handle. Instance methods forward through `self.0`, and
+default bodies on `Interface` are inherited by witnesses:
+
+```rust
+du_t3::program! {
+    zstruct Handler {
+        const ID: usize;
+        fn kind() -> &'static str;
+        fn describe(&self) -> String { String::from("a handler") }
+        fn label(&self) -> String { format!("handler-{}", Self::ID) }
+        fn bump(&mut self, by: usize) -> usize;
+        fn consume(self) -> usize;
+    }
+}
+
+struct Counter { hits: usize, id: usize }
+impl Handler::Interface for Counter {
+    const ID: usize = 42;
+    fn kind() -> &'static str { "counter" }
+    fn bump(&mut self, by: usize) -> usize { self.hits += by; self.hits }
+    fn consume(self) -> usize { self.hits }
+}
+
+let mut h = Handler::Data::new(Counter { hits: 0, id: 7 });
+assert_eq!(h.describe(), "a handler");     // inherited default body
+assert_eq!(h.label(), "counter-7");        // overridden body
+assert_eq!(h.bump(3), 3);                  // &mut self through `self.0`
+assert_eq!(h.hits, 3);                     // Deref to the stored value
+```
+
+Every `zstruct` also emits `pub trait AsDynTrait<Lifetimes..., Params...>` next
+to `AsTrait`, containing each **dyn-compatible** method — a `&self` /
+`&mut self` / `&'a self` / `&'a mut self` method with no generic parameters
+whose signature never mentions `Self`. A blanket impl
+`impl<..., __T: AsTrait<...>> AsDynTrait<...> for __T` makes every point
+(including `Data<...>`) dispatchable through a trait object:
+
+```rust
+let handlers: Vec<Box<dyn Handler::AsDynTrait>> = vec![
+    Box::new(Handler::Data::new(Counter { hits: 0, id: 1 })),
+    Box::new(Handler::Data::new(OtherHandler)),
+];
+```
+
+`AsDynTrait` deliberately has no `Sized` supertrait, no associated types, and
+no associated consts, so `&dyn Dom::AsDynTrait<...>` and
+`Box<dyn Dom::AsDynTrait<...>>` are guaranteed object-safe. Receiverless
+associated `fn`s, by-value `self` methods, generic methods
+(`fn foo<T>(&self, x: T)`), and signatures mentioning `Self` stay off
+`AsDynTrait`; calling one on a trait object is a normal `E0599`.
+
 ---
 
 ## 3. Manual Instantiation in Plain Rust
@@ -211,8 +292,25 @@ type NatConfigPair = Pair::Data<Nat::AsType, Config::AsType, NatConfigPairWitnes
 
 `ProductionConfig` automatically implements `Config::Gate`, `InferType<Type = Config::AsType>`,
 `TypeCheck<Config::AsType>`, `Config::HasElim`, and `Config::AsTrait`.
-Omitting any `type`/`const`/`fn` item on `ProductionWitness` fails with `E0046`;
-supplying an ill-typed `type` field fails with `E0277` + `E0271`.
+Omitting a required `type`/`const`/`fn` item on `ProductionWitness` fails with
+`E0046` (items with a default body are inherited); supplying an ill-typed
+`type` field fails with `E0277` + `E0271`.
+
+A witness may carry runtime state. Construct its carrier with `Data::new`
+(`Deref` / `DerefMut`, `as_inner`, and `into_inner` expose the stored value):
+
+```rust
+struct CounterWitness { hits: usize }
+impl Handler::Interface for CounterWitness { /* ... */ }
+
+let mut h = Handler::Data::new(CounterWitness { hits: 0 });
+h.bump(2);                    // AsTrait method (needs `Handler::AsTrait` in scope)
+let stored = h.as_inner();    // `&CounterWitness`
+let owned = h.into_inner();   // `CounterWitness`
+```
+
+Because `Data<..., I>` is `#[repr(transparent)]` over `pub I`, a pure type-level
+witness keeps `core::mem::size_of::<Dom::Data<...>>() == 0`.
 
 ---
 

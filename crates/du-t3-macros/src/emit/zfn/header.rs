@@ -7,9 +7,11 @@ use quote::quote;
 use crate::analyze::{
     first_receiver_span, first_receiver_span_body, partition_telescope, Oblig,
 };
-use crate::emit::render::{angle, impl_head, impl_head_spanned, ts_decls, where_ts};
+use crate::emit::render::{
+    angle, decls_with_lifetimes, impl_head, impl_head_spanned, life_names, where_ts,
+};
 use crate::emit::zfn::ctx::{eval_path, FnKind, Form};
-use crate::syntax::Zfn;
+use crate::syntax::{LifetimeParam, Zfn};
 use crate::tokens::{app, path_ts};
 
 /// The span of the first `Self` in a top-level `zfn`: a parameter named
@@ -33,19 +35,26 @@ pub fn top_level_receiver_span(f: &Zfn) -> Option<Span> {
 /// `zfn` / `zfn as Sig` surface form.
 pub fn header_items(kind: &FnKind) -> TokenStream {
     match &kind.form {
-        Form::Plain => zfn_header_items(&kind.telescope, &kind.ret, &kind.all_sig_obligs()),
+        Form::Plain => zfn_header_items(
+            &kind.lifetimes,
+            &kind.telescope,
+            &kind.ret,
+            &kind.all_sig_obligs(),
+        ),
         Form::AsSig(sig_segs) => zfn_as_header_items(kind, sig_segs),
     }
 }
 
 /// Emit the standalone `zfn` / `_match_k` header under the `Body: Eval<AllArgs...>` ABI.
 fn zfn_header_items(
+    lifetimes: &[LifetimeParam],
     telescope: &[(Ident, TokenStream)],
     ret: &TokenStream,
     obligs: &[Oblig],
 ) -> TokenStream {
-    let decl = ts_decls(telescope);
-    let arg_names: Vec<TokenStream> = telescope.iter().map(|(n, _)| quote! { #n }).collect();
+    let decl = decls_with_lifetimes(lifetimes, telescope);
+    let mut arg_names: Vec<TokenStream> = life_names(lifetimes);
+    arg_names.extend(telescope.iter().map(|(n, _)| quote! { #n }));
     let eval_generics = angle(&decl);
     let eval_applied = app(quote! { Eval }, &arg_names);
     let sig_where = where_ts(obligs);
@@ -69,18 +78,20 @@ fn zfn_header_items(
 /// and `Call`.
 fn zfn_as_header_items(kind: &FnKind, sig_segs: &[Ident]) -> TokenStream {
     let sig = path_ts(sig_segs);
+    let lifetimes = &kind.lifetimes;
     let telescope = &kind.telescope;
     let (targ_idents, _) = partition_telescope(telescope);
-    let targs: Vec<TokenStream> = targ_idents.iter().map(|n| quote! { #n }).collect();
-    let targ_decl = ts_decls(
-        &targ_idents
-            .iter()
-            .map(|n| (n.clone(), quote! { Type }))
-            .collect::<Vec<_>>(),
-    );
+    let targ_entries: Vec<(Ident, TokenStream)> = targ_idents
+        .iter()
+        .map(|n| (n.clone(), quote! { Type }))
+        .collect();
+    let targ_decl = decls_with_lifetimes(lifetimes, &targ_entries);
     let targ_generics = angle(&targ_decl);
-    let arg_names: Vec<TokenStream> = telescope.iter().map(|(n, _)| quote! { #n }).collect();
-    let all_decls = ts_decls(telescope);
+    let mut targs: Vec<TokenStream> = life_names(lifetimes);
+    targs.extend(targ_idents.iter().map(|n| quote! { #n }));
+    let mut arg_names: Vec<TokenStream> = life_names(lifetimes);
+    arg_names.extend(telescope.iter().map(|(n, _)| quote! { #n }));
+    let all_decls = decls_with_lifetimes(lifetimes, telescope);
     let all_generics = angle(&all_decls);
     let sig_where = where_ts(&kind.all_sig_obligs());
 
@@ -114,10 +125,11 @@ fn zfn_as_header_items(kind: &FnKind, sig_segs: &[Ident]) -> TokenStream {
 
 /// Render the single clause of a non-direct-param-match body.
 pub fn direct_clause(kind: &FnKind, out: &TokenStream, obligs: &[Oblig], span: Span) -> TokenStream {
-    let decl = ts_decls(&kind.telescope);
+    let decl = decls_with_lifetimes(&kind.lifetimes, &kind.telescope);
     let head = impl_head_spanned(&decl, span);
     let where_clause = where_ts(obligs);
-    let names: Vec<TokenStream> = kind.telescope.iter().map(|(n, _)| quote! { #n }).collect();
+    let mut names: Vec<TokenStream> = life_names(&kind.lifetimes);
+    names.extend(kind.telescope.iter().map(|(n, _)| quote! { #n }));
     let eval_path = eval_path(&kind.form, &names);
     quote::quote_spanned! { span =>
         #[doc = "The single clause: the body; callee obligations ride the where-clauses."]

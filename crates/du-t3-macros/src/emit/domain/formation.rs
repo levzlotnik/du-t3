@@ -12,7 +12,8 @@ use crate::tokens::app;
 /// `zstruct`, and `decl zfn`, including the `Dtt::Meta::Interface` and
 /// `Dtt::IsDtt<Dtt::MetaKind::{Kind}>` registrations on `AsType`;
 /// `where_clause` (empty or `where ...`) rides on the type former and its
-/// impls.
+/// impls. `phantoms` mirrors `names` with lifetime parameters spelled `&'a ()`
+/// for the `PhantomData` payload.
 pub fn emit_formation_mod(
     dom_str: &str,
     dom_span: Span,
@@ -20,6 +21,7 @@ pub fn emit_formation_mod(
     meta_kind: &str,
     decl: &TokenStream,
     names: &[TokenStream],
+    phantoms: &[TokenStream],
     where_clause: &TokenStream,
 ) -> TokenStream {
     let as_type = app(quote! { AsType }, names);
@@ -31,7 +33,7 @@ pub fn emit_formation_mod(
             pub struct AsType #where_clause;
         }
     } else {
-        let tuple = phantom_tuple(names);
+        let tuple = phantom_tuple(phantoms);
         quote_spanned! { dom_span =>
             #[doc = "The type former, parameterized by the domain type parameters."]
             pub struct AsType<#decl>(::core::marker::PhantomData<fn() -> #tuple>) #where_clause;

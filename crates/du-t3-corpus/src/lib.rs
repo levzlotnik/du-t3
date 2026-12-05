@@ -52,6 +52,28 @@ du_t3::program! {
         fn label() -> &'static str;
     }
 
+    /// Stateful record with instance methods, default bodies, a receiverless
+    /// associated `fn`, and a non-dyn-compatible generic method. The default
+    /// `describe` / `label` bodies run through `Self`'s items.
+    zstruct Handler {
+        const ID: usize;
+        fn kind() -> &'static str;
+        fn describe(&self) -> String {
+            String::from("a handler")
+        }
+        fn label(&self) -> String {
+            format!("handler-{}", Self::ID)
+        }
+        fn bump(&mut self, by: usize) -> usize;
+        fn consume(self) -> usize;
+        fn reset(mut self, by: usize) -> usize {
+            self.bump(by)
+        }
+        fn tagged<T>(&self) -> usize {
+            0
+        }
+    }
+
     /// Polymorphic binary list operation signature.
     decl zfn ListBinOp<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T>;
 
@@ -1004,6 +1026,78 @@ du_t3::program! {
                 let _carrier_is_sized: bool = core::mem::size_of::<Self>() == 0;
                 "self"
             }
+        }
+    }
+}
+
+du_t3::program! {
+    /// A zero-copy borrowed record: methods return the borrow lifetime `'a`.
+    zstruct Borrowed<'a> {
+        fn get(&self) -> &'a str;
+        fn get_explicit(&'a self) -> &'a str {
+            self.get()
+        }
+        fn len(&self) -> usize {
+            self.get().len()
+        }
+        fn label(&self) -> String {
+            format!("{}", self.get())
+        }
+    }
+
+    /// A record carrying both a borrow lifetime and a type parameter, so the
+    /// carrier exercises the lifetime-and-parameter `Data` form.
+    zstruct BorrowedBox<'a, T: Type> {
+        type Item: TypeCheck<T>;
+        fn borrow(&self) -> &'a str;
+    }
+
+    /// A list whose nodes carry a borrow lifetime.
+    zenum BorrowedList<'a> {
+        BNil<'a>,
+        BCons<'a, Head: Nat::AsTrait, Tail: BorrowedList::AsTrait<'a>>,
+    }
+
+    /// The length of a lifetime-parameterized borrowed list.
+    zfn BorrowedLen<'a, L: BorrowedList::AsTrait<'a>>: Nat::AsTrait {
+        use BorrowedList::intro::*;
+        match L as BorrowedList::AsTrait<'a> {
+            BNil<'a> => Nat::Zero,
+            BCons<'a, Head: Nat::AsTrait, Tail: BorrowedList::AsTrait<'a>> =>
+                Nat::Succ<BorrowedLen::Call<'a, Tail>>,
+        }
+    }
+
+    /// A `decl zfn` carrying a lifetime parameter.
+    decl zfn BorrowOp<'a, L: BorrowedList::AsTrait<'a>>: Nat::AsTrait;
+
+    /// An implementation of the lifetime-carrying signature.
+    zfn as BorrowOp BorrowOpImpl<'a, L: BorrowedList::AsTrait<'a>>: Nat::AsTrait {
+        BorrowedLen::Call<'a, L>
+    }
+
+    /// Lifetime-parameterized associated items: the `impl` lifetime `'a`
+    /// precedes the receiver on the generated `zfn`.
+    impl<'a> Borrowed<'a> {
+        /// The constant type-level tag of a borrowed record.
+        zfn Constant<Self>: Nat::AsTrait {
+            Nat::Zero
+        }
+    }
+
+    /// Builds a borrowed record through a struct literal whose runtime `fn`
+    /// body mentions the borrow lifetime.
+    zfn MakeEmptyBorrowed<'a, U: Unit::AsTrait>: Borrowed::AsTrait<'a> {
+        Borrowed::AsTrait<'a> {
+            fn get(&self) -> &'a str { "" }
+        }
+    }
+
+    /// A compute block that captures the borrow lifetime `'a`.
+    zfn BlockBorrowedLen<'a, L: BorrowedList::AsTrait<'a>>: Nat::AsTrait {
+        {
+            let N: Nat::AsTrait = BorrowedLen::Call<'a, L>;
+            N
         }
     }
 }

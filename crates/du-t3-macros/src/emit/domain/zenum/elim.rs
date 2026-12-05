@@ -6,6 +6,7 @@ use quote::{format_ident, quote};
 
 use crate::analyze::{apply_sigma, is_self_astrait, rewrite_self, CtorView};
 use crate::diagnostics::compile_error;
+use crate::emit::render::life_names;
 use crate::syntax::{Ctor, Zenum};
 use crate::tokens::app;
 
@@ -14,14 +15,11 @@ use crate::tokens::app;
 pub fn emit_matcher_arm(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
     let dom = z.name.to_string();
     let cname = &c.name;
-    let names: Vec<TokenStream> = z
-        .params
-        .iter()
-        .map(|p| {
-            let n = &p.name;
-            quote! { #n }
-        })
-        .collect();
+    let mut names: Vec<TokenStream> = life_names(&z.lifetimes);
+    names.extend(z.params.iter().map(|p| {
+        let n = &p.name;
+        quote! { #n }
+    }));
     let motive = app(quote! { Motive }, &names);
 
     let mut gat: Vec<TokenStream> = Vec::new();
@@ -55,7 +53,7 @@ pub fn emit_matcher_arm(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
         quote! { <#(#gat),*> }
     };
 
-    let mut ctor_args: Vec<TokenStream> = Vec::new();
+    let mut ctor_args: Vec<TokenStream> = life_names(&z.lifetimes);
     for coord in &view.coords {
         let mapped = view
             .sigma

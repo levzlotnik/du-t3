@@ -4,7 +4,7 @@
 
 use proc_macro2::{Ident, Span, TokenStream};
 
-use super::params::{Arg, Param};
+use super::params::{Arg, LifetimeParam, Param};
 
 /// A clause-function: standalone or implementing a declared signature.
 #[derive(Clone)]
@@ -13,6 +13,8 @@ pub struct Zfn {
     pub attrs: TokenStream,
     /// The function name.
     pub name: Ident,
+    /// Lifetime parameters (`'a`, `'a: 'b`), emitted before type parameters.
+    pub lifetimes: Vec<LifetimeParam>,
     /// The declared signature path when written `zfn as Sig`.
     pub sig: Option<Vec<Ident>>,
     /// The input telescope: `(name, bound)` per argument, in order.

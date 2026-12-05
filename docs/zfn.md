@@ -17,7 +17,8 @@ zfn       ::= doc_attr* "zfn" ("as" path)? Ident "<" param_list ">" ":" bound wh
               "{" use_item* body "}"
 
 param_list ::= param ("," param)* ","?
-param      ::= Ident (":" bound)?              (* the bound may be omitted: `<T>` *)
+param      ::= lifetime (":" lifetime)?        (* `'a`, `'a: 'b`; emitted before type params *)
+             | Ident (":" bound)?              (* the bound may be omitted: `<T>` *)
              | "Self" ("<" atb_args ">")?      (* the receiver of an associated `zfn`, see §9 *)
 where_clause ::= "where" predicate ("," predicate)*
 predicate ::= type_tokens ":" bounds           (* `Subject: Bound`, e.g. `T: Clone + Send` *)
@@ -49,6 +50,12 @@ lit_item   ::= doc_attr* (
 
 ### Key grammar notes
 
+- **Lifetime-first telescopes**: Lifetime parameters (`'a`, `'a: 'b`) precede
+  the type parameters and ride every emitted list (`Eval<'a, ...>`,
+  `Call<'a, ...>`, `AsTerm<'a, ...>`, `Apply<'a, TArgs..., F, TermArgs...>`).
+  A recursive call passes them explicitly (`BorrowedLen::Call<'a, Tail>`), and
+  ambient lifetimes referenced inside a compute block or struct literal are
+  captured as generic parameters of the minted module.
 - **Type-first telescopes**: Place `: Type` parameters before term parameters
   (e.g., `<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>`). Both
   `Callee::Call<...>` and `Sig::Apply<TArgs..., F, TermArgs...>` rely on this

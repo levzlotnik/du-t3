@@ -37,7 +37,9 @@ fn ctor_skeleton(tcx: TyCtxt<'_>, ctor: &CtorDef) -> String {
     let preds = compat::predicates_of(tcx, bounds_owner);
     let mut parts = Vec::new();
     for (i, param) in gens.own_params.iter().enumerate() {
-        if i < ctor.coord_count {
+        if matches!(param.kind, rustc_middle::ty::GenericParamDefKind::Lifetime) {
+            parts.push(format!("'{}", param.name));
+        } else if i < ctor.coord_count {
             parts.push(param.name.as_str().to_string());
         } else {
             let mut bounds = Vec::new();

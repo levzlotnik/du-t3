@@ -20,5 +20,34 @@ du_t3_macros::program! {
                 $crate::__du_t3_builtins::builtin_fin_lit!($i below $b, $crate::Fin::FZero, $crate::Fin::FSucc, $crate::Nat::Zero, $crate::Nat::Succ)
             };
         }
+
+        /// Runtime reification of a bounded index: its numeric index and the
+        /// bound it was built under.
+        pub trait Reify {
+            /// The index's value.
+            const INDEX: usize;
+            /// The exclusive upper bound of the index.
+            const BOUND: usize;
+        }
+
+        impl<K: Nat::AsTrait + Nat::Reify> Reify for FZero<K> {
+            const INDEX: usize = 0;
+            const BOUND: usize = K::VALUE + 1;
+        }
+
+        impl<I: Fin::AsTrait + Reify> Reify for FSucc<I> {
+            const INDEX: usize = I::INDEX + 1;
+            const BOUND: usize = I::BOUND + 1;
+        }
+
+        /// Reifies `I` as its numeric index at compile time.
+        pub const fn to_usize<I: Reify>() -> usize {
+            I::INDEX
+        }
+
+        /// Reifies `I` as its exclusive upper bound at compile time.
+        pub const fn bound<I: Reify>() -> usize {
+            I::BOUND
+        }
     }
 }

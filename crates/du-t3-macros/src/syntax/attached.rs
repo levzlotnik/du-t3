@@ -3,7 +3,7 @@
 
 use proc_macro2::{Ident, Span, TokenStream};
 
-use super::params::Param;
+use super::params::{LifetimeParam, Param};
 use super::zfn::Zfn;
 
 /// A module-attached `impl Dom { ... }` block. Its items merge into the
@@ -13,6 +13,9 @@ use super::zfn::Zfn;
 pub struct ImplBlock {
     /// Span of the `impl` keyword.
     pub span: Span,
+    /// Impl-level lifetime parameters (`impl<'a, ...>`), prepended to the
+    /// lifetime list of every associated `zfn`.
+    pub lifetimes: Vec<LifetimeParam>,
     /// Impl-level parameters (`impl<T: Type, ...>`), prepended to the
     /// telescope of every associated `zfn`.
     pub params: Vec<Param>,

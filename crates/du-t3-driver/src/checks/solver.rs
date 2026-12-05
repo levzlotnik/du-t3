@@ -345,7 +345,10 @@ fn check_expr_scrutinees<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
                     continue;
                 }
                 let eval_args = tp.trait_ref.args;
-                let Some(scrut_ty) = eval_args.get(slot + 1).and_then(|a| a.as_type()) else {
+                let Some(scrut_ty) = compat::term_args(&eval_args.as_slice()[1..])
+                    .get(slot)
+                    .and_then(|a| a.as_type())
+                else {
                     continue;
                 };
 

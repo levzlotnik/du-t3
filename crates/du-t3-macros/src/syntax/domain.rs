@@ -4,13 +4,15 @@
 
 use proc_macro2::{Ident, TokenStream};
 
-use super::params::{Arg, Param};
+use super::params::{Arg, LifetimeParam, Param};
 
-/// An inductive domain: `zenum Name<Params...> [: <Indices...> -> Type] { Ctors }`.
+/// An inductive domain: `zenum Name<Lifetimes..., Params...> [: <Indices...> -> Type] { Ctors }`.
 #[derive(Clone)]
 pub struct Zenum {
     /// The domain name.
     pub name: Ident,
+    /// Lifetime parameters (`'a`, `'a: 'b`), emitted before type parameters.
+    pub lifetimes: Vec<LifetimeParam>,
     /// Uniform domain parameters (`<T: Type, ...>`).
     pub params: Vec<Param>,
     /// Varying ATB indices (`: <N: Nat::AsTrait, ...> -> Type`).
@@ -35,6 +37,8 @@ pub struct Ctor {
 pub struct Zstruct {
     /// The domain name.
     pub name: Ident,
+    /// Lifetime parameters (`'a`, `'a: 'b`), emitted before type parameters.
+    pub lifetimes: Vec<LifetimeParam>,
     /// The domain type parameters.
     pub params: Vec<Param>,
     /// Explicit trailing `where` predicates, in declaration order.
@@ -61,12 +65,14 @@ pub enum StructItem {
         /// The constant type.
         ty: TokenStream,
     },
-    /// A runtime function item: `fn Name(sig);`.
+    /// A runtime function item: `fn Name(sig);` or `fn Name(sig) { body }`.
     Fn {
         /// The function name.
         name: Ident,
         /// The function signature (parameter list and optional return type).
         sig: TokenStream,
+        /// Optional default body `{ ... }` (a `;`-terminated item has none).
+        default_body: Option<TokenStream>,
     },
 }
 
@@ -75,6 +81,8 @@ pub enum StructItem {
 pub struct DeclZfn {
     /// The signature name.
     pub name: Ident,
+    /// Lifetime parameters (`'a`, `'a: 'b`), emitted before type parameters.
+    pub lifetimes: Vec<LifetimeParam>,
     /// The input telescope.
     pub args: Vec<Param>,
     /// The declared result bound.

@@ -5,7 +5,7 @@ use proc_macro2::TokenStream;
 
 use crate::diagnostics::Error;
 use crate::parse::body::parse_body_form;
-use crate::parse::common::{parse_params_with, parse_path, parse_where};
+use crate::parse::common::{parse_generics_with, parse_path, parse_where};
 use crate::parse::cursor::Cur;
 use crate::syntax::Zfn;
 
@@ -22,7 +22,7 @@ pub fn parse_zfn(c: &mut Cur, attrs: TokenStream) -> Result<Zfn, Error> {
     if !c.peek_punct('<') {
         return Err(Error::new(c.span(), "zfn requires an argument telescope"));
     }
-    let args = parse_params_with(c, true)?;
+    let (lifetimes, args) = parse_generics_with(c, true)?;
     c.expect_punct(':', "before zfn result type")?;
     let ret = c.take_until_brace_or_ident("where");
     let where_preds = parse_where(c, |c| c.take_until_brace());
@@ -45,6 +45,7 @@ pub fn parse_zfn(c: &mut Cur, attrs: TokenStream) -> Result<Zfn, Error> {
     Ok(Zfn {
         attrs,
         name,
+        lifetimes,
         sig,
         args,
         ret,

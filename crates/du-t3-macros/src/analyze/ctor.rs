@@ -9,7 +9,7 @@ use crate::analyze::rewrite::{rewrite_self, subst_idents};
 use crate::analyze::scrut::split_scrut_type;
 use crate::analyze::telescope::is_type_bound;
 use crate::syntax::{Arg, Ctor, Zenum};
-use crate::tokens::{app, path_ts, single_ident};
+use crate::tokens::{app, is_lifetime, path_ts, single_ident};
 
 /// Emit-facing view of a `zenum` constructor.
 pub struct CtorView {
@@ -137,6 +137,9 @@ pub fn ctor_view(z: &Zenum, c: &Ctor) -> Option<CtorView> {
                 }
             }
             Arg::Bare { tokens } => {
+                if is_lifetime(tokens) {
+                    continue;
+                }
                 let name = single_ident(tokens)?;
                 let param = z.params.iter().find(|p| p.name == name)?;
                 coords.push(name.clone());
@@ -153,15 +156,26 @@ pub fn ctor_view(z: &Zenum, c: &Ctor) -> Option<CtorView> {
 
     match ret_parsed {
         Some(st) => {
-            if st.params.len() != z.params.len() {
+            let (ret_lifetimes, ret_params): (Vec<TokenStream>, Vec<TokenStream>) =
+                st.params.iter().cloned().partition(|p| is_lifetime(p));
+            if ret_params.len() != z.params.len() {
                 return None;
             }
-            ret_coords = st
-                .params
-                .iter()
-                .map(|p| subst_idents(p, &binder_map))
-                .collect();
-            for (arg, param) in st.params.iter().zip(z.params.iter()) {
+            let mut coords_out: Vec<TokenStream> = if ret_lifetimes.is_empty() {
+                z.lifetimes.iter().map(|l| l.name_ts()).collect()
+            } else {
+                ret_lifetimes
+                    .iter()
+                    .map(|p| subst_idents(p, &binder_map))
+                    .collect()
+            };
+            coords_out.extend(
+                ret_params
+                    .iter()
+                    .map(|p| subst_idents(p, &binder_map)),
+            );
+            ret_coords = coords_out;
+            for (arg, param) in ret_params.iter().zip(z.params.iter()) {
                 let k = single_ident(arg)?.to_string();
                 sigma.push((k, param.name.clone()));
             }
@@ -178,7 +192,10 @@ pub fn ctor_view(z: &Zenum, c: &Ctor) -> Option<CtorView> {
             for (coord, param) in coords.iter().zip(z.params.iter()) {
                 sigma.push((coord.to_string(), param.name.clone()));
             }
-            ret_coords = coords.iter().map(|c| quote! { #c }).collect();
+            let mut coords_out: Vec<TokenStream> =
+                z.lifetimes.iter().map(|l| l.name_ts()).collect();
+            coords_out.extend(coords.iter().map(|c| quote! { #c }));
+            ret_coords = coords_out;
         }
     }
 

@@ -12,7 +12,8 @@ use crate::convention::names as abi;
 use crate::diagnostics::compile_error;
 use crate::emit::domain::formation::emit_formation_mod;
 use crate::emit::render::{
-    angle, assoc_type_decl, module_allow, ts_decls,
+    angle, assoc_type_decl, decls_with_lifetimes, life_names, life_phantoms, module_allow,
+    ts_decls,
 };
 use crate::syntax::Zenum;
 use crate::tokens::app;
@@ -25,6 +26,7 @@ use crate::tokens::app;
 pub fn emit_zenum(z: &Zenum, attached: &TokenStream) -> TokenStream {
     let dom = &z.name;
     let dom_str = dom.to_string();
+    let lifetimes = &z.lifetimes;
     let params: Vec<(Ident, TokenStream)> = z
         .params
         .iter()
@@ -35,19 +37,17 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream) -> TokenStream {
         .iter()
         .map(|p| (p.name.clone(), rewrite_self(&p.bound, &dom_str)))
         .collect();
-    let all_formation_params: Vec<(Ident, TokenStream)> = params
-        .iter()
-        .cloned()
-        .chain(z.indices.iter().map(|p| (p.name.clone(), p.bound.clone())))
-        .collect();
-    let formation_decl = ts_decls(&all_formation_params);
-    let formation_names: Vec<TokenStream> = all_formation_params
-        .iter()
-        .map(|(n, _)| quote! { #n })
-        .collect();
+    let mut all_formation_params: Vec<(Ident, TokenStream)> = params.clone();
+    all_formation_params.extend(z.indices.iter().map(|p| (p.name.clone(), p.bound.clone())));
+    let formation_decl = decls_with_lifetimes(lifetimes, &all_formation_params);
+    let mut formation_names: Vec<TokenStream> = life_names(lifetimes);
+    formation_names.extend(all_formation_params.iter().map(|(n, _)| quote! { #n }));
+    let mut formation_phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
+    formation_phantoms.extend(all_formation_params.iter().map(|(n, _)| quote! { #n }));
 
-    let decl = ts_decls(&params);
-    let names: Vec<TokenStream> = params.iter().map(|(n, _)| quote! { #n }).collect();
+    let decl = decls_with_lifetimes(lifetimes, &params);
+    let mut names: Vec<TokenStream> = life_names(lifetimes);
+    names.extend(params.iter().map(|(n, _)| quote! { #n }));
     let idx_decl = ts_decls(&indices);
 
     let generics = angle(&decl);
@@ -62,6 +62,7 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream) -> TokenStream {
         abi::KIND_ZENUM,
         &formation_decl,
         &formation_names,
+        &formation_phantoms,
         &TokenStream::new(),
     );
 
@@ -207,16 +208,15 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream) -> TokenStream {
         .chain(indices.iter().map(|(n, _)| quote! { #term::#n }))
         .collect();
     let as_type_term = app(quote! { AsType }, &as_type_term_args);
-    let blanket_decl = ts_decls(
-        &params
-            .iter()
-            .cloned()
-            .chain(std::iter::once((
-                term.clone(),
-                quote! { formation::Gate + #has_elim + TypeCheck<#as_type_term> + Dtt::IsDttTerm<Dtt::MetaKind::Zenum> },
-            )))
-            .collect::<Vec<_>>(),
-    );
+    let blanket_entries: Vec<(Ident, TokenStream)> = params
+        .iter()
+        .cloned()
+        .chain(std::iter::once((
+            term.clone(),
+            quote! { formation::Gate + #has_elim + TypeCheck<#as_type_term> + Dtt::IsDttTerm<Dtt::MetaKind::Zenum> },
+        )))
+        .collect();
+    let blanket_decl = decls_with_lifetimes(lifetimes, &blanket_entries);
     let as_trait_applied = app(quote! { AsTrait }, &names);
     let blanket = quote! {
         #[doc = "The blanket witness of the point judgement."]

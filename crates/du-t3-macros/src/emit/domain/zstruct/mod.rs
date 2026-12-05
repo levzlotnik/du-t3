@@ -1,8 +1,10 @@
 //! Emission for `zstruct` record domains: uniform `{formation, intro, elim,
-//! conv}` contract, `Interface`, `Data` carrier, item-forwarding `AsTrait`,
-//! and top-level type-field projections.
+//! conv}` contract, `Interface`, the stateful `Data` carrier, item-forwarding
+//! `AsTrait`, the object-safe `AsDynTrait`, and top-level type-field
+//! projections.
 
 mod data;
+mod dyn_trait;
 mod elim;
 mod items;
 
@@ -13,7 +15,10 @@ use crate::analyze::Oblig;
 use crate::convention::names as abi;
 use crate::emit::domain::formation::emit_formation_mod;
 use crate::emit::oblig::user_where_obligs;
-use crate::emit::render::{angle, impl_head, module_allow, phantom_tuple, ts_decls, where_ts};
+use crate::emit::render::{
+    angle, decls_with_lifetimes, impl_head, life_names, life_phantoms, module_allow, phantom_tuple,
+    where_ts,
+};
 use crate::tokens::app;
 use crate::syntax::{StructItem, Zstruct};
 
@@ -26,9 +31,11 @@ use crate::syntax::{StructItem, Zstruct};
 pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
     let dom = &s.name;
     let dom_str = dom.to_string();
+    let lifetimes = &s.lifetimes;
     let params = crate::syntax::Param::telescope(&s.params);
-    let decl = ts_decls(&params);
-    let names: Vec<TokenStream> = params.iter().map(|(n, _)| quote! { #n }).collect();
+    let decl = decls_with_lifetimes(lifetimes, &params);
+    let mut names: Vec<TokenStream> = life_names(lifetimes);
+    names.extend(params.iter().map(|(n, _)| quote! { #n }));
     let generics = angle(&decl);
     let as_type = app(quote! { AsType }, &names);
     let motive = app(quote! { Motive }, &names);
@@ -43,21 +50,25 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
     let user_where = where_ts(&user_obligs);
 
     let i_ident = Ident::new("I", Span::call_site());
-    let data_generics: Vec<(Ident, TokenStream)> = params
-        .iter()
-        .cloned()
-        .chain(std::iter::once((i_ident.clone(), iface_ref.clone())))
-        .collect();
-    let data_decl = ts_decls(&data_generics);
-    let data_names: Vec<TokenStream> = names
-        .iter()
-        .cloned()
-        .chain(std::iter::once(quote! { #i_ident }))
-        .collect();
+    let mut data_generics: Vec<(Ident, TokenStream)> = params.clone();
+    data_generics.push((i_ident.clone(), iface_ref.clone()));
+    let data_decl = decls_with_lifetimes(lifetimes, &data_generics);
+    let mut data_names: Vec<TokenStream> = names.clone();
+    data_names.push(quote! { #i_ident });
     let data_app = app(quote! { Data }, &data_names);
-    let data_tuple = phantom_tuple(&data_names);
+    let data_phantom = if lifetimes.is_empty() && params.is_empty() {
+        TokenStream::new()
+    } else {
+        let mut phantom_names: Vec<TokenStream> = life_phantoms(lifetimes);
+        phantom_names.extend(params.iter().map(|(n, _)| quote! { #n }));
+        phantom_names.push(quote! { #i_ident });
+        let tuple = phantom_tuple(&phantom_names);
+        quote! { , ::core::marker::PhantomData<fn() -> #tuple> }
+    };
     let data_head = impl_head(&data_decl);
 
+    let mut formation_phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
+    formation_phantoms.extend(params.iter().map(|(n, _)| quote! { #n }));
     let formation = emit_formation_mod(
         &dom_str,
         dom.span(),
@@ -65,15 +76,18 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
         abi::KIND_ZSTRUCT,
         &decl,
         &names,
+        &formation_phantoms,
         &user_where,
     );
 
     let config = data::DataConfig {
         dom_span: dom.span(),
         generics: &generics,
+        decl: &decl,
+        names: &names,
         data_decl: &data_decl,
         data_app: &data_app,
-        data_tuple: &data_tuple,
+        data_phantom: &data_phantom,
         data_head: &data_head,
         as_type: &as_type,
         as_trait: &as_trait,
@@ -102,15 +116,13 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
     };
 
     let forward = data::emit_forward_impl(&config);
+    let as_dyn = dyn_trait::emit_dyn_trait(&config);
     let conv = data::emit_conv_mod(&config);
 
     let d_ident = Ident::new("D", Span::call_site());
-    let proj_generics: Vec<(Ident, TokenStream)> = params
-        .iter()
-        .cloned()
-        .chain(std::iter::once((d_ident.clone(), as_trait.clone())))
-        .collect();
-    let proj_decl = ts_decls(&proj_generics);
+    let mut proj_generics: Vec<(Ident, TokenStream)> = params.clone();
+    proj_generics.push((d_ident.clone(), as_trait.clone()));
+    let proj_decl = decls_with_lifetimes(lifetimes, &proj_generics);
     let mut projections: Vec<TokenStream> = Vec::new();
     for i in &s.items {
         if let StructItem::Type { name, .. } = i {
@@ -124,7 +136,7 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
 
     let module_allow = module_allow();
     let zstruct_doc = format!(
-        "The {dom_str} domain: formation, introduction, elimination, conversion, the point judgement with items, and top-level projections."
+        "The {dom_str} domain: formation, introduction, elimination, conversion, the point judgement with items, the object-safe runtime view, and top-level projections."
     );
     quote! {
         #[doc = #zstruct_doc]
@@ -147,6 +159,8 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
             #as_trait_decl
 
             #forward
+
+            #as_dyn
 
             #conv
 

@@ -63,17 +63,19 @@ Clean crate graph keeping `du-t3` as the single user dependency:
 Bridge compile-time type-level computation seamlessly to stateful runtime Rust, and build the advanced dependent-type foundations (validated against Lean 4 / Agda in `semantics_probes/`).
 
 ### 2.1 `zstruct` 2.0 & Runtime Interop
-- **Stateful `Data<..., I>(pub I)` newtype**:
-  - Wrap a real owned value `I` (still zero-sized when `I` is a ZST, so zero overhead for pure type-level records).
-  - Emit `Data::new(inner: I) -> Self`, `Data::into_inner(self) -> I`, and `Deref` / `DerefMut` (or `as_ref` / `as_mut`).
-- **Instance methods & auto-emitted `AsDynTrait`**:
-  - Support `&self`, `&mut self`, and `self` methods inside `zstruct`.
-  - Automatically emit `{Dom}::AsDynTrait<Params...>` collecting all dyn-compatible methods + blanket `impl<..., T: AsTrait<...>> AsDynTrait<...> for T` for heterogeneous runtime storage (`Vec<Box<dyn Handler::AsDynTrait>>`, `&'static dyn Schema::AsDynTrait`).
-- **Module-attached items & runtime reification**:
-  - Default method bodies in `zstruct` and user `impl` blocks attached to generated modules.
-  - Runtime reification helpers lifting compile-time terms into runtime values/consts (e.g., `Nat::to_usize::<N>()`, `Bool::to_bool::<B>()`, generated runtime `enum` for finite `zenum`s).
-- **Lifetimes (`'a`) as first-class parameters**:
-  - Permit lifetime parameters on `zenum`, `zstruct`, `decl zfn`, and `zfn` (`AsTrait<'a, ...>`), enabling zero-copy borrowed records and lifetime-scoped typestate handles.
+- [x] **Stateful `Data<..., I>(pub I)` newtype**:
+  - [x] Wrap a real owned value `I` (still zero-sized when `I` is a ZST, so zero overhead for pure type-level records).
+  - [x] Emit `Data::new(inner: I) -> Self`, `Data::into_inner(self) -> I`, `as_inner` / `as_inner_mut`, and `Deref` / `DerefMut`.
+- [x] **Instance methods & auto-emitted `AsDynTrait`**:
+  - [x] Support `&self`, `&mut self`, `self`, `mut self`, `&'a self`, and `&'a mut self` methods inside `zstruct`, alongside receiverless associated `fn`s.
+  - [x] Automatically emit `{Dom}::AsDynTrait<...>` collecting all dyn-compatible methods + blanket `impl<..., T: AsTrait<...>> AsDynTrait<...> for T` for heterogeneous runtime storage (`Vec<Box<dyn Handler::AsDynTrait>>`, `&'static dyn Schema::AsDynTrait`).
+- [x] **Module-attached items & runtime reification**:
+  - [x] Default method bodies in `zstruct` (inherited or overridden by an `Interface` impl) and user `impl` blocks attached to generated modules.
+  - [x] Runtime reification helpers lifting compile-time terms into runtime values/consts (`Nat::to_usize`, `Bool::to_bool`, `Ordering::to_ordering`, `Fin::to_usize` / `Fin::bound`, and `Vec` length reification). *(Generated runtime `enum`s for finite `zenum`s remain a future extension.)*
+- [x] **Lifetimes (`'a`) as first-class parameters**:
+  - [x] Permit lifetime parameters (`'a`, `'a: 'b`) on `zenum`, `zstruct`, `decl zfn`, `zfn`, and `impl<'a, ...> Dom<'a, ...>`, ordered before type parameters everywhere (`AsType<'a, ...>`, `AsTrait<'a, ...>`, `AsDynTrait<'a, ...>`, `Interface`, `Data`, `Eval`, `Call`, `Apply`, `Lambda`, `Motive`, `Matcher`, `HasElim`, and captures).
+  - [x] PhantomData spells a lifetime as `&'a ()`; captures thread ambient lifetimes through `_match_k` / `_block_k` / `_struct_k`, and `du-t3-driver` skips lifetime generic arguments without panicking.
+  - [x] Enables zero-copy borrowed records (`Borrowed<'a>` returning `&'a str`) and lifetime-scoped typestate handles.
 
 ### 2.2 Dependent Foundations & Type Classes (Lean 4 / Agda Guided)
 - **Pi types (full dependent functions)**:

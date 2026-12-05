@@ -10,6 +10,7 @@ use crate::analyze::{
     scan_match_arms_and_ty, strip_scrut_atb_bounds, Oblig,
 };
 use crate::diagnostics::Error;
+use crate::emit::render::life_names;
 use crate::emit::zfn::ctx::{collect_sig_obligs, FnKind, Form, Lowered, Lowering};
 use crate::emit::zfn::meta::{expr_match_meta, nested_match_meta};
 use crate::emit::zfn::struct_lit::rewrite_inline_struct_lits;
@@ -53,7 +54,8 @@ pub fn lower_nested_match(
                         "du_t3::program!: match scrutinee identifier not in scope",
                     )
                 })?;
-            let out_args: Vec<TokenStream> = telescope.iter().map(|(n, _)| quote! { #n }).collect();
+            let mut out_args: Vec<TokenStream> = life_names(&kind.lifetimes);
+            out_args.extend(telescope.iter().map(|(n, _)| quote! { #n }));
             let meta = nested_match_meta(&scrut_id.to_string(), scrut_slot, &atb_names);
             (telescope, scrut_slot, out_args, Vec::new(), meta)
         }
@@ -69,8 +71,8 @@ pub fn lower_nested_match(
             scan.extend(ret_bound.clone());
             let mut telescope = capture_closure(&scan, ambient);
             let scrut_param = Ident::new("__Scrut", inner.span);
-            let mut out_args: Vec<TokenStream> =
-                telescope.iter().map(|(n, _)| quote! { #n }).collect();
+            let mut out_args: Vec<TokenStream> = life_names(&kind.lifetimes);
+            out_args.extend(telescope.iter().map(|(n, _)| quote! { #n }));
             let scrut_slot = telescope.len();
             let stripped_ty = strip_scrut_atb_bounds(scrut_parsed);
             telescope.push((scrut_param, stripped_ty));
@@ -84,6 +86,7 @@ pub fn lower_nested_match(
     let inner_sig_obligs = collect_sig_obligs(&telescope, ret_bound);
     let inner_kind = FnKind {
         form: Form::Plain,
+        lifetimes: kind.lifetimes.clone(),
         telescope: telescope.clone(),
         ret: ret_bound.clone(),
         sig_obligs: inner_sig_obligs,

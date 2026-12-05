@@ -235,6 +235,16 @@ impl Cur {
         self.take_until(|t| matches!(t, TokenTree::Group(g) if g.delimiter() == Delimiter::Brace))
     }
 
+    /// Collect tokens until the next top-level `;` punctuation or `{ ... }`
+    /// brace group (neither consumed), tracking angle-bracket depth.
+    pub fn take_until_semi_or_brace(&mut self) -> TokenStream {
+        self.take_until(|t| match t {
+            TokenTree::Punct(p) => p.as_char() == ';',
+            TokenTree::Group(g) => g.delimiter() == Delimiter::Brace,
+            _ => false,
+        })
+    }
+
     /// Collect all remaining tokens.
     pub fn take_rest(&mut self) -> TokenStream {
         let out: Vec<TokenTree> = self.toks[self.pos..].to_vec();

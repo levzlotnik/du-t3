@@ -3,7 +3,7 @@
 use proc_macro2::{Span, TokenStream, TokenTree};
 
 use crate::diagnostics::Error;
-use crate::parse::common::parse_params;
+use crate::parse::common::parse_generics;
 use crate::parse::cursor::Cur;
 use crate::parse::rust_item::take_rust_item;
 use crate::parse::zfn::parse_zfn;
@@ -15,10 +15,10 @@ use crate::tokens::split_commas;
 /// match against a `zenum` / `zstruct` declared in the same block happens at
 /// emission time.
 pub fn parse_impl_block(c: &mut Cur, span: Span) -> Result<ImplBlock, Error> {
-    let params = if c.peek_punct('<') {
-        parse_params(c)?
+    let (lifetimes, params) = if c.peek_punct('<') {
+        parse_generics(c)?
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     let target = c.expect_next_ident("expected the `impl` target domain name")?;
     let target_args = if c.peek_punct('<') {
@@ -45,6 +45,7 @@ pub fn parse_impl_block(c: &mut Cur, span: Span) -> Result<ImplBlock, Error> {
     }
     Ok(ImplBlock {
         span,
+        lifetimes,
         params,
         target,
         target_args,

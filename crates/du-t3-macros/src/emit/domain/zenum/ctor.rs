@@ -5,7 +5,7 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::{quote, quote_spanned};
 
 use crate::analyze::{rewrite_self, CtorView};
-use crate::emit::render::{impl_head, phantom_tuple, ts_decls};
+use crate::emit::render::{decls_with_lifetimes, impl_head, life_names, life_phantoms, phantom_tuple};
 use crate::syntax::{Ctor, Zenum};
 use crate::tokens::app;
 
@@ -14,14 +14,17 @@ use crate::tokens::app;
 pub fn emit_intro_ctor(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
     let dom = z.name.to_string();
     let cname = &c.name;
-    let decl = ts_decls(&view.generics);
-    let names: Vec<TokenStream> = view.generics.iter().map(|(n, _)| quote! { #n }).collect();
+    let decl = decls_with_lifetimes(&z.lifetimes, &view.generics);
+    let mut names: Vec<TokenStream> = life_names(&z.lifetimes);
+    names.extend(view.generics.iter().map(|(n, _)| quote! { #n }));
     let applied = app(quote! { #cname }, &names);
     let head = impl_head(&decl);
     let field = if names.is_empty() {
         TokenStream::new()
     } else {
-        let tuple = phantom_tuple(&names);
+        let mut phantoms: Vec<TokenStream> = life_phantoms(&z.lifetimes);
+        phantoms.extend(view.generics.iter().map(|(n, _)| quote! { #n }));
+        let tuple = phantom_tuple(&phantoms);
         quote! { (::core::marker::PhantomData<fn() -> #tuple>) }
     };
     let infer_args: Vec<TokenStream> = view
@@ -64,8 +67,9 @@ pub fn emit_intro_ctor(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
 pub fn emit_conv_impl(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
     let dom = z.name.to_string();
     let cname = &c.name;
-    let decl = ts_decls(&view.generics);
-    let names: Vec<TokenStream> = view.generics.iter().map(|(n, _)| quote! { #n }).collect();
+    let decl = decls_with_lifetimes(&z.lifetimes, &view.generics);
+    let mut names: Vec<TokenStream> = life_names(&z.lifetimes);
+    names.extend(view.generics.iter().map(|(n, _)| quote! { #n }));
     let applied = app(quote! { #cname }, &names);
     let head = impl_head(&decl);
     let haselim = app(quote! { HasElim }, &view.ret_coords);

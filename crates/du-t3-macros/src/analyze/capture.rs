@@ -5,7 +5,7 @@
 use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 
-use crate::syntax::{Arg, Body, LitItem, Match, StructLit};
+use crate::syntax::{Arg, Body, LifetimeParam, LitItem, Match, StructLit};
 use crate::tokens::{find_groups, GroupMode, Probe};
 
 /// Whether an identifier with `name` occurs anywhere in `ts`.
@@ -15,6 +15,39 @@ pub fn token_occurs(name: &str, ts: &TokenStream) -> bool {
         _ => Probe::Next,
     };
     find_groups(ts, GroupMode::All, &mut probe).is_some()
+}
+
+/// Whether the lifetime `name` (without its tick) is mentioned as `'name`
+/// anywhere in `ts`.
+fn lifetime_occurs(name: &str, ts: &TokenStream) -> bool {
+    let mut probe = |toks: &[proc_macro2::TokenTree], i: usize| match &toks[i] {
+        proc_macro2::TokenTree::Punct(p) if p.as_char() == '\'' => {
+            match toks.get(i + 1) {
+                Some(proc_macro2::TokenTree::Ident(id)) if id == name => Probe::Found(()),
+                _ => Probe::Next,
+            }
+        }
+        _ => Probe::Next,
+    };
+    find_groups(ts, GroupMode::All, &mut probe).is_some()
+}
+
+/// The ambient lifetimes a lowered block or carrier mentions, either directly
+/// in `scan` or inside the bounds of an already-captured type variable.
+pub fn capture_lifetimes(
+    scan: &TokenStream,
+    caps: &[(Ident, TokenStream)],
+    lifetimes: &[LifetimeParam],
+) -> Vec<LifetimeParam> {
+    let mut full = scan.clone();
+    for (_, bound) in caps {
+        full.extend(bound.clone());
+    }
+    lifetimes
+        .iter()
+        .filter(|l| lifetime_occurs(&l.name.to_string(), &full))
+        .cloned()
+        .collect()
 }
 
 /// Compute the transitive closure of ambient variables mentioned in `scan`

@@ -920,6 +920,82 @@ fn std_compiles_cleanly_under_driver() {
     );
 }
 
+/// Stateful `zstruct` runtime methods (`&self`, `&mut self`, default bodies,
+/// `AsDynTrait`) and lifetime-parameterized `zenum` / `zstruct` / `decl zfn` /
+/// `zfn` compile cleanly under `du-t3-driver`, with no diagnostic at all.
+#[test]
+fn stateful_zstruct_and_lifetimes_under_driver() {
+    let env = Env::new();
+
+    let passing = r#"
+du_t3::setup!();
+use du_t3_corpus::{BorrowOp, Borrowed, BorrowedList, Handler, Nat};
+
+struct Counter;
+impl Handler::Interface for Counter {
+    const ID: usize = 1;
+    fn kind() -> &'static str { "counter" }
+    fn bump(&mut self, by: usize) -> usize { by }
+    fn consume(self) -> usize { 0 }
+}
+
+fn check_stateful() {
+    use Handler::AsTrait as _;
+    let mut h = Handler::Data::new(Counter);
+    let _ = h.describe();
+    let _ = h.label();
+    let _ = h.bump(2);
+    let dyn_h: &dyn Handler::AsDynTrait = &h;
+    let _ = dyn_h.label();
+}
+
+struct StrRef<'a>(&'a str);
+impl<'a> Borrowed::Interface<'a> for StrRef<'a> {
+    fn get(&self) -> &'a str { self.0 }
+}
+
+du_t3::program! {
+    /// The length of a lifetime-parameterized borrowed list.
+    zfn BorrowLen<'a, L: BorrowedList::AsTrait<'a>>: Nat::AsTrait {
+        use BorrowedList::intro::*;
+        match L as BorrowedList::AsTrait<'a> {
+            BNil<'a> => Nat::Zero,
+            BCons<'a, Head: Nat::AsTrait, Tail: BorrowedList::AsTrait<'a>> =>
+                Nat::Succ<BorrowLen::Call<'a, Tail>>,
+        }
+    }
+
+    /// A lifetime-carrying `decl zfn` implementation.
+    zfn as BorrowOp BorrowOpImpl<'a, L: BorrowedList::AsTrait<'a>>: Nat::AsTrait {
+        BorrowLen::Call<'a, L>
+    }
+}
+
+type BOne = BorrowedList::BCons<'static, Nat::Zero, BorrowedList::BNil<'static>>;
+
+fn assert_defeq<L: AssertEq<R>, R>() {}
+pub fn checks() {
+    use Borrowed::AsTrait as _;
+    check_stateful();
+    assert_defeq::<BorrowLen::Call<'static, BOne>, Nat::Succ<Nat::Zero>>();
+    assert_defeq::<BorrowOp::Apply<'static, BorrowOpImpl::AsTerm<'static>, BOne>, Nat::Succ<Nat::Zero>>();
+    let owned = String::from("borrowed");
+    let record = Borrowed::Data::new(StrRef(owned.as_str()));
+    let _ = record.len();
+}
+"#;
+    let out = env.compile_inline("stateful_lifetime_passing", passing, true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "stateful zstruct and lifetimes should compile cleanly under du-t3-driver:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("warning") && !stderr.contains("[dtt]"),
+        "unexpected diagnostics under du-t3-driver:\n{stderr}"
+    );
+}
+
 /// A downstream crate uses the standard library through the facade
 /// `du_t3::std`: its literal macros, its associated operations, and matches
 /// on its upstream domains (including the indexed `Vec` with an explicit

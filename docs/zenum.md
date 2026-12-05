@@ -8,7 +8,10 @@ constructors inhabit the type level and support exhaustive pattern matching.
 ## 1. Abstract Syntax
 
 ```ebnf
-zenum      ::= doc_attr* "zenum" Ident type_params? (":" type_params "->" "Type")? "{" ctor_list? "}"
+zenum      ::= doc_attr* "zenum" Ident generics? (":" type_params "->" "Type")? "{" ctor_list? "}"
+generics   ::= "<" generic ("," generic)* ","? ">"
+generic    ::= lifetime (":" lifetime)? | Ident (":" bound)?
+lifetime   ::= "'" Ident
 type_params ::= "<" param ("," param)* ","? ">"
 param      ::= Ident (":" bound)?        (* the bound may be omitted: `<T>` *)
 ctor_list  ::= ctor ("," ctor)* ","?
@@ -29,6 +32,14 @@ ret_arg    ::= type_tokens              (* positional parameter coordinate *)
     `AsType`, `AsTrait`, `HasElim`, `Motive`, and `Matcher`. Only `: Type`
     parameters are DTT *type* arguments; an unbounded or Rust-trait-bounded
     parameter is an ordinary generic parameter of the domain.
+  - **Lifetime parameters** (`'a`, `'a: 'b`) may precede the type parameters
+    (`zenum BorrowedList<'a> { ... }`). They are emitted first on every item
+    (`AsType<'a, ...>`, `AsTrait<'a, ...>`, `HasElim<'a, ...>`, `Motive<'a,
+    ...>`, `Matcher<'a, ...>`, `Eval<'a, ...>`, `Call<'a, ...>`) and on the
+    constructor structs. A constructor may write the lifetime argument
+    explicitly (`BNil<'a>`, `BCons<'a, Head: ..., Tail: BorrowedList::AsTrait<'a>>`),
+    and a `match` binds it as usual (`match L as BorrowedList::AsTrait<'a> {
+    BNil<'a> => ..., BCons<'a, ...> => ... }`).
   - Varying indices `: <Indices...> -> Type` (right of `:`) vary per
     constructor via `=> Dom::AsTrait<Params..., Idx = Expr, ...>`. They live as
     generic parameters on `AsType<Params..., Indices...>`, as associated types

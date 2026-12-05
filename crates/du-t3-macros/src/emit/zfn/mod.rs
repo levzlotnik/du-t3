@@ -87,9 +87,10 @@ fn emit_zfn_at(f: &Zfn, nesting: Nesting<'_>) -> TokenStream {
     };
     let mut all_obligs = sig_obligs.clone();
     all_obligs.extend(user_obligs.iter().cloned());
-    let recursion = Recursion::new(&f.name, &telescope, dedup_obligs(all_obligs));
+    let recursion = Recursion::new(&f.name, &f.lifetimes, &telescope, dedup_obligs(all_obligs));
     let kind = FnKind {
         form: Form::from_sig(&f.sig),
+        lifetimes: f.lifetimes.clone(),
         telescope: telescope.clone(),
         ret: f.ret.clone(),
         sig_obligs,
@@ -328,6 +329,7 @@ fn emit_match_module(c: &MatchModule<'_>) -> TokenStream {
         m,
         c.match_idx,
         c.scrut_slot,
+        &kind.lifetimes,
         &kind.telescope,
         c.scrut_ty,
         &kind.all_sig_obligs(),

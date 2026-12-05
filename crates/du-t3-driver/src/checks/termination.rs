@@ -197,7 +197,10 @@ fn extract_edges<'tcx>(
                 if let TyKind::Adt(body_adt, _) = tp.self_ty().kind() {
                     let fn_mod = tcx.parent(body_adt.did());
                     if node_arity.contains_key(&fn_mod) && tp.trait_ref.args.len() > 1 {
-                        Some((fn_mod, &tp.trait_ref.args.as_slice()[1..]))
+                        Some((
+                            fn_mod,
+                            compat::term_args(&tp.trait_ref.args.as_slice()[1..]),
+                        ))
                     } else {
                         None
                     }
@@ -208,7 +211,7 @@ fn extract_edges<'tcx>(
             "ComputeBlock" => {
                 if node_arity.contains_key(&tr_parent) {
                     match tp.self_ty().kind() {
-                        TyKind::Adt(_, args) => Some((tr_parent, args.as_slice())),
+                        TyKind::Adt(_, args) => Some((tr_parent, compat::term_args(args.as_slice()))),
                         _ => None,
                     }
                 } else {
@@ -219,7 +222,7 @@ fn extract_edges<'tcx>(
                 if let TyKind::Adt(carrier_adt, args) = tp.self_ty().kind() {
                     let struct_mod = tcx.parent(carrier_adt.did());
                     if node_arity.contains_key(&struct_mod) {
-                        Some((struct_mod, args.as_slice()))
+                        Some((struct_mod, compat::term_args(args.as_slice())))
                     } else {
                         None
                     }

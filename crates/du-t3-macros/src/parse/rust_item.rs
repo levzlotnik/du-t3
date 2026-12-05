@@ -101,9 +101,11 @@ fn ends_with_semi(toks: &[TokenTree], start: usize) -> bool {
     }
 }
 
-/// Whether the item at `start` is a `const` or `static` carrying an
+/// Whether the item at `start` begins with the `const` or `static` keyword
+/// (after visibility and function modifiers), the two item kinds that carry an
 /// initializer (`=`), so a top-level comparison `<` in that initializer is an
-/// operator rather than an angle bracket.
+/// operator rather than an angle bracket. A `const fn` is a function and is
+/// reported as `false`.
 fn has_initializer(toks: &[TokenTree], start: usize) -> bool {
     let tok = |i: usize| toks.get(i);
     let mut i = start;

@@ -9,6 +9,7 @@ use crate::analyze::{
     collect_calls, collect_self_call_args, dedup_obligs, scrut_has_elim_no_atbs, split_scrut_type,
     subst_param, Oblig,
 };
+use crate::syntax::LifetimeParam;
 use crate::tokens::app;
 
 /// The surface form of an emitted clause-function.
@@ -102,6 +103,9 @@ impl Lowering {
 pub struct Recursion {
     /// Top-level `zfn` module name.
     name: String,
+    /// Top-level `zfn` lifetime parameters, for block and struct-literal
+    /// captures.
+    pub lifetimes: Vec<LifetimeParam>,
     /// Top-level `zfn` telescope parameter names and optional base `AsTrait`
     /// bounds (for qualifying `Param::Assoc` when substituted with a compound
     /// type).
@@ -112,7 +116,12 @@ pub struct Recursion {
 
 impl Recursion {
     /// Build the recursion signature of a top-level `zfn`.
-    pub fn new(name: &Ident, telescope: &[(Ident, TokenStream)], obligs: Vec<Oblig>) -> Self {
+    pub fn new(
+        name: &Ident,
+        lifetimes: &[LifetimeParam],
+        telescope: &[(Ident, TokenStream)],
+        obligs: Vec<Oblig>,
+    ) -> Self {
         let params = telescope
             .iter()
             .map(|(n, b)| {
@@ -122,6 +131,7 @@ impl Recursion {
             .collect();
         Self {
             name: name.to_string(),
+            lifetimes: lifetimes.to_vec(),
             params,
             obligs,
         }
@@ -134,13 +144,19 @@ impl Recursion {
             return Vec::new();
         }
         let mut out = Vec::new();
+        let lifetime_count = self.lifetimes.len();
         for call_args in collect_self_call_args(ts, &self.name) {
-            if call_args.len() != self.params.len() {
+            let args = if call_args.len() == self.params.len() + lifetime_count {
+                &call_args[lifetime_count..]
+            } else {
+                &call_args[..]
+            };
+            if args.len() != self.params.len() {
                 continue;
             }
             for ob in &self.obligs {
                 let mut pred = ob.pred.clone();
-                for ((pname, pqual), arg) in self.params.iter().zip(call_args.iter()) {
+                for ((pname, pqual), arg) in self.params.iter().zip(args.iter()) {
                     pred = subst_param(&pred, pname, arg, pqual.as_ref());
                 }
                 out.push(Oblig { pred });
@@ -154,6 +170,8 @@ impl Recursion {
 pub struct FnKind {
     /// The surface form (`zfn` or `zfn as Sig`).
     pub form: Form,
+    /// Lifetime parameters, emitted before type parameters.
+    pub lifetimes: Vec<LifetimeParam>,
     /// Input telescope `(name, bound)` in declaration order.
     pub telescope: Vec<(Ident, TokenStream)>,
     /// Declared result bound.

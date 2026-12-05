@@ -44,7 +44,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) {
 
             let mut missing = Vec::new();
             for item in &zs.items {
-                if !provided.contains(&item.name) {
+                if !item.has_default && !provided.contains(&item.name) {
                     let kind_kw = match item.kind {
                         ty::AssocKind::Type { .. } => "type",
                         ty::AssocKind::Const { .. } => "const",

@@ -115,5 +115,24 @@ du_t3_macros::program! {
                 },
             }
         }
+
+        /// Runtime reification of a Peano numeral as a `usize`.
+        pub trait Reify {
+            /// The numeral's value.
+            const VALUE: usize;
+        }
+
+        impl Reify for Zero {
+            const VALUE: usize = 0;
+        }
+
+        impl<P: Nat::AsTrait + Reify> Reify for Succ<P> {
+            const VALUE: usize = P::VALUE + 1;
+        }
+
+        /// Reifies `N` as a `usize` at compile time.
+        pub const fn to_usize<N: Reify>() -> usize {
+            N::VALUE
+        }
     }
 }

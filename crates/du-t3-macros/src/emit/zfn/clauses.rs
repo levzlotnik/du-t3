@@ -9,10 +9,10 @@ use crate::analyze::{
     token_occurs, Oblig,
 };
 use crate::diagnostics::Error;
-use crate::emit::render::{impl_head_spanned, ts_decls, where_ts};
+use crate::emit::render::{decls_with_lifetimes, impl_head_spanned, life_names, where_ts};
 use crate::emit::zfn::ctx::{eval_path, FnKind, Lowering};
 use crate::syntax::Arm;
-use crate::tokens::{app, path_ts};
+use crate::tokens::{app, is_lifetime, path_ts};
 
 /// Emit one clause impl for one match arm under `Body: Eval<AllArgs...>`.
 pub fn emit_clause(
@@ -34,7 +34,13 @@ pub fn emit_clause(
     let telescope = &kind.telescope;
 
     let ctor_ts = path_ts(&arm.ctor);
-    let mut ctor_args: Vec<TokenStream> = bare;
+    let mut ctor_args: Vec<TokenStream> = scrut_parsed
+        .params
+        .iter()
+        .filter(|p| is_lifetime(p))
+        .cloned()
+        .collect();
+    ctor_args.extend(bare.into_iter().filter(|t| !is_lifetime(t)));
     for (n, _) in &typed {
         ctor_args.push(quote! { #n });
     }
@@ -64,9 +70,9 @@ pub fn emit_clause(
     };
 
     let all_generics: Vec<(Ident, TokenStream)> = typed.iter().cloned().chain(others.clone()).collect();
-    let gen_decl = ts_decls(&all_generics);
+    let gen_decl = decls_with_lifetimes(&kind.lifetimes, &all_generics);
 
-    let mut eval_args: Vec<TokenStream> = Vec::new();
+    let mut eval_args: Vec<TokenStream> = life_names(&kind.lifetimes);
     for (slot, (n, _)) in telescope.iter().enumerate() {
         if Some(slot) == scrut_slot {
             eval_args.push(ctor_app.clone());

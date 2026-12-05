@@ -10,8 +10,10 @@ use crate::analyze::{
     split_scrut_type, strip_scrut_atb_bounds, Oblig,
 };
 use crate::diagnostics::compile_error;
-use crate::emit::render::{impl_head, phantom_tuple, ts_decls, where_ts};
-use crate::syntax::{Arm, Match};
+use crate::emit::render::{
+    decls_with_lifetimes, impl_head, life_names, life_phantoms, phantom_tuple, ts_decls, where_ts,
+};
+use crate::syntax::{Arm, LifetimeParam, Match};
 use crate::tokens::{app, path_ts};
 
 /// Emit the `Unit`-motive exhaustiveness witness (`_match_k_check`) for one
@@ -33,6 +35,7 @@ pub fn emit_witness(
     m: &Match,
     idx: usize,
     scrut_slot: Option<usize>,
+    lifetimes: &[LifetimeParam],
     telescope: &[(Ident, TokenStream)],
     scrut_ty: &TokenStream,
     sig_obligs: &[Oblig],
@@ -54,8 +57,9 @@ pub fn emit_witness(
         param_scan.extend(p.clone());
     }
     let p_gens = capture_closure(&param_scan, telescope);
-    let p_gen_decl = ts_decls(&p_gens);
-    let p_gen_ref: Vec<TokenStream> = p_gens.iter().map(|(n, _)| quote! { #n }).collect();
+    let p_gen_decl = decls_with_lifetimes(lifetimes, &p_gens);
+    let mut p_gen_ref: Vec<TokenStream> = life_names(lifetimes);
+    p_gen_ref.extend(p_gens.iter().map(|(n, _)| quote! { #n }));
     let p_gen_head = impl_head(&p_gen_decl);
 
     let indexed = !st.atbs.is_empty();
@@ -70,22 +74,27 @@ pub fn emit_witness(
         .cloned()
         .chain(idx_decls.iter().cloned())
         .collect();
-    let motive_gen_decl = ts_decls(&motive_gens);
-    let motive_gen_ref: Vec<TokenStream> = motive_gens.iter().map(|(n, _)| quote! { #n }).collect();
+    let motive_gen_decl = decls_with_lifetimes(lifetimes, &motive_gens);
+    let mut motive_gen_ref: Vec<TokenStream> = life_names(lifetimes);
+    motive_gen_ref.extend(motive_gens.iter().map(|(n, _)| quote! { #n }));
     let motive_gen_head = impl_head(&motive_gen_decl);
 
     let motive_struct = app(quote! { Motive }, &motive_gen_ref);
     let matcher_struct = app(quote! { Matcher }, &p_gen_ref);
+    let mut motive_phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
+    motive_phantoms.extend(motive_gens.iter().map(|(n, _)| quote! { #n }));
+    let mut matcher_phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
+    matcher_phantoms.extend(p_gens.iter().map(|(n, _)| quote! { #n }));
     let motive_decl = if motive_gen_ref.is_empty() {
         quote! { struct #motive_struct; }
     } else {
-        let tuple = phantom_tuple(&motive_gen_ref);
+        let tuple = phantom_tuple(&motive_phantoms);
         quote! { struct #motive_struct(::core::marker::PhantomData<fn() -> #tuple>); }
     };
     let matcher_decl = if p_gen_ref.is_empty() {
         quote! { struct #matcher_struct; }
     } else {
-        let tuple = phantom_tuple(&p_gen_ref);
+        let tuple = phantom_tuple(&matcher_phantoms);
         quote! { struct #matcher_struct(::core::marker::PhantomData<fn() -> #tuple>); }
     };
 
@@ -164,7 +173,7 @@ pub fn emit_witness(
         if let Some(slot) = scrut_slot {
             let scrut_id = &telescope[slot].0;
             let stripped_ty = strip_scrut_atb_bounds(&st);
-            let tel_decl = ts_decls(telescope);
+            let tel_decl = decls_with_lifetimes(lifetimes, telescope);
             let sig_where = where_ts(sig_obligs);
             let mut assert_gens: Vec<(Ident, TokenStream)> = p_gens.clone();
             let mut atb_scan = TokenStream::new();
@@ -180,9 +189,9 @@ pub fn emit_witness(
             let scrut_s = Ident::new("__S", m.span);
             let mut assert_decls = assert_gens.clone();
             assert_decls.push((scrut_s.clone(), stripped_ty));
-            let assert_decl_ts = ts_decls(&assert_decls);
-            let mut assert_call_args: Vec<TokenStream> =
-                assert_gens.iter().map(|(n, _)| quote! { #n }).collect();
+            let assert_decl_ts = decls_with_lifetimes(lifetimes, &assert_decls);
+            let mut assert_call_args: Vec<TokenStream> = life_names(lifetimes);
+            assert_call_args.extend(assert_gens.iter().map(|(n, _)| quote! { #n }));
             assert_call_args.push(quote! { #scrut_id });
             quote! {
                 #[doc = "Checks that the scrutinee satisfies the ATB index bindings written in the match."]

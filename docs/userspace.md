@@ -323,3 +323,65 @@ where
     Concat::Call<T, List::Nil<T>, L>: AssertEq<L>,
 {}
 ```
+
+---
+
+## 7. Stateful Records, `AsDynTrait`, and Runtime Reification
+
+A `zstruct` is both a type-level record and a runtime handle: its carrier
+`Dom::Data<..., I>` stores a real `I`, and a witness implements
+`Dom::Interface` with ordinary Rust fields and methods. Construct the carrier
+with `Data::new`, and use `Deref` / `DerefMut`, `as_inner`, `as_inner_mut`, or
+`into_inner` to reach the value. A ZST witness keeps
+`size_of::<Dom::Data<...>>() == 0`.
+
+Instance methods (`&self`, `&mut self`, `self`) and default method bodies ride
+the interface, and every `zstruct` emits an object-safe `Dom::AsDynTrait<...>`
+covering its dyn-compatible methods:
+
+```rust
+use my_crate::Handler; // a downstream zstruct domain
+
+struct Counter { hits: usize }
+impl Handler::Interface for Counter {
+    const ID: usize = 1;
+    fn kind() -> &'static str { "counter" }
+    fn bump(&mut self, by: usize) -> usize { self.hits += by; self.hits }
+    fn consume(self) -> usize { self.hits }
+}
+
+let a: Box<dyn Handler::AsDynTrait> = Box::new(Handler::Data::new(Counter { hits: 0 }));
+let b: Box<dyn Handler::AsDynTrait> = Box::new(Handler::Data::new(OtherHandler));
+let handlers: Vec<Box<dyn Handler::AsDynTrait>> = vec![a, b];
+for h in &handlers {
+    let _ = h.describe();
+}
+```
+
+Lifetime parameters make borrowed records and lifetime-scoped handles
+first-class:
+
+```rust
+du_t3::program! {
+    zstruct Borrowed<'a> {
+        fn get(&self) -> &'a str;
+    }
+}
+
+struct StrRef<'a>(&'a str);
+impl<'a> Borrowed::Interface<'a> for StrRef<'a> {
+    fn get(&self) -> &'a str { self.0 }
+}
+
+let owned = String::from("hello");
+let h = Borrowed::Data::new(StrRef(owned.as_str()));
+let dyn_h: &dyn Borrowed::AsDynTrait<'_> = &h;
+assert_eq!(dyn_h.get(), "hello");
+```
+
+The standard library lifts compile-time terms to runtime constants without any
+`elim` changes: `Nat::to_usize::<N>()`, `Bool::to_bool::<B>()`,
+`Ordering::to_ordering::<O>()`, and `Fin::to_usize::<I>()` / `Fin::bound::<I>()`
+are `const fn`s over a per-domain `Reify` trait (`N::VALUE`, `B::VALUE`,
+`O::VALUE`, `I::INDEX` / `I::BOUND`), so a vector's length index reifies too:
+`Nat::to_usize::<<V as Vec::HasElim<T>>::N>()`.

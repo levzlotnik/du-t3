@@ -6,6 +6,7 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::{quote, quote_spanned};
 
 use crate::analyze::Oblig;
+use crate::syntax::LifetimeParam;
 
 /// Render a `where`-clause from pre-rendered obligations.
 pub fn where_ts(obligs: &[Oblig]) -> TokenStream {
@@ -33,6 +34,40 @@ pub fn assoc_type_decl(name: &Ident, bound: &TokenStream, span: Span) -> TokenSt
         quote_spanned! { span => type #name; }
     } else {
         quote_spanned! { span => type #name: #bound; }
+    }
+}
+
+/// Render lifetime declarations `'a, 'b: 'a, ...` (empty for no lifetimes).
+pub fn life_decls(lifetimes: &[LifetimeParam]) -> TokenStream {
+    let parts: Vec<TokenStream> = lifetimes.iter().map(LifetimeParam::decl_ts).collect();
+    quote! { #(#parts),* }
+}
+
+/// Render lifetime application names `'a, 'b, ...`.
+pub fn life_names(lifetimes: &[LifetimeParam]) -> Vec<TokenStream> {
+    lifetimes.iter().map(LifetimeParam::name_ts).collect()
+}
+
+/// Render lifetime `PhantomData` payloads `&'a (), ...` (a lifetime is not a
+/// type and may never appear bare inside a tuple).
+pub fn life_phantoms(lifetimes: &[LifetimeParam]) -> Vec<TokenStream> {
+    lifetimes.iter().map(LifetimeParam::phantom_ts).collect()
+}
+
+/// Render a generic declaration list with the lifetime parameters first:
+/// `'a, 'b: 'a, T: Type, ...`.
+pub fn decls_with_lifetimes(
+    lifetimes: &[LifetimeParam],
+    entries: &[(Ident, TokenStream)],
+) -> TokenStream {
+    let life = life_decls(lifetimes);
+    let rest = ts_decls(entries);
+    if life.is_empty() {
+        rest
+    } else if rest.is_empty() {
+        life
+    } else {
+        quote! { #life, #rest }
     }
 }
 

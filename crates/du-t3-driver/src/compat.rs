@@ -11,16 +11,30 @@ use rustc_errors::annotate_snippet_emitter_writer::AnnotateSnippetEmitter;
 use rustc_errors::emitter::stderr_destination;
 use rustc_errors::{ColorConfig, DiagInner};
 use rustc_hir::def::{DefKind, Res};
+use rustc_hir::Defaultness;
 use rustc_hir::def_id::{CrateNum, DefId, LocalDefId, LocalModId, LOCAL_CRATE};
 use rustc_hir::{ConstItemRhs, ExprKind, ItemKind};
 use rustc_infer::infer::TyCtxtInferExt;
 use rustc_middle::ty::{
-    self, EarlyBinder, GenericArgsRef, IsRigid, Ty, TyCtxt, TyKind, TypingMode, Unnormalized,
+    self, EarlyBinder, GenericArg, GenericArgsRef, IsRigid, Ty, TyCtxt, TyKind, TypingMode,
+    Unnormalized,
 };
 use rustc_span::source_map::SourceMap;
 use rustc_span::{Span, Symbol};
 use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt;
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
+
+/// Drop the leading lifetime arguments of a generic-argument list. Every DTT
+/// emitter orders lifetime parameters before type/value parameters, so the
+/// remaining slice is exactly the term-level telescope the driver's checks
+/// index into.
+pub fn term_args<'a, 'tcx>(args: &'a [GenericArg<'tcx>]) -> &'a [GenericArg<'tcx>] {
+    let start = args
+        .iter()
+        .position(|a| !matches!(a.kind(), ty::GenericArgKind::Lifetime(_)))
+        .unwrap_or(args.len());
+    &args[start..]
+}
 
 /// Return the identity-instantiated `TraitRef` of a trait `impl`.
 pub fn impl_trait_ref<'tcx>(tcx: TyCtxt<'tcx>, impl_def_id: DefId) -> ty::TraitRef<'tcx> {
@@ -212,6 +226,15 @@ pub fn assoc_items(tcx: TyCtxt<'_>, container: DefId) -> Vec<(Symbol, DefId, ty:
         .in_definition_order()
         .map(|item| (item.name(), item.def_id, item.kind))
         .collect()
+}
+
+/// Whether an associated item carries a default (`fn` body, default type, or
+/// default const) on its trait, so an impl or struct literal may omit it.
+pub fn assoc_item_has_default(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
+    matches!(
+        tcx.associated_item(def_id).defaultness(tcx),
+        Defaultness::Default { has_value: true }
+    )
 }
 
 /// Look up the type RHS and span of an associated `type Name = Rhs;` inside a

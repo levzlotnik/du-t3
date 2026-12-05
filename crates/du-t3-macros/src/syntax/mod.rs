@@ -10,7 +10,7 @@ mod zfn;
 
 pub use attached::{ImplBlock, ImplItem, MacroDef, RustItem};
 pub use domain::{Ctor, DeclZfn, StructItem, Zenum, Zstruct};
-pub use params::{Arg, Param, Telescope};
+pub use params::{Arg, LifetimeParam, Param, Telescope};
 pub use zfn::{Arm, Body, Let, LitItem, Match, StructLit, Zfn};
 
 /// A top-level item inside a `program! { ... }` block.

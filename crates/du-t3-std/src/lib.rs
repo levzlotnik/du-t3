@@ -15,10 +15,10 @@
 //!
 //! | Domain | Operations |
 //! |---|---|
-//! | [`Bool`] | `True`, `False`; `Not`, `And`, `Or`, `If`, `IfType` |
-//! | [`Ordering`] | `Less`, `Equal`, `Greater`; `IsLess`, `IsEqual`, `IsGreater`, `Reverse` |
-//! | [`Nat`] | `Zero`, `Succ`; `lit!`, `Add`, `Mul`, `Sub`, `Pred`, `Cmp`, `EqNat`, `Lt`, `Le`, `Min`, `Max` |
-//! | [`Fin`] | `FZero`, `FSucc`; `lit!(i below n)` |
+//! | [`Bool`] | `True`, `False`; `Not`, `And`, `Or`, `If`, `IfType`; `Reify`, `to_bool` |
+//! | [`Ordering`] | `Less`, `Equal`, `Greater`; `IsLess`, `IsEqual`, `IsGreater`, `Reverse`; `Reify`, `to_ordering` |
+//! | [`Nat`] | `Zero`, `Succ`; `lit!`, `Add`, `Mul`, `Sub`, `Pred`, `Cmp`, `EqNat`, `Lt`, `Le`, `Min`, `Max`; `Reify`, `to_usize` |
+//! | [`Fin`] | `FZero`, `FSucc`; `lit!(i below n)`; `Reify`, `to_usize`, `bound` |
 //! | [`Option`] | `None`, `Some`; `IsSome`, `Map`, `UnwrapOr` |
 //! | [`Result`] | `Ok`, `Err`; `IsOk`, `Map`, `MapErr` |
 //! | [`Pair`] | `Swap` |

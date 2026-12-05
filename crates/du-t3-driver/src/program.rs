@@ -149,6 +149,9 @@ pub struct StructItemDef {
     pub def_id: DefId,
     /// Associated item kind (`Type`, `Const`, `Fn`).
     pub kind: ty::AssocKind,
+    /// Whether the trait supplies a default body / value for the item, so an
+    /// impl or struct literal may inherit it.
+    pub has_default: bool,
 }
 
 /// Discovered `zstruct` domain.
@@ -702,7 +705,12 @@ fn collect_zstruct(
 
     let items = compat::assoc_items(tcx, iface)
         .into_iter()
-        .map(|(name, def_id, kind)| StructItemDef { name, def_id, kind })
+        .map(|(name, def_id, kind)| StructItemDef {
+            name,
+            def_id,
+            kind,
+            has_default: compat::assoc_item_has_default(tcx, def_id),
+        })
         .collect();
 
     Some(ZstructDef {
@@ -828,7 +836,7 @@ fn collect_zfn_tree<'tcx>(
             }
 
             let eval_args = if trait_ref.args.len() > 1 {
-                &trait_ref.args.as_slice()[1..]
+                compat::term_args(&trait_ref.args.as_slice()[1..])
             } else {
                 &[]
             };
@@ -935,7 +943,13 @@ fn resolve_slot_domain(
     as_type_to_domain: &HashMap<DefId, DefId>,
     as_trait_to_domain: &HashMap<DefId, DefId>,
 ) -> Option<DefId> {
-    let target_param_idx = slot + 1;
+    let lifetime_count = tcx
+        .generics_of(eval_did)
+        .own_params
+        .iter()
+        .filter(|p| matches!(p.kind, ty::GenericParamDefKind::Lifetime))
+        .count();
+    let target_param_idx = 1 + lifetime_count + slot;
     for (clause, _) in compat::predicates_of(tcx, eval_did) {
         let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() else {
             continue;
@@ -990,7 +1004,7 @@ fn collect_block<'tcx>(
             continue;
         }
         let carrier_args = match trait_ref.self_ty().kind() {
-            TyKind::Adt(_, args) => args.as_slice(),
+            TyKind::Adt(_, args) => compat::term_args(args.as_slice()),
             _ => &[],
         };
         return Some(ComputeBlockDef {
@@ -1020,7 +1034,7 @@ fn collect_struct_lit<'tcx>(
         let trait_ref = compat::impl_trait_ref(tcx, impl_local.to_def_id());
         let target_dom = iface_to_domain.get(&trait_ref.def_id).copied();
         let carrier_args = match trait_ref.self_ty().kind() {
-            TyKind::Adt(_, args) => args.as_slice(),
+            TyKind::Adt(_, args) => compat::term_args(args.as_slice()),
             _ => &[],
         };
         return Some(StructLitDef {
