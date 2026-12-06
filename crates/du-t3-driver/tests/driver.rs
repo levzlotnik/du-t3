@@ -1648,6 +1648,28 @@ fn showcase_bytecode_compiles_cleanly_under_driver() {
     );
 }
 
+/// The `examples/registry` showcase computes each table's row width and
+/// nullable-column count from a `TVec` schema of `ColSpec` records, indexes
+/// runtime columns through bounded `TFin` indices, and dispatches a
+/// heterogeneous `Vec<Box<dyn ColSpec::AsDynTrait>>`. Every emitted module and
+/// every runtime helper must compile cleanly under `du-t3-driver`, with no
+/// warning and no `[dtt]` diagnostic.
+#[test]
+fn showcase_registry_compiles_cleanly_under_driver() {
+    let env = Env::new();
+    let src = workspace_root().join("examples/registry/src/lib.rs");
+    let out = env.compile("du_t3_example_registry_driver_check", &src, false);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "examples/registry failed under du-t3-driver:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("warning") && !stderr.contains("[dtt]"),
+        "unexpected diagnostics for examples/registry under du-t3-driver:\n{stderr}"
+    );
+}
+
 /// The inline fixture for the missing-ATB snapshot and JSON tests.
 const MISSING_ATB_VEC_FIXTURE: &str = r#"
 du_t3::setup!();

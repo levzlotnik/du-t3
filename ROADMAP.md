@@ -113,13 +113,13 @@ Turn `du-t3-driver`'s `Program<'tcx>` + `InfCx` machinery into a first-class int
 
 ---
 
-## Phase 4 — Flagship Showcases
+## Phase 4 — Flagship Showcases — Done
 
-End-to-end example crates validating the full stack:
-1. **Shape-checked Tensor / Matrix operations** (`Tensor<DType>: <Shape: List<Nat>> -> Type` wrapping runtime buffers via stateful `zstruct`).
-2. **Credit-/phase-indexed Protocol Handle** (ATB-indexed state machine + stateful `zstruct` holding a live connection + `&mut self` transitions).
-3. **Stack-depth-verified Bytecode Compiler** (`Instr: <In: Nat, Out: Nat> -> Type`).
-4. **Schema-driven Storage Registry** (`Vec<ColSpec, N>` + `AsDynTrait` heterogeneous runtime dispatch).
+End-to-end example crates under `examples/*` (each depending solely on `du-t3`, with zero crate-level `#![allow(...)]`, `compile_fail` doctests, runtime tests, and clean `du-t3-driver` verification):
+- [x] **4.1 Shape-checked Tensor / Matrix operations (`examples/tensor`)**: `Numel`/`Rank`/`ShapeEq` over `TList<TNat>`, stateful `TensorBuf` (`Data` + `AsDynTrait`), `DenseTensor` with `AssertEq`-checked zero-copy `reshape`, `matmul`, and `transpose`.
+- [x] **4.2 Credit-/phase-indexed Protocol Handle (`examples/protocol`)**: two-index ATB `State: <P: Phase, Credits: TNat> -> Type`, lifetime-scoped stateful `Transport<'a, S>` (`Data` + `AsDynTrait<'a, S>`), and credit-consuming typestate `Conn<'a, S>`.
+- [x] **4.3 Stack-depth-verified Bytecode Compiler (`examples/bytecode`)**: ATB-indexed `Instr: <In: TNat, Out: TNat> -> Type` with dependent `Seq<A, B: Instr::AsTrait<In = A::Out>>`, stateful `Executable<Code>`, and depth-verified runtime stack VM.
+- [x] **4.4 Schema-driven Storage Registry (`examples/registry`)**: `ColKind` + stateful `ColSpec` (`Data` + `AsDynTrait`), schema `zfn`s over `TVec<ColSpec, N>` (`RowWidth`, `NullableCount`), and `TableRegistry<S>` with `TFin`-indexed column access and heterogeneous `Box<dyn ColSpec::AsDynTrait>` storage.
 
 *(Note: Phase 2.2 Pi & Sigma polish is parked until after Phase 4.)*
 
