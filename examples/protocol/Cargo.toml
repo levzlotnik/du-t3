@@ -1,0 +1,8 @@
+[package]
+name = "du-t3-example-protocol"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+du-t3 = { path = "../../crates/du-t3" }

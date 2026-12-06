@@ -123,6 +123,14 @@ pub fn emit_witness(
         quote! { type Motive<#idx_decl_ts> = #motive_struct; }
     };
 
+    let at_binder = {
+        let mut name = String::from("__At");
+        while motive_gens.iter().any(|(n, _)| n.to_string() == name) {
+            name.push('_');
+        }
+        Ident::new(&name, m.span)
+    };
+
     let local_motive = quote! {
         #[doc = "The Unit motive."]
         #motive_decl
@@ -130,7 +138,7 @@ pub fn emit_witness(
         #[doc = "The motive's value is Unit::AsType at every point."]
         #motive_gen_head #motive_path for #motive_struct {
             #(#motive_idx_items)*
-            type At<P: #has_elim_at_self_idx> = Unit::AsType;
+            type At<#at_binder: #has_elim_at_self_idx> = Unit::AsType;
         }
     };
 

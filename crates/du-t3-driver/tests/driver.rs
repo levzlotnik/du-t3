@@ -1606,6 +1606,27 @@ fn showcase_tensor_compiles_cleanly_under_driver() {
     );
 }
 
+/// The `examples/protocol` showcase indexes a protocol handle by a phase and a
+/// credit count, computes `CanSend` / `IsClosed` / `Grant` over those indices,
+/// and drives a lifetime-parameterized `zstruct` transport. Every emitted
+/// module must compile cleanly under `du-t3-driver`, with no warning and no
+/// `[dtt]` diagnostic.
+#[test]
+fn showcase_protocol_compiles_cleanly_under_driver() {
+    let env = Env::new();
+    let src = workspace_root().join("examples/protocol/src/lib.rs");
+    let out = env.compile("du_t3_example_protocol_driver_check", &src, false);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "examples/protocol failed under du-t3-driver:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("warning") && !stderr.contains("[dtt]"),
+        "unexpected diagnostics for examples/protocol under du-t3-driver:\n{stderr}"
+    );
+}
+
 /// The inline fixture for the missing-ATB snapshot and JSON tests.
 const MISSING_ATB_VEC_FIXTURE: &str = r#"
 du_t3::setup!();
