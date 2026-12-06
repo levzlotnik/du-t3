@@ -153,6 +153,20 @@ Make `du-t3` turnkey for both Nix and non-Nix Rust developers and effortless to 
 
 ---
 
+## Phase 6 — `const` Generics, `TStr` & `_T` Literal Suffix Sugar
+
+Make compile-time strings, chars, and numeric literals feel completely native inside `du_t3::program!`.
+
+- **First-class `const` generic parameters** (`const C: char`, `const N: usize`, etc.) across `zenum`, `zstruct`, `decl zfn`, `zfn`, `impl`, and `du-t3-driver` (validated in `semantics_probes/` first).
+- **`du_t3::std::TStr`** (`Nil`, `Cons<const CHAR: char, Tail: TStr::AsTrait>`): compile-time strings with `TStr::lit!("abc")`, `Eq`, `Concat`, `Length`, and `Reify` to runtime `&'static str` / `&'static [char]`.
+- **`_T` literal suffix rewriting inside `du_t3::program!`**:
+  - `2_T` → `::du_t3::std::TNat::lit!(2)` (integer literals)
+  - `"abc"_T` → `::du_t3::std::TStr::lit!("abc")` (string literals)
+  - `'a'_T`, `true_T`, `false_T` (char / bool literals)
+  - Plus `pretty.rs` folding `TNat` / `TStr` back into `2_T` / `"abc"_T` (or `lit!`) in diagnostics, MCP, and LSP.
+
+---
+
 ## Testing Strategy
 
 A layered test architecture where each layer can be run and debugged independently:
