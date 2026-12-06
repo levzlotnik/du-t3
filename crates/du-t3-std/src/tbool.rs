@@ -1,19 +1,19 @@
-//! `Bool`: the two-element domain of type-level booleans, with the logical
+//! `TBool`: the two-element domain of type-level booleans, with the logical
 //! connectives and the type-level conditional `If`.
 
 use du_t3_core::prelude::*;
 
 du_t3_macros::program! {
-    /// Booleans.
-    zenum Bool {
+    /// Type-level booleans.
+    zenum TBool {
         True,
         False,
     }
 
-    impl Bool {
+    impl TBool {
         /// Negation of the receiver.
-        zfn Not<Self>: Bool::AsTrait {
-            use Bool::intro::*;
+        zfn Not<Self>: TBool::AsTrait {
+            use TBool::intro::*;
             match Self {
                 True => False,
                 False => True,
@@ -21,8 +21,8 @@ du_t3_macros::program! {
         }
 
         /// Conjunction with the receiver as the left operand.
-        zfn And<Self, Other: Bool::AsTrait>: Bool::AsTrait {
-            use Bool::intro::*;
+        zfn And<Self, Other: TBool::AsTrait>: TBool::AsTrait {
+            use TBool::intro::*;
             match Self {
                 False => False,
                 True => Other,
@@ -30,8 +30,8 @@ du_t3_macros::program! {
         }
 
         /// Disjunction with the receiver as the left operand.
-        zfn Or<Self, Other: Bool::AsTrait>: Bool::AsTrait {
-            use Bool::intro::*;
+        zfn Or<Self, Other: TBool::AsTrait>: TBool::AsTrait {
+            use TBool::intro::*;
             match Self {
                 True => True,
                 False => Other,
@@ -42,7 +42,7 @@ du_t3_macros::program! {
         /// `Else` when it is `False`. Both branches check against the same
         /// type `T`, and so does the result.
         zfn If<T: Type, Self, Then: TypeCheck<T>, Else: TypeCheck<T>>: TypeCheck<T> {
-            use Bool::intro::*;
+            use TBool::intro::*;
             match Self {
                 True => Then,
                 False => Else,
@@ -50,9 +50,9 @@ du_t3_macros::program! {
         }
 
         /// Large elimination on the receiver: the type `Then` or `Else`
-        /// itself, so a `Bool` can select between two types.
+        /// itself, so a `TBool` can select between two types.
         zfn IfType<Self, Then: Type, Else: Type>: Type {
-            use Bool::intro::*;
+            use TBool::intro::*;
             match Self {
                 True => Then,
                 False => Else,

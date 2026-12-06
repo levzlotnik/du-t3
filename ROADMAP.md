@@ -51,9 +51,9 @@ Clean crate graph keeping `du-t3` as the single user dependency:
 - [x] `crates/du-t3-core`: minimal kernel (`Type`, `InferType`, `TypeCheck`, `AssertEq`, `Unit`, `Void`, `Dtt`, `prelude`), re-exported wholesale by the facade.
 - [x] `crates/du-t3-builtins`: builtin proc-macros (`builtin_nat_lit!`, `builtin_fin_lit!`).
 - [x] `crates/du-t3-std`: standard library written entirely in `du_t3::program!` using `impl Dom` associated operations (re-exported by `du-t3` as `du_t3::std` behind the default `std` feature; `du-t3` builds without it via `--no-default-features`). It is computation-focused only — no `Eq`, `Not`-as-logic, or `Decidable`.
-- [x] **Core primitives**: `Bool` (`And`, `Or`, `Not`, `If`, `IfType`), `Nat` (`Add`, `Mul`, `Sub`, `Pred`, `EqNat`, `Lt`, `Le`, `Min`, `Max`, `Cmp`, `lit!(n)`), `Ordering` (`IsLess`, `IsEqual`, `IsGreater`, `Reverse`), `Option` (`IsSome`, `Map`, `UnwrapOr`), `Result` (`IsOk`, `Map`, `MapErr`), `Pair` (`Swap`).
-- [x] **Indexed collections**: `List<T>` (`Append`, `Length`, `Map`, `Snoc`, `Reverse`, `lit![T; ...]`), `Vec<T>: <N: Nat::AsTrait> -> Type` (`Append`, `Head`, `Tail`, `Zip`, `Map`, `Snoc`, `Reverse`, `Index`, `lit![T; ...]`), `Fin: <N: Nat::AsTrait> -> Type` (`lit!(idx below bound)`). `Vec::Index` matches on its `Fin` index, so it is structurally terminating with no equality reasoning; `Vec::Reverse` is defined through `Snoc` and preserves the length definitionally.
-- [x] **`Fn1`**: the one `decl zfn` signature (`Fn1<A, B, X: TypeCheck<A>>: TypeCheck<B>`) shared by every `Map` operation, so the functions are first-class, interchangeable terms.
+- [x] **Core primitives** (uniform `T*` prefix so `use du_t3::std::*;` never shadows Rust's prelude): `TBool` (`And`, `Or`, `Not`, `If`, `IfType`), `TNat` (`Add`, `Mul`, `Sub`, `Pred`, `EqNat`, `Lt`, `Le`, `Min`, `Max`, `Cmp`, `lit!(n)`), `TOrdering` (`IsLess`, `IsEqual`, `IsGreater`, `Reverse`), `TOption` (`IsSome`, `Map`, `UnwrapOr`), `TResult` (`IsOk`, `Map`, `MapErr`), `TPair` (`Swap`).
+- [x] **Indexed collections**: `TList<T>` (`Append`, `Length`, `Map`, `Snoc`, `Reverse`, `lit![T; ...]`), `TVec<T>: <N: TNat::AsTrait> -> Type` (`Append`, `Head`, `Tail`, `Zip`, `Map`, `Snoc`, `Reverse`, `Index`, `lit![T; ...]`), `TFin: <N: TNat::AsTrait> -> Type` (`lit!(idx below bound)`). `TVec::Index` matches on its `TFin` index, so it is structurally terminating with no equality reasoning; `TVec::Reverse` is defined through `Snoc` and preserves the length definitionally.
+- [x] **`TFn`**: the one `decl zfn` signature (`TFn<A, B, X: TypeCheck<A>>: TypeCheck<B>`) shared by every `Map` operation, so the functions are first-class, interchangeable terms.
 - Verification: `du-t3-std` compiles cleanly under `du-t3-driver` (exhaustiveness, strict arm bounds, explicit ATB bindings, closed world, Size-Change Termination, and the Phase 2B solver checks), covered by `crates/du-t3-driver/tests/driver.rs`.
 - [x] **Macro crate modularization**: decomposed `crates/du-t3-macros/src/` into 51 focused modules (`tokens.rs`, `syntax/`, `parse/`, `analyze/`, `emit/{domain,zfn}/`) with strict layer boundaries and zero `analyze → parse/emit` leaks.
 
@@ -72,7 +72,7 @@ Bridge compile-time type-level computation seamlessly to stateful runtime Rust, 
   - [x] Automatically emit `{Dom}::AsDynTrait<...>` collecting all dyn-compatible methods + blanket `impl<..., T: AsTrait<...>> AsDynTrait<...> for T` for heterogeneous runtime storage (`Vec<Box<dyn Handler::AsDynTrait>>`, `&'static dyn Schema::AsDynTrait`).
 - [x] **Module-attached items & runtime reification**:
   - [x] Default method bodies in `zstruct` (inherited or overridden by an `Interface` impl) and user `impl` blocks attached to generated modules.
-  - [x] Runtime reification helpers lifting compile-time terms into runtime values/consts (`Nat::to_usize`, `Bool::to_bool`, `Ordering::to_ordering`, `Fin::to_usize` / `Fin::bound`, and `Vec` length reification). *(Generated runtime `enum`s for finite `zenum`s remain a future extension.)*
+  - [x] Runtime reification helpers lifting compile-time terms into runtime values/consts (`TNat::to_usize`, `TBool::to_bool`, `TOrdering::to_ordering`, `TFin::to_usize` / `TFin::bound`, and `TVec` length reification). *(Generated runtime `enum`s for finite `zenum`s remain a future extension.)*
 - [x] **Lifetimes (`'a`) as first-class parameters**:
   - [x] Permit lifetime parameters (`'a`, `'a: 'b`) on `zenum`, `zstruct`, `decl zfn`, `zfn`, and `impl<'a, ...> Dom<'a, ...>`, ordered before type parameters everywhere (`AsType<'a, ...>`, `AsTrait<'a, ...>`, `AsDynTrait<'a, ...>`, `Interface`, `Data`, `Eval`, `Call`, `Apply`, `Lambda`, `Motive`, `Matcher`, `HasElim`, and captures).
   - [x] PhantomData spells a lifetime as `&'a ()`; captures thread ambient lifetimes through `_match_k` / `_block_k` / `_struct_k`, and `du-t3-driver` skips lifetime generic arguments without panicking.
@@ -87,7 +87,7 @@ Following Lean 4's kernel discipline:
 
 ---
 
-## Phase 3 — Driver Distribution, Pretty Diagnostics, MCP & LSP
+## Phase 3 — Driver Distribution, Pretty Diagnostics, MCP & LSP — Done
 
 Turn `du-t3-driver`'s `Program<'tcx>` + `InfCx` machinery into a first-class interactive developer experience for both humans and AI agents.
 
@@ -97,26 +97,19 @@ Turn `du-t3-driver`'s `Program<'tcx>` + `InfCx` machinery into a first-class int
   - When `--extern du_t3=` / `du_t3_core=` is present (or `DU_T3_DRIVER_FORCE=1`), dispatches to `du-t3-driver-impl` for the full Phase 1/2A/2B/3 pass.
 - [x] **Two idiomatic integration modes**:
   - **Automatic `cargo build` / `rust-analyzer`** via per-repo `.cargo/config.toml` (`[build] rustc-workspace-wrapper = "du-t3-driver"`).
-  - **Zero-config CLI** via `cargo-du-t3` (`cargo du-t3 check`, `cargo du-t3 test`, `cargo du-t3 build`, plus `mcp` / `lsp` in 3.3–3.4).
+  - **Zero-config CLI** via `cargo-du-t3` (`cargo du-t3 check`, `cargo du-t3 test`, `cargo du-t3 build`, `cargo du-t3 mcp`, `cargo du-t3 lsp`).
 - [x] **Opt-in `require-driver` feature** on `du-t3` (enforced via `du_t3::setup!()` so it works cleanly across external path/registry deps under `RUSTC_WORKSPACE_WRAPPER`), while keeping plain stable `cargo build` 100% functional by default.
 
-### 3.2 Pretty DTT Term Printer & In-Memory `DttDiagnostic`
-- Shared renderer translating lowered `rustc` types back into clean surface syntax (`Nat::lit!(n)`, `Fin::lit!(i below n)`, `List::lit![...]`, `Vec::lit![...]`, `Callee::Call<...>`, `Sig::Apply<'a..., targs..., F, others...>`, `V::Idx`) across Phase 2A/2B/3 diagnostics, MCP, and LSP.
-- Library-first in-memory `DttDiagnostic` + `DiagSink` and `run_collecting` worker-thread execution (zero subprocess JSON files).
+### 3.2 Pretty DTT Term Printer & In-Memory `DttDiagnostic` — Done
+- [x] Shared renderer (`pretty.rs`) translating lowered `rustc` types back into clean surface syntax (`TNat::lit!(n)`, `TFin::lit!(i below n)`, `TList::lit![...]`, `TVec::lit![...]`, `Callee::Call<...>`, `Sig::Apply<'a..., targs..., F, others...>`, `V::Idx`) across Phase 2A/2B/3 diagnostics, MCP, and LSP.
+- [x] Library-first in-memory `DttDiagnostic` + `DiagSink` (`diag.rs`) and `run_collecting` worker-thread execution (zero subprocess JSON files) + 5 blessed Layer 3 `.stderr` snapshots.
 
-### 3.3 In-Process Analysis Service & MCP Server (`cargo du-t3 mcp --project-dir .`)
-- Shared `du_t3_driver::service` library calling `rustc_driver` directly in-process on fresh worker threads (cached dependency context + per-edit crate recompilation + in-memory `FileLoader` probes — zero subprocess JSON IPC).
-- `list_program`: return all `zenum`s, `zstruct`s, `decl zfn`s, and `zfn`s in surface syntax.
-- `check_crate`: structured diagnostics from Phase 2A/2B/3 (`kind`, surface span, expected vs. found DTT terms, paste-ready missing arm skeletons, SCT cycle path).
-- `normalize(expr)` & `check_eq(lhs, rhs)`: evaluate type-level expressions through `rustc`'s `InfCx` and return reduced surface terms.
-- `suggest_arms(dom)` & `inspect_goal(file, line, col)`: ambient bindings, expected return bound, and complete arm skeletons.
+### 3.3 In-Process Analysis Service & MCP Server (`cargo du-t3 mcp --project-dir .`) — Done
+- [x] Shared `du_t3_driver::service` library calling `rustc_driver` directly in-process on fresh 16 MB worker threads under `COMPILER_LOCK` (cached dependency context + per-edit crate recompilation + in-memory `FileLoader` overlays — zero subprocess JSON IPC).
+- [x] Official `rmcp` v3 server exposing `list_program`, `check_crate`, `normalize`, `check_eq`, `suggest_arms`, and `inspect_goal`, verified by Layer 4 duplex + `TokioChildProcess` tests (`tests/mcp.rs`).
 
-### 3.4 LSP Server (`cargo du-t3 lsp`)
-- Reuses `du_t3_driver::service` directly in-process over `Content-Length:` stdio JSON-RPC (with in-memory `FileLoader` support for unsaved editor buffers):
-- Live Phase 2A/2B/3 squiggles on surface `du_t3::program!` spans.
-- Hover on `Callee::Call<...>` / `V::N` displaying inferred DTT type and normalized term.
-- Inlay hints for inferred match types, ATB index bindings, and reduced `let` bindings.
-- Code actions: fill missing match arms, insert explicit ATB index bindings, scaffold missing `zstruct` items.
+### 3.4 LSP Server (`cargo du-t3 lsp`) — Done
+- [x] Official `lsp-server` + `lsp-types` server reusing `du_t3_driver::service` directly in-process over stdio (`didOpen`/`didChange`/`didSave`/`didClose`, `publishDiagnostics`, `hover`, `inlayHint`, `codeAction`), verified by Layer 4 `Connection::memory()` + stdio child-process tests (`tests/lsp.rs`).
 
 ---
 

@@ -7,11 +7,15 @@
 //! they need a `TyCtxt`.
 //!
 //! Rendering folds the uniform `{formation, intro, elim, conv}` ABI back into
-//! surface syntax:
-//! - Peano `Nat` chains become `Nat::lit!(n)`.
-//! - `Fin` indices become `Fin::lit!(i below n)`.
-//! - Closed `List` / `Vec` chains become `List::lit![T; ...]` /
-//!   `Vec::lit![T; ...]`.
+//! surface syntax. Both the unprefixed stdlib domains (`Nat`, `Fin`, `List`,
+//! `Vec`) and the uniformly prefixed ones (`TNat`, `TFin`, `TList`, `TVec`)
+//! are recognized:
+//! - Peano `Nat` / `TNat` chains become `Nat::lit!(n)` / `TNat::lit!(n)`.
+//! - `Fin` / `TFin` indices become `Fin::lit!(i below n)` /
+//!   `TFin::lit!(i below n)`.
+//! - Closed `List` / `TList` and `Vec` / `TVec` chains become
+//!   `List::lit![T; ...]` / `TList::lit![T; ...]` and `Vec::lit![T; ...]` /
+//!   `TVec::lit![T; ...]`.
 //! - `<Body as Eval<...>>::Out` projections become `Callee::Call<...>`.
 //! - `<V as Dom::HasElim<...>>::Idx` projections become `V::Idx`.
 //!
@@ -22,27 +26,39 @@
 
 const ABI_SEGMENTS: [&str; 4] = ["::intro::", "::formation::", "::elim::", "::conv::"];
 
-/// Whether a module path names the Peano `Nat` domain.
+/// Whether a module path names the Peano `Nat` / `TNat` domain.
 fn is_nat_prefix(prefix: &str) -> bool {
-    prefix == "Nat" || prefix.ends_with("::Nat")
+    prefix == "Nat"
+        || prefix.ends_with("::Nat")
+        || prefix == "TNat"
+        || prefix.ends_with("::TNat")
 }
 
-/// Whether a module path names the `Fin` domain.
+/// Whether a module path names the `Fin` / `TFin` domain.
 #[cfg(feature = "driver")]
 fn is_fin_prefix(prefix: &str) -> bool {
-    prefix == "Fin" || prefix.ends_with("::Fin")
+    prefix == "Fin"
+        || prefix.ends_with("::Fin")
+        || prefix == "TFin"
+        || prefix.ends_with("::TFin")
 }
 
-/// Whether a module path names the `List` domain.
+/// Whether a module path names the `List` / `TList` domain.
 #[cfg(feature = "driver")]
 fn is_list_prefix(prefix: &str) -> bool {
-    prefix == "List" || prefix.ends_with("::List")
+    prefix == "List"
+        || prefix.ends_with("::List")
+        || prefix == "TList"
+        || prefix.ends_with("::TList")
 }
 
-/// Whether a module path names the `Vec` domain.
+/// Whether a module path names the `Vec` / `TVec` domain.
 #[cfg(feature = "driver")]
 fn is_vec_prefix(prefix: &str) -> bool {
-    prefix == "Vec" || prefix.ends_with("::Vec")
+    prefix == "Vec"
+        || prefix.ends_with("::Vec")
+        || prefix == "TVec"
+        || prefix.ends_with("::TVec")
 }
 
 /// Strip the internal uniform-ABI submodule segments from a formatted Rust
@@ -694,6 +710,22 @@ mod tests {
         assert_eq!(
             pretty_dtt_string("du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Zero>"),
             "du_t3_corpus::Nat::lit!(1)"
+        );
+    }
+
+    #[test]
+    fn folds_prefixed_and_unprefixed_peano_chains() {
+        assert_eq!(
+            pretty_dtt_string("du_t3_corpus::TNat::Succ<du_t3_corpus::TNat::Zero>"),
+            "du_t3_corpus::TNat::lit!(1)"
+        );
+        assert_eq!(
+            pretty_dtt_string("du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Zero>"),
+            "du_t3_corpus::Nat::lit!(1)"
+        );
+        assert_eq!(
+            pretty_dtt_string("TNat::Succ<TNat::Succ<TNat::Zero>>"),
+            "TNat::lit!(2)"
         );
     }
 

@@ -23,7 +23,7 @@ fn anchor_deps() {
     du_t3::program! {};
     let _ = core::mem::size_of::<du_t3::Unit::AsType>();
     let _ = core::mem::size_of::<du_t3_corpus::Nat::Zero>();
-    let _ = core::mem::size_of::<du_t3::std::Nat::Zero>();
+    let _ = core::mem::size_of::<du_t3::std::TNat::Zero>();
 }
 
 /// Find the newest artifact in `dir` matching `prefix*suffix`.
@@ -1462,61 +1462,61 @@ fn std_downstream_crate_under_driver() {
 
     let passing = r#"
 du_t3::setup!();
-use du_t3::std::{Bool, Fin, List, Nat, Option, Pair, Result, Vec};
+use du_t3::std::{TBool, TFin, TList, TNat, TOption, TPair, TResult, TVec};
 
 du_t3::program! {
     /// The sum of a downstream vector of natural numbers.
-    zfn Total<V: Vec::AsTrait<Nat::AsType>>: Nat::AsTrait {
-        use du_t3::std::Vec::intro::*;
-        match V as Vec::AsTrait<Nat::AsType, N: Nat::AsTrait = V::N> {
-            VNil<Nat::AsType> => Nat::Zero,
-            VCons<Nat::AsType, Head: Nat::AsTrait, Tail: Vec::AsTrait<Nat::AsType>> =>
-                Nat::Add::Call<Head, Total::Call<Tail>>,
+    zfn Total<V: TVec::AsTrait<TNat::AsType>>: TNat::AsTrait {
+        use du_t3::std::TVec::intro::*;
+        match V as TVec::AsTrait<TNat::AsType, N: TNat::AsTrait = V::N> {
+            VNil<TNat::AsType> => TNat::Zero,
+            VCons<TNat::AsType, Head: TNat::AsTrait, Tail: TVec::AsTrait<TNat::AsType>> =>
+                TNat::Add::Call<Head, Total::Call<Tail>>,
         }
     }
 }
 
 fn assert_defeq<L: AssertEq<R>, R>() {}
 pub fn checks() {
-    type Two = Nat::lit!(2);
-    type Three = Nat::lit!(3);
-    assert_defeq::<Nat::Add::Call<Two, Three>, Nat::lit!(5)>();
-    assert_defeq::<Nat::Mul::Call<Two, Three>, Nat::lit!(6)>();
-    assert_defeq::<Nat::Sub::Call<Nat::lit!(5), Two>, Three>();
-    assert_defeq::<Nat::Lt::Call<Two, Three>, Bool::True>();
-    assert_defeq::<Nat::EqNat::Call<Two, Two>, Bool::True>();
+    type Two = TNat::lit!(2);
+    type Three = TNat::lit!(3);
+    assert_defeq::<TNat::Add::Call<Two, Three>, TNat::lit!(5)>();
+    assert_defeq::<TNat::Mul::Call<Two, Three>, TNat::lit!(6)>();
+    assert_defeq::<TNat::Sub::Call<TNat::lit!(5), Two>, Three>();
+    assert_defeq::<TNat::Lt::Call<Two, Three>, TBool::True>();
+    assert_defeq::<TNat::EqNat::Call<Two, Two>, TBool::True>();
 
-    type Evens = List::lit![Nat::AsType; Nat::Zero, Two];
-    assert_defeq::<List::Reverse::Call<Nat::AsType, Evens>, List::lit![Nat::AsType; Two, Nat::Zero]>();
+    type Evens = TList::lit![TNat::AsType; TNat::Zero, Two];
+    assert_defeq::<TList::Reverse::Call<TNat::AsType, Evens>, TList::lit![TNat::AsType; Two, TNat::Zero]>();
 
-    type Ab = Vec::lit![Nat::AsType; Nat::lit!(9), Nat::lit!(8)];
-    type Ba = Vec::lit![Nat::AsType; Nat::lit!(8), Nat::lit!(9)];
-    assert_defeq::<Vec::Reverse::Call<Nat::AsType, Ab>, Ba>();
-    assert_defeq::<Vec::Index::Call<Nat::AsType, Ab, Fin::lit!(1 below 2)>, Nat::lit!(8)>();
-    assert_defeq::<Vec::Index::Call<Nat::AsType, Ba, Fin::lit!(1 below 2)>, Nat::lit!(9)>();
+    type Ab = TVec::lit![TNat::AsType; TNat::lit!(9), TNat::lit!(8)];
+    type Ba = TVec::lit![TNat::AsType; TNat::lit!(8), TNat::lit!(9)];
+    assert_defeq::<TVec::Reverse::Call<TNat::AsType, Ab>, Ba>();
+    assert_defeq::<TVec::Index::Call<TNat::AsType, Ab, TFin::lit!(1 below 2)>, TNat::lit!(8)>();
+    assert_defeq::<TVec::Index::Call<TNat::AsType, Ba, TFin::lit!(1 below 2)>, TNat::lit!(9)>();
     assert_defeq::<
-        Vec::Index::Call<Nat::AsType, Vec::Append::Call<Nat::AsType, Ab, Ba>, Fin::lit!(2 below 4)>,
-        Nat::lit!(8),
+        TVec::Index::Call<TNat::AsType, TVec::Append::Call<TNat::AsType, Ab, Ba>, TFin::lit!(2 below 4)>,
+        TNat::lit!(8),
     >();
-    assert_defeq::<Total::Call<Ab>, Nat::lit!(17)>();
+    assert_defeq::<Total::Call<Ab>, TNat::lit!(17)>();
 
-    assert_defeq::<Option::IsSome::Call<Nat::AsType, Option::Some<Nat::AsType, Two>>, Bool::True>();
-    assert_defeq::<Option::UnwrapOr::Call<Nat::AsType, Option::None<Nat::AsType>, Two>, Two>();
+    assert_defeq::<TOption::IsSome::Call<TNat::AsType, TOption::Some<TNat::AsType, Two>>, TBool::True>();
+    assert_defeq::<TOption::UnwrapOr::Call<TNat::AsType, TOption::None<TNat::AsType>, Two>, Two>();
     assert_defeq::<
-        Result::IsOk::Call<Nat::AsType, Bool::AsType, Result::Err<Nat::AsType, Bool::AsType, Bool::True>>,
-        Bool::False,
+        TResult::IsOk::Call<TNat::AsType, TBool::AsType, TResult::Err<TNat::AsType, TBool::AsType, TBool::True>>,
+        TBool::False,
     >();
 
-    type Vec1 = Vec::lit![Nat::AsType; One];
-    type Vec3 = Vec::lit![Nat::AsType; Three];
-    type PairNat = Pair::AsType<Nat::AsType, Nat::AsType>;
-    type Zipped = Vec::Zip::Call<Nat::AsType, Nat::AsType, Vec3, Vec1>;
-    type ZHead = Vec::Head::Call<PairNat, Nat::Zero, Zipped>;
-    type Swapped = Pair::Swap::Call<Nat::AsType, Nat::AsType, ZHead>;
-    assert_defeq::<Pair::Fst<Nat::AsType, Nat::AsType, Swapped>, Three>();
-    assert_defeq::<Pair::Snd<Nat::AsType, Nat::AsType, Swapped>, One>();
+    type Vec1 = TVec::lit![TNat::AsType; One];
+    type Vec3 = TVec::lit![TNat::AsType; Three];
+    type PairNat = TPair::AsType<TNat::AsType, TNat::AsType>;
+    type Zipped = TVec::Zip::Call<TNat::AsType, TNat::AsType, Vec3, Vec1>;
+    type ZHead = TVec::Head::Call<PairNat, TNat::Zero, Zipped>;
+    type Swapped = TPair::Swap::Call<TNat::AsType, TNat::AsType, ZHead>;
+    assert_defeq::<TPair::Fst<TNat::AsType, TNat::AsType, Swapped>, Three>();
+    assert_defeq::<TPair::Snd<TNat::AsType, TNat::AsType, Swapped>, One>();
 }
-type One = Nat::Succ<Nat::Zero>;
+type One = TNat::Succ<TNat::Zero>;
 "#;
     let out = env.compile_inline("std_downstream_passing", passing, false);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -1531,13 +1531,13 @@ type One = Nat::Succ<Nat::Zero>;
 
     let missing_arm = r#"
 du_t3::setup!();
-use du_t3::std::{Nat, Option};
+use du_t3::std::{TNat, TOption};
 
 du_t3::program! {
-    zfn Partial<O: Option::AsTrait<Nat::AsType>>: Nat::AsTrait {
-        use du_t3::std::Option::intro::*;
-        match O as Option::AsTrait<Nat::AsType> {
-            Some<Nat::AsType, Val: Nat::AsTrait> => Val,
+    zfn Partial<O: TOption::AsTrait<TNat::AsType>>: TNat::AsTrait {
+        use du_t3::std::TOption::intro::*;
+        match O as TOption::AsTrait<TNat::AsType> {
+            Some<TNat::AsType, Val: TNat::AsTrait> => Val,
         }
     }
 }
@@ -1546,7 +1546,7 @@ du_t3::program! {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         !out.status.success(),
-        "a non-exhaustive match on du_t3::std::Option should fail under du-t3-driver"
+        "a non-exhaustive match on du_t3::std::TOption should fail under du-t3-driver"
     );
     assert!(
         stderr.contains("[dtt] non-exhaustive match") && stderr.contains("missing `None`"),
@@ -1561,14 +1561,14 @@ du_t3::program! {
 
     let missing_atb = r#"
 du_t3::setup!();
-use du_t3::std::{Nat, Vec};
+use du_t3::std::{TNat, TVec};
 
 du_t3::program! {
-    zfn Length<V: Vec::AsTrait<Nat::AsType>>: Nat::AsTrait {
-        use du_t3::std::Vec::intro::*;
-        match V as Vec::AsTrait<Nat::AsType> {
-            VNil<Nat::AsType> => Nat::Zero,
-            VCons<Nat::AsType, Head: Nat::AsTrait, Tail: Vec::AsTrait<Nat::AsType>> => Nat::Zero,
+    zfn Length<V: TVec::AsTrait<TNat::AsType>>: TNat::AsTrait {
+        use du_t3::std::TVec::intro::*;
+        match V as TVec::AsTrait<TNat::AsType> {
+            VNil<TNat::AsType> => TNat::Zero,
+            VCons<TNat::AsType, Head: TNat::AsTrait, Tail: TVec::AsTrait<TNat::AsType>> => TNat::Zero,
         }
     }
 }
@@ -1577,7 +1577,7 @@ du_t3::program! {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         !out.status.success(),
-        "omitting `N = ...` on a match over du_t3::std::Vec should fail under du-t3-driver"
+        "omitting `N = ...` on a match over du_t3::std::TVec should fail under du-t3-driver"
     );
     assert!(
         stderr.contains("[dtt] match on indexed domain") && stderr.contains("must explicitly bind index `N`"),
@@ -1617,26 +1617,26 @@ du_t3::program! {
 }
 "#;
 
-/// An inline fixture that mismatches `Nat`, `Fin`, `List`, and `Vec` literals,
-/// proving that the structured `pretty_ty` renderer folds real `Ty<'tcx>`
-/// values back into surface literals.
+/// An inline fixture that mismatches `TNat`, `TFin`, `TList`, and `TVec`
+/// literals, proving that the structured `pretty_ty` renderer folds real
+/// `Ty<'tcx>` values back into surface literals.
 const LITERAL_FOLD_FIXTURE: &str = r#"
 du_t3::setup!();
 
-type Three = du_t3::std::Nat::lit!(3);
-type Two = du_t3::std::Nat::lit!(2);
-type L3 = du_t3::std::List::lit![du_t3::std::Nat::AsType; Three, Two, Three];
-type V3 = du_t3::std::Vec::lit![du_t3::std::Nat::AsType; Three, Two, Three];
-type F13 = du_t3::std::Fin::lit!(1 below 3);
+type Three = du_t3::std::TNat::lit!(3);
+type Two = du_t3::std::TNat::lit!(2);
+type L3 = du_t3::std::TList::lit![du_t3::std::TNat::AsType; Three, Two, Three];
+type V3 = du_t3::std::TVec::lit![du_t3::std::TNat::AsType; Three, Two, Three];
+type F13 = du_t3::std::TFin::lit!(1 below 3);
 
 du_t3::program! {
-    zfn LitMismatch<U: Unit::AsTrait>: du_t3::std::Nat::AsTrait {
+    zfn LitMismatch<U: Unit::AsTrait>: du_t3::std::TNat::AsTrait {
         {
-            let N: TypeCheck<Three> = du_t3::std::Nat::lit!(4);
-            let L: TypeCheck<L3> = du_t3::std::List::lit![du_t3::std::Nat::AsType; Two];
-            let V: TypeCheck<V3> = du_t3::std::Vec::lit![du_t3::std::Nat::AsType; Two];
-            let F: TypeCheck<F13> = du_t3::std::Fin::lit!(0 below 3);
-            du_t3::std::Nat::Zero
+            let N: TypeCheck<Three> = du_t3::std::TNat::lit!(4);
+            let L: TypeCheck<L3> = du_t3::std::TList::lit![du_t3::std::TNat::AsType; Two];
+            let V: TypeCheck<V3> = du_t3::std::TVec::lit![du_t3::std::TNat::AsType; Two];
+            let F: TypeCheck<F13> = du_t3::std::TFin::lit!(0 below 3);
+            du_t3::std::TNat::Zero
         }
     }
 }
@@ -1647,13 +1647,13 @@ du_t3::program! {
 /// `pretty_ty` in exact surface argument order.
 const FN1_APPLY_FIXTURE: &str = r#"
 du_t3::setup!();
-use du_t3::std::Fn1;
+use du_t3::std::TFn;
 use du_t3_corpus::Mode;
 
 du_t3::program! {
-    /// A mismatched return type: the body is a `Fn1` application projection.
-    zfn BadApply<T: Type, U: Type, F: Fn1::AsTrait<T, U>, Head: TypeCheck<T>>: Mode::AsTrait {
-        Fn1::Apply<T, U, F, Head>
+    /// A mismatched return type: the body is a `TFn` application projection.
+    zfn BadApply<T: Type, U: Type, F: TFn::AsTrait<T, U>, Head: TypeCheck<T>>: Mode::AsTrait {
+        TFn::Apply<T, U, F, Head>
     }
 }
 "#;
@@ -1863,10 +1863,10 @@ fn in_process_diagnostics_and_pretty_printer() {
         .filter_map(|diag| diag.expected.as_deref())
         .collect();
     for needle in [
-        "Nat::lit!(3)",
-        "List::lit![",
-        "Vec::lit![",
-        "Fin::lit!(1 below 3)",
+        "TNat::lit!(3)",
+        "TList::lit![",
+        "TVec::lit![",
+        "TFin::lit!(1 below 3)",
     ] {
         assert!(
             expected_terms.iter().any(|term| term.contains(needle)),
@@ -1882,8 +1882,8 @@ fn in_process_diagnostics_and_pretty_printer() {
     assert!(
         diags.iter().any(|diag| {
             diag.message
-                .contains("Fn1::Apply<T, U, F, Head>")
+                .contains("TFn::Apply<T, U, F, Head>")
         }),
-        "pretty_ty must render `Fn1::Apply<T, U, F, Head>` in exact surface order: {diags:?}"
+        "pretty_ty must render `TFn::Apply<T, U, F, Head>` in exact surface order: {diags:?}"
     );
 }

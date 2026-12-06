@@ -41,14 +41,14 @@ fn unique_temp_dir(tag: &str) -> PathBuf {
 /// A broken program: the `Succ` arm of `Double` is deliberately missing.
 const BROKEN_SOURCE: &str = r#"
 du_t3::setup!();
-use du_t3::std::Nat;
+use du_t3::std::TNat;
 
 du_t3::program! {
     /// Doubling on Peano numerals — the `Succ` arm is deliberately missing.
-    zfn Double<N: Nat::AsTrait>: Nat::AsTrait {
-        use Nat::intro::*;
+    zfn Double<N: TNat::AsTrait>: TNat::AsTrait {
+        use TNat::intro::*;
         match N {
-            Nat::Zero => Nat::Zero,
+            TNat::Zero => TNat::Zero,
         }
     }
 }
@@ -57,23 +57,23 @@ du_t3::program! {
 /// A fixed program with a compute block and a top-level type alias.
 const FIXED_SOURCE: &str = r#"
 du_t3::setup!();
-use du_t3::std::Nat;
+use du_t3::std::TNat;
 
 du_t3::program! {
     /// A compute block with a reducible `let` binding.
-    zfn Demo<N: Nat::AsTrait>: Nat::AsTrait {
+    zfn Demo<N: TNat::AsTrait>: TNat::AsTrait {
         {
-            let Sum: Nat::AsTrait = Nat::Add::Call<Nat::lit!(2), Nat::lit!(3)>;
+            let Sum: TNat::AsTrait = TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>;
             Sum
         }
     }
 }
 
-type Five = Nat::Add::Call<Nat::lit!(2), Nat::lit!(3)>;
+type Five = TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>;
 "#;
 
-/// The compute-block expression that reduces to `Nat::lit!(5)`.
-const REDUCING_EXPR: &str = "Nat::Add::Call<Nat::lit!(2), Nat::lit!(3)>";
+/// The compute-block expression that reduces to `TNat::lit!(5)`.
+const REDUCING_EXPR: &str = "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>";
 
 /// A temporary Cargo project depending on the workspace `du-t3` facade.
 struct LspFixture {
@@ -377,7 +377,7 @@ fn lsp_in_process_memory_full_flow() {
         .as_str()
         .unwrap_or_else(|| panic!("missing hover markdown: {hover:#?}"));
     assert!(
-        hover_text.contains("Nat::lit!(5)"),
+        hover_text.contains("TNat::lit!(5)"),
         "hover should show the normal form: {hover_text}"
     );
 
@@ -400,7 +400,7 @@ fn lsp_in_process_memory_full_flow() {
         "definition hover should name `Demo`: {hover_text}"
     );
     assert!(
-        hover_text.contains("Nat::AsTrait"),
+        hover_text.contains("TNat::AsTrait"),
         "definition hover should show the return bound: {hover_text}"
     );
 
@@ -628,7 +628,7 @@ fn lsp_stdio_child_process_e2e() {
         .as_str()
         .unwrap_or_else(|| panic!("missing hover markdown: {hover:#?}"));
     assert!(
-        hover_text.contains("Nat::lit!(5)"),
+        hover_text.contains("TNat::lit!(5)"),
         "hover should show the normal form: {hover_text}"
     );
 

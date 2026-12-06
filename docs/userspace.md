@@ -380,8 +380,8 @@ assert_eq!(dyn_h.get(), "hello");
 ```
 
 The standard library lifts compile-time terms to runtime constants without any
-`elim` changes: `Nat::to_usize::<N>()`, `Bool::to_bool::<B>()`,
-`Ordering::to_ordering::<O>()`, and `Fin::to_usize::<I>()` / `Fin::bound::<I>()`
-are `const fn`s over a per-domain `Reify` trait (`N::VALUE`, `B::VALUE`,
-`O::VALUE`, `I::INDEX` / `I::BOUND`), so a vector's length index reifies too:
-`Nat::to_usize::<<V as Vec::HasElim<T>>::N>()`.
+`elim` changes: `TNat::to_usize::<N>()`, `TBool::to_bool::<B>()`,
+`TOrdering::to_ordering::<O>()`, and `TFin::to_usize::<I>()` /
+`TFin::bound::<I>()` are `const fn`s over a per-domain `Reify` trait
+(`N::VALUE`, `B::VALUE`, `O::VALUE`, `I::INDEX` / `I::BOUND`), so a vector's
+length index reifies too: `TNat::to_usize::<<V as TVec::HasElim<T>>::N>()`.

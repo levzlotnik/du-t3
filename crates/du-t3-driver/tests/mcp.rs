@@ -43,18 +43,18 @@ fn unique_temp_dir(tag: &str) -> PathBuf {
 /// The clean fixture program.
 const CLEAN_SOURCE: &str = r#"
 du_t3::setup!();
-use du_t3::std::{Bool, Nat, Vec};
+use du_t3::std::{TBool, TNat, TVec};
 
 du_t3::program! {
     /// A small local inductive domain.
     zenum Shape {
         Dot,
-        Line<N: Nat::AsTrait>,
+        Line<N: TNat::AsTrait>,
     }
 
     /// A stateful local record with a type-level tag, a const, and methods.
     zstruct Config {
-        type Tag: Bool::AsTrait;
+        type Tag: TBool::AsTrait;
         const LIMIT: usize;
         fn label() -> &'static str;
         fn bump(&mut self, by: usize) -> usize {
@@ -63,29 +63,29 @@ du_t3::program! {
     }
 
     /// A first-class unary signature.
-    decl zfn Step<N: Nat::AsTrait>: Nat::AsTrait;
+    decl zfn Step<N: TNat::AsTrait>: TNat::AsTrait;
 
     /// Doubling on Peano numerals.
-    zfn Double<N: Nat::AsTrait>: Nat::AsTrait {
-        use Nat::intro::*;
+    zfn Double<N: TNat::AsTrait>: TNat::AsTrait {
+        use TNat::intro::*;
         match N {
-            Nat::Zero => Nat::Zero,
-            Nat::Succ<K: Nat::AsTrait> => Nat::Succ<Nat::Succ<Double::Call<K>>>,
+            TNat::Zero => TNat::Zero,
+            TNat::Succ<K: TNat::AsTrait> => TNat::Succ<TNat::Succ<Double::Call<K>>>,
         }
     }
 
     /// An implementation of the `Step` signature.
-    zfn as Step StepImpl<N: Nat::AsTrait>: Nat::AsTrait {
-        Nat::Succ<N>
+    zfn as Step StepImpl<N: TNat::AsTrait>: TNat::AsTrait {
+        TNat::Succ<N>
     }
 
-    /// The length of a `du_t3::std::Vec`, matching an indexed upstream domain.
-    zfn VLen<T: Type, V: Vec::AsTrait<T>>: Nat::AsTrait {
-        use du_t3::std::Vec::intro::*;
-        match V as Vec::AsTrait<T, N: Nat::AsTrait = V::N> {
-            VNil<T> => Nat::Zero,
-            VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> =>
-                Nat::Succ<VLen::Call<T, Tail>>,
+    /// The length of a `du_t3::std::TVec`, matching an indexed upstream domain.
+    zfn VLen<T: Type, V: TVec::AsTrait<T>>: TNat::AsTrait {
+        use du_t3::std::TVec::intro::*;
+        match V as TVec::AsTrait<T, N: TNat::AsTrait = V::N> {
+            VNil<T> => TNat::Zero,
+            VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T>> =>
+                TNat::Succ<VLen::Call<T, Tail>>,
         }
     }
 }
@@ -94,18 +94,18 @@ du_t3::program! {
 /// The same program with the `Succ` arm of `Double` removed.
 const BROKEN_SOURCE: &str = r#"
 du_t3::setup!();
-use du_t3::std::{Bool, Nat, Vec};
+use du_t3::std::{TBool, TNat, TVec};
 
 du_t3::program! {
     /// A small local inductive domain.
     zenum Shape {
         Dot,
-        Line<N: Nat::AsTrait>,
+        Line<N: TNat::AsTrait>,
     }
 
     /// A stateful local record with a type-level tag, a const, and methods.
     zstruct Config {
-        type Tag: Bool::AsTrait;
+        type Tag: TBool::AsTrait;
         const LIMIT: usize;
         fn label() -> &'static str;
         fn bump(&mut self, by: usize) -> usize {
@@ -114,28 +114,28 @@ du_t3::program! {
     }
 
     /// A first-class unary signature.
-    decl zfn Step<N: Nat::AsTrait>: Nat::AsTrait;
+    decl zfn Step<N: TNat::AsTrait>: TNat::AsTrait;
 
     /// Doubling on Peano numerals — the `Succ` arm is deliberately missing.
-    zfn Double<N: Nat::AsTrait>: Nat::AsTrait {
-        use Nat::intro::*;
+    zfn Double<N: TNat::AsTrait>: TNat::AsTrait {
+        use TNat::intro::*;
         match N {
-            Nat::Zero => Nat::Zero,
+            TNat::Zero => TNat::Zero,
         }
     }
 
     /// An implementation of the `Step` signature.
-    zfn as Step StepImpl<N: Nat::AsTrait>: Nat::AsTrait {
-        Nat::Succ<N>
+    zfn as Step StepImpl<N: TNat::AsTrait>: TNat::AsTrait {
+        TNat::Succ<N>
     }
 
-    /// The length of a `du_t3::std::Vec`, matching an indexed upstream domain.
-    zfn VLen<T: Type, V: Vec::AsTrait<T>>: Nat::AsTrait {
-        use du_t3::std::Vec::intro::*;
-        match V as Vec::AsTrait<T, N: Nat::AsTrait = V::N> {
-            VNil<T> => Nat::Zero,
-            VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> =>
-                Nat::Succ<VLen::Call<T, Tail>>,
+    /// The length of a `du_t3::std::TVec`, matching an indexed upstream domain.
+    zfn VLen<T: Type, V: TVec::AsTrait<T>>: TNat::AsTrait {
+        use du_t3::std::TVec::intro::*;
+        match V as TVec::AsTrait<T, N: TNat::AsTrait = V::N> {
+            VNil<T> => TNat::Zero,
+            VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T>> =>
+                TNat::Succ<VLen::Call<T, Tail>>,
         }
     }
 }
@@ -342,12 +342,12 @@ async fn mcp_in_process_duplex_all_tools() {
         "restoring the clean source should pass again: {restored:#?}"
     );
 
-    let imports = json!(["use du_t3::std::Nat;"]);
+    let imports = json!(["use du_t3::std::TNat;"]);
     let normalized = call_json(
         &client,
         "normalize",
         json!({
-            "expr": "Nat::Add::Call<Nat::lit!(2), Nat::lit!(3)>",
+            "expr": "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>",
             "imports": imports,
         }),
     )
@@ -356,22 +356,22 @@ async fn mcp_in_process_duplex_all_tools() {
     assert!(
         normalized["normalized"]
             .as_str()
-            .is_some_and(|text| text.contains("Nat::lit!(5)")),
-        "expected `Nat::lit!(5)` in {normalized:#?}"
+            .is_some_and(|text| text.contains("TNat::lit!(5)")),
+        "expected `TNat::lit!(5)` in {normalized:#?}"
     );
     assert!(
         normalized["inferred_type"]
             .as_str()
-            .is_some_and(|text| text.contains("Nat::AsType")),
-        "expected `Nat::AsType` in {normalized:#?}"
+            .is_some_and(|text| text.contains("TNat::AsType")),
+        "expected `TNat::AsType` in {normalized:#?}"
     );
 
     let equal = call_json(
         &client,
         "check_eq",
         json!({
-            "lhs": "Nat::Add::Call<Nat::lit!(2), Nat::lit!(3)>",
-            "rhs": "Nat::lit!(5)",
+            "lhs": "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>",
+            "rhs": "TNat::lit!(5)",
             "imports": imports,
         }),
     )
@@ -383,8 +383,8 @@ async fn mcp_in_process_duplex_all_tools() {
         &client,
         "check_eq",
         json!({
-            "lhs": "Nat::lit!(2)",
-            "rhs": "Nat::lit!(3)",
+            "lhs": "TNat::lit!(2)",
+            "rhs": "TNat::lit!(3)",
             "imports": imports,
         }),
     )
@@ -398,17 +398,17 @@ async fn mcp_in_process_duplex_all_tools() {
     assert!(
         unequal["lhs_normalized"]
             .as_str()
-            .is_some_and(|text| text.contains("Nat::lit!(2)")),
+            .is_some_and(|text| text.contains("TNat::lit!(2)")),
         "expected normalized lhs in {unequal:#?}"
     );
     assert!(
         unequal["rhs_normalized"]
             .as_str()
-            .is_some_and(|text| text.contains("Nat::lit!(3)")),
+            .is_some_and(|text| text.contains("TNat::lit!(3)")),
         "expected normalized rhs in {unequal:#?}"
     );
 
-    let arms = call_json(&client, "suggest_arms", json!({ "domain": "Vec" })).await;
+    let arms = call_json(&client, "suggest_arms", json!({ "domain": "TVec" })).await;
     assert!(
         arms["domain"].as_str().is_some_and(|name| name.ends_with("Vec")),
         "unexpected Vec domain: {arms:#?}"
@@ -459,7 +459,7 @@ async fn mcp_in_process_duplex_all_tools() {
     assert!(
         goal["return_bound"]
             .as_str()
-            .is_some_and(|bound| bound.contains("Nat::AsTrait")),
+            .is_some_and(|bound| bound.contains("TNat::AsTrait")),
         "expected the Nat return bound in {goal:#?}"
     );
     assert!(
@@ -526,15 +526,15 @@ async fn mcp_stdio_child_process_e2e() {
         &client,
         "normalize",
         json!({
-            "expr": "Nat::Add::Call<Nat::lit!(2), Nat::lit!(3)>",
-            "imports": ["use du_t3::std::Nat;"],
+            "expr": "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>",
+            "imports": ["use du_t3::std::TNat;"],
         }),
     )
     .await;
     assert!(
         normalized["normalized"]
             .as_str()
-            .is_some_and(|text| text.contains("Nat::lit!(5)")),
+            .is_some_and(|text| text.contains("TNat::lit!(5)")),
         "child normalize did not reduce to 5: {normalized:#?}"
     );
 
@@ -561,13 +561,13 @@ async fn mcp_concurrent_tool_calls_serialize() {
     let warm = call_json(&client, "list_program", json!({})).await;
     assert_eq!(warm["crate_name"], "mcp_fixture");
 
-    let imports = json!(["use du_t3::std::Nat;"]);
+    let imports = json!(["use du_t3::std::TNat;"]);
     let (normalized, equal, checked) = tokio::join!(
         call_json(
             &client,
             "normalize",
             json!({
-                "expr": "Nat::Add::Call<Nat::lit!(2), Nat::lit!(3)>",
+                "expr": "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>",
                 "imports": imports,
             }),
         ),
@@ -575,8 +575,8 @@ async fn mcp_concurrent_tool_calls_serialize() {
             &client,
             "check_eq",
             json!({
-                "lhs": "Nat::Add::Call<Nat::lit!(2), Nat::lit!(3)>",
-                "rhs": "Nat::lit!(5)",
+                "lhs": "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>",
+                "rhs": "TNat::lit!(5)",
                 "imports": imports,
             }),
         ),
@@ -591,7 +591,7 @@ async fn mcp_concurrent_tool_calls_serialize() {
     assert!(
         normalized["normalized"]
             .as_str()
-            .is_some_and(|text| text.contains("Nat::lit!(5)")),
+            .is_some_and(|text| text.contains("TNat::lit!(5)")),
         "concurrent normalize did not reduce to 5: {normalized:#?}"
     );
     assert_eq!(

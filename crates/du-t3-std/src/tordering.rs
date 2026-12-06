@@ -1,23 +1,23 @@
-//! `Ordering`: the three outcomes of a comparison, with predicate and
+//! `TOrdering`: the three outcomes of a comparison, with predicate and
 //! reversal helpers.
 
 use du_t3_core::prelude::*;
 
-use super::Bool;
+use super::TBool;
 
 du_t3_macros::program! {
     /// The outcome of comparing two values.
-    zenum Ordering {
+    zenum TOrdering {
         Less,
         Equal,
         Greater,
     }
 
-    impl Ordering {
+    impl TOrdering {
         /// Whether the receiver is `Less`.
-        zfn IsLess<Self>: Bool::AsTrait {
-            use Ordering::intro::*;
-            use Bool::intro::*;
+        zfn IsLess<Self>: TBool::AsTrait {
+            use TOrdering::intro::*;
+            use TBool::intro::*;
             match Self {
                 Less => True,
                 Equal => False,
@@ -26,9 +26,9 @@ du_t3_macros::program! {
         }
 
         /// Whether the receiver is `Equal`.
-        zfn IsEqual<Self>: Bool::AsTrait {
-            use Ordering::intro::*;
-            use Bool::intro::*;
+        zfn IsEqual<Self>: TBool::AsTrait {
+            use TOrdering::intro::*;
+            use TBool::intro::*;
             match Self {
                 Less => False,
                 Equal => True,
@@ -37,9 +37,9 @@ du_t3_macros::program! {
         }
 
         /// Whether the receiver is `Greater`.
-        zfn IsGreater<Self>: Bool::AsTrait {
-            use Ordering::intro::*;
-            use Bool::intro::*;
+        zfn IsGreater<Self>: TBool::AsTrait {
+            use TOrdering::intro::*;
+            use TBool::intro::*;
             match Self {
                 Less => False,
                 Equal => False,
@@ -48,8 +48,8 @@ du_t3_macros::program! {
         }
 
         /// The receiver with `Less` and `Greater` exchanged.
-        zfn Reverse<Self>: Ordering::AsTrait {
-            use Ordering::intro::*;
+        zfn Reverse<Self>: TOrdering::AsTrait {
+            use TOrdering::intro::*;
             match Self {
                 Less => Greater,
                 Equal => Equal,

@@ -17,9 +17,9 @@ name = "du_t3"
 # workspace `rust-toolchain.toml`.
 [features]
 default = ["std"]
-# The practical standard library (`du_t3::std`: `Bool`, `Nat`, `Ordering`,
-# `Option`, `Result`, `Pair`, `List`, `Fin`, `Vec`). Disable it with
-# `default-features = false` for a kernel-only dependency.
+# The practical standard library (`du_t3::std`: `TBool`, `TNat`, `TOrdering`,
+# `TOption`, `TResult`, `TPair`, `TList`, `TFin`, `TVec`, `TFn`). Disable it
+# with `default-features = false` for a kernel-only dependency.
 std = ["dep:du-t3-std"]
 # Opt in to a hard requirement that the crate is compiled under
 # `du-t3-driver`: `du_t3::setup!()` emits a `compile_error!` unless the

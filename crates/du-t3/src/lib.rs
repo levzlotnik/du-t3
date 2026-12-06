@@ -92,46 +92,49 @@
 pub use du_t3_core::*;
 
 /// The practical standard library, re-exported from `du-t3-std` behind the
-/// default `std` feature: the computation-focused domains `Bool`, `Ordering`,
-/// `Nat`, `Fin`, `Option`, `Result`, `Pair`, `List`, and `Vec`, their
-/// operations as associated `zfn`s (`Nat::Add`, `List::Map`, `Vec::Index`,
-/// ...), and their `$crate`-relative literal macros (`Nat::lit!(4)`,
-/// `Fin::lit!(2 below 5)`, `List::lit![T; a, b]`, `Vec::lit![T; a, b]`).
+/// default `std` feature: the computation-focused domains `TBool`,
+/// `TOrdering`, `TNat`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`,
+/// `TVec`, and `TFn`, their operations as associated `zfn`s (`TNat::Add`,
+/// `TList::Map`, `TVec::Index`, ...), and their `$crate`-relative literal
+/// macros (`TNat::lit!(4)`, `TFin::lit!(2 below 5)`,
+/// `TList::lit![T; a, b]`, `TVec::lit![T; a, b]`).
 /// Every domain is written in [`program!`](macro@program) over the kernel, so
 /// rustc's trait solver checks the library exactly as it checks user code. The
-/// literal macros spell every path with `$crate`, so they work from any crate
-/// without importing the constructors:
+/// `T*` prefix keeps `use du_t3::std::*;` from shadowing Rust's prelude `Vec`,
+/// `Option`, `Result`, or `Ordering`, and the literal macros spell every path
+/// with `$crate`, so they work from any crate without importing the
+/// constructors:
 ///
 /// ```
 /// du_t3::setup!();
-/// use du_t3::std::{Bool, List, Nat, Option, Result, Vec};
+/// use du_t3::std::{TBool, TList, TNat, TOption, TResult, TVec};
 ///
 /// fn assert_defeq<L: AssertEq<R>, R>() {}
 ///
 /// fn main() {
-///     type Two = Nat::lit!(2);
-///     type Three = Nat::lit!(3);
-///     type Five = Nat::lit!(5);
-///     assert_defeq::<Nat::Add::Call<Two, Three>, Five>();
-///     assert_defeq::<Nat::EqNat::Call<Two, Two>, Bool::True>();
+///     type Two = TNat::lit!(2);
+///     type Three = TNat::lit!(3);
+///     type Five = TNat::lit!(5);
+///     assert_defeq::<TNat::Add::Call<Two, Three>, Five>();
+///     assert_defeq::<TNat::EqNat::Call<Two, Two>, TBool::True>();
 ///
-///     type Evens = List::lit![Nat::AsType; Nat::Zero, Two];
-///     type EvensReversed = List::lit![Nat::AsType; Two, Nat::Zero];
-///     assert_defeq::<List::Length::Call<Nat::AsType, Evens>, Two>();
-///     assert_defeq::<List::Reverse::Call<Nat::AsType, Evens>, EvensReversed>();
+///     type Evens = TList::lit![TNat::AsType; TNat::Zero, Two];
+///     type EvensReversed = TList::lit![TNat::AsType; Two, TNat::Zero];
+///     assert_defeq::<TList::Length::Call<TNat::AsType, Evens>, Two>();
+///     assert_defeq::<TList::Reverse::Call<TNat::AsType, Evens>, EvensReversed>();
 ///
-///     type Ab = Vec::lit![Nat::AsType; Nat::lit!(9), Nat::lit!(8)];
-///     type Ba = Vec::lit![Nat::AsType; Nat::lit!(8), Nat::lit!(9)];
-///     type Abba = Vec::lit![Nat::AsType; Nat::lit!(9), Nat::lit!(8), Nat::lit!(8), Nat::lit!(9)];
-///     assert_defeq::<Vec::Append::Call<Nat::AsType, Ab, Ba>, Abba>();
-///     assert_defeq::<Vec::Reverse::Call<Nat::AsType, Ab>, Ba>();
-///     assert_defeq::<Vec::Index::Call<Nat::AsType, Ab, du_t3::std::Fin::lit!(1 below 2)>, Nat::lit!(8)>();
+///     type Ab = TVec::lit![TNat::AsType; TNat::lit!(9), TNat::lit!(8)];
+///     type Ba = TVec::lit![TNat::AsType; TNat::lit!(8), TNat::lit!(9)];
+///     type Abba = TVec::lit![TNat::AsType; TNat::lit!(9), TNat::lit!(8), TNat::lit!(8), TNat::lit!(9)];
+///     assert_defeq::<TVec::Append::Call<TNat::AsType, Ab, Ba>, Abba>();
+///     assert_defeq::<TVec::Reverse::Call<TNat::AsType, Ab>, Ba>();
+///     assert_defeq::<TVec::Index::Call<TNat::AsType, Ab, du_t3::std::TFin::lit!(1 below 2)>, TNat::lit!(8)>();
 ///
-///     type Some = Option::Some<Nat::AsType, Two>;
-///     assert_defeq::<Option::IsSome::Call<Nat::AsType, Some>, Bool::True>();
-///     assert_defeq::<Option::UnwrapOr::Call<Nat::AsType, Option::None<Nat::AsType>, Two>, Two>();
-///     type OkTwo = Result::Ok<Nat::AsType, Nat::AsType, Two>;
-///     assert_defeq::<Result::IsOk::Call<Nat::AsType, Nat::AsType, OkTwo>, Bool::True>();
+///     type Some = TOption::Some<TNat::AsType, Two>;
+///     assert_defeq::<TOption::IsSome::Call<TNat::AsType, Some>, TBool::True>();
+///     assert_defeq::<TOption::UnwrapOr::Call<TNat::AsType, TOption::None<TNat::AsType>, Two>, Two>();
+///     type OkTwo = TResult::Ok<TNat::AsType, TNat::AsType, Two>;
+///     assert_defeq::<TResult::IsOk::Call<TNat::AsType, TNat::AsType, OkTwo>, TBool::True>();
 /// }
 /// ```
 #[cfg(feature = "std")]
