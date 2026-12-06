@@ -1585,6 +1585,27 @@ du_t3::program! {
     );
 }
 
+/// The `examples/tensor` showcase expresses its shape algebra in
+/// `du_t3::program!` over `du_t3::std`'s `TList`, `TNat`, and `TBool`, and its
+/// runtime storage in plain Rust (`TensorBuf::Data`, `DenseTensor`, matrix
+/// kernels). Every emitted module and every runtime helper must compile
+/// cleanly under `du-t3-driver`, with no warning and no `[dtt]` diagnostic.
+#[test]
+fn showcase_tensor_compiles_cleanly_under_driver() {
+    let env = Env::new();
+    let src = workspace_root().join("examples/tensor/src/lib.rs");
+    let out = env.compile("du_t3_example_tensor_driver_check", &src, false);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "examples/tensor failed under du-t3-driver:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("warning") && !stderr.contains("[dtt]"),
+        "unexpected diagnostics for examples/tensor under du-t3-driver:\n{stderr}"
+    );
+}
+
 /// The inline fixture for the missing-ATB snapshot and JSON tests.
 const MISSING_ATB_VEC_FIXTURE: &str = r#"
 du_t3::setup!();

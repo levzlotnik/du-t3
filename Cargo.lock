@@ -176,6 +176,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "du-t3-example-tensor"
+version = "0.1.0"
+dependencies = [
+ "du-t3",
+]
+
+[[package]]
 name = "du-t3-macros"
 version = "0.1.0"
 dependencies = [
