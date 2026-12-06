@@ -1,0 +1,659 @@
+//! Layer 4 MCP tests: the official `rmcp` client against the in-process
+//! `DttMcpServer` over `tokio::io::duplex`, and against the real
+//! `cargo-du-t3` binary over stdio child-process pipes.
+
+#![cfg(feature = "driver")]
+#![cfg_attr(feature = "driver", feature(rustc_private))]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use du_t3_driver::mcp::new_server;
+use du_t3_driver::service::WorkspaceService;
+use rmcp::model::CallToolRequestParams;
+use rmcp::service::RunningService;
+use rmcp::transport::TokioChildProcess;
+use rmcp::{RoleClient, ServiceExt};
+use serde_json::{json, Value};
+
+/// The workspace root.
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .to_path_buf()
+}
+
+/// A unique temporary directory.
+fn unique_temp_dir(tag: &str) -> PathBuf {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "du-t3-{tag}-{}-{stamp}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).expect("create temp fixture dir");
+    dir
+}
+
+/// The clean fixture program.
+const CLEAN_SOURCE: &str = r#"
+du_t3::setup!();
+use du_t3::std::{Bool, Nat, Vec};
+
+du_t3::program! {
+    /// A small local inductive domain.
+    zenum Shape {
+        Dot,
+        Line<N: Nat::AsTrait>,
+    }
+
+    /// A stateful local record with a type-level tag, a const, and methods.
+    zstruct Config {
+        type Tag: Bool::AsTrait;
+        const LIMIT: usize;
+        fn label() -> &'static str;
+        fn bump(&mut self, by: usize) -> usize {
+            by
+        }
+    }
+
+    /// A first-class unary signature.
+    decl zfn Step<N: Nat::AsTrait>: Nat::AsTrait;
+
+    /// Doubling on Peano numerals.
+    zfn Double<N: Nat::AsTrait>: Nat::AsTrait {
+        use Nat::intro::*;
+        match N {
+            Nat::Zero => Nat::Zero,
+            Nat::Succ<K: Nat::AsTrait> => Nat::Succ<Nat::Succ<Double::Call<K>>>,
+        }
+    }
+
+    /// An implementation of the `Step` signature.
+    zfn as Step StepImpl<N: Nat::AsTrait>: Nat::AsTrait {
+        Nat::Succ<N>
+    }
+
+    /// The length of a `du_t3::std::Vec`, matching an indexed upstream domain.
+    zfn VLen<T: Type, V: Vec::AsTrait<T>>: Nat::AsTrait {
+        use du_t3::std::Vec::intro::*;
+        match V as Vec::AsTrait<T, N: Nat::AsTrait = V::N> {
+            VNil<T> => Nat::Zero,
+            VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> =>
+                Nat::Succ<VLen::Call<T, Tail>>,
+        }
+    }
+}
+"#;
+
+/// The same program with the `Succ` arm of `Double` removed.
+const BROKEN_SOURCE: &str = r#"
+du_t3::setup!();
+use du_t3::std::{Bool, Nat, Vec};
+
+du_t3::program! {
+    /// A small local inductive domain.
+    zenum Shape {
+        Dot,
+        Line<N: Nat::AsTrait>,
+    }
+
+    /// A stateful local record with a type-level tag, a const, and methods.
+    zstruct Config {
+        type Tag: Bool::AsTrait;
+        const LIMIT: usize;
+        fn label() -> &'static str;
+        fn bump(&mut self, by: usize) -> usize {
+            by
+        }
+    }
+
+    /// A first-class unary signature.
+    decl zfn Step<N: Nat::AsTrait>: Nat::AsTrait;
+
+    /// Doubling on Peano numerals — the `Succ` arm is deliberately missing.
+    zfn Double<N: Nat::AsTrait>: Nat::AsTrait {
+        use Nat::intro::*;
+        match N {
+            Nat::Zero => Nat::Zero,
+        }
+    }
+
+    /// An implementation of the `Step` signature.
+    zfn as Step StepImpl<N: Nat::AsTrait>: Nat::AsTrait {
+        Nat::Succ<N>
+    }
+
+    /// The length of a `du_t3::std::Vec`, matching an indexed upstream domain.
+    zfn VLen<T: Type, V: Vec::AsTrait<T>>: Nat::AsTrait {
+        use du_t3::std::Vec::intro::*;
+        match V as Vec::AsTrait<T, N: Nat::AsTrait = V::N> {
+            VNil<T> => Nat::Zero,
+            VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> =>
+                Nat::Succ<VLen::Call<T, Tail>>,
+        }
+    }
+}
+"#;
+
+/// A temporary Cargo project depending on the workspace `du-t3` facade.
+struct McpFixture {
+    root: PathBuf,
+}
+
+impl McpFixture {
+    /// Create the fixture with a clean source file.
+    fn new(tag: &str) -> Self {
+        let root = unique_temp_dir(tag);
+        fs::create_dir_all(root.join("src")).expect("create fixture src");
+        let du_t3_dir = workspace_root().join("crates/du-t3");
+        let manifest = format!(
+            "[package]\n\
+             name = \"mcp_fixture\"\n\
+             version = \"0.0.0\"\n\
+             edition = \"2024\"\n\
+             \n\
+             [workspace]\n\
+             \n\
+             [dependencies]\n\
+             du-t3 = {{ path = \"{}\" }}\n",
+            du_t3_dir.display()
+        );
+        fs::write(root.join("Cargo.toml"), manifest).expect("write fixture manifest");
+        fs::write(root.join("src/lib.rs"), CLEAN_SOURCE).expect("write fixture source");
+        let lock = workspace_root().join("Cargo.lock");
+        if lock.is_file() {
+            fs::copy(lock, root.join("Cargo.lock")).expect("copy workspace Cargo.lock");
+        }
+        let toolchain = workspace_root().join("rust-toolchain.toml");
+        if toolchain.is_file() {
+            fs::copy(toolchain, root.join("rust-toolchain.toml"))
+                .expect("copy workspace rust-toolchain.toml");
+        }
+        Self { root }
+    }
+
+    /// The project directory.
+    fn project_dir(&self) -> &Path {
+        &self.root
+    }
+
+    /// The source file path.
+    fn source_path(&self) -> PathBuf {
+        self.root.join("src/lib.rs")
+    }
+
+    /// The dedicated Cargo target directory.
+    fn target_dir(&self) -> PathBuf {
+        self.root.join("target")
+    }
+
+    /// Replace the fixture source.
+    fn write_source(&self, source: &str) {
+        fs::write(self.source_path(), source).expect("rewrite fixture source");
+    }
+}
+
+impl Drop for McpFixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Call one tool and decode its JSON text payload.
+async fn call_json(
+    client: &RunningService<RoleClient, ()>,
+    name: &str,
+    arguments: Value,
+) -> Value {
+    let params = CallToolRequestParams::new(name.to_string())
+        .with_arguments(arguments.as_object().cloned().expect("object arguments"));
+    let result = client.call_tool(params).await.expect("tool call succeeds");
+    assert!(
+        !result.is_error.unwrap_or(false),
+        "tool `{name}` returned an error: {result:?}"
+    );
+    let text = result
+        .content
+        .first()
+        .and_then(|content| content.as_text())
+        .map(|text| text.text.clone())
+        .unwrap_or_else(|| panic!("tool `{name}` returned no text content: {result:?}"));
+    serde_json::from_str(&text)
+        .unwrap_or_else(|err| panic!("tool `{name}` returned invalid JSON ({err}): {text}"))
+}
+
+/// The six tool names the server must advertise.
+const TOOL_NAMES: [&str; 6] = [
+    "list_program",
+    "check_crate",
+    "normalize",
+    "check_eq",
+    "suggest_arms",
+    "inspect_goal",
+];
+
+/// Serve `DttMcpServer` over a duplex pipe and drive all six tools with the
+/// official `rmcp` client, including live on-disk edit persistence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mcp_in_process_duplex_all_tools() {
+    let fixture = McpFixture::new("mcp-duplex");
+    let service = WorkspaceService::new(fixture.project_dir().to_path_buf());
+    let server = new_server(service);
+
+    let (server_transport, client_transport) = tokio::io::duplex(8 * 1024 * 1024);
+    let server_task = tokio::spawn(async move {
+        let running = server.serve(server_transport).await?;
+        running.waiting().await?;
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    });
+
+    let client = ().serve(client_transport).await.expect("connect client");
+
+    let tools = client.list_tools(None).await.expect("list tools");
+    let names: Vec<String> = tools
+        .tools
+        .iter()
+        .map(|tool| tool.name.to_string())
+        .collect();
+    for expected in TOOL_NAMES {
+        assert!(
+            names.iter().any(|name| name == expected),
+            "missing tool `{expected}` in {names:?}"
+        );
+    }
+
+    let program = call_json(&client, "list_program", json!({})).await;
+    assert_eq!(program["crate_name"], "mcp_fixture");
+    let zenums = program["zenums"].as_array().expect("zenum list");
+    assert!(
+        zenums
+            .iter()
+            .any(|zenum| zenum["name"].as_str().is_some_and(|name| name.ends_with("Shape"))),
+        "local zenum missing from {program:#?}"
+    );
+    let zstructs = program["zstructs"].as_array().expect("zstruct list");
+    assert!(
+        zstructs.iter().any(|zstruct| {
+            zstruct["name"].as_str().is_some_and(|name| name.ends_with("Config"))
+                && zstruct["has_dyn_trait"] == Value::Bool(true)
+        }),
+        "stateful zstruct missing or lacks AsDynTrait in {program:#?}"
+    );
+    let decl_zfns = program["decl_zfns"].as_array().expect("decl zfn list");
+    assert!(
+        decl_zfns
+            .iter()
+            .any(|decl| decl["name"].as_str().is_some_and(|name| name.ends_with("Step"))),
+        "decl zfn missing from {program:#?}"
+    );
+    let zfns = program["zfns"].as_array().expect("zfn list");
+    assert!(
+        zfns.iter().any(|zfn| {
+            zfn["name"].as_str().is_some_and(|name| name.ends_with("Double"))
+                && zfn["kind"] == "zfn"
+        }),
+        "local zfn missing from {program:#?}"
+    );
+    assert!(
+        zfns.iter().any(|zfn| {
+            zfn["name"].as_str().is_some_and(|name| name.ends_with("StepImpl"))
+                && zfn["kind"] == "zfn_as"
+        }),
+        "zfn as Sig missing from {program:#?}"
+    );
+
+    let clean = call_json(&client, "check_crate", json!({})).await;
+    assert_eq!(clean["ok"], Value::Bool(true), "clean check failed: {clean:#?}");
+    assert_eq!(clean["diagnostics"], json!([]));
+
+    fixture.write_source(BROKEN_SOURCE);
+    let broken = call_json(&client, "check_crate", json!({})).await;
+    assert_eq!(broken["ok"], Value::Bool(false), "broken check passed: {broken:#?}");
+    let diagnostics = broken["diagnostics"].as_array().expect("diagnostics");
+    let missing = diagnostics
+        .iter()
+        .find(|diag| diag["kind"] == "missing_match_arm")
+        .unwrap_or_else(|| panic!("missing MissingMatchArm diagnostic: {broken:#?}"));
+    assert!(
+        missing["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("Succ")),
+        "missing-arm message should name `Succ`: {missing:#?}"
+    );
+    let skeleton = missing["suggestion"]["replacement"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing paste-ready arm skeleton: {missing:#?}"));
+    assert!(
+        skeleton.contains("Succ"),
+        "paste-ready arm skeleton should mention `Succ`: {skeleton}"
+    );
+
+    fixture.write_source(CLEAN_SOURCE);
+    let restored = call_json(&client, "check_crate", json!({})).await;
+    assert_eq!(
+        restored["ok"],
+        Value::Bool(true),
+        "restoring the clean source should pass again: {restored:#?}"
+    );
+
+    let imports = json!(["use du_t3::std::Nat;"]);
+    let normalized = call_json(
+        &client,
+        "normalize",
+        json!({
+            "expr": "Nat::Add::Call<Nat::lit!(2), Nat::lit!(3)>",
+            "imports": imports,
+        }),
+    )
+    .await;
+    assert_eq!(normalized["ok"], Value::Bool(true), "normalize failed: {normalized:#?}");
+    assert!(
+        normalized["normalized"]
+            .as_str()
+            .is_some_and(|text| text.contains("Nat::lit!(5)")),
+        "expected `Nat::lit!(5)` in {normalized:#?}"
+    );
+    assert!(
+        normalized["inferred_type"]
+            .as_str()
+            .is_some_and(|text| text.contains("Nat::AsType")),
+        "expected `Nat::AsType` in {normalized:#?}"
+    );
+
+    let equal = call_json(
+        &client,
+        "check_eq",
+        json!({
+            "lhs": "Nat::Add::Call<Nat::lit!(2), Nat::lit!(3)>",
+            "rhs": "Nat::lit!(5)",
+            "imports": imports,
+        }),
+    )
+    .await;
+    assert_eq!(equal["ok"], Value::Bool(true), "check_eq failed: {equal:#?}");
+    assert_eq!(equal["equal"], Value::Bool(true), "2 + 3 should equal 5: {equal:#?}");
+
+    let unequal = call_json(
+        &client,
+        "check_eq",
+        json!({
+            "lhs": "Nat::lit!(2)",
+            "rhs": "Nat::lit!(3)",
+            "imports": imports,
+        }),
+    )
+    .await;
+    assert_eq!(unequal["ok"], Value::Bool(true), "check_eq failed: {unequal:#?}");
+    assert_eq!(
+        unequal["equal"],
+        Value::Bool(false),
+        "2 should not equal 3: {unequal:#?}"
+    );
+    assert!(
+        unequal["lhs_normalized"]
+            .as_str()
+            .is_some_and(|text| text.contains("Nat::lit!(2)")),
+        "expected normalized lhs in {unequal:#?}"
+    );
+    assert!(
+        unequal["rhs_normalized"]
+            .as_str()
+            .is_some_and(|text| text.contains("Nat::lit!(3)")),
+        "expected normalized rhs in {unequal:#?}"
+    );
+
+    let arms = call_json(&client, "suggest_arms", json!({ "domain": "Vec" })).await;
+    assert!(
+        arms["domain"].as_str().is_some_and(|name| name.ends_with("Vec")),
+        "unexpected Vec domain: {arms:#?}"
+    );
+    let arm_list = arms["arms"].as_array().expect("arm list");
+    for ctor in ["VNil", "VCons"] {
+        assert!(
+            arm_list
+                .iter()
+                .any(|arm| arm.as_str().is_some_and(|text| text.contains(ctor))),
+            "missing `{ctor}` arm in {arms:#?}"
+        );
+    }
+    assert!(
+        arms["indices"]
+            .as_array()
+            .is_some_and(|indices| indices.iter().any(|index| index == "N")),
+        "missing `N` index in {arms:#?}"
+    );
+    assert!(
+        arms["snippet"]
+            .as_str()
+            .is_some_and(|snippet| snippet.contains("N = ...")),
+        "missing ATB `N = ...` hint in {arms:#?}"
+    );
+
+    let double_line = CLEAN_SOURCE
+        .lines()
+        .position(|line| line.contains("Double::Call<K>"))
+        .expect("Double body line")
+        + 1;
+    let goal = call_json(
+        &client,
+        "inspect_goal",
+        json!({
+            "file": fixture.source_path().display().to_string(),
+            "line": double_line,
+            "col": 1,
+        }),
+    )
+    .await;
+    assert!(
+        goal["enclosing_fn"]
+            .as_str()
+            .is_some_and(|name| name.ends_with("Double")),
+        "expected the Double goal in {goal:#?}"
+    );
+    assert!(
+        goal["return_bound"]
+            .as_str()
+            .is_some_and(|bound| bound.contains("Nat::AsTrait")),
+        "expected the Nat return bound in {goal:#?}"
+    );
+    assert!(
+        goal["ambient_bindings"]
+            .as_array()
+            .is_some_and(|bindings| bindings.iter().any(|binding| binding["name"] == "N")),
+        "expected ambient binding `N` in {goal:#?}"
+    );
+
+    client.cancel().await.expect("cancel client");
+    server_task.await.expect("join server task").expect("server ok");
+}
+
+/// Spawn the real `cargo-du-t3` binary and drive it over stdio with the
+/// official `rmcp` child-process transport.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mcp_stdio_child_process_e2e() {
+    let fixture = McpFixture::new("mcp-stdio");
+
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_cargo-du-t3"));
+    command
+        .args(["du-t3", "mcp", "--project-dir"])
+        .arg(fixture.project_dir())
+        .env("CARGO_TARGET_DIR", fixture.target_dir())
+        .env_remove("RUSTC_WORKSPACE_WRAPPER")
+        .env_remove("DU_T3_DRIVER")
+        .env_remove("DU_T3_DRIVER_IMPL")
+        .env_remove("DU_T3_DRIVER_FORCE");
+
+    let transport = TokioChildProcess::new(command).expect("spawn cargo-du-t3");
+    let client = ().serve(transport).await.expect("connect child client");
+
+    let tools = client.list_tools(None).await.expect("list tools");
+    let names: Vec<String> = tools
+        .tools
+        .iter()
+        .map(|tool| tool.name.to_string())
+        .collect();
+    for expected in TOOL_NAMES {
+        assert!(
+            names.iter().any(|name| name == expected),
+            "child server is missing tool `{expected}` in {names:?}"
+        );
+    }
+
+    let program = call_json(&client, "list_program", json!({})).await;
+    assert!(
+        program["zfns"]
+            .as_array()
+            .is_some_and(|zfns| zfns.iter().any(|zfn| {
+                zfn["name"].as_str().is_some_and(|name| name.ends_with("Double"))
+            })),
+        "child server did not list Double: {program:#?}"
+    );
+
+    let checked = call_json(&client, "check_crate", json!({})).await;
+    assert_eq!(
+        checked["ok"],
+        Value::Bool(true),
+        "child server clean check failed: {checked:#?}"
+    );
+
+    let normalized = call_json(
+        &client,
+        "normalize",
+        json!({
+            "expr": "Nat::Add::Call<Nat::lit!(2), Nat::lit!(3)>",
+            "imports": ["use du_t3::std::Nat;"],
+        }),
+    )
+    .await;
+    assert!(
+        normalized["normalized"]
+            .as_str()
+            .is_some_and(|text| text.contains("Nat::lit!(5)")),
+        "child normalize did not reduce to 5: {normalized:#?}"
+    );
+
+    client.cancel().await.expect("cancel child client");
+}
+
+/// Parallel MCP tool calls on the live duplex server must serialize on the
+/// process-wide compiler lock and all succeed without corrupting one another.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mcp_concurrent_tool_calls_serialize() {
+    let fixture = McpFixture::new("mcp-concurrent");
+    let service = WorkspaceService::new(fixture.project_dir().to_path_buf());
+    let server = new_server(service);
+
+    let (server_transport, client_transport) = tokio::io::duplex(8 * 1024 * 1024);
+    let server_task = tokio::spawn(async move {
+        let running = server.serve(server_transport).await?;
+        running.waiting().await?;
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    });
+
+    let client = ().serve(client_transport).await.expect("connect client");
+
+    let warm = call_json(&client, "list_program", json!({})).await;
+    assert_eq!(warm["crate_name"], "mcp_fixture");
+
+    let imports = json!(["use du_t3::std::Nat;"]);
+    let (normalized, equal, checked) = tokio::join!(
+        call_json(
+            &client,
+            "normalize",
+            json!({
+                "expr": "Nat::Add::Call<Nat::lit!(2), Nat::lit!(3)>",
+                "imports": imports,
+            }),
+        ),
+        call_json(
+            &client,
+            "check_eq",
+            json!({
+                "lhs": "Nat::Add::Call<Nat::lit!(2), Nat::lit!(3)>",
+                "rhs": "Nat::lit!(5)",
+                "imports": imports,
+            }),
+        ),
+        call_json(&client, "check_crate", json!({})),
+    );
+
+    assert_eq!(
+        normalized["ok"],
+        Value::Bool(true),
+        "concurrent normalize failed: {normalized:#?}"
+    );
+    assert!(
+        normalized["normalized"]
+            .as_str()
+            .is_some_and(|text| text.contains("Nat::lit!(5)")),
+        "concurrent normalize did not reduce to 5: {normalized:#?}"
+    );
+    assert_eq!(
+        equal["ok"],
+        Value::Bool(true),
+        "concurrent check_eq failed: {equal:#?}"
+    );
+    assert_eq!(
+        equal["equal"],
+        Value::Bool(true),
+        "concurrent check_eq should prove 2 + 3 = 5: {equal:#?}"
+    );
+    assert_eq!(
+        checked["ok"],
+        Value::Bool(true),
+        "concurrent check_crate failed: {checked:#?}"
+    );
+
+    client.cancel().await.expect("cancel client");
+    server_task.await.expect("join server task").expect("server ok");
+}
+
+/// A syntactically valid but unresolvable type expression must come back as a
+/// structured `ok: false` result carrying the captured compiler diagnostic,
+/// never as a success with an `{errors}` placeholder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mcp_normalize_unresolved_type_reports_error() {
+    let fixture = McpFixture::new("mcp-unresolved");
+    let service = WorkspaceService::new(fixture.project_dir().to_path_buf());
+    let server = new_server(service);
+
+    let (server_transport, client_transport) = tokio::io::duplex(8 * 1024 * 1024);
+    let server_task = tokio::spawn(async move {
+        let running = server.serve(server_transport).await?;
+        running.waiting().await?;
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    });
+
+    let client = ().serve(client_transport).await.expect("connect client");
+
+    let normalized = call_json(
+        &client,
+        "normalize",
+        json!({ "expr": "NonExistentDomain::Foo" }),
+    )
+    .await;
+    assert_eq!(
+        normalized["ok"],
+        Value::Bool(false),
+        "unresolved type should not normalize successfully: {normalized:#?}"
+    );
+    assert!(
+        normalized["normalized"].is_null(),
+        "unresolved type must not report a normal form: {normalized:#?}"
+    );
+    assert!(
+        normalized["error"]
+            .as_str()
+            .is_some_and(|error| !error.trim().is_empty()),
+        "unresolved type must carry a compiler diagnostic: {normalized:#?}"
+    );
+
+    client.cancel().await.expect("cancel client");
+    server_task.await.expect("join server task").expect("server ok");
+}

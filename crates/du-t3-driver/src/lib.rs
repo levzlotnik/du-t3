@@ -65,13 +65,38 @@ mod compat;
 #[cfg(feature = "driver")]
 mod emitter;
 #[cfg(feature = "driver")]
+pub mod mcp;
+#[cfg(feature = "driver")]
 mod program;
+#[cfg(feature = "driver")]
+pub mod service;
 
 /// The `rustc -vV` fingerprint this `du-t3-driver` binary was compiled against.
 pub const BUILT_RUSTC_VERSION: &str = match option_env!("DU_T3_RUSTC_VERSION") {
     Some(v) => v,
     None => "unknown",
 };
+
+/// Process-wide serialization lock for every in-process `rustc_driver` pass.
+///
+/// `rustc_driver::run_compiler` mutates process-global compiler state (session
+/// globals, the diagnostic context, and the source map), so two concurrent
+/// passes in one process can corrupt each other. Every entry point that runs
+/// the compiler acquires this lock first.
+#[cfg(feature = "driver")]
+static COMPILER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Acquire the process-wide compiler-pass serialization lock.
+///
+/// A poisoned lock is recovered transparently: the previous holder panicked
+/// while running a compiler pass, but the mutex only guards the invariant
+/// "one `run_compiler` invocation at a time", which a panic cannot violate.
+#[cfg(feature = "driver")]
+pub(crate) fn lock_compiler() -> std::sync::MutexGuard<'static, ()> {
+    COMPILER_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// Execute `du-t3-driver` with the given `rustc`-compatible argument vector.
 ///
@@ -114,8 +139,13 @@ fn detect_sysroot() -> Option<String> {
 ///
 /// Returns `(succeeded, diagnostics)`, where `succeeded` is `true` only when
 /// `rustc_driver` completed without aborting on errors.
+///
+/// The pass holds the crate-private `lock_compiler` guard for its whole
+/// runtime, so concurrent in-process callers serialize instead of racing on
+/// rustc's global state.
 #[cfg(feature = "driver")]
 pub fn run_collecting(args: &[String]) -> (bool, Vec<diag::DttDiagnostic>) {
+    let _compiler = lock_compiler();
     let mut rustc_args = Vec::with_capacity(args.len() + 3);
     rustc_args.push("du-t3-driver".to_string());
     rustc_args.extend_from_slice(args);

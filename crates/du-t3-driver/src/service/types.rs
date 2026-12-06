@@ -1,0 +1,205 @@
+//! Typed, serializable results returned by the in-process analysis service.
+//!
+//! Every type here is plain Rust data (no `rustc_private` handles), so the MCP
+//! server, the Phase 3.4 language server, and direct library callers all share
+//! exactly one result model. The `schemars` derives feed the MCP tool input
+//! schemas; the `serde` derives feed the JSON text payloads.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::diag::DttDiagnostic;
+
+/// A source span attached to a program item.
+pub use crate::diag::SpanInfo;
+
+/// One constructor of a `zenum` domain.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CtorSummary {
+    /// Constructor name.
+    pub name: String,
+    /// Paste-ready match-arm skeleton, for example `Succ<N: Nat::AsTrait> => ...`.
+    pub arm_skeleton: String,
+}
+
+/// One discovered `zenum` domain.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ZenumSummary {
+    /// Fully qualified domain name (for example `fixture::Nat`).
+    pub name: String,
+    /// Declared type parameters.
+    pub params: Vec<String>,
+    /// Declared ATB index names (empty for non-indexed domains).
+    pub indices: Vec<String>,
+    /// Constructors in declaration order.
+    pub ctors: Vec<CtorSummary>,
+    /// Surface span of the domain, when available.
+    pub span: Option<SpanInfo>,
+}
+
+/// One declared record item of a `zstruct`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StructItemSummary {
+    /// Item kind: `"type"`, `"const"`, or `"fn"`.
+    pub kind: String,
+    /// Item name.
+    pub name: String,
+    /// Whether the trait supplies a default body or value.
+    pub has_default: bool,
+}
+
+/// One discovered `zstruct` domain.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ZstructSummary {
+    /// Fully qualified domain name.
+    pub name: String,
+    /// Declared type parameters.
+    pub params: Vec<String>,
+    /// Declared record items.
+    pub items: Vec<StructItemSummary>,
+    /// Whether the domain exposes the object-safe `AsDynTrait` view.
+    pub has_dyn_trait: bool,
+    /// Surface span of the domain, when available.
+    pub span: Option<SpanInfo>,
+}
+
+/// One discovered `decl zfn` signature domain.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DeclZfnSummary {
+    /// Fully qualified signature name.
+    pub name: String,
+    /// Declared type parameters.
+    pub params: Vec<String>,
+    /// The declared return bound, when one is recoverable.
+    pub return_bound: Option<String>,
+    /// Surface span of the signature, when available.
+    pub span: Option<SpanInfo>,
+}
+
+/// One discovered `zfn` or `zfn as Sig`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ZfnSummary {
+    /// Fully qualified function name.
+    pub name: String,
+    /// `"zfn"` for a standalone function, `"zfn_as"` for a signature instance.
+    pub kind: String,
+    /// The signature domain name for a `zfn as Sig`.
+    pub sig_name: Option<String>,
+    /// Declared parameters.
+    pub params: Vec<String>,
+    /// The declared return bound, when one is recoverable.
+    pub return_bound: Option<String>,
+    /// Whether the function owns a `match`.
+    pub is_matching: bool,
+    /// The scrutinee domain name when the function owns a `match`.
+    pub scrut_domain: Option<String>,
+    /// Surface span of the function, when available.
+    pub span: Option<SpanInfo>,
+}
+
+/// The complete DTT program discovered in one crate.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProgramSummary {
+    /// Local crate name.
+    pub crate_name: String,
+    /// Discovered `zenum` domains.
+    pub zenums: Vec<ZenumSummary>,
+    /// Discovered `zstruct` domains.
+    pub zstructs: Vec<ZstructSummary>,
+    /// Discovered `decl zfn` signatures.
+    pub decl_zfns: Vec<DeclZfnSummary>,
+    /// Discovered `zfn` and `zfn as Sig` functions.
+    pub zfns: Vec<ZfnSummary>,
+}
+
+/// The result of checking one crate with all Phase 2A/2B passes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CheckCrateResult {
+    /// Whether the crate passed every DTT check.
+    pub ok: bool,
+    /// Local crate name.
+    pub crate_name: String,
+    /// Structured diagnostics collected during the pass.
+    pub diagnostics: Vec<DttDiagnostic>,
+}
+
+/// The result of normalizing one type-level expression.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NormalizeResult {
+    /// Whether the query ran successfully.
+    pub ok: bool,
+    /// The input expression text.
+    pub input: String,
+    /// The normalized form of the expression, when it reduced.
+    pub normalized: Option<String>,
+    /// The normalized `InferType::Type` of the expression, when it reduced.
+    pub inferred_type: Option<String>,
+    /// A clean error message when the query could not run.
+    pub error: Option<String>,
+}
+
+/// The result of deciding definitional equality between two expressions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CheckEqResult {
+    /// Whether the query ran successfully.
+    pub ok: bool,
+    /// Whether both expressions normalize to the same type.
+    pub equal: bool,
+    /// The left-hand input expression text.
+    pub lhs: String,
+    /// The right-hand input expression text.
+    pub rhs: String,
+    /// The normalized left-hand expression, when it reduced.
+    pub lhs_normalized: Option<String>,
+    /// The normalized right-hand expression, when it reduced.
+    pub rhs_normalized: Option<String>,
+    /// A clean error message when the query could not run.
+    pub error: Option<String>,
+}
+
+/// The result of asking for the arms of a domain.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SuggestArmsResult {
+    /// The fully qualified domain name.
+    pub domain: String,
+    /// ATB index names of an indexed domain.
+    pub indices: Vec<String>,
+    /// A skeleton scrutinee hint.
+    pub scrutinee_hint: Option<String>,
+    /// Paste-ready arm skeletons.
+    pub arms: Vec<String>,
+    /// A complete `match` snippet ready to paste into a `zfn` body.
+    pub snippet: String,
+}
+
+/// One ambient binding visible inside a function body.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AmbientBinding {
+    /// The parameter name.
+    pub name: String,
+    /// The parameter's rendered DTT bound.
+    pub bound: String,
+}
+
+/// The goal context around one cursor position.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct InspectGoalResult {
+    /// The queried file.
+    pub file: String,
+    /// The queried 1-based line.
+    pub line: usize,
+    /// The queried 1-based column.
+    pub col: usize,
+    /// The enclosing top-level `zfn`, when the cursor is inside one.
+    pub enclosing_fn: Option<String>,
+    /// The enclosing function's declared return bound.
+    pub return_bound: Option<String>,
+    /// Ambient parameter bindings.
+    pub ambient_bindings: Vec<AmbientBinding>,
+    /// The nearest scrutinee domain, when the cursor is inside a `match`.
+    pub scrutinee_domain: Option<String>,
+    /// Constructors still missing from the nearest `match`.
+    pub missing_arms: Vec<String>,
+    /// Diagnostics whose span contains the cursor.
+    pub diagnostics_at_cursor: Vec<DttDiagnostic>,
+}

@@ -9,6 +9,8 @@ mod solver;
 mod struct_lits;
 mod termination;
 
+pub(crate) use exhaustiveness::ctor_skeleton;
+
 use rustc_middle::ty::TyCtxt;
 
 use crate::diag::DiagSink;

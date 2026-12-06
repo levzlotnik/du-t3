@@ -29,7 +29,7 @@ fn display_fn_name<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, zfn: &ZfnDef<'
 }
 
 /// Format a paste-ready arm skeleton for a missing `zenum` constructor.
-fn ctor_skeleton(tcx: TyCtxt<'_>, ctor: &CtorDef) -> String {
+pub(crate) fn ctor_skeleton(tcx: TyCtxt<'_>, ctor: &CtorDef) -> String {
     let bounds_owner = ctor.infer_impl.unwrap_or(ctor.def_id);
     let gens = tcx.generics_of(bounds_owner);
     if gens.own_params.is_empty() {

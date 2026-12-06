@@ -4,6 +4,14 @@
 //! `du-t3-driver` shim, so every workspace crate is compiled under the DTT
 //! verification pass without any per-repository configuration. Invoked either
 //! as `cargo-du-t3 <subcmd> ...` or as `cargo du-t3 <subcmd> ...`.
+//!
+//! With `--features driver`, the same binary also hosts the in-process stdio
+//! MCP server (`cargo du-t3 mcp`), which links `rustc_driver` directly.
+
+#![cfg_attr(feature = "driver", feature(rustc_private))]
+
+#[cfg(feature = "driver")]
+extern crate rustc_driver;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -53,13 +61,68 @@ fn help_text(program: &str) -> String {
          \x20 clippy   Run `cargo clippy` under du-t3-driver\n\
          \x20 doc      Run `cargo doc` under du-t3-driver\n\
          \x20 run      Run `cargo run` under du-t3-driver\n\
-         \x20 mcp      DTT MCP server (arrives in Phase 3.3)\n\
+         \x20 mcp      Run the DTT MCP server: mcp [--project-dir <dir>]\n\
          \x20 lsp      DTT language server (arrives in Phase 3.4)\n\
          \n\
          Use `cargo du-t3 <subcommand>` to run it as a Cargo subcommand.",
         version = env!("CARGO_PKG_VERSION"),
         program = program
     )
+}
+
+/// Parse `mcp [--project-dir <dir> | --project-dir=<dir>]`.
+fn parse_project_dir(rest: &[String]) -> Result<PathBuf, String> {
+    let mut project_dir = PathBuf::from(".");
+    let mut index = 0;
+    while index < rest.len() {
+        let arg = &rest[index];
+        if let Some(value) = arg.strip_prefix("--project-dir=") {
+            if value.is_empty() {
+                return Err("`--project-dir` needs a directory".to_string());
+            }
+            project_dir = PathBuf::from(value);
+        } else if arg == "--project-dir" {
+            index += 1;
+            let Some(value) = rest.get(index) else {
+                return Err("`--project-dir` needs a directory".to_string());
+            };
+            project_dir = PathBuf::from(value);
+        } else {
+            return Err(format!("unknown `mcp` argument `{arg}`"));
+        }
+        index += 1;
+    }
+    Ok(project_dir)
+}
+
+/// Run the in-process stdio MCP server.
+fn run_mcp(rest: &[String]) -> ExitCode {
+    let project_dir = match parse_project_dir(rest) {
+        Ok(dir) => dir,
+        Err(message) => {
+            eprintln!("[dtt] {message}");
+            return ExitCode::from(2);
+        }
+    };
+    #[cfg(feature = "driver")]
+    {
+        match du_t3_driver::mcp::run_stdio_blocking(project_dir) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("[dtt] MCP server error: {message}");
+                ExitCode::from(1)
+            }
+        }
+    }
+    #[cfg(not(feature = "driver"))]
+    {
+        eprintln!(
+            "[dtt] `cargo du-t3 mcp` requires the driver feature (project: {}).\n\
+             [dtt] rebuild with: cargo build -p du-t3-driver --features driver --bin cargo-du-t3",
+            project_dir.display()
+        );
+        ExitCode::from(2)
+    }
 }
 
 /// Forward `<subcmd> [rest...]` to Cargo with the DTT wrapper installed.
@@ -106,10 +169,7 @@ fn main() -> ExitCode {
             println!("cargo-du-t3 {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        "mcp" => {
-            eprintln!("[dtt] `cargo du-t3 mcp` will arrive in Phase 3.3; it is not available yet.");
-            ExitCode::from(2)
-        }
+        "mcp" => run_mcp(&rest[1..]),
         "lsp" => {
             eprintln!("[dtt] `cargo du-t3 lsp` will arrive in Phase 3.4; it is not available yet.");
             ExitCode::from(2)

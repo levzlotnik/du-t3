@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 /// Severity of a DTT diagnostic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
     /// A hard error that prevents the crate from compiling.
@@ -29,6 +30,7 @@ pub enum Severity {
 
 /// The DTT failure mode a diagnostic represents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DiagKind {
     /// A `match` is missing one or more constructor arms.
@@ -69,6 +71,7 @@ pub enum DiagKind {
 
 /// A 1-based source span (both start and end positions are 1-based).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 pub struct SpanInfo {
     /// Source file path exactly as rustc reports it (remapped when configured).
     pub file: String,
@@ -84,6 +87,7 @@ pub struct SpanInfo {
 
 /// A paste-ready replacement the caller can apply at the diagnostic's span.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 pub struct Suggestion {
     /// Human-readable description of what the replacement does.
     pub label: String,
@@ -93,6 +97,7 @@ pub struct Suggestion {
 
 /// One structured DTT diagnostic.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 pub struct DttDiagnostic {
     /// The DTT failure mode.
     pub kind: DiagKind,
@@ -201,25 +206,29 @@ impl DiagSink {
 
     /// Append a diagnostic to the in-memory buffer.
     pub fn push(&self, diag: DttDiagnostic) {
-        if let Ok(mut diags) = self.diags.lock() {
-            diags.push(diag);
-        }
+        let mut diags = self
+            .diags
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        diags.push(diag);
     }
 
     /// Return a clone of every diagnostic pushed so far.
     pub fn snapshot(&self) -> Vec<DttDiagnostic> {
-        match self.diags.lock() {
-            Ok(diags) => diags.clone(),
-            Err(_) => Vec::new(),
-        }
+        let diags = self
+            .diags
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        diags.clone()
     }
 
     /// Drain every diagnostic pushed so far, leaving the sink empty.
     pub fn take(&self) -> Vec<DttDiagnostic> {
-        match self.diags.lock() {
-            Ok(mut diags) => std::mem::take(&mut *diags),
-            Err(_) => Vec::new(),
-        }
+        let mut diags = self
+            .diags
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::mem::take(&mut *diags)
     }
 }
 
