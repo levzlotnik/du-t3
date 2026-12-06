@@ -140,7 +140,8 @@ Make `du-t3` turnkey for both Nix and non-Nix Rust developers and effortless to 
 - Teach the `du-t3-driver` shim to inspect active `rustc -vV` against `BUILT_RUSTC_VERSION` and dispatch to a matching versioned `du-t3-driver-impl` (or print an actionable one-line install hint).
 
 ### 5.3 Binary Distribution, Nix Flake & Agent Setup UX
-- **Non-Nix Rust users**: GitHub Actions release matrix building precompiled tarballs across target triples and recent stable `rustc` versions, wired to `[package.metadata.binstall]` so `cargo binstall du-t3-driver` installs `cargo-du-t3`, `du-t3-driver`, and `du-t3-driver-impl` in one command.
+- **Target platforms**: library crates (`du-t3`, `du-t3-core`, `du-t3-macros`, `du-t3-builtins`, `du-t3-std`) are 100% stable pure Rust; `du-t3-driver` / `cargo-du-t3` target **Linux and macOS (Unix only — no Windows support)**.
+- **Non-Nix Rust users**: GitHub Actions release matrix building precompiled tarballs across Linux/macOS targets and recent stable `rustc` versions, wired to `[package.metadata.binstall]` so `cargo binstall du-t3-driver` installs `cargo-du-t3`, `du-t3-driver`, and `du-t3-driver-impl` in one command.
 - **Nix users**: Repo-root `flake.nix` pinning exact `rustc` + `rustc-dev` + `rust-src` + glibc rpath (`packages.default` + `devShells.default`) for zero-friction hermetic builds and downstream flake consumption.
 - **Turnkey MCP / LSP docs**: Copy-paste Claude Code, OpenCode, VS Code, and Neovim configs (`cargo du-t3 mcp --project-dir .` and `cargo du-t3 lsp`).
 
@@ -157,6 +158,13 @@ Make compile-time strings, chars, and numeric literals feel completely native in
   - `"abc"_T` → `::du_t3::std::TStr::lit!("abc")` (string literals)
   - `'a'_T`, `true_T`, `false_T` (char / bool literals)
   - Plus `pretty.rs` folding `TNat` / `TStr` back into `2_T` / `"abc"_T` (or `lit!`) in diagnostics, MCP, and LSP.
+
+---
+
+## Open Design Explorations (Future / Next Canvas)
+- **Eliminator-driven `zfn` / GAT `Eval` & real `Matcher` computation**: revisit whether `zfn` matching can actually run through `HasElim::Elim<Matcher>` / GAT `Eval::Compute<Input>` rather than filling `Matcher` with `Unit::Tt` as a side-channel witness only.
+- **`#[zderive(...)]` ABI**: module-attached `Dom::zderive!(@zenum ... / @zstruct ...)` macro protocol so domains like `BEq` or `Reify` can implement derives directly inside `impl BEq { pub macro_rules! zderive { ... } }`.
+- **Higher-order function ergonomics**: specialized `zfn as Sig<Args...>` or macro-generated mappers (`TList::define_map!`) alongside `TFn`.
 
 ---
 

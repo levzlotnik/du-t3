@@ -13,15 +13,15 @@ field bound / projection mismatch, `E0119` = determinism, `E0603` = seal
 privacy, `E0275` = recursive bound overflow preemption).
 
 Design canon (read before nontrivial work):
-- `docs/kernel.md` — minimal kernel (`crates/du-t3`), uniform `{formation, intro, elim, conv}` ABI, and pure-Rust module shapes.
+- `docs/kernel.md` — minimal kernel (`crates/du-t3-core`, re-exported by `crates/du-t3`), uniform `{formation, intro, elim, conv}` ABI, and pure-Rust module shapes.
 - `docs/zenum.md`, `docs/zstruct.md`, `docs/zfn.md` — surface syntax, emissions, and worked examples for each construct.
-- `docs/userspace.md` — application patterns (typestates, trait-level environments, runtime `const`/`fn`, cross-crate `zfn as`).
-- `docs/macro_edsl.md` — `crates/du-t3-macros` compiler stages and type pipeline.
-- `docs/driver.md` — `crates/du-t3-driver` proactive `rustc_driver` pass (`Program<'tcx>`, Phase 2A/2B checks, `DttEmitter`, `RUSTC_WORKSPACE_WRAPPER`).
+- `docs/userspace.md` — application patterns (typestates, trait-level environments, runtime `const`/`fn`, `AsDynTrait`, cross-crate `zfn as`).
+- `docs/macro_edsl.md` — `crates/du-t3-macros` 51-module compiler stages and type pipeline.
+- `docs/driver.md` — `crates/du-t3-driver` proactive `rustc_driver` pass (`Program<'tcx>`, Phase 2A/2B checks, `pretty.rs`, `diag.rs`, `DttEmitter`, `du-t3-driver` shim, `cargo-du-t3`, in-process `service/`, `rmcp` MCP, `lsp-server` LSP).
 - `DESIGN.md` — concise architectural overview.
 - `DIAGNOSTICS.md` — the DTT failure-mode ↔ rustc-code map backed by live
   failing fixtures.
-- `ROADMAP.md` — the phased plan (Step 0 is the `du-t3` rebrand and facade).
+- `ROADMAP.md` — the phased plan (Steps 0–4 done; §2.2 parked; Phases 5–6 ahead).
 
 ## Design discipline: consult Lean 4 / Agda
 
@@ -50,34 +50,54 @@ Plain `cargo`/`rustc` inside the repo resolve to 1.99.1 with no overrides.
 
 ## Crate layout (dependency order)
 
-- `crates/du-t3` (lib `du_t3`) — the single user-facing facade. It holds the
-  minimal hand-written kernel (`Type`, `InferType`, `TypeCheck<T>`,
-  `AssertEq<Rhs>`, uniform `pub mod Unit` and `pub mod Void`
-  (`Void::Absurd`), self-hosted `pub mod Dtt` (`MetaKind`, `Meta`, `IsDtt`,
-  `IsDttTerm`), `pub mod prelude`, and regression teeth in `src/teeth.rs`);
-  the kernel is never macro-emitted. It re-exports
-  `pub use du_t3_macros::program;` and exports the `du_t3::setup!()` macro.
+- `crates/du-t3-core` (lib `du_t3_core`) — the minimal hand-written kernel
+  (`Type`, `InferType`, `TypeCheck<T>`, `AssertEq<Rhs>`, uniform `pub mod Unit`
+  and `pub mod Void` (`Void::Absurd`), self-hosted `pub mod Dtt` (`MetaKind`,
+  `Meta`, `IsDtt`, `IsDttTerm`), `pub mod prelude`, and regression teeth in
+  `src/teeth.rs`); zero dependencies, never macro-emitted.
 - `crates/du-t3-macros` (lib `du_t3_macros`) — the `program!` proc-macro behind
-  `du_t3::program!`. Modular pipeline: `parse/` (tokens → `syntax/`) →
-  `analyze/` + `emit/` (AST → tokens); `convention.rs` pins the ABI vocabulary,
+  `du_t3::program!`. 51 focused modules across `tokens.rs`, `syntax/`, `parse/`,
+  `analyze/`, `emit/{domain,zfn}/`; `convention.rs` pins the ABI vocabulary,
   `diagnostics.rs` emits spanned `compile_error!`s. Uses `proc-macro2` and
   `quote` only — **never `syn`**. No hard dependency on `du-t3` (it mints
   tokens relying on `du_t3::prelude::*` in user scope; `du-t3` is only a
   dev-dependency used by its doctests).
+- `crates/du-t3-builtins` (lib `du_t3_builtins`) — proc-macro builtins
+  (`builtin_nat_lit!`, `builtin_fin_lit!`; `proc-macro2` + `quote` only, no
+  `syn`).
+- `crates/du-t3-std` (lib `du_t3_std`) — practical, computation-focused
+  standard library written in `du_t3::program!` (`TBool`, `TNat`, `TOrdering`,
+  `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn`, `$crate`-relative
+  `lit!` macros, const `Reify` helpers). Uniform `T*` prefix guarantees
+  `use du_t3::std::*;` never shadows Rust's prelude `Vec`/`Option`/`Result`.
+- `crates/du-t3` (lib `du_t3`) — the single user-facing facade. Re-exports
+  `du_t3_core::*`, `du_t3_macros::program`, `du_t3_builtins::*`, and
+  `du_t3_std` as `du_t3::std` (behind default `std` feature); defines
+  `du_t3::setup!()` and opt-in `require-driver` feature.
 - `crates/du-t3-corpus` (lib `du_t3_corpus`, `publish = false`) — validated
   end-to-end corpus of **passing** compilations (`src/lib.rs` split
   `du_t3::program!` blocks + cross-crate `tests/pass.rs`) and **failing**
   compilations (`tests/fail.rs` compiling every fixture in `tests/ui/*.rs`
-  against the freshly built workspace crates and asserting exact rustc error
-  codes and diagnostic substrings). Depends on `du-t3` alone.
-- `crates/du-t3-driver` (lib `du_t3_driver`, bin `du-t3-driver`) — proactive
-  `rustc_driver` compiler pass (gated behind `--features driver`, version-locked
-  to 1.99.1 via `src/compat.rs`). Hooks `Callbacks::after_expansion` to collect
-  `Program<'tcx>` via `Dtt::IsDtt` (the kernel crate is discovered at runtime
-  by its crate name `du_t3`), enforce closed-world invariants + preempt solver
-  noise before `analysis`, and wraps rustc's emitter (`DttEmitter`) for Phase 3
-  userspace errors. Integrates with Cargo via `RUSTC_WORKSPACE_WRAPPER` and
-  injects `--cfg du_t3_driver`.
+  against freshly built workspace crates and asserting exact rustc error codes
+  and diagnostic substrings). Depends on `du-t3` alone.
+- `crates/du-t3-driver` (lib `du_t3_driver`, bins `du-t3-driver`,
+  `du-t3-driver-impl`, `cargo-du-t3`; Linux/macOS Unix target) — proactive
+  `rustc_driver` verification pass and interactive DX stack (`--features driver`
+  for `rustc_private` + `rmcp` + `lsp-server`, version-locked to 1.99.1 via
+  `src/compat.rs`).
+  - `du-t3-driver`: thin, zero-`rustc_private` `RUSTC_WORKSPACE_WRAPPER` shim
+    (`exec`s real `rustc` on probes / proc-macros / non-`du-t3` crates; `exec`s
+    `du-t3-driver-impl` with `--cfg du_t3_driver` on `du-t3` crates).
+  - `du-t3-driver-impl`: runs `Program<'tcx>` (`program/{mod,types,collect}.rs`),
+    Phase 2A/2B checks, `pretty.rs`, in-memory `diag.rs`, and `DttEmitter`.
+  - `cargo-du-t3`: CLI (`check`, `test`, `build`, `clippy`, `doc`, `run`,
+    `mcp --project-dir <dir>`, `lsp [--project-dir <dir>]`). `mcp` (`rmcp` v3)
+    and `lsp` (`lsp-server` + `lsp-types`) call `du_t3_driver::service::WorkspaceService`
+    directly in-process on 16 MB worker threads under `COMPILER_LOCK` (zero
+    subprocess JSON IPC, zero temp files).
+- `examples/{tensor,protocol,bytecode,registry}` (`publish = false`) — four
+  end-to-end flagship showcase crates depending solely on `du-t3`, verified
+  under both plain stable `cargo test` and `du-t3-driver`.
 
 ## Scratch probes (`semantics_probes/`)
 
@@ -88,15 +108,27 @@ Plain `cargo`/`rustc` inside the repo resolve to 1.99.1 with no overrides.
 
 ## Testing structure
 
-- `crates/du-t3`: compile-time assertions and unit tests in `src/teeth.rs`, plus
-  facade doctests exercising `du_t3::setup!()` and `du_t3::program!`.
-- `crates/du-t3-macros`: thin `lib.rs` doctests (empty invocation, smoke test,
-  and parse `compile_fail` cases) — no internal unit/golden test modules.
-- `crates/du-t3-corpus`: full end-to-end passing suite (`tests/pass.rs`) and
-  21-fixture failing suite (`tests/fail.rs` + `tests/ui/*.rs`).
-- `crates/du-t3-driver`: E2E suite (`tests/driver.rs`, `--features driver`)
-  driving the binary directly and through the `RUSTC_WORKSPACE_WRAPPER`
-  protocol.
+Run the four verification checks in this order (so `du-t3-driver`'s artifact
+lookup sees the default-features `libdu_t3.rlib`):
+1. `cargo test -p du-t3 --no-default-features`
+2. `cargo test --workspace`
+3. `cargo doc --no-deps --workspace`
+4. `RUSTC_BOOTSTRAP=1 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc cargo test -p du-t3-driver --features driver`
+
+- **Layer 1 (`crates/du-t3-core`, `crates/du-t3-macros`, `crates/du-t3`)**:
+  compile-time assertions and negative teeth in `crates/du-t3-core/src/teeth.rs`,
+  `du-t3-macros` doctests, and `du-t3` facade doctests (with and without `std`).
+- **Layer 2 (`crates/du-t3-corpus`, `crates/du-t3-std`, `examples/*`)**:
+  passing corpus (`tests/pass.rs`), 45-fixture failing UI suite (`tests/fail.rs`
+  + `tests/ui/*.rs`), stdlib integration tests (`std_{pass,collections_pass,interop_pass,reify_pass}.rs`),
+  and the 4 flagship showcase crates (runtime tests + `compile_fail` doctests).
+- **Layer 3 (`crates/du-t3-driver/tests/driver.rs`, `tests/snapshots/*.stderr`)**:
+  driver E2E tests, shim passthrough & `cargo-du-t3` CLI checks, in-process
+  `run_collecting` tests, showcase driver checks, and 5 blessed `.stderr` snapshots.
+- **Layer 4 (`crates/du-t3-driver/tests/{mcp,lsp}.rs`, `--features driver`)**:
+  in-process (`tokio::io::duplex`, `lsp_server::Connection::memory()`) and
+  black-box stdio child-process (`TokioChildProcess`, `Content-Length:`) tests
+  against `cargo-du-t3 mcp` and `cargo-du-t3 lsp`.
 
 ## Conventions that are easy to get wrong
 

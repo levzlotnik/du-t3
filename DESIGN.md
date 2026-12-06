@@ -64,8 +64,12 @@ The facade `crates/du-t3` adds no kernel code of its own:
 - `pub use du_t3_core::*;` — the kernel, under its `du_t3::` paths.
 - `pub use du_t3_builtins::{builtin_fin_lit, builtin_nat_lit};` — the builtin
   Peano literal proc-macros of `crates/du-t3-builtins` (§4.6).
+- `pub use du_t3_std as std;` (behind the default `std` feature) — the
+  `T*`-prefixed practical standard library (`TBool`, `TNat`, `TOrdering`,
+  `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn`).
 - `pub use du_t3_macros::program;` — the surface-syntax entry point, and
-  `du_t3::setup!()` — the one-line prelude import.
+  `du_t3::setup!()` — the one-line prelude import (plus opt-in `require-driver`
+  feature checking `cfg(du_t3_driver)` in user crates).
 
 ---
 
@@ -278,21 +282,34 @@ or `zstruct` merges into that domain's `pub mod Dom`, in declaration order:
 `du_t3::builtin_fin_lit!`) expands Peano literals syntactically:
 `builtin_nat_lit!(n, Zero, Succ)` yields `n` layers of `Succ`, and
 `builtin_fin_lit!(i below n, FZero, FSucc, Zero, Succ)` yields the `i`-th
-element of `Fin<Succ^n(Zero)>` (rejecting `i >= n`). Wrapped in a
-module-attached macro they give `Nat::lit!(4)` and `Fin::lit!(2 below 5)`.
+element of `TFin<Succ^n(Zero)>` (rejecting `i >= n`). Wrapped in a
+module-attached macro in `du_t3::std`, they give `TNat::lit!(4)` and
+`TFin::lit!(2 below 5)`.
 
 ---
 
 ## 5. `du-t3-driver` Architecture
 
 `crates/du-t3-driver` (`rustc_driver` pass gated behind `--features driver`,
-version-locked to `rustc 1.99.1`) plugs into regular Cargo builds via
-`RUSTC_WORKSPACE_WRAPPER`, collects `Program<'tcx>` via `tcx.all_impls(Dtt::IsDtt)`
-in `Callbacks::after_expansion`, enforces closed-world invariants (closed
-`InferType`, strict arm bounds, Size-Change Termination) and preempts noisy
-trait-solver errors (`E0046`, `E0119`, `E0271`/`E0284`, `E0275` on recursive
-`let` bounds) before `analysis` runs, and wraps rustc's emitter (`DttEmitter`)
-for remaining userspace diagnostics. See [`docs/driver.md`](docs/driver.md).
+version-locked to `rustc 1.99.1`, Linux/macOS Unix target) provides both
+build-time verification and interactive IDE/agent tooling from one library:
+
+- **`du-t3-driver` shim + `du-t3-driver-impl` + `cargo-du-t3`**: a zero-`rustc_private`
+  `RUSTC_WORKSPACE_WRAPPER` shim `exec`s real `rustc` on probes, proc-macros,
+  and non-`du-t3` crates, and dispatches `du-t3` crates to `du-t3-driver-impl`
+  with `--cfg du_t3_driver`. `cargo-du-t3` exposes `cargo du-t3 check|test|build|mcp|lsp`.
+- **Proactive compiler pass (`program/`, `checks/`, `pretty.rs`, `diag.rs`, `emitter.rs`)**:
+  collects `Program<'tcx>` via `tcx.all_impls(Dtt::IsDtt)` in
+  `Callbacks::after_expansion`, enforces closed-world invariants (closed
+  `InferType`, strict arm bounds, explicit ATB index bindings, Size-Change
+  Termination with cycle traces), preempts noisy trait-solver errors before
+  `analysis`, and renders surface DTT terms (`pretty.rs`) into both `[dtt]`
+  stderr output and pure in-memory `DttDiagnostic` structs.
+- **In-process `service/` + official `rmcp` MCP + `lsp-server` LSP**:
+  `WorkspaceService` runs `rustc_driver` on fresh 16 MB worker threads under a
+  process-wide `COMPILER_LOCK` with in-memory `FileLoader` overlays (zero
+  subprocess JSON IPC, zero temp files), backing `cargo du-t3 mcp --project-dir .`
+  and `cargo du-t3 lsp`. See [`docs/driver.md`](docs/driver.md).
 
 ---
 
