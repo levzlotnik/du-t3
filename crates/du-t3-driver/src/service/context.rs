@@ -256,7 +256,7 @@ pub(crate) fn resolve(project_dir: &Path, package: Option<&str>) -> Result<Crate
         &package_info,
         &deps,
         &deps_dir,
-        &manifest,
+        &lock_path,
         &project_dir,
         offline,
     )?;
@@ -623,7 +623,7 @@ fn ensure_dependencies(
     package: &PackageInfo,
     deps: &[DepInfo],
     deps_dir: &Path,
-    manifest: &Path,
+    lock_path: &Path,
     project_dir: &Path,
     offline: bool,
 ) -> Result<BTreeMap<String, PathBuf>, String> {
@@ -649,15 +649,12 @@ fn ensure_dependencies(
         return Ok(artifacts);
     }
 
-    let manifest_newer = match (FileStamp::read(manifest), oldest_artifact) {
+    let manifest_newer = match (FileStamp::read(&package.manifest_path), oldest_artifact) {
         (Some(stamp), Some(oldest)) => stamp.modified.is_some_and(|modified| modified > oldest),
         (Some(_), None) => true,
         _ => true,
     };
-    let lock_newer = package
-        .manifest_path
-        .parent()
-        .and_then(|dir| FileStamp::read(&dir.join("Cargo.lock")))
+    let lock_newer = FileStamp::read(lock_path)
         .zip(oldest_artifact)
         .is_some_and(|(stamp, oldest)| stamp.modified.is_some_and(|modified| modified > oldest));
 

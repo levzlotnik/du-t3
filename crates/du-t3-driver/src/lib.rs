@@ -22,13 +22,24 @@
 //! - **`diag`**: the `rustc_private`-free structured `DttDiagnostic` data model
 //!   and thread-safe in-memory [`diag::DiagSink`] shared by the in-process
 //!   service layer, MCP, and LSP (no subprocess and no temporary JSON files).
+//! - **`service`**: the in-process Rust API (`service::WorkspaceService`)
+//!   that resolves a Cargo package, runs the collector/checks on fresh worker
+//!   threads, caches analyses by source fingerprint, and returns typed Rust
+//!   values (including hover and inlay-hint data).
+//! - **`mcp`**: the official `rmcp` Model Context Protocol server wrapping the
+//!   service.
+//! - **`lsp`**: the official `lsp-server` + `lsp-types` language server
+//!   wrapping the service (diagnostics, hover, inlay hints, quick fixes).
 //!
-//! Two entry points exist for the `driver`-gated compiler pass:
-//! - `run` executes `rustc` on the current process and prints to stderr (the
-//!   `du-t3-driver-impl` CLI).
+//! Three entry points exist for the `driver`-gated compiler pass:
+//! - `run` and `run_passthrough` are single-shot CLI entry points: they run
+//!   `rustc` on the current process (the `du-t3-driver-impl` CLI and the
+//!   Cargo passthrough path) and must not be called concurrently with an
+//!   in-process service pass.
 //! - `run_collecting` runs `rustc_driver` on a fresh worker thread with a
 //!   silent emitter and returns the structured diagnostics directly as typed
-//!   Rust values, so library callers never spawn a subprocess.
+//!   Rust values, so library callers never spawn a subprocess. It holds the
+//!   `lock_compiler` guard for its whole runtime.
 
 #![cfg_attr(feature = "driver", feature(rustc_private))]
 
@@ -65,6 +76,8 @@ mod compat;
 #[cfg(feature = "driver")]
 mod emitter;
 #[cfg(feature = "driver")]
+pub mod lsp;
+#[cfg(feature = "driver")]
 pub mod mcp;
 #[cfg(feature = "driver")]
 mod program;
@@ -81,8 +94,11 @@ pub const BUILT_RUSTC_VERSION: &str = match option_env!("DU_T3_RUSTC_VERSION") {
 ///
 /// `rustc_driver::run_compiler` mutates process-global compiler state (session
 /// globals, the diagnostic context, and the source map), so two concurrent
-/// passes in one process can corrupt each other. Every entry point that runs
-/// the compiler acquires this lock first.
+/// passes in one process can corrupt each other. Every in-process pass —
+/// `run_collecting`, the service's `analyze_crate` / `normalize` / `check_eq`
+/// queries, and their MCP/LSP callers — acquires this lock first. The
+/// single-shot `run` / `run_passthrough` CLI entry points own the process for
+/// their whole lifetime and are never invoked alongside a service query.
 #[cfg(feature = "driver")]
 static COMPILER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

@@ -8,7 +8,13 @@ name = "du_t3_driver"
 
 [features]
 default = []
-driver = ["dep:rmcp", "dep:tokio", "dep:schemars"]
+driver = [
+    "dep:rmcp",
+    "dep:tokio",
+    "dep:schemars",
+    "dep:lsp-server",
+    "dep:lsp-types",
+]
 
 [[bin]]
 name = "du-t3-driver"
@@ -29,6 +35,8 @@ serde_json = "1"
 rmcp = { version = "3", default-features = false, features = ["server", "macros", "transport-io", "schemars", "client", "transport-child-process", "transport-async-rw"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "sync", "process"], optional = true }
 schemars = { version = "1", optional = true }
+lsp-server = { version = "0.7", optional = true }
+lsp-types = { version = "0.97", optional = true }
 
 [dev-dependencies]
 du-t3 = { path = "../du-t3" }

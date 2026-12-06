@@ -1,4 +1,4 @@
-# `du-t3-driver` — Proactive Compiler Pass & Diagnostics
+# `du-t3-driver` — Proactive Compiler Pass, Service, MCP & LSP
 
 `crates/du-t3-driver` is a single-pass `rustc_driver` compiler wrapper linked
 against `rustc_private` (version-locked to the repo pin, **rustc 1.99.1**,
@@ -9,6 +9,13 @@ invariants and proactive surface diagnostics *before* rustc's `analysis` pass
 runs, and wraps rustc's diagnostic emitter (`DttEmitter`) for remaining
 userspace errors.
 
+The crate is also a **library-first** analysis engine: `du_t3_driver::service`
+runs the compiler pass in-process on worker threads and returns typed Rust
+structs straight from RAM. The official `rmcp` MCP server (`mcp.rs`) and the
+official `lsp-server` + `lsp-types` language server (`lsp.rs`) both wrap that
+service with direct Rust function calls — no subprocess JSON IPC and no
+temporary JSON files.
+
 ---
 
 ## 1. Compilation Lifecycle & Integration
@@ -17,9 +24,13 @@ userspace errors.
   cargo check / build / test  (with RUSTC_WORKSPACE_WRAPPER=du-t3-driver)
         │
         ▼
-  du-t3-driver main.rs
-  ├── Strips Cargo's wrapped `rustc` arg when invoked as workspace wrapper
+  du-t3-driver shim (src/bin/du_t3_driver.rs — zero rustc_private)
+  ├── Strips Cargo's wrapped `rustc` argument
   ├── Passes `-vV`, `--print`, proc-macros, and build scripts straight through
+  └── Dispatches DTT compilations to `du-t3-driver-impl`
+        │
+        ▼
+  du-t3-driver-impl (src/bin/du_t3_driver_impl.rs — rustc_private)
   ├── Auto-detects `--sysroot` if omitted and injects `--cfg du_t3_driver`
   └── Runs `rustc_driver::run_compiler` with `DttCallbacks`
         │
@@ -28,7 +39,7 @@ userspace errors.
         ▼
   Callbacks::after_expansion(tcx)
         │
-        ├── Phase 1 — Eager Collection (`Program::collect`)
+        ├── Phase 1 — Eager Collection (`program/`)
         │     Single `tcx.all_impls(du_t3_core::Dtt::IsDtt)` query discovers every
         │     local + upstream `zenum`, `zstruct`, `decl zfn`, and `zfn`
         │     (including associated `zfn`s nested inside `impl Dom { ... }`)
@@ -56,6 +67,11 @@ userspace errors.
                (appends `[dtt]` context notes on userspace `AssertEq`,
                 external call mismatches, and `E0603` private `seal` errors)
 ```
+
+The `du-t3` facade's opt-in **`require-driver`** feature is independent of the
+driver's own `driver` Cargo feature: `setup!()` refuses to compile unless
+`--cfg du_t3_driver` is set (the shim injects it), so a crate that opts in can
+never silently build without the verification pass.
 
 ---
 
@@ -122,29 +138,74 @@ rejected in Phase 2A. Diagnostics name a nested function by its path
 
 ```text
 crates/du-t3-driver/
-├── build.rs                 Records `rustc -vV` (`DU_T3_RUSTC_VERSION`) & sysroot rpath
+├── build.rs                    Records `rustc -vV` (`DU_T3_RUSTC_VERSION`) & sysroot rpath
 └── src/
-    ├── lib.rs               `rustc_private` externs, `run`, `run_passthrough`
-    ├── main.rs              Direct + `RUSTC_WORKSPACE_WRAPPER` CLI, `--cfg du_t3_driver`
-    ├── compat.rs            Single version-isolated boundary wrapping `rustc_*` APIs
-    ├── callbacks.rs         `DttCallbacks` (`config` + `after_expansion`)
-    ├── program.rs           Phase 1: `Program<'tcx>` eager collector
-    ├── emitter.rs           Phase 3: `DttEmitter` wrapper
-    └── checks/
-        ├── mod.rs           Phase 2A → Phase 2B orchestrator
-        ├── exhaustiveness.rs  Check 1: missing arms (with skeletons) & duplicates
-        ├── arm_bounds.rs      Check 2: constructor membership & strict arm bounds
-        ├── struct_lits.rs     Check 3: incomplete `zstruct` literals
-        ├── closed_world.rs    Check 4: closed `InferType` & sealed `Gate`
-        ├── termination.rs     Check 5: Size-Change Termination (SCT)
-        └── solver.rs          Phase 2B (Checks 6–9): targeted `InfCx` checks
+    ├── lib.rs                  `rustc_private` externs, `run`, `run_passthrough`,
+    │                           `run_collecting`, `COMPILER_LOCK`
+    ├── bin/
+    │   ├── du_t3_driver.rs     Thin std-only `RUSTC_WORKSPACE_WRAPPER` shim
+    │   ├── du_t3_driver_impl.rs `rustc_private` direct driver CLI (feature-gated)
+    │   └── cargo_du_t3.rs      `cargo du-t3 check/test/build/mcp/lsp`
+    ├── compat.rs               Single version-isolated boundary wrapping `rustc_*` APIs
+    ├── callbacks.rs            `DttCallbacks` (`config` + `after_expansion`)
+    ├── program/
+    │   ├── mod.rs              `Program<'tcx>` container
+    │   ├── collect.rs          Phase 1 eager collector
+    │   └── types.rs            `Domain`, `ZfnDef`, `ComputeBlockDef`, ...
+    ├── checks/
+    │   ├── mod.rs              Phase 2A → Phase 2B orchestrator
+    │   ├── exhaustiveness.rs   Check 1: missing arms (with skeletons) & duplicates
+    │   ├── arm_bounds.rs       Check 2: constructor membership & strict arm bounds
+    │   ├── struct_lits.rs      Check 3: incomplete `zstruct` literals
+    │   ├── closed_world.rs     Check 4: closed `InferType` & sealed `Gate`
+    │   ├── termination.rs      Check 5: Size-Change Termination (SCT)
+    │   └── solver.rs           Phase 2B (Checks 6–9): targeted `InfCx` checks
+    ├── emitter.rs              Phase 3: `DttEmitter` wrapper
+    ├── pretty.rs               Shared DTT term printer (string + `Ty<'tcx>`)
+    ├── diag.rs                 Structured `DttDiagnostic` + in-memory `DiagSink`
+    ├── service/
+    │   ├── mod.rs              `WorkspaceService` (cache, overlays, hover, inlay hints)
+    │   ├── context.rs          Cargo metadata → exact `rustc` argument vector
+    │   ├── query.rs            In-process `analyze` / `normalize` / `check_eq` passes
+    │   └── types.rs            Typed, serializable result model
+    ├── mcp.rs                  Official `rmcp` server wrapping `WorkspaceService`
+    └── lsp.rs                  Official `lsp-server`/`lsp-types` server wrapping it
 ```
 
 All version-sensitive `rustc_private` calls (`impl_trait_ref`, `type_of`,
 `clauses_of`, `item_bounds`, `Unnormalized`, `LocalModId`, `ObligationCtxt`,
-`AnnotateSnippetEmitter`) are isolated in `src/compat.rs`, keeping `program.rs`
+`AnnotateSnippetEmitter`) are isolated in `src/compat.rs`, keeping `program/`
 and all `checks/*` decoupled from compiler internals when upgrading the pinned
 toolchain.
+
+### 3.1 Feature gating
+
+- **Default build**: only `serde`/`serde_json`; the thin `du-t3-driver` shim and
+  `cargo-du-t3` build on 100% stable Rust with no `rustc_private` linkage.
+- **`driver` feature**: enables `rustc_private`, the collector/checks/emitter,
+  `service`, `mcp`, `lsp`, and the optional `rmcp`, `tokio`, `schemars`,
+  `lsp-server`, and `lsp-types` dependencies. Those five dependencies are
+  **never** added to `du-t3`, `du-t3-core`, `du-t3-macros`, `du-t3-builtins`, or
+  `du-t3-std`.
+
+### 3.2 Library-first in-process execution
+
+`WorkspaceService` resolves a Cargo package with `cargo metadata`, builds the
+exact `rustc` argument vector, ensures dependency artifacts with one
+`cargo check`, and then runs the same `run_compiler` pass on a fresh 16 MB
+worker thread with:
+
+- a silent `DttEmitter`,
+- an in-memory `FileLoader` overlay (unsaved buffers substitute the crate root
+  in RAM), and
+- the process-wide `COMPILER_LOCK` so concurrent service/MCP/LSP calls
+  serialize instead of racing rustc's global state.
+
+Results are cached by a source fingerprint (manifest, `Cargo.lock`, source
+files, and active overlays), so an editor keystroke re-analyzes automatically
+while an unchanged buffer reuses the cached analysis. `run` and
+`run_passthrough` remain single-shot CLI entry points; `run_collecting` and the
+service queries take the compiler lock.
 
 ---
 
@@ -199,26 +260,119 @@ without ever hitting `E0275`), then falling back to `evaluate_obligation`:
 
 ---
 
-## 5. Building, Testing, and Using `du-t3-driver`
+## 5. In-Process Service
+
+`service::WorkspaceService` is the single Rust API shared by direct callers,
+MCP, and LSP:
+
+- `list_program`, `check_crate`, `normalize`, `check_eq`, `suggest_arms`,
+  `inspect_goal` return typed, serializable structs from `service/types.rs`.
+- `hover(file, line, col, package)` returns a `HoverInfo` with a title, DTT
+  type, normalized term, detail, and span. It prefers a recorded hover entry
+  (definitions, `ComputeBlock` `let` bindings, clause returns), then
+  normalizes the live DTT expression under the cursor, and finally falls back
+  to the enclosing `zfn` goal context.
+- `inlay_hints(file, start_line, end_line, package)` returns `InlayHintInfo`
+  entries for reduced `let` bindings and clause returns (`kind = "type"`) and
+  for matching functions' inferred scrutinee domain / ATB bindings
+  (`kind = "parameter"`).
+- `with_overlay(path, text)` / `clear_overlay(path)` install unsaved buffers,
+  so diagnostics, hover, and inlay hints always reflect the editor's in-memory
+  text without touching disk.
+
+The shared pretty printer (`pretty.rs`), diagnostic model (`diag.rs`), and
+source-fingerprint cache are reused by every query; `service/query.rs` also
+sets the `FileLoader`'s current directory to the project root so relative
+paths resolve identically in-process and from a child process.
+
+---
+
+## 6. MCP Server (`mcp.rs`)
+
+`mcp::DttMcpServer` implements `rmcp::ServerHandler` and exposes six tools:
+`list_program`, `check_crate`, `normalize`, `check_eq`, `suggest_arms`, and
+`inspect_goal`. Each tool runs the blocking service on Tokio's blocking pool
+and returns pretty JSON text. `cargo du-t3 mcp [--project-dir <dir>]` starts the
+stdio server in-process with `mcp::run_stdio_blocking`.
+
+---
+
+## 7. LSP Server (`lsp.rs`)
+
+`lsp::serve(conn, default_project_dir)` runs the official `lsp-server` loop and
+advertises:
+
+- full-text `textDocumentSync` (`open_close`, `FULL` changes, `include_text`
+  saves),
+- `hoverProvider`,
+- `inlayHintProvider`,
+- `codeActionProvider`.
+
+The workspace root is resolved from `workspace_folders` first, then the
+deprecated `root_uri`, then `--project-dir`, then the process working
+directory. `file://` URIs convert to and from `PathBuf` with `%XX`
+percent-decoding/encoding (no extra crates).
+
+Behavior:
+
+- `didOpen` / `didChange` / `didSave` install or clear in-memory overlays,
+  re-check the crate, and publish `textDocument/publishDiagnostics` (an empty
+  array once every error is fixed). `didClose` clears the overlay and publishes
+  an empty array.
+- `textDocument/hover` returns Markdown (`title`, DTT type, normalized term,
+  detail) with an optional range.
+- `textDocument/inlayHint` returns `TYPE` / `PARAMETER` hints in the requested
+  line range.
+- `textDocument/codeAction` turns every diagnostic carrying a `Suggestion`
+  into a preferred `quickfix` `CodeAction` with a `WorkspaceEdit`;
+  `MissingMatchArm`, `MissingAtb`, and `IncompleteStructLiteral` produce clean,
+  indented, paste-ready insertions.
+- `shutdown` + `exit` terminate the loop cleanly.
+
+`cargo du-t3 lsp [--project-dir <dir>]` starts the stdio server in-process with
+`lsp::run_stdio`; the `--project-dir` flag is optional so editors can supply
+the root through `workspace_folders` / `root_uri`.
+
+---
+
+## 8. Building, Testing, and Using `du-t3-driver`
 
 `crates/du-t3-driver` is gated behind the non-default `driver` Cargo feature so
 plain `cargo build` / `cargo test` on the workspace stays 100% stable Rust.
 
 ```bash
-# Build and run the full E2E driver test suite (requires rustc 1.99.1 + rustc-dev):
+# Stable-only build of the shim and cargo subcommand (no rustc_private):
+cargo build -p du-t3-driver
+
+# Build and run the full E2E driver + MCP + LSP suites
+# (requires rustc 1.99.1 + rustc-dev):
 RUSTC_BOOTSTRAP=1 cargo test -p du-t3-driver --features driver
 
 # Run Cargo on any workspace crate through du-t3-driver:
 RUSTC_WORKSPACE_WRAPPER=target/debug/du-t3-driver cargo check -p du-t3-corpus
+
+# Or use the zero-config subcommand:
+cargo run -p du-t3-driver --features driver --bin cargo-du-t3 -- du-t3 check -p du-t3-corpus
+
+# In-process servers:
+cargo run -p du-t3-driver --features driver --bin cargo-du-t3 -- du-t3 mcp --project-dir .
+cargo run -p du-t3-driver --features driver --bin cargo-du-t3 -- du-t3 lsp --project-dir .
 ```
 
-The suite (`tests/driver.rs`) drives the binary directly and through the
-`RUSTC_WORKSPACE_WRAPPER` protocol: the passing corpus, every proactive
-Phase 2A/2B diagnostic against the UI fixtures, closed-world gaps,
-`associated_zfns_in_impl_blocks_under_driver` (attached `zfn`s are discovered
-and verified under the driver — missing arms, missing ATB index bindings, and
-recursive termination all surface as `[dtt]` diagnostics), and Phase 3
-enrichment of userspace errors.
+Test layers:
+
+- `tests/driver.rs` drives the real binaries directly and through the
+  `RUSTC_WORKSPACE_WRAPPER` protocol: the passing corpus, every proactive
+  Phase 2A/2B diagnostic against the UI fixtures, closed-world gaps,
+  associated `zfn`s inside `impl Dom` blocks, `require-driver`, and Phase 3
+  enrichment of userspace errors.
+- `tests/mcp.rs` drives the official `rmcp` client against the in-process
+  server over `tokio::io::duplex` and against the real `cargo-du-t3 mcp` child
+  process over stdio.
+- `tests/lsp.rs` drives `lsp_server::Connection::memory()` through a full
+  session (initialize, diagnostics, quick fix, unsaved in-memory fix, hover,
+  inlay hints, shutdown) and a real `cargo-du-t3 lsp` child process speaking
+  Content-Length framed JSON-RPC over piped stdio.
 
 > **Note for Nix / custom-linker environments:** `librustc_driver.so` from
 > `rustup` links against system glibc (`/lib64/ld-linux-x86-64.so.2`). If your

@@ -30,8 +30,8 @@ use crate::program::{Domain, Program, ZfnDef, ZfnKind};
 
 use super::context::CrateContext;
 use super::types::{
-    AmbientBinding, CheckEqResult, CtorSummary, DeclZfnSummary, NormalizeResult, ProgramSummary,
-    StructItemSummary, ZenumSummary, ZfnSummary, ZstructSummary,
+    AmbientBinding, CheckEqResult, CtorSummary, DeclZfnSummary, HoverInfo, InlayHintInfo,
+    NormalizeResult, ProgramSummary, StructItemSummary, ZenumSummary, ZfnSummary, ZstructSummary,
 };
 
 /// One paste-ready arm set for a domain, used by `suggest_arms`.
@@ -47,6 +47,41 @@ pub(crate) struct DomainArms {
     pub(crate) scrutinee_hint: Option<String>,
     /// A complete `match` snippet.
     pub(crate) snippet: String,
+}
+
+/// One recorded hover target, hit-tested by cursor position.
+#[derive(Clone, Debug)]
+pub(crate) struct HoverEntry {
+    /// The source file of the target.
+    pub(crate) file: String,
+    /// 1-based first line of the target span.
+    pub(crate) start_line: usize,
+    /// 1-based first column of the target span.
+    pub(crate) start_col: usize,
+    /// 1-based last line of the target span.
+    pub(crate) end_line: usize,
+    /// 1-based last column of the target span.
+    pub(crate) end_col: usize,
+    /// The hover payload.
+    pub(crate) info: HoverInfo,
+}
+
+impl HoverEntry {
+    /// Build an entry from a span and its rendered payload, recording the span
+    /// on the payload when the caller did not already supply one.
+    fn new(span: SpanInfo, mut info: HoverInfo) -> Self {
+        if info.span.is_none() {
+            info.span = Some(span.clone());
+        }
+        Self {
+            file: span.file,
+            start_line: span.line,
+            start_col: span.col,
+            end_line: span.end_line.max(span.line),
+            end_col: span.end_col.max(span.col),
+            info,
+        }
+    }
 }
 
 /// One function's goal context, used by `inspect_goal`.
@@ -87,6 +122,10 @@ pub(crate) struct AnalysisOutput {
     pub(crate) domains: Vec<DomainArms>,
     /// Function goal entries.
     pub(crate) goals: Vec<GoalEntry>,
+    /// Recorded hover targets for definitions, `let` bindings, and returns.
+    pub(crate) hovers: Vec<HoverEntry>,
+    /// Inlay hints for reduced bindings and matching functions.
+    pub(crate) inlay_hints: Vec<InlayHintInfo>,
     /// Local crate name.
     pub(crate) crate_name: String,
 }
@@ -95,14 +134,17 @@ pub(crate) struct AnalysisOutput {
 struct OverlayFileLoader {
     base: RealFileLoader,
     overlays: BTreeMap<PathBuf, String>,
+    current_dir: PathBuf,
 }
 
 impl OverlayFileLoader {
-    /// Build a loader over `overlays`.
-    fn new(overlays: BTreeMap<PathBuf, String>) -> Self {
+    /// Build a loader over `overlays`, resolving relative paths against
+    /// `current_dir` (the project root, not the process working directory).
+    fn new(overlays: BTreeMap<PathBuf, String>, current_dir: PathBuf) -> Self {
         Self {
             base: RealFileLoader,
             overlays,
+            current_dir,
         }
     }
 
@@ -136,7 +178,7 @@ impl FileLoader for OverlayFileLoader {
     }
 
     fn current_directory(&self) -> io::Result<PathBuf> {
-        std::env::current_dir()
+        Ok(self.current_dir.clone())
     }
 }
 
@@ -212,6 +254,7 @@ enum QueryOutput {
 struct QueryCallbacks {
     mode: QueryMode,
     overlays: BTreeMap<PathBuf, String>,
+    project_dir: PathBuf,
     sink: DiagSink,
     texts: Arc<Mutex<Vec<String>>>,
     output: Arc<Mutex<Option<QueryOutput>>>,
@@ -219,7 +262,10 @@ struct QueryCallbacks {
 
 impl rustc_driver::Callbacks for QueryCallbacks {
     fn config(&mut self, config: &mut interface::Config) {
-        config.file_loader = Some(Box::new(OverlayFileLoader::new(self.overlays.clone())));
+        config.file_loader = Some(Box::new(OverlayFileLoader::new(
+            self.overlays.clone(),
+            self.project_dir.clone(),
+        )));
         let sink = self.sink.clone();
         let texts = self.texts.clone();
         config.psess_created = Some(Box::new(move |psess| {
@@ -328,6 +374,7 @@ pub(crate) fn analyze_crate(
     let callbacks = QueryCallbacks {
         mode: QueryMode::Analyze,
         overlays: overlays.clone(),
+        project_dir: ctx.project_dir.clone(),
         sink,
         texts: texts.clone(),
         output: output.clone(),
@@ -375,6 +422,7 @@ pub(crate) fn normalize(
             imports: imports.to_vec(),
         },
         overlays,
+        project_dir: ctx.project_dir.clone(),
         sink,
         texts: texts.clone(),
         output: output.clone(),
@@ -441,6 +489,7 @@ pub(crate) fn check_eq(
             imports: imports.to_vec(),
         },
         overlays,
+        project_dir: ctx.project_dir.clone(),
         sink,
         texts: texts.clone(),
         output: output.clone(),
@@ -536,15 +585,27 @@ fn probe_module(tcx: TyCtxt<'_>) -> Option<DefId> {
     compat::find_child_mod(tcx, LOCAL_CRATE.as_def_id(), "__du_t3_query_probe")
 }
 
-/// Build `<term as InferType>::Type` and normalize it.
-fn inferred_type<'tcx>(tcx: TyCtxt<'tcx>, term: Ty<'tcx>) -> Option<String> {
+/// Build `<term as InferType>::Type` and normalize it in `param_env`.
+fn inferred_type_in<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    param_env: ParamEnv<'tcx>,
+    term: Ty<'tcx>,
+) -> Option<String> {
     let kernel = compat::find_crate(tcx, "du_t3_core")
         .or_else(|| compat::find_crate(tcx, "du_t3"))?;
     let infer_trait = compat::find_child(tcx, kernel.as_def_id(), "InferType")?.0;
     let type_assoc = compat::find_child(tcx, infer_trait, "Type")?.0;
     let projection = compat::new_projection(tcx, type_assoc, term);
-    let normalized = compat::normalize_ty(tcx, ParamEnv::empty(), projection);
+    let normalized = compat::normalize_ty(tcx, param_env, projection);
+    if normalized.references_error() {
+        return None;
+    }
     Some(pretty::pretty_ty(tcx, normalized))
+}
+
+/// Build `<term as InferType>::Type` and normalize it in the empty env.
+fn inferred_type<'tcx>(tcx: TyCtxt<'tcx>, term: Ty<'tcx>) -> Option<String> {
+    inferred_type_in(tcx, ParamEnv::empty(), term)
 }
 
 /// Compute one `Analyze` pass.
@@ -560,6 +621,8 @@ fn analyze<'tcx>(tcx: TyCtxt<'tcx>, sink: &DiagSink) -> AnalysisOutput {
             ok: tcx.dcx().has_errors().is_none(),
             domains: Vec::new(),
             goals: Vec::new(),
+            hovers: Vec::new(),
+            inlay_hints: Vec::new(),
             crate_name: tcx.crate_name(LOCAL_CRATE).to_string(),
         };
     };
@@ -567,6 +630,8 @@ fn analyze<'tcx>(tcx: TyCtxt<'tcx>, sink: &DiagSink) -> AnalysisOutput {
     let summary = build_summary(tcx, &prog, &crate_name);
     let domains = build_domains(tcx, &prog);
     let goals = build_goals(tcx, &prog);
+    let mut hovers = build_definition_hovers(tcx, &prog);
+    let inlay_hints = build_inlay_hints(tcx, &prog, &mut hovers);
     let diagnostics = sink.snapshot();
     let ok = tcx.dcx().has_errors().is_none()
         && !diagnostics
@@ -578,6 +643,8 @@ fn analyze<'tcx>(tcx: TyCtxt<'tcx>, sink: &DiagSink) -> AnalysisOutput {
         ok,
         domains,
         goals,
+        hovers,
+        inlay_hints,
         crate_name,
     }
 }
@@ -852,6 +919,288 @@ fn assoc_kind_name(kind: ty::AssocKind) -> String {
     }
 }
 
+/// The final segment of a fully qualified path.
+fn short_name(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
+}
+
+/// Render an `AsTrait<...>` type from its non-`Self` parameters and indices.
+fn as_trait_type(name: &str, params: &[String], indices: &[String]) -> String {
+    let mut args = params.to_vec();
+    args.extend(indices.iter().map(|index| format!("{index} = ...")));
+    if args.is_empty() {
+        format!("{name}::AsTrait")
+    } else {
+        format!("{name}::AsTrait<{}>", args.join(", "))
+    }
+}
+
+/// Build hover entries for local `zenum`, `zstruct`, `decl zfn`, and `zfn`
+/// definitions.
+fn build_definition_hovers<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Vec<HoverEntry> {
+    let mut out = Vec::new();
+    for domain in prog.domains.values() {
+        match domain {
+            Domain::Zenum(z) if z.is_local => {
+                let Some(span) = span_of(tcx, z.span) else {
+                    continue;
+                };
+                let name = compat::clean_def_path(tcx, z.mod_id);
+                let params = param_names(tcx, z.as_trait);
+                let indices: Vec<String> = z.indices.iter().map(|s| s.to_string()).collect();
+                let ctors = z
+                    .ctors
+                    .iter()
+                    .map(|ctor| format!("- `{}`", checks::ctor_skeleton(tcx, ctor)))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                out.push(HoverEntry::new(
+                    span,
+                    HoverInfo {
+                        title: format!("zenum {}", short_name(&name)),
+                        dtt_type: Some(as_trait_type(&name, &params, &indices)),
+                        normalized: None,
+                        detail: Some(format!("Constructors:\n{ctors}")),
+                        span: None,
+                    },
+                ));
+            }
+            Domain::Zstruct(s) if s.is_local => {
+                let Some(span) = span_of(tcx, s.span) else {
+                    continue;
+                };
+                let name = compat::clean_def_path(tcx, s.mod_id);
+                let items = s
+                    .items
+                    .iter()
+                    .map(|item| {
+                        format!("- `{} {}`", assoc_kind_name(item.kind), item.name)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                out.push(HoverEntry::new(
+                    span,
+                    HoverInfo {
+                        title: format!("zstruct {}", short_name(&name)),
+                        dtt_type: Some(as_trait_type(&name, &[], &[])),
+                        normalized: None,
+                        detail: Some(format!("Record items:\n{items}")),
+                        span: None,
+                    },
+                ));
+            }
+            Domain::DeclZfn(d) if d.is_local => {
+                let Some(span) = span_of(tcx, d.span) else {
+                    continue;
+                };
+                let name = compat::clean_def_path(tcx, d.mod_id);
+                let params = param_names(tcx, d.as_trait);
+                let detail = d.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc));
+                out.push(HoverEntry::new(
+                    span,
+                    HoverInfo {
+                        title: format!("decl zfn {}", short_name(&name)),
+                        dtt_type: Some(as_trait_type(&name, &params, &[])),
+                        normalized: None,
+                        detail: detail.map(|bound| format!("Return bound: `{bound}`")),
+                        span: None,
+                    },
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    for &fn_id in &prog.local_fn_order {
+        let Some(zfn) = prog.functions.get(&fn_id) else {
+            continue;
+        };
+        if matches!(zfn.kind, ZfnKind::NestedMatch { .. }) {
+            continue;
+        }
+        let Some(span) = span_of(tcx, zfn.span) else {
+            continue;
+        };
+        let name = compat::clean_def_path(tcx, zfn.mod_id);
+        let params = zfn
+            .eval_trait
+            .map(|trait_id| param_names(tcx, trait_id))
+            .unwrap_or_default();
+        let return_bound = zfn.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc));
+        let kind = match zfn.kind {
+            ZfnKind::ImplOf { .. } => "zfn as",
+            _ => "zfn",
+        };
+        let call = if params.is_empty() {
+            format!("{name}::Call")
+        } else {
+            format!("{name}::Call<{}>", params.join(", "))
+        };
+        let dtt_type = match &return_bound {
+            Some(bound) => format!("{call} -> {bound}"),
+            None => call,
+        };
+        let mut detail = String::new();
+        if !params.is_empty() {
+            detail.push_str(&format!("Parameters: {}\n", params.join(", ")));
+        }
+        if let Some(scrut) = zfn.scrut_dom {
+            detail.push_str(&format!(
+                "Scrutinee domain: `{}`\n",
+                compat::clean_def_path(tcx, scrut)
+            ));
+        }
+        out.push(HoverEntry::new(
+            span,
+            HoverInfo {
+                title: format!("{kind} {}", short_name(&name)),
+                dtt_type: Some(dtt_type),
+                normalized: None,
+                detail: (!detail.is_empty()).then(|| detail.trim_end().to_string()),
+                span: None,
+            },
+        ));
+    }
+    out
+}
+
+/// Normalize `ty` in `param_env` and render it, returning `None` on error types.
+fn normalized_term<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    param_env: ParamEnv<'tcx>,
+    ty: Ty<'tcx>,
+) -> Option<String> {
+    let normalized = compat::normalize_ty(tcx, param_env, ty);
+    if normalized.references_error() {
+        None
+    } else {
+        Some(pretty::pretty_ty(tcx, normalized))
+    }
+}
+
+/// Build hover entries and inlay hints for `ComputeBlock` `let` bindings,
+/// `zfn` clause returns, and matching functions' scrutinee domains.
+fn build_inlay_hints<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    hovers: &mut Vec<HoverEntry>,
+) -> Vec<InlayHintInfo> {
+    let mut hints = Vec::new();
+    for &fn_id in &prog.local_fn_order {
+        let Some(zfn) = prog.functions.get(&fn_id) else {
+            continue;
+        };
+
+        for block in &zfn.blocks {
+            let impl_did = block.impl_def_id.to_def_id();
+            let param_env = compat::param_env(tcx, impl_did);
+            for &let_name in &block.let_names {
+                let Some((_, rhs_ty, rhs_span)) =
+                    compat::impl_assoc_type(tcx, impl_did, let_name.as_str())
+                else {
+                    continue;
+                };
+                let Some(span) = span_of(tcx, rhs_span) else {
+                    continue;
+                };
+                let normalized = normalized_term(tcx, param_env, rhs_ty);
+                let dtt_type = inferred_type_in(tcx, param_env, rhs_ty);
+                let label = match (&dtt_type, &normalized) {
+                    (Some(ty), _) => format!(": {ty}"),
+                    (None, Some(term)) => format!("= {term}"),
+                    (None, None) => continue,
+                };
+                hovers.push(HoverEntry::new(
+                    span.clone(),
+                    HoverInfo {
+                        title: format!("let {let_name}"),
+                        dtt_type: dtt_type.clone(),
+                        normalized: normalized.clone(),
+                        detail: normalized
+                            .as_ref()
+                            .map(|term| format!("Reduces to `{term}`")),
+                        span: None,
+                    },
+                ));
+                hints.push(InlayHintInfo {
+                    file: span.file,
+                    line: span.line,
+                    col: span.col,
+                    label,
+                    kind: "type".to_string(),
+                    tooltip: normalized,
+                });
+            }
+        }
+
+        for clause in &zfn.clauses {
+            let Some((out_ty, out_span)) = clause.out else {
+                continue;
+            };
+            let Some(span) = span_of(tcx, out_span) else {
+                continue;
+            };
+            let param_env = compat::param_env(tcx, clause.impl_def_id.to_def_id());
+            let normalized = normalized_term(tcx, param_env, out_ty);
+            let dtt_type = inferred_type_in(tcx, param_env, out_ty);
+            let label = match (&dtt_type, &normalized) {
+                (Some(ty), _) => format!(": {ty}"),
+                (None, Some(term)) => format!("= {term}"),
+                (None, None) => continue,
+            };
+            hovers.push(HoverEntry::new(
+                span.clone(),
+                HoverInfo {
+                    title: "return".to_string(),
+                    dtt_type: dtt_type.clone(),
+                    normalized: normalized.clone(),
+                    detail: normalized.as_ref().map(|term| format!("Returns `{term}`")),
+                    span: None,
+                },
+            ));
+            hints.push(InlayHintInfo {
+                file: span.file,
+                line: span.line,
+                col: span.col,
+                label,
+                kind: "type".to_string(),
+                tooltip: normalized,
+            });
+        }
+
+        if matches!(zfn.kind, ZfnKind::NestedMatch { .. }) {
+            continue;
+        }
+        let Some(scrut_dom) = zfn.scrut_dom else {
+            continue;
+        };
+        let Some(span) = span_of(tcx, zfn.span) else {
+            continue;
+        };
+        let dom_name = compat::clean_def_path(tcx, scrut_dom);
+        let atbs: Vec<String> = zfn
+            .match_atbs
+            .iter()
+            .map(|index| format!("{index} = ..."))
+            .collect();
+        let mut label = format!(": {dom_name}::AsTrait");
+        if !atbs.is_empty() {
+            label.push('<');
+            label.push_str(&atbs.join(", "));
+            label.push('>');
+        }
+        hints.push(InlayHintInfo {
+            file: span.file,
+            line: span.line,
+            col: span.col,
+            label,
+            kind: "parameter".to_string(),
+            tooltip: Some(format!("Inferred match domain `{dom_name}`")),
+        });
+    }
+    hints
+}
+
 /// Build the domain arm suggestion table.
 fn build_domains<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Vec<DomainArms> {
     let mut out = Vec::new();
@@ -1122,7 +1471,7 @@ fn normalize_components(path: &Path) -> PathBuf {
 ///
 /// A zero column means the caller only knows the line, so line containment is
 /// used instead.
-fn span_contains(
+pub(crate) fn span_contains(
     start_line: usize,
     start_col: usize,
     end_line: usize,

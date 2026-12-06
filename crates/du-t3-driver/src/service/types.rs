@@ -181,6 +181,43 @@ pub struct AmbientBinding {
     pub bound: String,
 }
 
+/// Rich hover information for one cursor position.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HoverInfo {
+    /// A short title, for example `zfn Double` or a quoted expression.
+    pub title: String,
+    /// The DTT type or bound of the hovered item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dtt_type: Option<String>,
+    /// The normalized form of a type-level expression, when it reduced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub normalized: Option<String>,
+    /// Extra Markdown detail (params, constructors, ambient bindings, ...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// The surface span the hover covers, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub span: Option<SpanInfo>,
+}
+
+/// One inlay hint produced by the analysis pass.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct InlayHintInfo {
+    /// The source file of the hint.
+    pub file: String,
+    /// 1-based line of the hint.
+    pub line: usize,
+    /// 1-based column of the hint.
+    pub col: usize,
+    /// The label to render, for example `: Nat::AsType`.
+    pub label: String,
+    /// The hint kind: `"type"` or `"parameter"`.
+    pub kind: String,
+    /// Optional tooltip shown when hovering the hint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<String>,
+}
+
 /// The goal context around one cursor position.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct InspectGoalResult {
