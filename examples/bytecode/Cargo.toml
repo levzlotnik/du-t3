@@ -1,0 +1,12 @@
+[package]
+name = "du-t3-example-bytecode"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+# The showcase depends on the `du-t3` facade alone: `du_t3::setup!()` imports
+# the kernel prelude, `du_t3::std::*` provides `TNat` and `TBool`, and
+# `du_t3::program!` lowers the stack-depth instruction grammar and the
+# `Executable` record.
+[dependencies]
+du-t3 = { path = "../../crates/du-t3" }

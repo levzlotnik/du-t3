@@ -1627,6 +1627,27 @@ fn showcase_protocol_compiles_cleanly_under_driver() {
     );
 }
 
+/// The `examples/bytecode` showcase indexes every instruction by its operand
+/// stack depth before and after execution, composes programs through `Seq`
+/// only at matching depths, and drives a stateful `Executable` record plus the
+/// `Chunk` runtime. Every emitted module must compile cleanly under
+/// `du-t3-driver`, with no warning and no `[dtt]` diagnostic.
+#[test]
+fn showcase_bytecode_compiles_cleanly_under_driver() {
+    let env = Env::new();
+    let src = workspace_root().join("examples/bytecode/src/lib.rs");
+    let out = env.compile("du_t3_example_bytecode_driver_check", &src, false);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "examples/bytecode failed under du-t3-driver:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("warning") && !stderr.contains("[dtt]"),
+        "unexpected diagnostics for examples/bytecode under du-t3-driver:\n{stderr}"
+    );
+}
+
 /// The inline fixture for the missing-ATB snapshot and JSON tests.
 const MISSING_ATB_VEC_FIXTURE: &str = r#"
 du_t3::setup!();
