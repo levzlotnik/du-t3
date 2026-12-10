@@ -35,7 +35,7 @@ ret_arg    ::= type_tokens              (* positional parameter coordinate *)
   - **Lifetime parameters** (`'a`, `'a: 'b`) may precede the type parameters
     (`zenum BorrowedList<'a> { ... }`). They are emitted first on every item
     (`AsType<'a, ...>`, `AsTrait<'a, ...>`, `HasElim<'a, ...>`, `Motive<'a,
-    ...>`, `Matcher<'a, ...>`, `Eval<'a, ...>`, `Call<'a, ...>`) and on the
+    ...>`, `Matcher<'a, ...>`, `Input<'a>`, `CanCall<'a, ...>`, `Call<'a, ...>`) and on the
     constructor structs. A constructor may write the lifetime argument
     explicitly (`BNil<'a>`, `BCons<'a, Head: ..., Tail: BorrowedList::AsTrait<'a>>`),
     and a `match` binds it as usual (`match L as BorrowedList::AsTrait<'a> {
@@ -113,62 +113,89 @@ declared in the same `program!` block (§6): associated `zfn` modules,
 
 ---
 
-## 3. How Exhaustiveness Is Represented with `Matcher`
+## 3. How Computation and Exhaustiveness Work Together via `Matcher`
 
 Every `match <scrut_expr> as Dom::AsTrait<TArgs...> { ... }` inside a `zfn`
-emits a private sibling witness module `mod _match_k_check`:
+lowers to a child module `pub mod _match_k` whose `Matcher` directly drives
+computation — there is no separate `_match_k_check` witness or `Unit::Tt`
+dummy:
 
 ```rust
-#[allow(dead_code)]
-mod _match_0_check {
-    use super::*;
+#[doc(hidden)]
+pub mod _match_0 {
+    use super::__fn::*;
+    use super::__scope;
+    use super::__fn;
 
-    struct Motive;
-    impl Nat::Motive for Motive {
-        type At<P: Nat::HasElim> = Unit::AsType;
+    pub trait Input { type B: Nat::AsTrait; }
+    pub trait ImplCompute: Input { type _Ret: Nat::AsTrait; }
+    pub trait Domain: Input { type Out: Nat::AsTrait; }
+    pub struct DomainAsType;
+    impl Type for DomainAsType {}
+
+    pub struct ArmZero<B>(::core::marker::PhantomData<fn() -> B>);
+    impl<B> InferType for ArmZero<B> { type Type = DomainAsType; }
+    impl<B: Nat::AsTrait> Input for ArmZero<B> { type B = B; }
+    impl<B: Nat::AsTrait> ImplCompute for ArmZero<B> { type _Ret = B; }
+    impl<B: Nat::AsTrait> Domain for ArmZero<B> where Self: ImplCompute {
+        type Out = <Self as ImplCompute>::_Ret;
     }
 
-    struct Matcher;
-    impl Nat::Matcher for Matcher {
+    pub struct ArmSucc<B, K, IH_K>(::core::marker::PhantomData<fn() -> (B, K, IH_K)>);
+    /* InferType, Input, ImplCompute, Domain for ArmSucc ... */
+
+    pub struct Motive;
+    impl Nat::Motive for Motive {
+        type At<__At: Nat::HasElim> = DomainAsType;
+    }
+
+    pub struct Matcher<B>(::core::marker::PhantomData<fn() -> B>);
+    impl<B: Nat::AsTrait> Nat::Matcher for Matcher<B> {
         type Motive = Motive;
-        type Zero = Unit::Tt;
-        type Succ<K: Nat::AsTrait, IH_K: TypeCheck<Unit::AsType>> = Unit::Tt;
+        type Zero = ArmZero<B>;
+        type Succ<K: Nat::AsTrait, IH_K: TypeCheck<DomainAsType>> = ArmSucc<B, K, IH_K>;
     }
 }
 ```
 
-### What rustc enforces through `_match_k_check` + `Eval` clauses
+An impossible arm written `Ctor<...> => !` emits `Arm{Ctor}` + `InferType` +
+`Input` + the `Matcher` entry, but omits `ImplCompute` and `Domain`: the match
+stays exhaustive while any call reaching that arm fails cleanly with `E0277`
+(`Arm{Ctor}: Domain` not satisfied).
+
+### What rustc enforces through `_match_k`
 
 | Error in surface `match` | Where rustc catches it | Rustc code |
 |---|---|---|
-| Missing constructor arm | `impl Dom::Matcher for Matcher` in `_match_k_check` | `E0046` (`missing: \`Ctor\``) |
-| Unknown constructor name | `impl Dom::Matcher for Matcher` + `Eval<..., Ctor, ...>` | `E0437` + `E0277` |
+| Missing constructor arm | `impl Dom::Matcher for _match_k::Matcher` | `E0046` (`missing: \`Ctor\``) |
+| Unknown constructor name | `impl Dom::Matcher for _match_k::Matcher` | `E0437` + `E0277` |
 | Wrong field bound (e.g. `Head: Nat::AsTrait` on polymorphic `List::AsTrait<T>`) | GAT bound check on `Matcher::Cons` | `E0271` (+ `E0284`) |
-| Duplicate / overlapping arm | Trait coherence on `impl Eval<..., Ctor, ...> for Body` | `E0119` |
-| Arm RHS returns wrong type | `type Out: Ret;` on `impl Eval` | `E0277` / `E0271` |
-| False ATB index binding on indexed `match` | `_scrut_atb_check` in `_match_k_check` | `E0271` |
+| Duplicate / overlapping arm | Trait coherence on `impl Input for Arm{Ctor}` | `E0119` |
+| Arm RHS returns wrong type | `type _Ret: Ret;` on `impl ImplCompute for Arm{Ctor}` | `E0277` / `E0271` |
+| Reaching an impossible `=> !` arm | `Arm{Ctor}: Domain` unsatisfied | `E0277` |
+| False ATB index binding on indexed `match` | `_scrut_atb_check` in `_match_k` | `E0271` |
 | Downstream rogue `impl Dom::Gate` | Sealed `formation::seal::Sealed` | `E0277` (or `E0603` if naming `seal`) |
 
-### Polymorphic witnesses and `Unit::AsType`
+### Polymorphic matches and `DomainAsType`
 
 When matching on a polymorphic domain such as `List::AsTrait<T>` where `T: Type`
-is in scope, `Motive<T>` and `Matcher<T>` are parameterized over `T: Type` with
-`PhantomData<fn() -> T>`, so exhaustiveness is checked parametrically for any
-`T`.
+is in scope, `Motive<T>` and `Matcher<T, Captures...>` are parameterized over
+`T: Type` (and any captured variables), while `DomainAsType` is always a
+zero-generic local type former.
 
 When matching on a concrete specialization like `List::AsTrait<Nat::AsType>`
 (e.g. `DoubleAll`), the arm may narrow `Head: Nat::AsTrait` (instead of
-`Head: TypeCheck<Nat::AsType>`). Inside `_match_k_check`, `emit_witness` maps
+`Head: TypeCheck<Nat::AsType>`). Inside `_match_k::Matcher`, the GAT arm maps
 `Head: Nat::AsTrait` to `Head: TypeCheck<Nat::AsType>` to match
-`List::Matcher<Nat::AsType>::Cons`, while the actual `Eval` clause retains
-`Head: Nat::AsTrait`. (See `docs/driver.md` for how `du-t3-driver` closes
-`InferType` and checks arm-bound narrowing.)
+`List::Matcher<Nat::AsType>::Cons`, while `impl ImplCompute for ArmCons`
+retains `Head: Nat::AsTrait`. (See `docs/driver.md` for how `du-t3-driver`
+closes `InferType` and checks arm-bound narrowing.)
 
 ### Fields bounded by another domain's `AsTrait`
 
 A constructor field that is itself bounded by an `AsTrait` — `Fin`'s
 `FZero<K: Nat::AsTrait>`, `Expr`'s `LitNat<N: Nat::AsTrait>` — is restated
-verbatim in the witness (`type FZero<K: Nat::AsTrait> = Unit::Tt;`), because
+verbatim in `Matcher` (`type FZero<K: Nat::AsTrait> = ArmFZero<...>;`), because
 the domain's own `Matcher` GAT forms `Nat::Succ<K>` from that field and needs
 the bound. The `TypeCheck<Dom::AsType>` mapping above applies only to the
 narrowing case, where the field is declared `TypeCheck<T>` and the scrutinee
@@ -187,10 +214,10 @@ du_t3::program! {
 }
 ```
 
-### Indexed witnesses
+### Indexed matches
 
-For an ATB-indexed domain, the witness's motive is a family over the indices,
-so `Motive<Params..., Idx...>` and the matcher's `Motive<Idx...>` GAT declare one
+For an ATB-indexed domain, `_match_k::Motive` is a family over the indices, so
+`Motive<Params..., Idx...>` and `Matcher`'s `Motive<Idx...>` GAT declare one
 parameter per bound index. Each parameter carries exactly the bound written on
 the corresponding index binding — nothing is inferred from the written value:
 
@@ -198,26 +225,27 @@ the corresponding index binding — nothing is inferred from the written value:
 - `Idx = Expr` leaves the parameter unbounded.
 
 `{Dom}::Motive` itself then checks whatever bound it declares on its own
-`type Idx` against the witness's `type Idx = Idx`, so a binding is written the
-way its index was declared. Matching `Vec::AsTrait<T, N: Nat::AsTrait = V::N>`
-emits:
+`type Idx` against `_match_k::Motive`'s `type Idx = Idx`, so a binding is
+written the way its index was declared. Matching
+`Vec::AsTrait<T, N: Nat::AsTrait = V::N>` emits:
 
 ```rust
-#[allow(dead_code)]
-mod _match_0_check {
-    use super::*;
+#[doc(hidden)]
+pub mod _match_0 {
+    /* Input, ImplCompute, Domain, InDomain, DomainAsType, ArmVNil, ArmVCons ... */
 
-    struct Motive<T, N>(::core::marker::PhantomData<fn() -> (T, N)>);
+    pub struct Motive<T, N>(::core::marker::PhantomData<fn() -> (T, N)>);
     impl<T: Type, N: Nat::AsTrait> Vec::Motive<T> for Motive<T, N> {
         type N = N;
-        type At<P: Vec::HasElim<T, N = Self::N>> = Unit::AsType;
+        type At<__At: Vec::HasElim<T, N = Self::N>> = DomainAsType;
     }
 
-    struct Matcher<T>(::core::marker::PhantomData<fn() -> T>);
+    pub struct Matcher<T>(::core::marker::PhantomData<fn() -> T>);
     impl<T: Type> Vec::Matcher<T> for Matcher<T> {
         type Motive<N: Nat::AsTrait> = Motive<T, N>;
-        type VNil = Unit::Tt;
-        type VCons<Head: TypeCheck<T>, Tail: Vec::AsTrait<T>, IH_Tail: TypeCheck<Unit::AsType>> = Unit::Tt;
+        type VNil = ArmVNil<T>;
+        type VCons<Head: TypeCheck<T>, Tail: Vec::AsTrait<T>, IH_Tail: TypeCheck<DomainAsType>> =
+            ArmVCons<T, Head, Tail, IH_Tail>;
     }
 }
 ```

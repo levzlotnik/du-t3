@@ -5,7 +5,7 @@
 //!   recursive callees like `let S: Mode::AsTrait = Double::Call<N>`!)
 //! - Check 7: Expression scrutinees (`match Expr as Dom::AsTrait<...>`)
 //! - Check 8: `zstruct` literal field RHSs (`type Field = Rhs;`)
-//! - Check 9: `zfn` arm / direct-body return RHSs (`type Out = Rhs;`)
+//! - Check 9: `zfn` arm / direct-body return RHSs (`type _Ret = Rhs;`)
 
 use rustc_hir::def_id::DefId;
 use rustc_middle::ty::{self, GenericArgsRef, Ty, TyCtxt, TyKind};
@@ -30,8 +30,9 @@ fn display_fn_name<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, zfn: &ZfnDef<'
 
 /// Infer the DTT `AsType` of `rhs` in `param_env` by normalizing
 /// `<rhs as du_t3::InferType>::Type`. Returns `Some(ty)` if it normalized cleanly
-/// to a non-projection concrete/param type (never triggers recursive `Eval`
-/// overflow because `Eval::Out` carries `AsTrait` → `TypeCheck<AsType>` in
+/// to a non-projection concrete/param type (never triggers recursive
+/// `CanCall` overflow because `Domain::Out` carries `AsTrait` →
+/// `TypeCheck<AsType>` in
 /// `param_env`!).
 fn infer_dtt_type<'tcx>(
     tcx: TyCtxt<'tcx>,
@@ -95,6 +96,20 @@ enum BoundCheck {
 
 /// Check whether `rhs` satisfies trait bound `bound_tr` (where `bound_tr.self_ty()`
 /// will be replaced by `rhs`) in `param_env`.
+/// Whether `ty` still mentions a projection or alias anywhere inside it.
+fn ty_has_alias<'tcx>(ty: Ty<'tcx>) -> bool {
+    if compat::as_projection(ty).is_some() {
+        return true;
+    }
+    match ty.kind() {
+        TyKind::Adt(_, args) | TyKind::Alias(_, ty::AliasTy { args, .. }) => {
+            args.types().any(ty_has_alias)
+        }
+        TyKind::Tuple(tys) => tys.iter().any(ty_has_alias),
+        _ => false,
+    }
+}
+
 fn check_rhs_against_bound<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -104,16 +119,20 @@ fn check_rhs_against_bound<'tcx>(
 ) -> BoundCheck {
     if let Some(exp_ty) = expected_as_type(tcx, prog, bound_tr) {
         let exp_norm = compat::normalize_ty(tcx, param_env, exp_ty);
+        if ty_has_alias(exp_norm) {
+            return BoundCheck::Ok;
+        }
         if let Some(found_ty) = infer_dtt_type(tcx, prog, param_env, rhs) {
-            if found_ty != exp_norm {
-                let exp_is_rigid = matches!(exp_norm.kind(), TyKind::Adt(..) | TyKind::Param(_));
-                let found_is_rigid = matches!(found_ty.kind(), TyKind::Adt(..) | TyKind::Param(_));
-                if exp_is_rigid && found_is_rigid {
-                    return BoundCheck::DttTypeMismatch {
-                        expected_bound: format_bound(tcx, bound_tr),
-                        found_type: compat::format_dtt_ty(tcx, found_ty),
-                    };
-                }
+            if found_ty == exp_norm {
+                return BoundCheck::Ok;
+            }
+            let exp_is_rigid = matches!(exp_norm.kind(), TyKind::Adt(..) | TyKind::Param(_));
+            let found_is_rigid = matches!(found_ty.kind(), TyKind::Adt(..) | TyKind::Param(_));
+            if exp_is_rigid && found_is_rigid {
+                return BoundCheck::DttTypeMismatch {
+                    expected_bound: format_bound(tcx, bound_tr),
+                    found_type: compat::format_dtt_ty(tcx, found_ty),
+                };
             }
         }
     }
@@ -190,30 +209,6 @@ fn assoc_type_bounds<'tcx>(
     out
 }
 
-/// Whether `bound_tr` is the DTT point judgement of the scrutinee domain
-/// `scrut_dom_id`: its `Dom::AsTrait<...>`, or a `TypeCheck<T>` whose `T` is
-/// not known to belong to a different domain. Every other bound on the
-/// scrutinee slot (the implicit `Sized`, Rust trait bounds) is left to rustc.
-fn is_scrut_point_judgement<'tcx>(
-    prog: &Program<'tcx>,
-    scrut_dom_id: DefId,
-    bound_tr: ty::TraitRef<'tcx>,
-) -> bool {
-    if prog.as_trait_to_domain.get(&bound_tr.def_id) == Some(&scrut_dom_id) {
-        return true;
-    }
-    if bound_tr.def_id != prog.kernel.type_check {
-        return false;
-    }
-    match bound_tr.args.types().nth(1).map(|t| t.kind()) {
-        Some(TyKind::Adt(adt, _)) => {
-            prog.as_type_to_domain.get(&adt.did()) == Some(&scrut_dom_id)
-        }
-        Some(TyKind::Param(_)) | None => true,
-        _ => false,
-    }
-}
-
 /// Run all Phase 2B targeted trait-solver checks (inner-before-outer).
 pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     check_compute_blocks(tcx, prog, sink);
@@ -232,8 +227,9 @@ fn check_compute_blocks<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
 
         for blk in &zfn.blocks {
             let impl_did = blk.impl_def_id.to_def_id();
-            let env = compat::param_env(tcx, impl_did);
+            let env = compat::explicit_param_env(tcx, impl_did);
             let impl_tr = compat::impl_trait_ref(tcx, impl_did);
+            let full_env = || compat::param_env(tcx, impl_did);
 
             for &let_name in &blk.let_names {
                 let Some((_, trait_assoc_did, _)) = compat::assoc_items(tcx, blk.compute_trait)
@@ -250,7 +246,17 @@ fn check_compute_blocks<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
 
                 let bounds = assoc_type_bounds(tcx, trait_assoc_did, impl_tr.args);
                 for b in bounds {
-                    match check_rhs_against_bound(tcx, prog, env, rhs_ty, b) {
+                    if expected_as_type(tcx, prog, b).is_none() {
+                        continue;
+                    }
+                    let first = check_rhs_against_bound(tcx, prog, env, rhs_ty, b);
+                    let result = match first {
+                        BoundCheck::TraitUnsatisfied { .. } => {
+                            check_rhs_against_bound(tcx, prog, full_env(), rhs_ty, b)
+                        }
+                        other => other,
+                    };
+                    match result {
                         BoundCheck::Ok => {}
                         BoundCheck::DttTypeMismatch {
                             expected_bound,
@@ -290,10 +296,47 @@ fn check_compute_blocks<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
     }
 }
 
+/// Whether `node` belongs to the function tree rooted at `root`.
+fn in_tree<'tcx>(prog: &Program<'tcx>, mut node: DefId, root: DefId) -> bool {
+    loop {
+        if node == root {
+            return true;
+        }
+        let Some(zfn) = prog.functions.get(&node) else {
+            return false;
+        };
+        match zfn.kind {
+            ZfnKind::NestedMatch { parent, .. } => node = parent,
+            _ => return false,
+        }
+    }
+}
+
+/// Every impl that can carry a delegation obligation to a child match of
+/// `root`: body computations, arm computations, blocks, and literals.
+fn tree_impls<'tcx>(prog: &Program<'tcx>, root: DefId) -> Vec<rustc_hir::def_id::LocalDefId> {
+    let mut out = Vec::new();
+    for (&fn_id, zfn) in &prog.functions {
+        if !in_tree(prog, fn_id, root) {
+            continue;
+        }
+        if let Some(im) = zfn.impl_compute {
+            out.push(im);
+        }
+        for arm in &zfn.arms {
+            if let Some(im) = arm.impl_compute_impl {
+                out.push(im);
+            }
+        }
+        out.extend(zfn.blocks.iter().map(|blk| blk.impl_def_id));
+        out.extend(zfn.struct_lits.iter().map(|sl| sl.impl_def_id));
+    }
+    out
+}
+
 /// Check 7 — Expression scrutinees (`match Expr as Dom::AsTrait<...>`). The
-/// child's `Eval` obligation rides the parent's clause impls directly, or the
-/// parent's `_block_k` / `_struct_k` impls when the match is a block tail or
-/// nested inside a literal value.
+/// child's `HasElim` obligation rides the parent computation directly, or a
+/// parent `_block_k` / `_struct_k` / `_match_j` impl when nested.
 fn check_expr_scrutinees<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     for &fn_id in &prog.local_fn_order {
         let Some(zfn) = prog.functions.get(&fn_id) else {
@@ -302,14 +345,15 @@ fn check_expr_scrutinees<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &D
         let ZfnKind::NestedMatch {
             parent,
             is_expr_scrut: true,
-            ref scrut_text,
+            ..
         } = zfn.kind
         else {
             continue;
         };
-        let (Some(slot), Some(scrut_dom_id), Some(child_eval_did)) =
-            (zfn.scrut_slot, zfn.scrut_dom, zfn.eval_trait)
-        else {
+        let Some(scrut_dom_id) = zfn.scrut_dom else {
+            continue;
+        };
+        let Some(dom) = prog.domains.get(&scrut_dom_id) else {
             continue;
         };
         let Some(parent_fn) = prog.functions.get(&parent) else {
@@ -317,90 +361,59 @@ fn check_expr_scrutinees<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &D
         };
         let fn_name = display_fn_name(tcx, prog, parent_fn);
 
-        let carrier_impls: Vec<rustc_hir::def_id::LocalDefId> = parent_fn
-            .blocks
-            .iter()
-            .map(|blk| blk.impl_def_id)
-            .chain(parent_fn.struct_lits.iter().map(|sl| sl.impl_def_id))
-            .collect();
-        let impl_ids = parent_fn
-            .clauses
-            .iter()
-            .map(|clause| clause.impl_def_id)
-            .chain(carrier_impls);
-
-        for impl_local in impl_ids {
+        'impls: for impl_local in tree_impls(prog, parent) {
             let impl_did = impl_local.to_def_id();
-            let env = compat::param_env(tcx, impl_did);
+            let env = compat::explicit_param_env(tcx, impl_did);
             for (pred_clause, _) in compat::explicit_predicates_of(tcx, impl_did) {
                 let ty::ClauseKind::Trait(tp) = pred_clause.kind().skip_binder() else {
                     continue;
                 };
-                if tp.def_id() != child_eval_did {
+                if tcx.parent(tp.def_id()) != zfn.mod_id {
                     continue;
                 }
-                let eval_args = tp.trait_ref.args;
-                let Some(scrut_ty) = compat::term_args(&eval_args.as_slice()[1..])
-                    .get(slot)
-                    .and_then(|a| a.as_type())
-                else {
+                let Some((elim_assoc, scrut_ty)) = compat::as_projection(tp.self_ty()) else {
                     continue;
                 };
-
-                let mut checked = false;
-                for (ev_pred, _) in compat::predicates_of(tcx, child_eval_did) {
-                    let inst = compat::instantiate_clause(tcx, ev_pred, eval_args);
-                    let ty::ClauseKind::Trait(ind_tp) = inst.kind().skip_binder() else {
-                        continue;
-                    };
-                    if ind_tp.self_ty() != scrut_ty {
-                        continue;
-                    }
-                    if !is_scrut_point_judgement(prog, scrut_dom_id, ind_tp.trait_ref) {
-                        continue;
-                    }
-                    let res = check_rhs_against_bound(tcx, prog, env, scrut_ty, ind_tp.trait_ref);
-                    match res {
-                        BoundCheck::Ok => {}
-                        BoundCheck::DttTypeMismatch { found_type, .. } => {
-                            let dom_name = compat::clean_def_path(tcx, scrut_dom_id);
-                            let label = compat::format_dtt_ty(tcx, scrut_ty);
-                            let _ = scrut_text;
-                            let expected = format!("{dom_name}::AsTrait");
-                            let message = format!(
-                                "[dtt] match scrutinee `{label}` in `{fn_name}` expects `{expected}`, but has type `{found_type}`"
-                            );
-                            tcx.dcx().struct_span_err(zfn.span, message.clone()).emit();
-                            sink.push(
-                                DttDiagnostic::error(DiagKind::ScrutineeTypeMismatch, message)
-                                    .with_span(diag::span_info(tcx.sess.source_map(), zfn.span))
-                                    .with_expected(expected)
-                                    .with_found(found_type),
-                            );
-                            checked = true;
-                            break;
-                        }
-                        BoundCheck::TraitUnsatisfied { expected_bound } => {
-                            let label = compat::format_dtt_ty(tcx, scrut_ty);
-                            let _ = scrut_text;
-                            let message = format!(
-                                "[dtt] match scrutinee `{label}` in `{fn_name}` does not satisfy `{expected_bound}`"
-                            );
-                            tcx.dcx().struct_span_err(zfn.span, message.clone()).emit();
-                            sink.push(
-                                DttDiagnostic::error(DiagKind::ScrutineeTypeMismatch, message)
-                                    .with_span(diag::span_info(tcx.sess.source_map(), zfn.span))
-                                    .with_expected(expected_bound)
-                                    .with_found(label),
-                            );
-                            checked = true;
-                            break;
-                        }
-                    }
+                if tcx.item_name(elim_assoc).as_str() != "Elim" {
+                    continue;
                 }
-                if checked {
-                    break;
+                let elim_args = match tp.self_ty().kind() {
+                    TyKind::Alias(_, alias) => alias.args,
+                    _ => continue,
+                };
+                let elim_own = tcx.generics_of(elim_assoc).own_params.len();
+                let total = elim_args.len();
+                let end = total.saturating_sub(elim_own);
+                let dom_args =
+                    tcx.mk_args_from_iter(elim_args.iter().skip(1).take(end.saturating_sub(1)));
+                let as_type = Ty::new_adt(tcx, tcx.adt_def(dom.as_type()), dom_args);
+                let exp_norm = compat::normalize_ty(tcx, env, as_type);
+                let Some(found_ty) = infer_dtt_type(tcx, prog, env, scrut_ty) else {
+                    continue;
+                };
+                if found_ty == exp_norm {
+                    continue;
                 }
+                if !matches!(exp_norm.kind(), TyKind::Adt(..) | TyKind::Param(_))
+                    || !matches!(found_ty.kind(), TyKind::Adt(..) | TyKind::Param(_))
+                {
+                    continue;
+                }
+                let dom_name = compat::clean_def_path(tcx, scrut_dom_id);
+                let label = compat::format_dtt_ty(tcx, scrut_ty);
+                let expected = format!("{dom_name}::AsTrait");
+                let found_type = compat::format_dtt_ty(tcx, found_ty);
+                let message = format!(
+                    "[dtt] match scrutinee `{label}` in `{fn_name}` expects `{expected}`, but has type `{found_type}`"
+                );
+                tcx.dcx().struct_span_err(zfn.span, message.clone()).emit();
+                sink.push(
+                    DttDiagnostic::error(DiagKind::ScrutineeTypeMismatch, message)
+                        .with_span(diag::span_info(tcx.sess.source_map(), zfn.span))
+                        .with_expected(expected)
+                        .with_found(found_type),
+                );
+                break 'impls;
             }
         }
     }
@@ -436,6 +449,9 @@ fn check_struct_lits<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagS
                 };
                 let bounds = assoc_type_bounds(tcx, item.def_id, sl.iface_trait_ref.args);
                 for b in bounds {
+                    if expected_as_type(tcx, prog, b).is_none() {
+                        continue;
+                    }
                     match check_rhs_against_bound(tcx, prog, env, rhs_ty, b) {
                         BoundCheck::Ok => {}
                         BoundCheck::DttTypeMismatch {
@@ -478,7 +494,7 @@ fn check_struct_lits<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagS
     }
 }
 
-/// Check 9 — `zfn` arm / body return RHSs (`type Out = Rhs;`).
+/// Check 9 — `zfn` arm / body return RHSs (`type _Ret = Rhs;`).
 fn check_clause_returns<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     for &fn_id in &prog.local_fn_order {
         let Some(zfn) = prog.functions.get(&fn_id) else {
@@ -486,23 +502,30 @@ fn check_clause_returns<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
         };
         let fn_name = display_fn_name(tcx, prog, zfn);
 
-        for clause in &zfn.clauses {
-            let Some((out_ty, out_span)) = clause.out else {
+        let mut compute_impls: Vec<rustc_hir::def_id::LocalDefId> = Vec::new();
+        if let Some(im) = zfn.impl_compute {
+            compute_impls.push(im);
+        }
+        compute_impls.extend(zfn.arms.iter().filter_map(|arm| arm.impl_compute_impl));
+
+        for impl_local in compute_impls {
+            let impl_did = impl_local.to_def_id();
+            let Some((_, out_ty, out_span)) = compat::impl_assoc_type(tcx, impl_did, "_Ret")
+            else {
                 continue;
             };
             if matches!(compat::as_projection(out_ty), Some((did, _)) if {
                 let p = tcx.parent(tcx.parent(did));
                 let n = tcx.opt_item_name(p).map(|s| s.as_str().to_string());
-                matches!(n.as_deref(), Some(s) if s.starts_with("_match_") || s.starts_with("_block_"))
+                matches!(n.as_deref(), Some(s) if s.starts_with("_match_") || s.starts_with("_block_") || s.starts_with("_struct_"))
             }) {
                 continue;
             }
 
-            let impl_did = clause.impl_def_id.to_def_id();
             let impl_tr = compat::impl_trait_ref(tcx, impl_did);
             let Some(out_assoc) = compat::assoc_items(tcx, impl_tr.def_id)
                 .into_iter()
-                .find(|(n, _, _)| n.as_str() == "Out")
+                .find(|(n, _, _)| n.as_str() == "_Ret")
                 .map(|(_, d, _)| d)
             else {
                 continue;
@@ -511,6 +534,9 @@ fn check_clause_returns<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
             let env = compat::param_env(tcx, impl_did);
             let bounds = assoc_type_bounds(tcx, out_assoc, impl_tr.args);
             for b in bounds {
+                if expected_as_type(tcx, prog, b).is_none() {
+                    continue;
+                }
                 match check_rhs_against_bound(tcx, prog, env, out_ty, b) {
                     BoundCheck::Ok => {}
                     BoundCheck::DttTypeMismatch {

@@ -9,7 +9,7 @@ mod solver;
 mod struct_lits;
 mod termination;
 
-pub(crate) use exhaustiveness::ctor_skeleton;
+pub(crate) use exhaustiveness::{ctor_skeleton, match_source};
 
 use rustc_middle::ty::TyCtxt;
 

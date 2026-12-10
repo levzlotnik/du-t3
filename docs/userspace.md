@@ -88,11 +88,10 @@ impl Connection<ConnState::Connected> {
     }
 }
 
-/// Generic method guarded by a type-level DTT computation (`AssertEq`).
+/// Generic method guarded by a normalizing type-level DTT call bound (`CanCall`).
 impl<S: ConnState::AsTrait> Connection<S>
 where
-    QueryPermission::Body: QueryPermission::Eval<S>,
-    QueryPermission::Call<S>: AssertEq<CanQuery::Allowed>,
+    (): QueryPermission::CanCall<S, Out = CanQuery::Allowed>,
 {
     pub fn execute_query(&self, sql: &str) -> String {
         format!("[{}] {}", self.endpoint, sql)
@@ -101,8 +100,8 @@ where
 ```
 
 - Calling `conn.execute_query("SELECT 1")` on `Connection<ConnState::Connected>`
-  fails to compile (`E0277`: `CanQuery::Denied` does not satisfy
-  `AssertEq<CanQuery::Allowed>`).
+  fails to compile (`E0271`: expected `CanQuery::Allowed`, found
+  `CanQuery::Denied`).
 - Calling it on `Connection<ConnState::Authenticated>` compiles cleanly with
   zero runtime overhead.
 - Because `ConnState::Gate` is sealed, no external crate can invent a fake
@@ -282,7 +281,7 @@ du_t3::setup!();
 use my_lib::*;
 
 du_t3::program! {
-    /// Orphan-safe in `my_app`: `RevConcat::Body` is local to `my_app`.
+    /// Orphan-safe in `my_app`: `RevConcat::Witness` is local to `my_app`.
     zfn as ListBinOp RevConcat<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T> {
         Concat::Call<T, L2, L1>
     }

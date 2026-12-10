@@ -1,9 +1,9 @@
 //! Bad `let` bound inside a `ComputeBlock` whose RHS is a recursive callee
-//! (`Double::Call<N>`): under `Body: Eval<AllArgs...>`, rustc reports the exact
+//! (`Double::Call<N>`): under the `CanCall` cascade, rustc reports the exact
 //! `E0271` + `E0277` mismatch directly without `E0275` overflow.
 //! EXPECT_ERROR: E0271
 //! EXPECT_ERROR: E0277
-//! EXPECT_CONTAINS: Mode::AsType
+//! EXPECT_SUBSTRING: Mode::AsType
 
 du_t3::setup!();
 use du_t3_corpus::*;

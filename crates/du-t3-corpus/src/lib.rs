@@ -80,6 +80,9 @@ du_t3::program! {
     /// Unary natural-number operation signature.
     decl zfn NatOp<N: Nat::AsTrait>: Nat::AsTrait;
 
+    /// Length-preserving vector endofunction signature (strong indexed Pi).
+    decl zfn VecEndo<T: Type, V: Vec::AsTrait<T>>: Vec::AsTrait<T, N = V::N>;
+
     /// Length-indexed vectors (ATB-indexed GADT).
     zenum Vec<T: Type>: <N: Nat::AsTrait> -> Type {
         VNil<T> => Vec::AsTrait<T, N = Nat::Zero>,
@@ -245,9 +248,24 @@ du_t3::program! {
         }
 
         /// Head term of a vector indexed `Succ<K>` (the refined receiver
-        /// `Self<N = Nat::Succ<K>>`), delegating to the total `VecHead`.
+        /// `Self<N = Nat::Succ<K>>`), using a direct `=> !` impossible arm.
         zfn VHead<K: Nat::AsTrait, Self<N = Nat::Succ<K>>>: TypeCheck<T> {
-            VecHead::Call<T, K, Self>
+            use Vec::intro::*;
+            match Self as Vec::AsTrait<T, N: Nat::AsTrait = Nat::Succ<K>> {
+                VNil<T> => !,
+                VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> => Head,
+            }
+        }
+
+        /// Tail of a vector indexed `Succ<K>` (the refined receiver
+        /// `Self<N = Nat::Succ<K>>`), returning `Vec<T; K>` with a direct
+        /// `=> !` impossible arm.
+        zfn VTail<K: Nat::AsTrait, Self<N = Nat::Succ<K>>>: Vec::AsTrait<T, N = K> {
+            use Vec::intro::*;
+            match Self as Vec::AsTrait<T, N: Nat::AsTrait = Nat::Succ<K>> {
+                VNil<T> => !,
+                VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> => Tail,
+            }
         }
     }
 
@@ -625,7 +643,7 @@ du_t3::program! {
     zfn VecTail<T: Type, K: Nat::AsTrait, V: Vec::AsTrait<T, N = Nat::Succ<K>>>:
         Vec::AsTrait<T, N = K>
     {
-        VecTailHelper::Call<T, V>
+        Vec::VTail::Call<T, K, V>
     }
 
     /// Length-preserving zip of two same-length vectors.
@@ -678,6 +696,18 @@ du_t3::program! {
     /// Ex falso quodlibet via kernel `Void::Absurd`.
     zfn FromVoid<T: Type, V: Void::AsTrait>: TypeCheck<T> {
         Void::Absurd<T, V>
+    }
+
+    /// Strong indexed `zfn as VecEndo<Nat::AsType>` preserving vector length.
+    zfn as VecEndo<Nat::AsType> VecId<V: Vec::AsTrait<Nat::AsType>>:
+        Vec::AsTrait<Nat::AsType, N = V::N>
+    {
+        V
+    }
+
+    /// Three-deep un-staged nested call; `CanCall` exposes no inner callees.
+    zfn ThreeDeep<N: Nat::AsTrait>: Nat::AsTrait {
+        Double::Call<Double::Call<Inc::Call<N>>>
     }
 }
 

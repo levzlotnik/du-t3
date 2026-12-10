@@ -11,9 +11,14 @@ use crate::parse::struct_lit::try_struct_lit;
 use crate::syntax::{Arm, Body, Let, Match};
 use crate::tokens::split_commas;
 
-/// Parse a body form: `match`, braced `let` block, struct literal, or direct
-/// expression.
+/// Parse a body form: `match`, braced `let` block, struct literal, impossible
+/// arm `!`, or direct expression.
 pub fn parse_body_form(b: &mut Cur, at_arm: bool) -> Result<Body, Error> {
+    if at_arm && b.peek_punct('!') {
+        let span = b.span();
+        b.pos += 1;
+        return Ok(Body::Impossible(span));
+    }
     if b.peek_ident("match") {
         return Ok(Body::Match(parse_match(b)?));
     }

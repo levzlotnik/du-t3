@@ -143,6 +143,7 @@ pub fn scan_body(body: &Body) -> TokenStream {
             ts
         }
         Body::StructLit(sl) => scan_struct_lit(sl),
+        Body::Impossible(_) => TokenStream::new(),
     }
 }
 

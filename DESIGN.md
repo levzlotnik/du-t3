@@ -28,11 +28,15 @@ checks. No separate type checker exists or will be written.
   imports the kernel prelude and `du_t3::program!` lowers surface syntax. Every
   emitted module carries its own lint allowances, so no crate-level
   `#![allow(...)]` is needed.
-- **Generic `Type` parameters on telescopes.** All `: Type` parameters live in
-  the generic parameter lists of `AsType`, `AsTrait`, `Motive`, `Matcher`,
-  `HasElim`, `Domain`, `Eval`, `Capture`, and `ComputeBlock` (never as
-  associated types on `Domain`), ensuring recursive polymorphic functions check
-  at fixed element types without solver overflow (`E0275`).
+- **Zero-generic trait-cascade ABI (`Input` → `ImplCompute` → `Domain` → `Carrier`/`CanCall` → `Call`).**
+  Every `zfn`, `zfn as Sig`, and `_match_k` capture uses 0-generic (lifetimes-only)
+  `Input`, `ImplCompute`, and `Domain` traits over explicit bundle types
+  (`InputArgs<...>`, `Arm{Ctor}<...>`), topped by `Carrier` + supertrait-ATB
+  `CanCall<Args...>` (`Call<Args...> = <() as CanCall<Args...>>::Out`).
+  All `: Type` parameters live in the generic lists of `AsType`, `AsTrait`,
+  `Motive`, `Matcher`, `HasElim`, `InputArgs`, `CanCall`, `Capture`, and
+  `ComputeBlock`, keeping normalization clean under both the default solver and
+  `-Znext-solver`.
 
 ---
 
@@ -51,7 +55,7 @@ before (`du_t3::Type`, `du_t3::prelude`, `du_t3::Unit`, ...):
 - `pub trait AssertEq<Rhs> {}` + reflexive blanket
   `impl<T> AssertEq<T> for T {}` — definitional equality.
 - `pub mod Unit` — full expanded `zenum Unit { Tt }` domain (no bare-struct
-  special case), used as the motive of match-exhaustiveness witnesses.
+  special case).
 - `pub mod Void` — full expanded `zenum Void {}` empty domain (zero
   constructors) plus `Void::Absurd<T, V>` (ex falso quodlibet via `HasElim`).
 - `pub mod Dtt` — self-hosted meta-domain (`MetaKind`, `Meta`, `IsDtt<Kind>`,
@@ -150,78 +154,93 @@ zstruct Config {
 decl zfn ListBinOp<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T>;
 ```
 
-- Carries the full domain contract with `intro::Interface<TArgs...>` and
-  `intro::Lambda<TArgs..., I: Interface<TArgs...>>` (so functions are
-  first-class values that can inhabit `List`, `Pair`, etc.).
-- Uses the cross-crate orphan-safe **`Body: Eval<AllArgs...>`** application ABI:
-  - `pub trait Eval<AllArgs...> where <sig_obligs> { type Out: Ret; }` —
-    implemented on a downstream `zfn as`'s local `Body` type (RFC 2451
-    orphan-safe in any crate!).
-  - Forwarding blanket on `Lambda<TArgs..., I>` delegating to `I: Eval<AllArgs...>`.
-  - `pub type Apply<TArgs..., F: AsTrait<TArgs...>, TermArgs...> where <sig_obligs> = <F as Eval<AllArgs...>>::Out;`.
-- An optional `where` clause adds call-site preconditions to `Eval` and `Apply`;
-  a bare `AssertEq<L, R>` predicate is sugar for `L: AssertEq<R>`.
+- Carries the full domain contract (`formation`, `intro::{Interface, Lambda}`,
+  `elim`, `AsTrait`, `conv`) so functions are first-class values that can
+  inhabit `List`, `Pair`, etc.
+- Uses the cross-crate orphan-safe **`Eval`-free positional `Input` / `Domain` / `Apply`** ABI:
+  - Positional `pub trait Input` (`type _0`, `type _1`, ...), `InInput<AllArgs...>`,
+    `pub trait Domain: Input { type Out: Ret; }`, and `InDomain<AllArgs...>`.
+  - `intro::Interface<TArgs...>` and `AsTrait<TArgs...>` carry the GAT
+    `type InputArgs<TermArgs...>: InInput<AllArgs...>;` (implemented on a
+    downstream `zfn as`'s local `Witness` type — RFC 2451 orphan-safe in any crate).
+  - `pub type Apply<TArgs..., F: AsTrait<TArgs...>, TermArgs...> where F::InputArgs<TermArgs...>: Domain<...>, <where_preds> = <F::InputArgs<TermArgs...> as Domain>::Out;`.
+- An optional `where` clause adds call-site preconditions to `Input`, `InInput`,
+  `Domain`, `InDomain`, `Interface`, `AsTrait`, and `Apply`; a bare
+  `AssertEq<L, R>` predicate is sugar for `L: AssertEq<R>`.
 
 ---
 
 ## 4. Clause-Functions (`zfn` and `zfn as Sig`)
 
-### 4.1 Standalone `zfn` vs `zfn as Sig` (`Body: Eval<AllArgs...>`)
+### 4.1 Standalone `zfn` vs `zfn as Sig` (`CanCall` 0-Generic Cascade ABI)
 
-- **Standalone `zfn Name<Args...>: Ret`** emits `pub struct Body;` (registered
-  with `Dtt::IsDtt<Dtt::MetaKind::Zfn>`), `pub trait Eval<AllArgs...> where <sig_obligs> { type Out: Ret; }`,
-  and `pub type Call<AllArgs...> where <sig_obligs> = <Body as Eval<AllArgs...>>::Out;`.
+- **Standalone `zfn Name<Args...>: Ret`** emits:
+  - `pub trait Input` (associated types for parameters) + `pub struct InputArgs<Args...>`
+    (registered with `Dtt::Meta::Interface` and `Dtt::IsDtt<Dtt::MetaKind::Zfn>`)
+    + `InInput<Args...>`.
+  - `pub trait ImplCompute: Input { [type __PreK: ...;] type _Ret: Ret; }`
+    (internal computation) and `pub trait Domain: Input { [type __PreK: ...;] type Out: Ret; }`
+    + `InDomain<Args...>`.
+  - Hidden `Carrier<Args...>` (`impl Carrier<Args...> for () { type In = InputArgs<Args...>; }`),
+    `pub trait CanCall<Args...>: Carrier<..., In = InputArgs<...>> + Carrier<..., In: Domain<..., Out = <Self as CanCall<...>>::Out>> { type Out: Ret; }`,
+    and `pub type Call<Args...> where (): CanCall<Args...> = <() as CanCall<Args...>>::Out;`.
+  - Plain Rust callers can write `(): Name::CanCall<Args...>` (domain membership)
+    or `(): Name::CanCall<Args..., Out = Expected>` (normalizing definitional equality).
 - **`zfn as Sig Name<Args...>: Ret`** emits:
-  - Local `pub struct Body;` (registered with `Dtt::IsDtt<Dtt::MetaKind::Zfn>`)
-    + `impl<TArgs...> Sig::Interface<TArgs...> for Body {}`.
-  - `pub type AsTerm<TArgs...> = Sig::Lambda<TArgs..., Body>;`.
-  - `pub use Sig::Eval;` — directly re-exporting `Sig::Eval` (no bridge trait
-    or forwarding blanket needed!).
-  - `pub type Call<AllArgs...> where <sig_obligs> = <Body as Sig::Eval<AllArgs...>>::Out;`.
+  - Local `pub struct Witness;` + `impl<TArgs...> Sig::Interface<TArgs...> for Witness { type InputArgs<TermArgs...> = InputArgs<AllArgs...>; }`.
+  - `pub type AsTerm<TArgs...> = Sig::Lambda<TArgs..., Witness>;`.
+  - Local `pub struct InputArgs<AllArgs...>` (registered with `Dtt::IsDtt<Dtt::MetaKind::Zfn>`)
+    implementing `Sig::Input`, pinned local `pub trait ImplCompute: Sig::Input<...>`,
+    and `impl Sig::Domain for InputArgs<AllArgs...>`.
+  - Local `Carrier`, `CanCall`, and `Call` over `Sig::Domain`.
 
 ### 4.2 Call-site obligation minting
 
 Because `du_t3::program!` is purely syntactic, it scans expressions bottom-up (inner calls
 first) and mints `where`-clause obligations without guessing type arguments:
 
-- `Callee::Call<Args...>` → `Callee::Body: Callee::Eval<Args...>`.
-- `Sig::Apply<TArgs..., F, TermArgs...>` → `F: Sig::Eval<TArgs..., TermArgs...>`.
+- `Callee::Call<Args...>` → `(): Callee::CanCall<Args...>`.
+- `Sig::Apply<TArgs..., F, TermArgs...>` → `<F as Sig::AsTrait<TArgs...>>::InputArgs<TermArgs...>: Sig::InDomain<TArgs..., TermArgs...>`.
 
-Calls appearing in a `zfn`'s own parameter bounds or return bound (e.g.
-`Add::Call<V1::N, V2::N>`, `IfSuccOr::Call<T, V::N>`) are minted onto
-`trait Eval` and `pub type Call`, and instantiated at recursive self-call sites.
+Calls appearing in a `zfn`'s own return bound (e.g. `Add::Call<V1::N, V2::N>`)
+are pinned as `__PreK: Callee::Domain + AssertEq<...>` associated types on
+`ImplCompute`/`Domain` and elaborated onto `CanCall`'s supertraits, keeping
+body-internal calls hidden from `CanCall`.
 
-### 4.3 Pattern matching, indexed ATBs, expression scrutinees, and witnesses
+### 4.3 Pattern matching, indexed ATBs, expression scrutinees, and `=> !`
 
 Surface syntax:
 `match <scrut_expr> as <Dom::AsTrait<Params..., Idx [: Bound] = Expr, ...>> { Ctor<...> => Body, ... }`.
 
-- **Direct parameter scrutinee:** when `<scrut_expr>` at the top level of a
-  `zfn` is one of its own parameters, each arm emits an `Eval` clause impl
-  directly on `Body` with the scrutinee slot substituted by `Ctor<...>` (and
-  associated index projections `Scrut::Idx` in remaining bounds qualified as
-  `<Ctor<...> as Dom::HasElim<Params...>>::Idx`).
+- **Eliminator-driven `_match_k` cascade:** every `match` (top-level parameter
+  scrutinees, expression scrutinees, and nested matches, in both `zfn` and
+  `zfn as Sig`) lowers uniformly through a child module `_match_k` containing:
+  - Stripped capture telescope `Input`, `ImplCompute`, `Domain`, `InDomain`,
+    zero-generic `DomainAsType`, `Motive`, and `Matcher`.
+  - One unbounded `pub struct Arm{Ctor}<Captures..., Fields..., IHs...>` per
+    constructor implementing `InferType<Type = DomainAsType>` and `Input`.
+  - Each normal arm emits `impl ImplCompute for Arm{Ctor}` and
+    `impl Domain for Arm{Ctor}`; an impossible arm (`Ctor<...> => !`) omits
+    `ImplCompute` and `Domain` so reaching it fails cleanly with `E0277`
+    (`Arm{Ctor}: Domain` not satisfied).
+  - The enclosing `ImplCompute` delegates directly through
+    `<<Scrut as Dom::HasElim<...>>::Elim<_match_k::Matcher<...>> as _match_k::Domain>::Out`.
+- **Native exhaustiveness & determinism:** `impl Dom::Matcher for _match_k::Matcher`
+  directly performs real computation — there is no separate `_match_k_check`
+  witness or `Unit::Tt` dummy. A missing arm fails directly on `Matcher` with
+  `E0046`; a wrong field bound fails with `E0271`; a duplicate constructor arm
+  fails with `E0119` on `impl Input for Arm{Ctor}`.
 - **Indexed ATBs:** when matching an indexed `zenum` (like `Vec`, `Fin`, `Eq`,
-  `Expr`), users bind each index via `Idx [: Bound] = Expr`. The exhaustiveness
-  witness gives each bound index a motive parameter carrying exactly the bound
-  that was written — none when it was omitted — and nothing is inferred from the
-  written value: `{Dom}::Motive`'s own `type Idx` declaration checks the
-  binding, so an index declared unbounded is bound unbounded too, and a bounded
-  index written without its bound fails with `E0277` in the witness.
-  `_match_k_check` checks the scrutinee against the written ATBs via
+  `Expr`), users bind each index via `Idx [: Bound] = Expr`. `_match_k::Motive`
+  gives each bound index a parameter carrying exactly the written bound — none
+  when omitted — and `{Dom}::Motive`'s own `type Idx` declaration checks it.
+  `_match_k` checks the scrutinee against the written ATBs via
   `_scrut_atb_check`, and `du-t3-driver` rejects indexed `zenum` matches inside
   `du_t3::program!` that omit any declared index binding.
-- **Expression scrutinees & nested matches:** lower to a standalone child module
-  `_match_k` capturing needed ambient variables plus a `__Scrut` slot when the
-  scrutinee is not a bare ambient identifier.
 - **Inferred scrutinee types:** `as Dom::AsTrait<...>` may be omitted when the
   scrutinee is a bare in-scope variable (a `zfn` parameter, an arm pattern
   binding, or a `let` binding); the variable's `Domain::AsTrait<...>` bound is
   inherited verbatim. Compound expressions must keep the explicit form.
-- **Exhaustiveness witness (`_match_k_check`):** every match emits a private
-  `mod _match_k_check` implementing `Dom::Motive<Params...>` at `Unit::AsType`
-  and `Dom::Matcher<Params...>` with every arm returning `Unit::Tt`. A missing
-  arm fails here with `E0046`; a wrong field bound fails with `E0271`.
 
 ### 4.4 Compute blocks (`{ let ...; body }`)
 
@@ -255,9 +274,8 @@ to inline literals written inside expressions (constructor arguments, call
 arguments, `let` right-hand sides, literal fields, scrutinees).
 
 Explicit `where` clauses on `zfn`, `zfn as Sig`, and `decl zfn` are call-site
-preconditions: they ride `Eval` / `Call` / `Apply` and every match clause (with
-the scrutinee replaced by the arm's constructor), and are re-established at
-recursive self-call sites.
+preconditions: they ride `InputArgs` / `InInput` / `InDomain` / `Carrier` /
+`CanCall` / `Call` / `Apply` and every `ImplCompute` / `Domain` arm impl.
 
 ### 4.6 Module-attached `impl Dom { ... }` and builtin literals
 

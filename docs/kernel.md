@@ -32,16 +32,20 @@ separate type-checking kernel.
    `formation::Gate`, `HasElim<Params...>`, and `Dtt::IsDttTerm<Kind>`. Any term
    bound by `Dom::AsTrait<...>` therefore automatically satisfies
    `TypeCheck<Dom::AsType<...>>` and `InferType<Type = Dom::AsType<...>>`.
-4. **All function arguments as generic parameters on `Eval`.**
-   Every `zfn` and `decl zfn` uses the `Body: Eval<AllArgs...>` ABI: all input
-   parameters live directly in `Eval<AllArgs...>`'s generic list rather than as
-   associated types on a `Domain` trait. This eliminates unnormalized `Self::Arg`
-   projections in dependent return bounds (preventing `E0275` solver overflow
-   across recursive indexed functions like `VecAppend` and `VecZip`).
-   The same rule governs compute blocks: every captured ambient variable is a
-   generic parameter of `Capture<Caps...>` / `ComputeBlock<Caps...>` carrying
-   its own surface bound (unbounded and Rust-trait-bounded parameters
-   included); only the `let` bindings are associated types.
+4. **Zero-generic trait-cascade ABI (`Input` → `ImplCompute` → `Domain` → `Carrier`/`CanCall` → `Call`).**
+   Every standalone `zfn`, `zfn as Sig`, and `_match_k` capture lowers to
+   0-generic (lifetimes-only) `Input`, `ImplCompute`, and `Domain` traits over
+   concrete bundle structs (`InputArgs<...>`, `Arm{Ctor}<...>`), fronted by
+   `Carrier` + supertrait-ATB `CanCall<AllArgs...>` (`Call<AllArgs...> = <() as CanCall<AllArgs...>>::Out`).
+   Plain Rust callers express both domain membership (`(): Fn::CanCall<Args...>`)
+   and normalizing definitional equality (`(): Fn::CanCall<Args..., Out = Expected>`)
+   directly on `CanCall`. Every `decl zfn` exposes positional `Input`
+   (`_0, _1, ...`), `InInput`, `Domain`, `InDomain`, `Interface::InputArgs`,
+   `AsTrait::InputArgs`, and `Apply`.
+   Compute blocks keep every captured ambient variable as a generic parameter of
+   `Capture<Caps...>` / `ComputeBlock<Caps...>` carrying its own surface bound
+   (unbounded and Rust-trait-bounded parameters included); only the `let`
+   bindings are associated types.
 
 ---
 
@@ -268,10 +272,10 @@ skeleton verbatim; they differ only in their canonical introductions (`intro`),
 |---|---|---|---|
 | `intro` items | One `pub struct Ctor<...>` per constructor | `pub trait Interface<TArgs...>` + `pub struct Data<TArgs..., I: Interface<TArgs...>>` | `pub trait Interface<TArgs...>` + `pub struct Lambda<TArgs..., I: Interface<TArgs...>>` |
 | `Matcher` arms | One GAT per constructor (fields first, then `IH_{field}` for recursive fields) | Single GAT `type Data<I: Interface<TArgs...>>` | Single GAT `type Lambda<I: Interface<TArgs...>>` |
-| `AsTrait` body | Empty | Re-declares every `type`, `const`, and `fn` item of the record | Empty |
-| `AsTrait` impl | Blanket `impl<..., Term: Gate + TypeCheck<AsType<...>> + HasElim<...>> AsTrait<...> for Term` | Carrier impl on `Data<TArgs..., I>` forwarding all items to `I::` | Carrier impl on `Lambda<TArgs..., I>` |
+| `AsTrait` body | Empty | Re-declares every `type`, `const`, and `fn` item of the record | `type InputArgs<TermArgs...>: InInput<AllArgs...>;` |
+| `AsTrait` impl | Blanket `impl<..., Term: Gate + TypeCheck<AsType<...>> + HasElim<...>> AsTrait<...> for Term` | Carrier impl on `Data<TArgs..., I>` forwarding all items to `I::` | Carrier impl on `Lambda<TArgs..., I>` forwarding `InputArgs` to `I::InputArgs` |
 | `conv` impl | One `impl HasElim` per constructor calling `M::Ctor<fields..., IHs...>` | `impl HasElim` for `Data<..., I>` calling `M::Data<I>` | `impl HasElim` for `Lambda<..., I>` calling `M::Lambda<I>` |
-| Extra module-root ABI | None (ATB indices live on `HasElim`/`Motive` and `AsType`) | Top-level type-field projection aliases `pub type Field<Params..., D: AsTrait<Params...>>` | Application ABI: `Eval<AllArgs...>`, `Lambda` forwarding blanket, `Apply<TArgs..., F, TermArgs...>` |
+| Extra module-root ABI | None (ATB indices live on `HasElim`/`Motive` and `AsType`) | Top-level type-field projection aliases `pub type Field<Params..., D: AsTrait<Params...>>` | Positional `Input` (`_0, _1, ...`), `InInput`, `Domain`, `InDomain`, and `Apply<TArgs..., F, TermArgs...>` |
 
 ### `zstruct` in pure Rust (summary)
 
@@ -326,26 +330,52 @@ pub mod Pair {
 ### `decl zfn` in pure Rust (summary)
 
 A `decl zfn` is both a first-class sealed domain (`Lambda<TArgs..., I>` can be
-stored in `Pair`, `List`, etc.) and an orphan-safe application interface:
+stored in `Pair`, `List`, etc.) and an orphan-safe positional application
+interface:
 
 ```rust
 pub mod ListBinOp {
     use super::*;
-    /* Standard formation, intro::{Interface<T>, Lambda<T, I>}, elim, AsTrait<T>, conv */
+    /* Standard formation, elim, conv */
 
-    /// Implemented by each `zfn as ListBinOp` on its local `Body` type
-    /// (RFC 2451 orphan-safe in any downstream crate).
-    pub trait Eval<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>> {
-        type Out: List::AsTrait<T>;
+    /// Positional input telescope (`_0`, `_1`, `_2`, ...).
+    pub trait Input {
+        type _0: Type;
+        type _1: List::AsTrait<Self::_0>;
+        type _2: List::AsTrait<Self::_0>;
     }
 
-    /// Forwarding blanket: applying a `Lambda<T, I>` delegates to `I: Eval`.
-    impl<T: Type, I: Interface<T>, L1: List::AsTrait<T>, L2: List::AsTrait<T>>
-        Eval<T, L1, L2> for Lambda<T, I>
-    where
-        I: Eval<T, L1, L2>,
+    pub trait InInput<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>:
+        Input<_0 = T, _1 = L1, _2 = L2>
+    {}
+    impl<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>, __D: Input<_0 = T, _1 = L1, _2 = L2>>
+        InInput<T, L1, L2> for __D
+    {}
+
+    pub trait Domain: Input {
+        type Out: List::AsTrait<Self::_0>;
+    }
+
+    pub trait InDomain<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>:
+        Domain<_0 = T, _1 = L1, _2 = L2>
+    {}
+    impl<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>, __D: Domain<_0 = T, _1 = L1, _2 = L2>>
+        InDomain<T, L1, L2> for __D
+    {}
+
+    pub mod intro {
+        /* Interface<T> { type InputArgs<L1, L2>: InInput<T, L1, L2>; } + Lambda<T, I> */
+    }
+    pub use intro::{Interface, Lambda};
+
+    pub trait AsTrait<T: Type>:
+        formation::Gate + TypeCheck<AsType<T>> + HasElim<T> + Dtt::IsDttTerm<Dtt::MetaKind::DeclZfn>
     {
-        type Out = <I as Eval<T, L1, L2>>::Out;
+        type InputArgs<L1: List::AsTrait<T>, L2: List::AsTrait<T>>: InInput<T, L1, L2>;
+    }
+
+    impl<T: Type, I: Interface<T>> AsTrait<T> for Lambda<T, I> {
+        type InputArgs<L1: List::AsTrait<T>, L2: List::AsTrait<T>> = I::InputArgs<L1, L2>;
     }
 
     /// Higher-order application alias.
@@ -354,77 +384,129 @@ pub mod ListBinOp {
         F: AsTrait<T>,
         L1: List::AsTrait<T>,
         L2: List::AsTrait<T>,
-    > = <F as Eval<T, L1, L2>>::Out;
+    >
+    where
+        F::InputArgs<L1, L2>: Domain<_0 = T, _1 = L1, _2 = L2>,
+    = <F::InputArgs<L1, L2> as Domain>::Out;
 }
 ```
 
 ---
 
-## 5. The `zfn` Module Structure in Pure Rust (`Body: Eval<AllArgs...>`)
+## 5. The `zfn` Module Structure in Pure Rust (`CanCall` Trait Cascade)
 
 ### 5.1 Standalone `zfn`
 
-A standalone `zfn` defines a zero-sized `Body` marker (registered with
-`Dtt::IsDtt<Dtt::MetaKind::Zfn>`), an `Eval<AllArgs...>` trait carrying all
-arguments directly as generic parameters, and the public `Call<AllArgs...>`
-alias:
+A standalone `zfn` defines a 0-generic `Input` telescope, an `InputArgs<...>`
+bundle (registered with `Dtt::IsDtt<Dtt::MetaKind::Zfn>`), `ImplCompute` and
+`Domain` traits, hidden `Carrier`, public `CanCall<...>`, and the public
+`Call<...>` alias. Matches lower uniformly into a child `_match_0` module whose
+`Matcher` performs real computation directly:
 
 ```rust
 pub mod Add {
     use super::*;
     use Nat::intro::*;
 
-    pub struct Body;
-    impl Dtt::Meta::Interface for Body { type Kind = Dtt::MetaKind::Zfn; }
-    impl Dtt::IsDtt<Dtt::MetaKind::Zfn> for Body {}
+    pub trait Input {
+        type A: Nat::AsTrait;
+        type B: Nat::AsTrait;
+    }
 
-    pub trait Eval<A: Nat::AsTrait, B: Nat::AsTrait> {
+    pub struct InputArgs<A: Nat::AsTrait, B: Nat::AsTrait>(
+        ::core::marker::PhantomData<fn() -> (A, B)>,
+    );
+    impl<A: Nat::AsTrait, B: Nat::AsTrait> Dtt::Meta::Interface for InputArgs<A, B> {
+        type Kind = Dtt::MetaKind::Zfn;
+    }
+    impl<A: Nat::AsTrait, B: Nat::AsTrait> Dtt::IsDtt<Dtt::MetaKind::Zfn> for InputArgs<A, B> {}
+
+    impl<A: Nat::AsTrait, B: Nat::AsTrait> Input for InputArgs<A, B> {
+        type A = A;
+        type B = B;
+    }
+
+    pub trait ImplCompute: Input {
+        type _Ret: Nat::AsTrait;
+    }
+
+    pub trait Domain: Input {
         type Out: Nat::AsTrait;
     }
 
-    pub type Call<A: Nat::AsTrait, B: Nat::AsTrait> = <Body as Eval<A, B>>::Out;
+    /* `impl ImplCompute for InputArgs<A, B>` delegates to `_match_0::Matcher<B>`
+       via `<A as Nat::HasElim>::Elim<_match_0::Matcher<B>>` and `_match_0::Domain::Out`. */
 
-    /* Private exhaustiveness witness `_match_0_check` (when body is a match). */
-
-    /* One `impl Eval<...> for Body` clause per match arm (or one direct clause). */
-    impl<B: Nat::AsTrait> Eval<Zero, B> for Body {
-        type Out = B;
-    }
-    impl<K: Nat::AsTrait, B: Nat::AsTrait> Eval<Succ<K>, B> for Body
+    impl<A: Nat::AsTrait, B: Nat::AsTrait> Domain for InputArgs<A, B>
     where
-        Add::Body: Add::Eval<K, B>,
+        Self: ImplCompute,
     {
-        type Out = Succ<Add::Call<K, B>>;
+        type Out = <Self as ImplCompute>::_Ret;
     }
+
+    #[doc(hidden)]
+    pub trait Carrier<A: Nat::AsTrait, B: Nat::AsTrait> {
+        type In;
+    }
+    impl<A: Nat::AsTrait, B: Nat::AsTrait> Carrier<A, B> for () {
+        type In = InputArgs<A, B>;
+    }
+
+    pub trait CanCall<A: Nat::AsTrait, B: Nat::AsTrait>:
+        Carrier<A, B, In = InputArgs<A, B>>
+        + Carrier<A, B, In: Domain<A = A, B = B, Out = <Self as CanCall<A, B>>::Out>>
+    {
+        type Out: Nat::AsTrait;
+    }
+    impl<A: Nat::AsTrait, B: Nat::AsTrait> CanCall<A, B> for ()
+    where
+        InputArgs<A, B>: Domain<A = A, B = B>,
+    {
+        type Out = <InputArgs<A, B> as Domain>::Out;
+    }
+
+    pub type Call<A: Nat::AsTrait, B: Nat::AsTrait>
+    where
+        (): CanCall<A, B>,
+    = <() as CanCall<A, B>>::Out;
 }
 ```
 
 ### 5.2 Signature-implementing `zfn as Sig`
 
-A `zfn as Sig` creates a local `Body` struct, implements
-`Sig::Interface<TArgs...>` and `Sig::Eval<AllArgs...>` for `Body` (legal in
-**any** downstream crate by RFC 2451 because `Body` is local), exposes
-`AsTerm<TArgs...> = Sig::Lambda<TArgs..., Body>`, and re-exports `Sig::Eval`
-directly so `Callee::Body: Callee::Eval<Args...>` works identically for both
-standalone `zfn` and `zfn as Sig`:
+A `zfn as Sig` creates a local `Witness` struct implementing
+`Sig::Interface<TArgs...>` (legal in **any** downstream crate by RFC 2451
+because `Witness` is local), exposes `AsTerm<TArgs...> = Sig::Lambda<TArgs..., Witness>`,
+defines a local `InputArgs<AllArgs...>` implementing `Sig::Input` and
+`Sig::Domain` via a local pinned `ImplCompute`, and exposes the same
+`Carrier`/`CanCall`/`Call` front door:
 
 ```rust
 pub mod Concat {
     use super::*;
     use List::intro::*;
 
-    pub struct Body;
-    impl Dtt::Meta::Interface for Body { type Kind = Dtt::MetaKind::Zfn; }
-    impl Dtt::IsDtt<Dtt::MetaKind::Zfn> for Body {}
+    pub struct Witness;
+    impl<T: Type> ListBinOp::Interface<T> for Witness {
+        type InputArgs<L1: List::AsTrait<T>, L2: List::AsTrait<T>> = InputArgs<T, L1, L2>;
+    }
+    pub type AsTerm<T: Type> = ListBinOp::Lambda<T, Witness>;
 
-    impl<T: Type> ListBinOp::Interface<T> for Body {}
-    pub type AsTerm<T: Type> = ListBinOp::Lambda<T, Body>;
-    pub use ListBinOp::Eval;
+    pub struct InputArgs<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>(
+        ::core::marker::PhantomData<fn() -> (T, L1, L2)>,
+    );
+    impl<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>> Dtt::Meta::Interface
+        for InputArgs<T, L1, L2>
+    {
+        type Kind = Dtt::MetaKind::Zfn;
+    }
+    impl<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>
+        Dtt::IsDtt<Dtt::MetaKind::Zfn> for InputArgs<T, L1, L2>
+    {}
 
-    pub type Call<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>> =
-        <Body as ListBinOp::Eval<T, L1, L2>>::Out;
-
-    /* Private `_match_0_check` witness + `impl ListBinOp::Eval<T, ...> for Body` clauses. */
+    /* `impl ListBinOp::Input for InputArgs<...>`, local `ImplCompute`,
+       `impl ListBinOp::Domain for InputArgs<...>`, `Carrier`, `CanCall`, `Call`,
+       and nested `_match_0` for match bodies. */
 }
 ```
 
@@ -464,19 +546,21 @@ pub mod Add {
     use super::super::Nat;
     #[allow(unused_imports)]
     use super::Add as Add;
+    #[allow(unused_imports)]
+    use super::super as __scope;
+    #[allow(unused_imports)]
+    use self as __fn;
     use Nat::intro::*;
 
-    pub struct Body;
-    impl Dtt::Meta::Interface for Body { type Kind = Dtt::MetaKind::Zfn; }
-    impl Dtt::IsDtt<Dtt::MetaKind::Zfn> for Body {}
-
-    pub trait Eval<__Self: Nat::AsTrait, M: Nat::AsTrait> {
-        type Out: Nat::AsTrait;
+    pub trait Input {
+        type __Self: Nat::AsTrait;
+        type M: Nat::AsTrait;
     }
-
-    pub type Call<__Self: Nat::AsTrait, M: Nat::AsTrait> = <Body as Eval<__Self, M>>::Out;
-
-    /* `_match_0_check` witness + `impl<M: Nat::AsTrait> Eval<Zero, M> for Body { type Out = M; }` ... */
+    pub struct InputArgs<__Self: Nat::AsTrait, M: Nat::AsTrait>(
+        ::core::marker::PhantomData<fn() -> (__Self, M)>,
+    );
+    /* `Dtt::IsDtt<Zfn>` on `InputArgs`, `ImplCompute`, `Domain`, `_match_0`,
+       `Carrier`, `CanCall`, and `Call<__Self, M>`. */
 }
 ```
 
@@ -484,7 +568,7 @@ Three scope rules make the nested module behave like a top-level one:
 
 - `use super::super::*;` reaches the user's scope directly (skipping `Dom`'s
   own ABI names such as `AsTrait`, `Motive`, and `Matcher`, which are never
-  needed by glob and could otherwise collide with minted witness items).
+  needed by glob and could otherwise collide with minted items).
 - `use super::super::Dom;` binds the enclosing domain explicitly, so
   `Dom::...` paths and `use Dom::intro::*;` resolve to it even when a
   prelude type has the same name (`Vec`, `Option`, ...), which would
@@ -493,9 +577,10 @@ Three scope rules make the nested module behave like a top-level one:
   recursive `Name::Call<...>` always denotes this function — never an outer
   item of the same name (for example the top-level `zfn Add`).
 
-Minted `_match_k`, `_block_k`, and `_struct_k` children keep their usual
-`use super::*;`: private imports of the associated module are visible to
-its descendants, so the chain still reaches the user's scope.
+Minted `_match_k`, `_block_k`, and `_struct_k` children forward through the
+`__scope` / `__fn` aliases (`use super::__fn::*; use super::__scope; use super::__fn;`),
+so arbitrarily nested child modules resolve user-scope names and recursive
+self-calls uniformly.
 
 ---
 
@@ -508,9 +593,9 @@ All fixed emitted names are pinned in `crates/du-t3-macros/src/convention.rs`:
 | Kernel (`du_t3::prelude`, from `du-t3-core`) | `Type`, `InferType`, `TypeCheck`, `AssertEq`, `Unit`, `Unit::Tt`, `Void`, `Void::Absurd`, `Dtt` |
 | Domain submodules | `formation`, `formation::seal`, `intro`, `elim`, `conv` |
 | Domain traits / types | `Sealed`, `Gate`, `AsType`, `AsTrait`, `Motive`, `At`, `Matcher`, `HasElim`, `Elim`, `IH_` |
-| Record / signature intro | `Interface`, `Data`, `Lambda` |
-| Clause-function ABI | `Body`, `Eval`, `Out`, `Call`, `Apply`, `AsTerm` |
-| Helper child modules | `_match_k`, `_match_k_check`, `_block_k` (`Capture`, `ComputeBlock`, `LocalCapture`, `__Return`), `_struct_k` (`Carrier`) |
+| Record / signature intro | `Interface`, `Data`, `Lambda`, `Witness` |
+| Clause-function cascade ABI | `Input`, `InputArgs`, `InInput`, `ImplCompute`, `_Ret`, `Domain`, `InDomain`, `Out`, `Carrier`, `CanCall`, `Call`, `Apply`, `AsTerm`, `__Pre` |
+| Helper child modules | `_match_k` (`DomainAsType`, `Arm*`, `Motive`, `Matcher`), `_block_k` (`Capture`, `ComputeBlock`, `LocalCapture`, `__Return`), `_struct_k` (`Carrier`), scope aliases (`__scope`, `__fn`) |
 | Attached items (`impl Dom`) | `__Self` (the desugared `Self` receiver parameter), `__du_t3_<Dom>_<name>_<hash>` (the hidden macro behind `pub macro_rules!`) |
 | Builtin literals (`du-t3-builtins`) | `builtin_nat_lit!`, `builtin_fin_lit!` |
 

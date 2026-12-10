@@ -1,8 +1,9 @@
 //! Phase 2A, Check 2 — Constructor validity, arity, and strict match-arm
 //! field bounds.
 //!
-//! Preempts rustc's `E0271`/`E0284` on `_match_k_check` AND closes the
-//! partial-arm gap (`_match_k_check` strips extra bounds from pattern vars).
+//! Preempts rustc's `E0271`/`E0284` on `_match_k::Arm{Ctor}` `Input` /
+//! `ImplCompute` impls AND closes the partial-arm gap (an arm `Input` impl
+//! strips extra bounds from pattern vars).
 //! Permits only:
 //! 1. Exact declared constructor bounds (instantiated at the pattern args).
 //! 2. The principled narrowing `TypeCheck<Dom::AsType<Args...>>` →
@@ -10,6 +11,7 @@
 
 use rustc_middle::ty::{self, GenericArgsRef, TyCtxt, TyKind};
 
+use crate::checks::exhaustiveness::match_source;
 use crate::compat;
 use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
 use crate::pretty;
@@ -37,20 +39,20 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
         let Some(zfn) = prog.functions.get(&fn_id) else {
             continue;
         };
-        let (Some(slot), Some(scrut_dom_id)) = (zfn.scrut_slot, zfn.scrut_dom) else {
+        let Some((source, arms)) = match_source(prog, zfn) else {
             continue;
         };
-        let fn_name = display_fn_name(tcx, prog, zfn);
+        let Some(scrut_dom_id) = source.scrut_dom else {
+            continue;
+        };
+        let fn_name = display_fn_name(tcx, prog, source);
         let scrut_dom_name = compat::clean_def_path(tcx, scrut_dom_id);
 
-        for clause in &zfn.clauses {
-            let Some(scrut_arg) = clause.eval_args.get(slot) else {
+        for arm in arms {
+            let Some(compute_impl) = arm.impl_compute_impl else {
                 continue;
             };
-            let Some(scrut_ty) = scrut_arg.as_type() else {
-                continue;
-            };
-            let TyKind::Adt(ctor_adt, ctor_args) = scrut_ty.kind() else {
+            let TyKind::Adt(ctor_adt, ctor_args) = arm.scrut_ty.kind() else {
                 continue;
             };
             let ctor_did = ctor_adt.did();
@@ -63,12 +65,12 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                     let message = format!(
                         "[dtt] constructor `{ctor_name}` belongs to `{owner_name}`, not scrutinee domain `{scrut_dom_name}` in `{fn_name}`"
                     );
-                    tcx.dcx().struct_span_err(clause.span, message.clone()).emit();
+                    tcx.dcx().struct_span_err(arm.span, message.clone()).emit();
                     sink.push(
                         DttDiagnostic::error(DiagKind::WrongArmConstructor, message)
-                            .with_span(diag::span_info(tcx.sess.source_map(), clause.span))
+                            .with_span(diag::span_info(tcx.sess.source_map(), arm.span))
                             .with_expected(scrut_dom_name.clone())
-                            .with_found(owner_name.clone()),
+                            .with_found(owner_name),
                     );
                     continue;
                 }
@@ -77,10 +79,10 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                     let message = format!(
                         "[dtt] `{ctor_name}` is not a constructor of `{scrut_dom_name}` in `{fn_name}`"
                     );
-                    tcx.dcx().struct_span_err(clause.span, message.clone()).emit();
+                    tcx.dcx().struct_span_err(arm.span, message.clone()).emit();
                     sink.push(
                         DttDiagnostic::error(DiagKind::WrongArmConstructor, message)
-                            .with_span(diag::span_info(tcx.sess.source_map(), clause.span))
+                            .with_span(diag::span_info(tcx.sess.source_map(), arm.span))
                             .with_expected(scrut_dom_name.clone())
                             .with_found(ctor_name),
                     );
@@ -131,7 +133,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                 continue;
             }
 
-            let impl_preds = compat::explicit_predicates_of(tcx, clause.impl_def_id.to_def_id());
+            let impl_preds = compat::explicit_predicates_of(tcx, compute_impl.to_def_id());
             for (param_idx, _ctor_arg_idx) in &pat_param_indices {
                 let param_ty_matches = |ty: ty::Ty<'tcx>| {
                     matches!(ty.kind(), TyKind::Param(p) if p.index == *param_idx)
@@ -166,7 +168,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                     });
                     if !allowed {
                         let param_name = tcx
-                            .generics_of(clause.impl_def_id)
+                            .generics_of(compute_impl)
                             .param_at(*param_idx as usize, tcx)
                             .name;
                         let written_str = pretty::pretty_trait_ref(tcx, *w_tr);
@@ -181,7 +183,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                         };
                         let ctor_name = tcx.item_name(ctor_did);
                         let span = if w_span.is_dummy() {
-                            clause.span
+                            arm.span
                         } else {
                             *w_span
                         };

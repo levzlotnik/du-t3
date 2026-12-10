@@ -1,15 +1,12 @@
 //! `match V` on an indexed variable inherits its parameter bound's index
 //! binding verbatim. A binding written without `: Bound` bounds nothing: the
-//! exhaustiveness witness declares its motive parameter unbounded, and
-//! `Vec::Motive`'s own `type N: Nat::AsTrait` is what checks it — here with
-//! `E0277`, since the inherited `N = Nat::Succ<K>` carries no bound (supplying
-//! it needs the explicit form, `match V as Vec::AsTrait<T, N: Nat::AsTrait =
-//! Nat::Succ<K>>`). Independently, each arm must be well-typed at the
-//! scrutinee's concrete index, which neither arm can be shown to be (`VNil`
-//! has index `Zero`, and `VCons`'s tail index is not `K`), so the clauses fail
-//! with `E0271`.
-//! EXPECT_ERROR: E0271
+//! `_match_0::Motive` declares its motive parameter unbounded, and
+//! `Vec::Motive`'s own `type N: Nat::AsTrait` checks it — here with `E0277`,
+//! since the inherited `N = Nat::Succ<K>` carries no bound (supplying it
+//! requires the explicit form `match V as Vec::AsTrait<T, N: Nat::AsTrait =
+//! Nat::Succ<K>>`).
 //! EXPECT_ERROR: E0277
+//! EXPECT_SUBSTRING: Motive::N
 
 du_t3::setup!();
 use du_t3_corpus::*;

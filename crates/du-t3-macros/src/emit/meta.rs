@@ -1,11 +1,12 @@
 //! The single writer of the `__DTT_META` key and the DTT discovery markers on
-//! lowered clause-function bodies, compute blocks, and struct-literal carriers.
+//! lowered clause-function input bundles, compute blocks, and struct-literal
+//! carriers.
 
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote_spanned;
 
 use crate::convention::names;
-use crate::emit::zfn::ctx::Form;
+use crate::emit::render::impl_head_spanned;
 
 /// Emit the `__DTT_META` metadata constant for one lowered module, anchored
 /// at the module's span.
@@ -18,30 +19,34 @@ pub fn meta_const(span: Span, meta: &str) -> TokenStream {
 }
 
 /// Emit the uniform `Dtt::Meta::Interface` + `Dtt::IsDtt<Dtt::MetaKind::Zfn>`
-/// registration on `Body` for both standalone `zfn` and `zfn as Sig`.
-pub fn zfn_marker(span: Span) -> TokenStream {
+/// registration on `InputArgs<...>` for both standalone `zfn` and `zfn as Sig`
+/// (zero `Body` struct).
+pub fn zfn_marker(
+    span: Span,
+    decl: &TokenStream,
+    input_args_app: &TokenStream,
+    where_clause: &TokenStream,
+) -> TokenStream {
+    let head = impl_head_spanned(decl, span);
     quote_spanned! { span =>
-        #[doc = "The body carries its DTT meta-kind."]
-        impl Dtt::Meta::Interface for Body {
+        #[doc = "The input bundle carries its DTT meta-kind."]
+        #head Dtt::Meta::Interface for #input_args_app #where_clause {
             type Kind = Dtt::MetaKind::Zfn;
         }
 
-        #[doc = "The body registers with the uniform DTT discovery trait."]
-        impl Dtt::IsDtt<Dtt::MetaKind::Zfn> for Body {}
+        #[doc = "The input bundle registers with the uniform DTT discovery trait."]
+        #head Dtt::IsDtt<Dtt::MetaKind::Zfn> for #input_args_app #where_clause {}
     }
 }
 
 /// Format the `__DTT_META` string for a top-level `zfn` or `zfn as Sig`.
-pub fn top_zfn_meta(form: &Form, scrut_slot: Option<usize>, atb_names: &[String]) -> String {
-    let mut s = match form.sig() {
-        Some(segs) => {
-            let p = segs
-                .iter()
-                .map(|i| i.to_string())
-                .collect::<Vec<_>>()
-                .join("::");
-            format!("kind=zfn_as;sig={p}")
-        }
+pub fn top_zfn_meta(
+    sig_name: Option<&str>,
+    scrut_slot: Option<usize>,
+    atb_names: &[String],
+) -> String {
+    let mut s = match sig_name {
+        Some(p) => format!("kind=zfn_as;sig={p}"),
         None => "kind=zfn".to_string(),
     };
     if let Some(slot) = scrut_slot {
@@ -60,8 +65,7 @@ pub fn atb_suffix(atb_names: &[String]) -> String {
     }
 }
 
-/// The metadata of a nested `_match_k` whose scrutinee is an ambient
-/// identifier.
+/// The metadata of a `_match_k` whose scrutinee is an ambient identifier.
 pub fn nested_match_meta(scrut: &str, slot: usize, atb_names: &[String]) -> String {
     format!(
         "kind=match;mode=nested;scrut={scrut};scrut_slot={slot}{}",
@@ -69,8 +73,7 @@ pub fn nested_match_meta(scrut: &str, slot: usize, atb_names: &[String]) -> Stri
     )
 }
 
-/// The metadata of a nested `_match_k` whose scrutinee is an arbitrary
-/// expression.
+/// The metadata of a `_match_k` whose scrutinee is an arbitrary expression.
 pub fn expr_match_meta(scrut: &str, slot: usize, atb_names: &[String]) -> String {
     format!(
         "kind=match;mode=expr_scrut;scrut={scrut};scrut_slot={slot}{}",

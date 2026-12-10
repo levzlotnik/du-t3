@@ -13,19 +13,6 @@ du_t3_macros::program! {
             => TVec::AsTrait<T, N = TNat::Succ<NPrev>>,
     }
 
-    /// Large-eliminating discriminator (`Zero => P`, `Succ<_> => Unit::AsType`).
-    /// A term of `IfSuccOr<P, M>` can only be built for `M = Zero` from a
-    /// `P` (for `Succ(_)` the type collapses to the single-inhabitant
-    /// `Unit::AsType`), so `TVec::HeadHelper` takes one as the constructive
-    /// evidence that its vector is a `VCons`.
-    zfn IfSuccOr<P: Type, M: TNat::AsTrait>: Type {
-        use TNat::intro::*;
-        match M as TNat::AsTrait {
-            Zero => P,
-            Succ<K: TNat::AsTrait> => Unit::AsType,
-        }
-    }
-
     impl TVec {
         /// Vector literal: `TVec::lit![T]` (or `TVec::lit![T;]`) is the empty
         /// vector, and `TVec::lit![T; a, b, c]` (an optional trailing comma is
@@ -56,38 +43,25 @@ du_t3_macros::program! {
             }
         }
 
-        /// The first element of `V`, given `H`: a term of `IfSuccOr<T, V::N>`
-        /// that is only constructible when `V` is a `VCons`.
-        zfn HeadHelper<V: TVec::AsTrait<T>, H: TypeCheck<IfSuccOr::Call<T, V::N>>>: TypeCheck<T> {
+        /// The first element of the receiver, a non-empty vector of length
+        /// `Succ<K>`. `VNil` is impossible under the refined receiver index.
+        zfn Head<K: TNat::AsTrait, Self<N = TNat::Succ<K>>>: TypeCheck<T> {
             use TVec::intro::*;
-            match V as TVec::AsTrait<T, N: TNat::AsTrait = V::N> {
-                VNil<T> => H,
+            match Self as TVec::AsTrait<T, N: TNat::AsTrait = TNat::Succ<K>> {
+                VNil<T> => !,
                 VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T>> => Head,
             }
         }
 
-        /// The first element of the receiver, a non-empty vector of length
-        /// `Succ<K>`.
-        zfn Head<K: TNat::AsTrait, Self<N = TNat::Succ<K>>>: TypeCheck<T> {
-            TVec::HeadHelper::Call<T, Self, Unit::Tt>
-        }
-
-        /// All but the first element of `V`: a vector of length `Pred<V::N>`,
-        /// empty when `V` is empty.
-        zfn TailHelper<V: TVec::AsTrait<T>>:
-            TVec::AsTrait<T, N = TNat::Pred::Call<V::N>>
-        {
+        /// All but the first element of the receiver, a non-empty vector of
+        /// length `Succ<K>`: a vector of length `K`. `VNil` is impossible
+        /// under the refined receiver index.
+        zfn Tail<K: TNat::AsTrait, Self<N = TNat::Succ<K>>>: TVec::AsTrait<T, N = K> {
             use TVec::intro::*;
-            match V as TVec::AsTrait<T, N: TNat::AsTrait = V::N> {
-                VNil<T> => VNil<T>,
+            match Self as TVec::AsTrait<T, N: TNat::AsTrait = TNat::Succ<K>> {
+                VNil<T> => !,
                 VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T>> => Tail,
             }
-        }
-
-        /// All but the first element of the receiver, a non-empty vector of
-        /// length `Succ<K>`: a vector of length `K`.
-        zfn Tail<K: TNat::AsTrait, Self<N = TNat::Succ<K>>>: TVec::AsTrait<T, N = K> {
-            TVec::TailHelper::Call<T, Self>
         }
 
         /// The receiver and `V2` (of the same length) paired element-wise.

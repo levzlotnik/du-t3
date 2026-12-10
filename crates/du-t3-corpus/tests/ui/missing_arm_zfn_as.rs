@@ -1,5 +1,5 @@
 //! Non-exhaustive `match` inside `zfn as Sig`: omitting `Nil` triggers `E0046`
-//! on the `_match_0_check` witness.
+//! directly on `_match_0::Matcher`.
 //! EXPECT_ERROR: E0046
 //! EXPECT_SUBSTRING: missing: `Nil`
 

@@ -108,10 +108,11 @@
 //!   constructors by the qualified path (`use du_t3::std::TVec::intro::*;`)
 //!   when a bare `use` would be ambiguous with a local domain.
 //! * **Functions for `Map`.** A `Map` takes its function at the shared `TFn`
-//!   signature. A term of `TFn<A, B>` is a `TFn::Lambda<A, B, I>` over a
-//!   witness `I` implementing `TFn::Interface<A, B>` and
-//!   `TFn::Eval<A, B, X>` for every `X: TypeCheck<A>`, written in plain
-//!   Rust; a direct call in that impl carries its callee obligation along.
+//!   signature. A term of `TFn<A, B>` is authored directly with
+//!   `zfn as TFn<A, B> Name<X: TypeCheck<A>>: TypeCheck<B> { ... }` (producing
+//!   `Name::AsTerm`), or in plain Rust as `TFn::Lambda<A, B, Witness>` over a
+//!   witness implementing `TFn::Interface<A, B>` with an `InputArgs` bundle
+//!   implementing `TFn::Input` and `TFn::Domain`.
 
 #[doc(hidden)]
 pub use du_t3_builtins as __du_t3_builtins;
@@ -136,4 +137,4 @@ pub use toption::TOption;
 pub use tordering::TOrdering;
 pub use tpair::TPair;
 pub use tresult::TResult;
-pub use tvec::{IfSuccOr, TVec};
+pub use tvec::TVec;

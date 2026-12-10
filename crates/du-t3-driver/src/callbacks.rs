@@ -78,7 +78,7 @@ impl Callbacks for DttCallbacks {
             return Compilation::Continue;
         };
 
-        checks::run_all(tcx, &prog, &self.sink);
+        crate::emitter::with_incidental_suppressed(|| checks::run_all(tcx, &prog, &self.sink));
 
         if tcx.dcx().has_errors().is_some() {
             Compilation::Stop

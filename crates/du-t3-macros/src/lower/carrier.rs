@@ -1,0 +1,255 @@
+//! Lowering for `_block_k` (`let` compute blocks) and `_struct_k`
+//! (whole-body and inline struct-literal carriers).
+
+use proc_macro2::{Ident, Span, TokenStream, TokenTree};
+use quote::quote;
+
+use crate::analyze::{
+    capture_closure, capture_lifetimes, collect_calls, dedup_obligs, recognize_inline_struct_lit,
+    rewrite_scope, scan_body, scan_struct_lit, subst_lets, Oblig,
+};
+use crate::convention::names;
+use crate::diagnostics::Error;
+use crate::emit::meta::{block_meta, struct_lit_meta};
+use crate::emit::render::life_names;
+use crate::ir::{BlockSpec, CarrierSpec, ChildMod, LetBinding, Telescope};
+use crate::lower::body::{lower_body, LoweredExpr};
+use crate::lower::LowerCtx;
+use crate::parse::parse_lit_items;
+use crate::syntax::{Body, Let, LifetimeParam, LitItem, StructLit};
+use crate::tokens::{app, first_span, path_ts, rewrite_groups, GroupMode, Step};
+
+/// Lower a `let` compute block into a `_block_k` child module whose result
+/// tail may be an expression, a `match`, a struct literal, or a nested block.
+pub(crate) fn lower_block(
+    lets: &[Let],
+    tail: &Body,
+    lifetimes: &[LifetimeParam],
+    ambient: &[(Ident, TokenStream)],
+    ret: &TokenStream,
+    ctx: &mut LowerCtx<'_>,
+) -> Result<LoweredExpr, Error> {
+    let mut scan = TokenStream::new();
+    for l in lets {
+        let b = &l.bound;
+        let r = &l.rhs;
+        scan.extend(quote! { #b #r });
+    }
+    scan.extend(scan_body(tail));
+    scan.extend(ret.clone());
+
+    let caps = capture_closure(&scan, ambient);
+    let cap_lifetimes = capture_lifetimes(&scan, &caps, lifetimes);
+    let let_names: Vec<Ident> = lets.iter().map(|l| l.name.clone()).collect();
+
+    let mut inner_ambient: Vec<(Ident, TokenStream)> = caps.clone();
+    inner_ambient.extend(lets.iter().map(|l| (l.name.clone(), l.bound.clone())));
+
+    let mut block_ctx = ctx.child();
+    let mut obligs: Vec<Oblig> = Vec::new();
+    let mut lets_sub: Vec<Let> = Vec::new();
+    let mut inline_obligs: Vec<Oblig> = Vec::new();
+    for l in lets {
+        let lowered = rewrite_inline_struct_lits(&l.rhs, &cap_lifetimes, &inner_ambient, &mut block_ctx)?;
+        let rhs = lowered.expr;
+        let rhs_sub = subst_lets(&rhs, &lets_sub);
+        obligs.extend(block_ctx.recursion.instantiate(&rhs_sub));
+        obligs.extend(collect_calls(&rhs_sub, ambient));
+        lets_sub.push(Let {
+            span: l.span,
+            name: l.name.clone(),
+            bound: l.bound.clone(),
+            rhs,
+        });
+        inline_obligs.extend(lowered.obligs);
+    }
+    for ob in inline_obligs {
+        obligs.push(Oblig {
+            pred: subst_lets(&ob.pred, &lets_sub),
+        });
+    }
+
+    let tail_lowered = lower_body(tail, &cap_lifetimes, &inner_ambient, ret, &mut block_ctx)?;
+    let tail_expr = rewrite_scope(&tail_lowered.expr, &let_names);
+    for ob in tail_lowered.obligs {
+        obligs.push(Oblig {
+            pred: subst_lets(&ob.pred, &lets_sub),
+        });
+    }
+    let obligs = dedup_obligs(obligs);
+
+    let let_bindings: Vec<LetBinding> = lets_sub
+        .iter()
+        .enumerate()
+        .map(|(i, l)| LetBinding {
+            span: l.span,
+            name: l.name.clone(),
+            bound: rewrite_scope(&l.bound, &let_names[..i]),
+            rhs: rewrite_scope(&l.rhs, &let_names[..i]),
+        })
+        .collect();
+
+    let ret_rw = rewrite_scope(ret, &let_names);
+    let block_span = lets
+        .first()
+        .map_or_else(|| first_span(&tail_expr).unwrap_or_else(Span::call_site), |l| l.span);
+    let tail_span = first_span(&tail_expr).unwrap_or(block_span);
+    let mod_name = ctx.next_block();
+    let meta = block_meta(&let_names);
+
+    let spec = BlockSpec {
+        mod_name: mod_name.clone(),
+        span: block_span,
+        meta,
+        captures: Telescope::from_pairs(cap_lifetimes.clone(), &caps),
+        lets: let_bindings,
+        tail_expr,
+        tail_span,
+        ret: ret_rw,
+        obligs,
+        child_mods: block_ctx.child_mods,
+    };
+    ctx.child_mods.push(ChildMod::Block(Box::new(spec)));
+
+    let mut cap_names: Vec<TokenStream> = life_names(&cap_lifetimes);
+    cap_names.extend(caps.iter().map(|(n, _)| quote! { #n }));
+    let local_capture = app(quote! { #mod_name::LocalCapture }, &cap_names);
+    let compute_ref = app(quote! { #mod_name::ComputeBlock }, &cap_names);
+    let return_ident = Ident::new(names::BLOCK_RETURN, Span::call_site());
+    let expr = quote! { <#local_capture as #compute_ref>::#return_ident };
+    let oblig = Oblig {
+        pred: quote! { #local_capture: #compute_ref },
+    };
+    Ok(LoweredExpr {
+        expr,
+        obligs: vec![oblig],
+    })
+}
+
+/// Lower a struct literal into a `_struct_k` carrier module and return
+/// `Dom::Data<TArgs..., _struct_k::Carrier<Caps...>>` plus obligations.
+pub(crate) fn lower_struct_lit(
+    sl: &StructLit,
+    lifetimes: &[LifetimeParam],
+    ambient: &[(Ident, TokenStream)],
+    ctx: &mut LowerCtx<'_>,
+) -> Result<LoweredExpr, Error> {
+    let mod_name = ctx.next_struct();
+    let scan = scan_struct_lit(sl);
+    let caps = capture_closure(&scan, ambient);
+    let cap_lifetimes = capture_lifetimes(&scan, &caps, lifetimes);
+
+    let mut struct_ctx = ctx.child();
+    let mut rhs_obligs: Vec<Oblig> = Vec::new();
+    let mut items: Vec<LitItem> = Vec::new();
+    for item in &sl.items {
+        match item {
+            LitItem::Type { name, rhs } => {
+                let lowered = rewrite_inline_struct_lits(rhs, &cap_lifetimes, ambient, &mut struct_ctx)?;
+                let rhs = lowered.expr;
+                rhs_obligs.extend(lowered.obligs);
+                rhs_obligs.extend(struct_ctx.recursion.instantiate(&rhs));
+                rhs_obligs.extend(collect_calls(&rhs, ambient));
+                items.push(LitItem::Type {
+                    name: name.clone(),
+                    rhs,
+                });
+            }
+            LitItem::Const { name, ty, rhs } => {
+                let lowered = rewrite_inline_struct_lits(rhs, &cap_lifetimes, ambient, &mut struct_ctx)?;
+                let rhs = lowered.expr;
+                rhs_obligs.extend(lowered.obligs);
+                rhs_obligs.extend(struct_ctx.recursion.instantiate(&rhs));
+                rhs_obligs.extend(collect_calls(&rhs, ambient));
+                items.push(LitItem::Const {
+                    name: name.clone(),
+                    ty: ty.clone(),
+                    rhs,
+                });
+            }
+            LitItem::Fn { body, .. } => {
+                rhs_obligs.extend(struct_ctx.recursion.instantiate(body));
+                rhs_obligs.extend(collect_calls(body, ambient));
+                items.push(item.clone());
+            }
+        }
+    }
+    let rhs_obligs = dedup_obligs(rhs_obligs);
+
+    let mut cap_names: Vec<TokenStream> = life_names(&cap_lifetimes);
+    cap_names.extend(caps.iter().map(|(n, _)| quote! { #n }));
+    let dom_path = path_ts(&sl.dom);
+    let dom_str = sl
+        .dom
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>()
+        .join("::");
+    let carrier = app(quote! { #mod_name::Carrier }, &cap_names);
+    let mut data_args: Vec<TokenStream> = sl.targs.clone();
+    data_args.push(carrier.clone());
+    let data = app(quote! { #dom_path::Data }, &data_args);
+    let iface = app(quote! { #dom_path::Interface }, &sl.targs);
+    let iface_oblig = Oblig {
+        pred: quote! { #carrier: #iface },
+    };
+
+    let spec = CarrierSpec {
+        mod_name,
+        span: sl.span,
+        meta: struct_lit_meta(&dom_str),
+        dom_path,
+        dom_str,
+        targs: sl.targs.clone(),
+        captures: Telescope::from_pairs(cap_lifetimes, &caps),
+        items,
+        obligs: rhs_obligs,
+        child_mods: struct_ctx.child_mods,
+    };
+    ctx.child_mods.push(ChildMod::Carrier(Box::new(spec)));
+
+    Ok(LoweredExpr {
+        expr: data,
+        obligs: vec![iface_oblig],
+    })
+}
+
+/// Rewrite every inline struct literal `Dom::AsTrait [<TArgs>]? { ... }` inside
+/// `ts` into `Dom::Data<TArgs..., _struct_k::Carrier<Caps...>>`.
+pub(crate) fn rewrite_inline_struct_lits(
+    ts: &TokenStream,
+    lifetimes: &[LifetimeParam],
+    ambient: &[(Ident, TokenStream)],
+    ctx: &mut LowerCtx<'_>,
+) -> Result<LoweredExpr, Error> {
+    let mut obligs: Vec<Oblig> = Vec::new();
+    let mut failure: Option<Error> = None;
+    let mut step = |toks: &[TokenTree], i: usize| {
+        let rec = recognize_inline_struct_lit(toks, i)?;
+        let consumed = rec.end - i;
+        let lowered = parse_lit_items(rec.items).and_then(|items| {
+            let sl = StructLit {
+                span: rec.span,
+                dom: rec.dom.clone(),
+                targs: rec.targs.clone(),
+                items,
+            };
+            lower_struct_lit(&sl, lifetimes, ambient, ctx)
+        });
+        match lowered {
+            Ok(lowered) => {
+                obligs.extend(lowered.obligs);
+                Some(Step::verbatim(consumed, lowered.expr.into_iter().collect()))
+            }
+            Err(e) => {
+                failure = Some(e);
+                Some(Step::verbatim(consumed, toks[i..rec.end].to_vec()))
+            }
+        }
+    };
+    let out = rewrite_groups(ts, GroupMode::NonBrace, &mut step);
+    match failure {
+        Some(e) => Err(e),
+        None => Ok(LoweredExpr { expr: out, obligs }),
+    }
+}

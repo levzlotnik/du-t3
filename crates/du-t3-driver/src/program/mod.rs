@@ -14,8 +14,8 @@ mod types;
 
 #[allow(unused_imports)]
 pub use types::{
-    ClauseDef, ComputeBlockDef, CtorDef, DeclZfnDef, Domain, GateImpl, InferImpl, KernelDefs,
-    StructItemDef, StructLitDef, ZenumDef, ZfnDef, ZfnKind, ZstructDef,
+    ArmDef, ComputeBlockDef, CtorDef, DeclZfnDef, Domain, DuplicateArm, GateImpl, InferImpl,
+    KernelDefs, StructItemDef, StructLitDef, ZenumDef, ZfnDef, ZfnKind, ZstructDef,
 };
 
 /// Unified cross-linked DTT program IR collected once in `after_expansion`.

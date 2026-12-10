@@ -144,6 +144,7 @@ pub fn subst_idents(ts: &TokenStream, map: &[(String, TokenStream)]) -> TokenStr
 ///   or `<repl as qual_trait>::Assoc` when `repl` is a compound type and
 ///   `qual_trait` is provided.
 /// - Bare `param` becomes `repl`.
+/// - An associated-type binding label (`param = ...`) is never rewritten.
 pub fn subst_param(
     ts: &TokenStream,
     param: &str,
@@ -155,8 +156,12 @@ pub fn subst_param(
         let prev_colon_colon = i >= 2
             && matches!(&toks[i - 2], TokenTree::Punct(p) if p.as_char() == ':')
             && matches!(&toks[i - 1], TokenTree::Punct(p) if p.as_char() == ':');
+        let followed_by_eq = matches!(
+            toks.get(i + 1),
+            Some(TokenTree::Punct(p)) if p.as_char() == '='
+        );
         match &toks[i] {
-            TokenTree::Ident(id) if !prev_colon_colon && id == param => {
+            TokenTree::Ident(id) if !prev_colon_colon && !followed_by_eq && id == param => {
                 let has_assoc = i + 3 < toks.len()
                     && matches!(&toks[i + 1], TokenTree::Punct(p) if p.as_char() == ':')
                     && matches!(&toks[i + 2], TokenTree::Punct(p) if p.as_char() == ':')

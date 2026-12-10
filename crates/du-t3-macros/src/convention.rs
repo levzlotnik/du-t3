@@ -38,6 +38,35 @@ pub mod names {
     /// Higher-order application alias (`Sig::Apply<TArgs..., F, TermArgs...>`).
     pub const APPLY: &str = "Apply";
 
+    /// Input telescope trait (`pub trait Input`).
+    pub const INPUT: &str = "Input";
+    /// Input bundle struct (`pub struct InputArgs<...>`).
+    pub const INPUT_ARGS: &str = "InputArgs";
+    /// Positional input judgement (`pub trait InInput<...>: Input<...>`).
+    pub const IN_INPUT: &str = "InInput";
+    /// Internal computation trait (`pub trait ImplCompute: Input`).
+    pub const IMPL_COMPUTE: &str = "ImplCompute";
+    /// Public domain trait (`pub trait Domain: Input`).
+    pub const DOMAIN: &str = "Domain";
+    /// Positional domain judgement (`pub trait InDomain<...>: Domain<...>`).
+    pub const IN_DOMAIN: &str = "InDomain";
+    /// Call-side input carrier (`pub trait Carrier<...>`).
+    pub const CARRIER: &str = "Carrier";
+    /// Public call judgement (`pub trait CanCall<...>`).
+    pub const CAN_CALL: &str = "CanCall";
+    /// Interface witness struct inside `zfn as Sig` (`pub struct Witness;`).
+    pub const WITNESS: &str = "Witness";
+    /// Match-capture constant motive type former (`pub struct DomainAsType;`).
+    pub const DOMAIN_AS_TYPE: &str = "DomainAsType";
+    /// Arm record prefix inside `_match_k` (`pub struct Arm{Ctor}<...>`).
+    pub const ARM_PREFIX: &str = "Arm";
+    /// Return-precondition pin prefix (`type __Pre0`, `type __Pre1`, ...).
+    pub const PRE_PREFIX: &str = "__Pre";
+    /// Scope-forwarding alias (`use ... as __scope`).
+    pub const SCOPE_ALIAS: &str = "__scope";
+    /// Owning-function forwarding alias (`use ... as __fn`).
+    pub const FN_ALIAS: &str = "__fn";
+
     /// Compute-block result associated type.
     pub const BLOCK_RETURN: &str = "__Return";
 

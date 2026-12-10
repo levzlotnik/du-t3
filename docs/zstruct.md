@@ -349,14 +349,16 @@ du_t3::program! {
    `Pair::Interface<T2, T1>`.
 3. Any `Callee::Call<...>` / `Sig::Apply<...>` obligations inside field RHSs
    are placed on **both** `_struct_0`'s `impl Interface` `where`-clause and the
-   enclosing `Eval` clause's `where`-clause, along with
+   enclosing `ImplCompute` impl's `where`-clause, along with
    `_struct_0::Carrier<T1, T2, P>: Pair::Interface<T2, T1>`.
 4. The expression evaluates to `Pair::Data<T2, T1, _struct_0::Carrier<T1, T2, P>>`.
 
 ```rust
 #[doc(hidden)]
 pub mod _struct_0 {
-    use super::*;
+    use super::__fn::*;
+    use super::__scope;
+    use super::__fn;
 
     pub struct Carrier<T1: Type, T2: Type, P: Pair::AsTrait<T1, T2>>(
         ::core::marker::PhantomData<fn() -> (T1, T2, P)>,
@@ -370,11 +372,12 @@ pub mod _struct_0 {
     }
 }
 
-impl<T1: Type, T2: Type, P: Pair::AsTrait<T1, T2>> Eval<T1, T2, P> for Body
+impl<T1: Type, T2: Type, P: Pair::AsTrait<T1, T2>> ImplCompute
+    for InputArgs<T1, T2, P>
 where
     _struct_0::Carrier<T1, T2, P>: Pair::Interface<T2, T1>,
 {
-    type Out = Pair::Data<T2, T1, _struct_0::Carrier<T1, T2, P>>;
+    type _Ret = Pair::Data<T2, T1, _struct_0::Carrier<T1, T2, P>>;
 }
 ```
 
@@ -648,7 +651,7 @@ assert_defeq::<Pair::Fst<List::AsType<Nat::AsType>, Nat::AsType, Swapped>, List0
   userspace: `Self::Fst` and `Self::Snd` (§6.1), and `match Self` uses the
   single `Pair::Data<..., I: Pair::Interface<...>>` arm.
 - Struct literals and matches on the receiver lower to the same `_struct_k`
-  carriers and `_match_k_check` witnesses as in any `zfn`, so
+  carriers and `_match_k` modules as in any `zfn`, so
   `du-t3-driver` verifies them identically (`docs/driver.md` §2.2).
 - Pass-through Rust items are emitted verbatim inside `Pair`: a nested
   `impl SomeTrait for Data<...>` is a plain trait impl, not another DTT

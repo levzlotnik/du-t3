@@ -90,7 +90,7 @@ discovery never relies on module-name string heuristics:
   - `zenum Dom` / `zstruct Dom` / `decl zfn Sig` implement `IsDtt<Kind>` on
     `formation::AsType<...>`.
   - Both standalone `zfn F` and `zfn as Sig F` implement `IsDtt<Zfn>` on
-    `F::Body`.
+    `F::InputArgs<...>`.
   - `du_t3::Unit` and `du_t3::Void` implement `IsDtt<Zenum>` on `AsType` (so both
     kernel domains are discovered uniformly). `MetaKind` and `Meta` themselves
     omit `IsDtt` to avoid circularity.
@@ -110,21 +110,21 @@ the `du_t3_builtins` proc-macro library it pulls in are found through the
 ### 2.2 Associated `zfn`s Inside `impl Dom { ... }`
 
 A `zfn` attached to a domain through `impl Dom { ... }` lowers to a `pub mod
-Name` nested inside `pub mod Dom`; its `Body` marker still implements
+Name` nested inside `pub mod Dom`; its `InputArgs<...>` bundle still implements
 `Dtt::IsDtt<Dtt::MetaKind::Zfn>`, so Phase 1 discovers it from the parent of
-`Body` exactly like a top-level function (`collect_zfn_tree` reads the
-`__DTT_META` const, the clause impls, and the `_match_k` / `_block_k` /
-`_struct_k` children of that module wherever it is nested). The receiver sugar
-`Self` is an ordinary telescope parameter (`__Self: Dom::AsTrait<...>`) by the
-time the driver runs, so the ATB rules apply unchanged: an inferred
-`match Self` on an indexed receiver that carries no `N = ...` binding is
-rejected in Phase 2A. Diagnostics name a nested function by its path
-(`Bool::Spin`) and a top-level one by its name (`Loop`).
+`InputArgs` exactly like a top-level function (`collect_zfn_tree` reads the
+`__DTT_META` const, the `ImplCompute`/`Domain`/`Matcher`/`Arm*` items, and the
+`_match_k` / `_block_k` / `_struct_k` children of that module wherever it is
+nested). The receiver sugar `Self` is an ordinary telescope parameter
+(`__Self: Dom::AsTrait<...>`) by the time the driver runs, so the ATB rules
+apply unchanged: an inferred `match Self` on an indexed receiver that carries no
+`N = ...` binding is rejected in Phase 2A. Diagnostics name a nested function by
+its path (`Bool::Spin`) and a top-level one by its name (`Loop`).
 
 ### 2.3 Surface Spans & `__DTT_META` (`crates/du-t3-macros`)
 
 - `du-t3-macros` threads real user source spans via `quote_spanned!` onto domain
-  items, `impl Eval` clauses, `type Out`, `ComputeBlock` `let` bindings,
+  items, `impl ImplCompute` arms, `type _Ret`, `ComputeBlock` `let` bindings,
   `_struct_k` literals, and `_match_k` modules, so `du-t3-driver` highlights exact
   lines inside `du_t3::program! { ... }`.
 - Lowered function and helper modules (`zfn`, `_match_k`, `_block_k`,
@@ -214,28 +214,34 @@ service queries take the compiler lock.
 ### Phase 2A — Structural Cross-Checks
 
 1. **Exhaustiveness, explicit ATB index bindings & duplicate arms (`checks/exhaustiveness.rs`)** —
-   preempts `E0046` on `_match_k_check` and `E0119` on conflicting `Eval`
-   clauses. Emits missing constructors with paste-ready arm skeletons (derived
-   from each constructor's canonical `InferType` impl), points at both arm
-   spans for duplicates, and rejects any `match` on an ATB-indexed `zenum`
-   inside `du_t3::program!` that omits an explicit `Idx = ...` binding.
+   preempts `E0046` directly on `_match_k::Matcher` and `E0119` on duplicate
+   `Input` impls for `Arm*`. Emits missing constructors with paste-ready arm
+   skeletons (derived from each constructor's canonical `InferType` impl),
+   points at both arm spans for duplicates, and rejects any `match` on an
+   ATB-indexed `zenum` inside `du_t3::program!` that omits an explicit
+   `Idx = ...` binding.
 2. **Constructor validity & strict arm bounds (`checks/arm_bounds.rs`)** —
-   preempts `E0271`/`E0284` and closes the partial-arm gap (`_match_k_check`
+   preempts `E0271`/`E0284` and closes the partial-arm gap (`_match_k::Matcher`
    strips extra bounds like `+ SneakyExtra` on `TypeCheck<T>`). Permits only
    exact declared constructor bounds, principled narrowing
-   `TypeCheck<Dom::AsType<...>>` → `Dom::AsTrait<...>`, and sound weakening.
+   `TypeCheck<Dom::AsType<...>>` → `Dom::AsTrait<...>`, and sound weakening;
+   skips impossible `=> !` arms (which carry no `ImplCompute` impl).
 3. **`zstruct` literal completeness (`checks/struct_lits.rs`)** — preempts
    `E0046` on `_struct_k::Carrier` by listing exact missing `type`, `const`,
    and `fn` items from `ZstructDef::items`.
 4. **Closed `InferType` & sealed `Gate` (`checks/closed_world.rs`)** — rejects
    any `impl InferType` (local or upstream) targeting a DTT domain's `AsType`
    whose `Self` is not in `{Dom}::intro`, and rejects local external `Gate` /
-   `Sealed` impls before rustc emits `E0277`.
+   `Sealed` impls before rustc emits `E0277`. Macro-emitted `impl InferType`
+   for `_match_k::Arm*` targeting local `DomainAsType` are permitted because
+   `DomainAsType` is not a DTT domain type former.
 5. **Size-Change Termination (`checks/termination.rs`)** — builds the unified
    size-change call graph over local `zfn`, `zfn as Sig`, `_match_k`,
-   `_block_k`, and `_struct_k` nodes (`<` for strict non-`Type` constructor
-   subterms, `=` for pass-through params), computes transitive closure, and
-   rejects any idempotent self-cycle lacking `<` on its diagonal.
+   `_block_k`, and `_struct_k` nodes from `CanCall`, `ComputeBlock`,
+   `Interface`, and `HasElim`/`InDomain` delegation edges (`<` for strict
+   non-`Type` constructor subterms, `=` for pass-through params), computes
+   transitive closure, and rejects any idempotent self-cycle lacking `<` on its
+   diagonal.
 
 ### Phase 2B — Targeted `InfCx` Checks
 
@@ -248,15 +254,16 @@ without ever hitting `E0275`), then falling back to `evaluate_obligation`:
    at the `let` span (preempting plain rustc's `E0275` overflow!), including
    blocks whose tail is a `match` or struct literal.
 7. **Expression scrutinees** — checks `match Expr as Dom::AsTrait<...>` at the
-   `match` span. The child's `Eval` obligation is looked up on the parent's
-   clause impls and on its `_block_k` / `_struct_k` impls, so a `match` that is
-   the tail of a compute block (or sits inside a literal value) is checked too.
-   Only the scrutinee domain's point judgement (`Dom::AsTrait<...>` /
-   `TypeCheck<...>`) is treated as a DTT expectation.
+   `match` span by resolving the `<Scrut as Dom::HasElim>::Elim<Matcher>`
+   projection on the parent's `ImplCompute`, `_block_k`, or `_struct_k` impls,
+   so a `match` that is the tail of a compute block (or sits inside a literal
+   value) is checked too. Only the scrutinee domain's point judgement
+   (`Dom::AsTrait<...>` / `TypeCheck<...>`) is treated as a DTT expectation.
 8. **`zstruct` literal field RHSs** — checks each `type Field = Rhs;` directly
    at the field span.
-9. **`zfn` arm / body return RHSs** — checks each clause's `type Out = Rhs;`
-   against `Eval::Out`'s declared bounds directly at the arm RHS span.
+9. **`zfn` arm / body return RHSs** — checks each `ImplCompute`'s
+   `type _Ret = Rhs;` against `ImplCompute::_Ret`'s declared bounds directly at
+   the arm RHS span.
 
 ---
 

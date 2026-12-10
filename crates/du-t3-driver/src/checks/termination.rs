@@ -124,7 +124,7 @@ fn map_caller_params<'tcx>(
     tcx: TyCtxt<'tcx>,
     type_trait: DefId,
     impl_def_id: LocalDefId,
-    caller_args: &'tcx [GenericArg<'tcx>],
+    caller_args: &[GenericArg<'tcx>],
 ) -> HashMap<u32, Vec<(usize, Rel)>> {
     let type_params = type_param_indices(tcx, type_trait, impl_def_id.to_def_id());
     let mut map: HashMap<u32, Vec<(usize, Rel)>> = HashMap::new();
@@ -178,8 +178,9 @@ fn extract_edges<'tcx>(
     prog: &Program<'tcx>,
     from_node: DefId,
     impl_def_id: LocalDefId,
-    caller_args: &'tcx [GenericArg<'tcx>],
+    caller_args: &[GenericArg<'tcx>],
     node_arity: &HashMap<DefId, usize>,
+    match_nodes: &HashSet<DefId>,
 ) -> Vec<EdgeKey> {
     let caller_rows = caller_args.len();
     let param_rels = map_caller_params(tcx, prog.kernel.type_trait, impl_def_id, caller_args);
@@ -194,17 +195,12 @@ fn extract_edges<'tcx>(
         let tr_name = tcx.item_name(tr_did);
 
         let target: Option<(DefId, &'tcx [GenericArg<'tcx>])> = match tr_name.as_str() {
-            "Eval" => {
-                if let TyKind::Adt(body_adt, _) = tp.self_ty().kind() {
-                    let fn_mod = tcx.parent(body_adt.did());
-                    if node_arity.contains_key(&fn_mod) && tp.trait_ref.args.len() > 1 {
-                        Some((
-                            fn_mod,
-                            compat::term_args(&tp.trait_ref.args.as_slice()[1..]),
-                        ))
-                    } else {
-                        None
-                    }
+            "CanCall" => {
+                if node_arity.contains_key(&tr_parent) && tp.trait_ref.args.len() > 1 {
+                    Some((
+                        tr_parent,
+                        compat::term_args(&tp.trait_ref.args.as_slice()[1..]),
+                    ))
                 } else {
                     None
                 }
@@ -227,6 +223,18 @@ fn extract_edges<'tcx>(
                     } else {
                         None
                     }
+                } else {
+                    None
+                }
+            }
+            "InDomain" | "Domain" if match_nodes.contains(&tr_parent) => {
+                if compat::as_projection(tp.self_ty()).is_none() {
+                    None
+                } else if tp.trait_ref.args.len() > 1 {
+                    Some((
+                        tr_parent,
+                        compat::term_args(&tp.trait_ref.args.as_slice()[1..]),
+                    ))
                 } else {
                     None
                 }
@@ -270,6 +278,52 @@ fn extract_edges<'tcx>(
     edges
 }
 
+/// The number of non-lifetime generic slots of a `zfn` / `_match_k` node, read
+/// off its public `Call` alias (or its `Input` telescope as a fallback).
+fn zfn_arity(tcx: TyCtxt<'_>, zfn: &crate::program::ZfnDef<'_>) -> Option<usize> {
+    let def_id = zfn
+        .call_alias
+        .or(zfn.input_trait)
+        .or(zfn.input_args)?;
+    Some(
+        tcx.generics_of(def_id)
+            .own_params
+            .iter()
+            .filter(|p| !matches!(p.kind, ty::GenericParamDefKind::Lifetime))
+            .count(),
+    )
+}
+
+/// Identity generic arguments of an impl, one per non-lifetime parameter.
+fn identity_args<'tcx>(tcx: TyCtxt<'tcx>, impl_def_id: LocalDefId) -> Vec<GenericArg<'tcx>> {
+    tcx.generics_of(impl_def_id)
+        .own_params
+        .iter()
+        .filter(|p| !matches!(p.kind, ty::GenericParamDefKind::Lifetime))
+        .map(|p| GenericArg::from(Ty::new_param(tcx, p.index, p.name)))
+        .collect()
+}
+
+/// The match telescope slot types of one arm, in `Input` declaration order and
+/// expressed in the arm impl's generic-parameter space.
+fn arm_slot_args<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    input_impl: LocalDefId,
+) -> Vec<GenericArg<'tcx>> {
+    let impl_did = input_impl.to_def_id();
+    let tr = compat::impl_trait_ref(tcx, impl_did);
+    let mut out = Vec::new();
+    for (name, _, kind) in compat::assoc_items(tcx, tr.def_id) {
+        if !matches!(kind, ty::AssocKind::Type { .. }) {
+            continue;
+        }
+        if let Some((_, ty, _)) = compat::impl_assoc_type(tcx, impl_did, name.as_str()) {
+            out.push(GenericArg::from(ty));
+        }
+    }
+    out
+}
+
 /// Verify structural termination of all local DTT clause-functions and helper
 /// modules via Size-Change Termination.
 pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
@@ -277,13 +331,17 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     let mut node_span: HashMap<DefId, Span> = HashMap::new();
     let mut node_order: Vec<DefId> = Vec::new();
     let mut direct_edges: Vec<(DefId, DefId)> = Vec::new();
+    let mut match_nodes: HashSet<DefId> = HashSet::new();
 
     for &fn_id in &prog.local_fn_order {
         let Some(zfn) = prog.functions.get(&fn_id) else {
             continue;
         };
-        if let Some(first) = zfn.clauses.first() {
-            node_arity.insert(fn_id, first.eval_args.len());
+        if matches!(zfn.kind, ZfnKind::NestedMatch { .. }) {
+            match_nodes.insert(fn_id);
+        }
+        if let Some(arity) = zfn_arity(tcx, zfn) {
+            node_arity.insert(fn_id, arity);
             node_span.insert(fn_id, zfn.span);
             node_order.push(fn_id);
         }
@@ -322,22 +380,55 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
         let Some(zfn) = prog.functions.get(&fn_id) else {
             continue;
         };
-        for c in &zfn.clauses {
-            for e in extract_edges(tcx, prog, fn_id, c.impl_def_id, c.eval_args, &node_arity) {
+        let mut reps: Vec<(LocalDefId, Vec<GenericArg<'tcx>>)> = Vec::new();
+        if let Some(im) = zfn.impl_compute {
+            reps.push((im, identity_args(tcx, im)));
+        }
+        for arm in &zfn.arms {
+            if let Some(im) = arm.impl_compute_impl {
+                reps.push((im, arm_slot_args(tcx, arm.input_impl)));
+            }
+        }
+        for (im, args) in reps {
+            for e in extract_edges(
+                tcx,
+                prog,
+                fn_id,
+                im,
+                &args,
+                &node_arity,
+                &match_nodes,
+            ) {
                 direct_edges.push((e.from, e.to));
                 push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
             }
         }
         for blk in &zfn.blocks {
             let mid = blk.mod_id.to_def_id();
-            for e in extract_edges(tcx, prog, mid, blk.impl_def_id, blk.carrier_args, &node_arity) {
+            for e in extract_edges(
+                tcx,
+                prog,
+                mid,
+                blk.impl_def_id,
+                blk.carrier_args,
+                &node_arity,
+                &match_nodes,
+            ) {
                 direct_edges.push((e.from, e.to));
                 push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
             }
         }
         for sl in &zfn.struct_lits {
             let mid = sl.mod_id.to_def_id();
-            for e in extract_edges(tcx, prog, mid, sl.impl_def_id, sl.carrier_args, &node_arity) {
+            for e in extract_edges(
+                tcx,
+                prog,
+                mid,
+                sl.impl_def_id,
+                sl.carrier_args,
+                &node_arity,
+                &match_nodes,
+            ) {
                 direct_edges.push((e.from, e.to));
                 push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
             }

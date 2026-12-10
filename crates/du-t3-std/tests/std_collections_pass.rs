@@ -6,9 +6,8 @@
 //! `TList` (`lit!`, `Append`, `Length`, `Map`, `Snoc`, `Reverse`) and `TVec`
 //! (`lit!`, `Append`, `Head`, `Tail`, `Zip`, `Map`, `Snoc`, `Reverse`,
 //! `Index`, including indexing elements 0, 1, and 2 of a three-element vector).
-//! The `Map` operations take their function at the shared `TFn` signature; the
-//! terms implementing it are written in plain Rust, since a `zfn as TFn`
-//! implementation would have to be generic in both types. Literal results are
+//! The `Map` operations take their function at the shared `TFn` signature,
+//! authored directly via `zfn as TFn<A, B>` inside `du_t3::program!`. Literal results are
 //! bound by type aliases first: rustc's parser rejects a type-level macro
 //! invocation followed directly by `>` inside another type's generic
 //! arguments, so `TVec<TVec::lit![T; a]>` does not parse while
@@ -30,57 +29,54 @@ type FstOf<P> = TPair::Fst<TNat::AsType, TNat::AsType, P>;
 /// Project the second component of a `TPair<TNat, TNat>` term `P`.
 type SndOf<P> = TPair::Snd<TNat::AsType, TNat::AsType, P>;
 
-/// A `TFn<TNat, TNat>` term doubling its argument. Like any direct call in
-/// plain Rust, `TNat::Add::Call<X, X>` brings its callee obligation along.
-struct Double;
-impl TFn::Interface<TNat::AsType, TNat::AsType> for Double {}
-impl<X: TNat::AsTrait> TFn::Eval<TNat::AsType, TNat::AsType, X> for Double
-where
-    TNat::Add::Body: TNat::Add::Eval<X, X>,
-{
-    type Out = TNat::Add::Call<X, X>;
-}
-type DoubleFn = TFn::Lambda<TNat::AsType, TNat::AsType, Double>;
+du_t3::program! {
+    /// A `TFn<TNat, TNat>` term doubling its argument.
+    zfn as TFn<TNat::AsType, TNat::AsType> Double<X: TypeCheck<TNat::AsType>>: TypeCheck<TNat::AsType>
+    where
+        X: TNat::AsTrait,
+    {
+        TNat::Add::Call<X, X>
+    }
 
-/// A `TFn<TNat, TNat>` term taking the successor of its argument.
-struct Succ;
-impl TFn::Interface<TNat::AsType, TNat::AsType> for Succ {}
-impl<X: TNat::AsTrait> TFn::Eval<TNat::AsType, TNat::AsType, X> for Succ {
-    type Out = TNat::Succ<X>;
-}
-type SuccFn = TFn::Lambda<TNat::AsType, TNat::AsType, Succ>;
+    /// A `TFn<TNat, TNat>` term taking the successor of its argument.
+    zfn as TFn<TNat::AsType, TNat::AsType> Succ<X: TypeCheck<TNat::AsType>>: TypeCheck<TNat::AsType>
+    where
+        X: TNat::AsTrait,
+    {
+        TNat::Succ<X>
+    }
 
-/// A `TFn<TNat, TBool>` term telling whether its argument is `Zero`.
-struct IsZero;
-impl TFn::Interface<TNat::AsType, TBool::AsType> for IsZero {}
-impl<X: TNat::AsTrait> TFn::Eval<TNat::AsType, TBool::AsType, X> for IsZero
-where
-    TNat::EqNat::Body: TNat::EqNat::Eval<X, TNat::Zero>,
-{
-    type Out = TNat::EqNat::Call<X, TNat::Zero>;
-}
-type IsZeroFn = TFn::Lambda<TNat::AsType, TBool::AsType, IsZero>;
+    /// A `TFn<TNat, TBool>` term telling whether its argument is `Zero`.
+    zfn as TFn<TNat::AsType, TBool::AsType> IsZero<X: TypeCheck<TNat::AsType>>: TypeCheck<TBool::AsType>
+    where
+        X: TNat::AsTrait,
+    {
+        TNat::EqNat::Call<X, TNat::Zero>
+    }
 
-/// A `TFn<TBool, TBool>` term negating its argument.
-struct Negate;
-impl TFn::Interface<TBool::AsType, TBool::AsType> for Negate {}
-impl<X: TBool::AsTrait> TFn::Eval<TBool::AsType, TBool::AsType, X> for Negate
-where
-    TBool::Not::Body: TBool::Not::Eval<X>,
-{
-    type Out = TBool::Not::Call<X>;
-}
-type NegateFn = TFn::Lambda<TBool::AsType, TBool::AsType, Negate>;
+    /// A `TFn<TBool, TBool>` term negating its argument.
+    zfn as TFn<TBool::AsType, TBool::AsType> Negate<X: TypeCheck<TBool::AsType>>: TypeCheck<TBool::AsType>
+    where
+        X: TBool::AsTrait,
+    {
+        TBool::Not::Call<X>
+    }
 
-/// A `TFn<TPair<TNat, TNat>, TNat>` term taking the first component.
-struct First;
-impl TFn::Interface<TPair::AsType<TNat::AsType, TNat::AsType>, TNat::AsType> for First {}
-impl<X: TPair::AsTrait<TNat::AsType, TNat::AsType>>
-    TFn::Eval<TPair::AsType<TNat::AsType, TNat::AsType>, TNat::AsType, X> for First
-{
-    type Out = X::Fst;
+    /// A `TFn<TPair<TNat, TNat>, TNat>` term taking the first component.
+    zfn as TFn<TPair::AsType<TNat::AsType, TNat::AsType>, TNat::AsType>
+        First<X: TypeCheck<TPair::AsType<TNat::AsType, TNat::AsType>>>: TypeCheck<TNat::AsType>
+    where
+        X: TPair::AsTrait<TNat::AsType, TNat::AsType>,
+    {
+        X::Fst
+    }
 }
-type FirstFn = TFn::Lambda<TPair::AsType<TNat::AsType, TNat::AsType>, TNat::AsType, First>;
+
+type DoubleFn = Double::AsTerm;
+type SuccFn = Succ::AsTerm;
+type IsZeroFn = IsZero::AsTerm;
+type NegateFn = Negate::AsTerm;
+type FirstFn = First::AsTerm;
 
 /// Definitional equality assertion.
 fn assert_defeq<L: AssertEq<R>, R>() {}

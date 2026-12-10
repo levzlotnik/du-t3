@@ -19,7 +19,7 @@ use rustc_hir::def_id::{DefId, LOCAL_CRATE};
 use rustc_interface::interface;
 use rustc_middle::ty::{self, ParamEnv, Ty, TyCtxt, TyKind, TypeVisitableExt};
 use rustc_span::source_map::{FileLoader, RealFileLoader, SourceMap};
-use rustc_span::Span;
+use rustc_span::{Span, Symbol};
 
 use crate::checks;
 use crate::compat;
@@ -626,7 +626,7 @@ fn analyze<'tcx>(tcx: TyCtxt<'tcx>, sink: &DiagSink) -> AnalysisOutput {
             crate_name: tcx.crate_name(LOCAL_CRATE).to_string(),
         };
     };
-    checks::run_all(tcx, &prog, sink);
+    crate::emitter::with_incidental_suppressed(|| checks::run_all(tcx, &prog, sink));
     let summary = build_summary(tcx, &prog, &crate_name);
     let domains = build_domains(tcx, &prog);
     let goals = build_goals(tcx, &prog);
@@ -890,8 +890,8 @@ fn build_summary<'tcx>(
             kind,
             sig_name,
             params: zfn
-                .eval_trait
-                .map(|trait_id| param_names(tcx, trait_id))
+                .call_alias
+                .map(|alias| param_names(tcx, alias))
                 .unwrap_or_default(),
             return_bound: zfn.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc)),
             is_matching: zfn.scrut_slot.is_some(),
@@ -1023,8 +1023,8 @@ fn build_definition_hovers<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Vec
         };
         let name = compat::clean_def_path(tcx, zfn.mod_id);
         let params = zfn
-            .eval_trait
-            .map(|trait_id| param_names(tcx, trait_id))
+            .call_alias
+            .map(|alias| param_names(tcx, alias))
             .unwrap_or_default();
         let return_bound = zfn.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc));
         let kind = match zfn.kind {
@@ -1133,14 +1133,28 @@ fn build_inlay_hints<'tcx>(
             }
         }
 
-        for clause in &zfn.clauses {
-            let Some((out_ty, out_span)) = clause.out else {
+        let mut compute_impls: Vec<rustc_hir::def_id::LocalDefId> = Vec::new();
+        if let Some(im) = zfn.impl_compute {
+            compute_impls.push(im);
+        }
+        compute_impls.extend(zfn.arms.iter().filter_map(|arm| arm.impl_compute_impl));
+        for impl_local in compute_impls {
+            let impl_did = impl_local.to_def_id();
+            let Some((_, out_ty, out_span)) = compat::impl_assoc_type(tcx, impl_did, "_Ret")
+            else {
                 continue;
             };
+            if matches!(compat::as_projection(out_ty), Some((did, _)) if {
+                let p = tcx.parent(tcx.parent(did));
+                let n = tcx.opt_item_name(p).map(|s| s.as_str().to_string());
+                matches!(n.as_deref(), Some(s) if s.starts_with("_match_") || s.starts_with("_block_") || s.starts_with("_struct_"))
+            }) {
+                continue;
+            }
             let Some(span) = span_of(tcx, out_span) else {
                 continue;
             };
-            let param_env = compat::param_env(tcx, clause.impl_def_id.to_def_id());
+            let param_env = compat::param_env(tcx, impl_did);
             let normalized = normalized_term(tcx, param_env, out_ty);
             let dtt_type = inferred_type_in(tcx, param_env, out_ty);
             let label = match (&dtt_type, &normalized) {
@@ -1285,14 +1299,14 @@ fn top_level<'a, 'tcx>(
     current
 }
 
-/// Render ambient bindings from a function's `Eval` trait.
-fn ambient_bindings(tcx: TyCtxt<'_>, eval_trait: Option<DefId>) -> Vec<AmbientBinding> {
-    let Some(eval_trait) = eval_trait else {
+/// Render ambient bindings from a function's `InputArgs` bundle struct.
+fn ambient_bindings(tcx: TyCtxt<'_>, input_args: Option<DefId>) -> Vec<AmbientBinding> {
+    let Some(input_args) = input_args else {
         return Vec::new();
     };
-    let predicates = compat::predicates_of(tcx, eval_trait);
+    let predicates = compat::predicates_of(tcx, input_args);
     let mut out = Vec::new();
-    for param in &tcx.generics_of(eval_trait).own_params {
+    for param in &tcx.generics_of(input_args).own_params {
         if matches!(param.kind, ty::GenericParamDefKind::Lifetime)
             || param.name.as_str() == "Self"
         {
@@ -1319,29 +1333,21 @@ fn ambient_bindings(tcx: TyCtxt<'_>, eval_trait: Option<DefId>) -> Vec<AmbientBi
     out
 }
 
-/// Constructors not covered by a matching function's clauses.
+/// Constructors not covered by a matching function's compute arms.
 fn missing_arms<'tcx>(prog: &Program<'tcx>, zfn: &ZfnDef<'tcx>) -> Vec<String> {
-    let (Some(slot), Some(domain_id)) = (zfn.scrut_slot, zfn.scrut_dom) else {
+    let Some(domain_id) = zfn.scrut_dom else {
         return Vec::new();
     };
     let Some(Domain::Zenum(z)) = prog.domains.get(&domain_id) else {
         return Vec::new();
     };
-    let mut seen: Vec<DefId> = Vec::new();
-    for clause in &zfn.clauses {
-        let Some(argument) = clause.eval_args.get(slot) else {
-            continue;
-        };
-        let Some(argument_ty) = argument.as_type() else {
-            continue;
-        };
-        if let TyKind::Adt(adt, _) = argument_ty.kind() {
-            seen.push(adt.did());
-        }
-    }
+    let Some((_, arms)) = crate::checks::match_source(prog, zfn) else {
+        return Vec::new();
+    };
+    let seen: Vec<Symbol> = arms.iter().map(|arm| arm.name).collect();
     z.ctors
         .iter()
-        .filter(|ctor| !seen.contains(&ctor.def_id))
+        .filter(|ctor| !seen.contains(&ctor.name))
         .map(|ctor| ctor.name.to_string())
         .collect()
 }
@@ -1379,9 +1385,14 @@ fn build_goals<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Vec<GoalEntry> 
         let Some(mut span) = span_of(tcx, zfn.span) else {
             continue;
         };
-        for clause in &zfn.clauses {
-            if let Some(clause_span) = span_of(tcx, clause.span) {
-                span = hull_span(span, clause_span);
+        for arm in &zfn.arms {
+            if let Some(arm_span) = span_of(tcx, arm.span) {
+                span = hull_span(span, arm_span);
+            }
+        }
+        if let Some(im) = zfn.impl_compute {
+            if let Some(compute_span) = span_of(tcx, tcx.def_span(im)) {
+                span = hull_span(span, compute_span);
             }
         }
         for block in &zfn.blocks {
@@ -1403,7 +1414,7 @@ fn build_goals<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Vec<GoalEntry> 
             end_col: span.end_col.max(span.col),
             enclosing_fn: compat::clean_def_path(tcx, top.mod_id),
             return_bound: top.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc)),
-            ambient_bindings: ambient_bindings(tcx, top.eval_trait),
+            ambient_bindings: ambient_bindings(tcx, top.input_args),
             scrutinee_domain: zfn.scrut_dom.map(|id| compat::clean_def_path(tcx, id)),
             missing_arms: missing_arms(prog, zfn),
         });

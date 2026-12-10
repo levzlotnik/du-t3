@@ -116,6 +116,17 @@ pub fn param_env<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId) -> ty::ParamEnv<'tcx> {
     tcx.param_env(def_id)
 }
 
+/// Build a `ParamEnv` from `def_id`'s explicit `where`-clauses without running
+/// the full `param_env` query, so inspecting an ill-formed helper impl never
+/// raises incidental compiler diagnostics.
+pub fn explicit_param_env<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId) -> ty::ParamEnv<'tcx> {
+    let clauses: Vec<ty::Clause<'tcx>> = explicit_predicates_of(tcx, def_id)
+        .into_iter()
+        .map(|(clause, _)| clause)
+        .collect();
+    ty::ParamEnv::new(tcx.mk_clauses_from_iter(clauses.into_iter()))
+}
+
 /// Find the `CrateNum` of a crate by name (local crate or linked dependency).
 pub fn find_crate(tcx: TyCtxt<'_>, name: &str) -> Option<CrateNum> {
     if tcx.crate_name(LOCAL_CRATE).as_str() == name {

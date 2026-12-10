@@ -958,3 +958,45 @@ fn lifetime_and_type_parameterized_zstruct() {
     type BorrowedStatic = Borrowed::Data<'static, StrRef<'static>>;
     assert_defeq::<Borrowed::Constant::Call<'static, BorrowedStatic>, Nat::Zero>();
 }
+
+#[test]
+fn strong_indexed_pi_three_deep_and_can_call_defeq() {
+    type Zero = Nat::Zero;
+    type One = Nat::Succ<Zero>;
+    type Two = Nat::Succ<One>;
+    type Four = Nat::lit!(4);
+    type Eight = Nat::lit!(8);
+    type Vec12 = du_t3_corpus::Vec::VCons<
+        Nat::AsType,
+        One,
+        du_t3_corpus::Vec::VCons<Nat::AsType, Two, du_t3_corpus::Vec::VNil<Nat::AsType>>,
+    >;
+
+    /// Strong indexed `decl zfn VecEndo` preserves `N = V::N` through `Apply`.
+    type Applied = VecEndo::Apply<Nat::AsType, VecId::AsTerm, Vec12>;
+    assert_defeq::<Applied, Vec12>();
+    assert_defeq::<<Applied as du_t3_corpus::Vec::HasElim<Nat::AsType>>::N, Two>();
+    assert_defeq::<VecId::Call<Vec12>, Vec12>();
+
+    /// Three-deep un-staged call: `CanCall` stays pure with no inner callees.
+    fn generic_three_deep<N: Nat::AsTrait>()
+    where
+        (): ThreeDeep::CanCall<N>,
+    {
+        fn require_nat<X: Nat::AsTrait>() {}
+        require_nat::<ThreeDeep::Call<N>>();
+    }
+    generic_three_deep::<One>();
+    assert_defeq::<ThreeDeep::Call<Zero>, Four>();
+    assert_defeq::<ThreeDeep::Call<One>, Eight>();
+
+    /// `CanCall<..., Out = ...>` expresses definitional equality directly.
+    fn same_double<A: Nat::AsTrait, B: Nat::AsTrait>()
+    where
+        (): Double::CanCall<A>,
+        (): Double::CanCall<B, Out = Double::Call<A>>,
+    {
+        assert_defeq::<Double::Call<A>, Double::Call<B>>();
+    }
+    same_double::<Two, Two>();
+}

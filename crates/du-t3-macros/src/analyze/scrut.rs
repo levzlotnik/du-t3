@@ -66,6 +66,69 @@ pub fn scrut_has_elim_no_atbs(st: &ScrutType) -> TokenStream {
     app(quote! { #dom::HasElim }, &st.params)
 }
 
+/// Strip every associated-type binding (`Idx = ...` or `Idx: Bound = ...`) from
+/// every `AsTrait<...>` occurrence in `bound`, preserving positional parameters
+/// and lifetimes as well as any surrounding `+` conjuncts.
+pub fn strip_astrait_atbs(bound: &TokenStream) -> TokenStream {
+    use proc_macro2::Group;
+    let toks: Vec<TokenTree> = bound.clone().into_iter().collect();
+    let mut out: Vec<TokenTree> = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        if matches!(&toks[i], TokenTree::Ident(id) if id == names::AS_TRAIT) {
+            if let Some(close) = crate::tokens::angle_end(&toks, i + 1) {
+                let inner: TokenStream = toks[i + 2..close - 1].to_vec().into_iter().collect();
+                let kept: Vec<TokenStream> = split_commas(&inner)
+                    .into_iter()
+                    .filter(|frag| parse_scrut_atb(frag).is_none())
+                    .collect();
+                out.push(toks[i].clone());
+                if !kept.is_empty() {
+                    out.extend(quote! { <#(#kept),*> });
+                }
+                i = close;
+                continue;
+            }
+        }
+        match &toks[i] {
+            TokenTree::Group(g) => {
+                let inner = strip_astrait_atbs(&g.stream());
+                let mut ng = Group::new(g.delimiter(), inner);
+                ng.set_span(g.span());
+                out.push(TokenTree::Group(ng));
+            }
+            t => out.push(t.clone()),
+        }
+        i += 1;
+    }
+    out.into_iter().collect()
+}
+
+/// Extract the qualifying trait path for projecting associated items of a
+/// parameter with `bound` (used to turn `Param::Assoc` into
+/// `<Self::Param as QualTrait>::Assoc`): for a point-judgement bound
+/// `Dom::AsTrait<Params..., ...>`, projects through `Dom::HasElim<Params...>`
+/// (the trait that declares ATB indices on `zenum`s); falls back to the first
+/// non-`Type`/`TypeCheck` conjunct otherwise.
+pub fn qual_trait_of_bound(bound: &TokenStream) -> Option<TokenStream> {
+    if bound.is_empty() {
+        return None;
+    }
+    if let Some(c) = astrait_conjunct(bound) {
+        if let Some(st) = split_scrut_type(&c) {
+            return Some(scrut_has_elim_no_atbs(&st));
+        }
+        return Some(strip_astrait_atbs(&c));
+    }
+    if single_ident(bound).is_some_and(|id| id == names::TYPE) {
+        return None;
+    }
+    if find_typecheck_arg(bound).is_some() {
+        return None;
+    }
+    split_top_level(bound, '+').into_iter().next()
+}
+
 /// Parse one angle-bracket argument inside `Dom::AsTrait<...>` as an ATB
 /// (`Idx [: Bound] = Value`) if it contains a top-level `=`, else `None`.
 fn parse_scrut_atb(frag: &TokenStream) -> Option<ScrutAtb> {

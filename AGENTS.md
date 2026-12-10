@@ -16,7 +16,7 @@ Design canon (read before nontrivial work):
 - `docs/kernel.md` — minimal kernel (`crates/du-t3-core`, re-exported by `crates/du-t3`), uniform `{formation, intro, elim, conv}` ABI, and pure-Rust module shapes.
 - `docs/zenum.md`, `docs/zstruct.md`, `docs/zfn.md` — surface syntax, emissions, and worked examples for each construct.
 - `docs/userspace.md` — application patterns (typestates, trait-level environments, runtime `const`/`fn`, `AsDynTrait`, cross-crate `zfn as`).
-- `docs/macro_edsl.md` — `crates/du-t3-macros` 51-module compiler stages and type pipeline.
+- `docs/macro_edsl.md` — `crates/du-t3-macros` 61-module compiler stages (`parse/` → `analyze/` → `ir/` + `lower/` → `emit/`) and type pipeline.
 - `docs/driver.md` — `crates/du-t3-driver` proactive `rustc_driver` pass (`Program<'tcx>`, Phase 2A/2B checks, `pretty.rs`, `diag.rs`, `DttEmitter`, `du-t3-driver` shim, `cargo-du-t3`, in-process `service/`, `rmcp` MCP, `lsp-server` LSP).
 - `DESIGN.md` — concise architectural overview.
 - `DIAGNOSTICS.md` — the DTT failure-mode ↔ rustc-code map backed by live
@@ -56,12 +56,12 @@ Plain `cargo`/`rustc` inside the repo resolve to 1.99.1 with no overrides.
   `Meta`, `IsDtt`, `IsDttTerm`), `pub mod prelude`, and regression teeth in
   `src/teeth.rs`); zero dependencies, never macro-emitted.
 - `crates/du-t3-macros` (lib `du_t3_macros`) — the `program!` proc-macro behind
-  `du_t3::program!`. 51 focused modules across `tokens.rs`, `syntax/`, `parse/`,
-  `analyze/`, `emit/{domain,zfn}/`; `convention.rs` pins the ABI vocabulary,
-  `diagnostics.rs` emits spanned `compile_error!`s. Uses `proc-macro2` and
-  `quote` only — **never `syn`**. No hard dependency on `du-t3` (it mints
-  tokens relying on `du_t3::prelude::*` in user scope; `du-t3` is only a
-  dev-dependency used by its doctests).
+  `du_t3::program!`. 61 focused modules across `tokens.rs`, `syntax/`, `parse/`,
+  `analyze/`, `ir/`, `lower/`, `emit/{domain,cascade}/`; `convention.rs` pins
+  the ABI vocabulary, `diagnostics.rs` emits spanned `compile_error!`s. Uses
+  `proc-macro2` and `quote` only — **never `syn`**. No hard dependency on `du-t3`
+  (it mints tokens relying on `du_t3::prelude::*` in user scope; `du-t3` is only
+  a dev-dependency used by its doctests).
 - `crates/du-t3-builtins` (lib `du_t3_builtins`) — proc-macro builtins
   (`builtin_nat_lit!`, `builtin_fin_lit!`; `proc-macro2` + `quote` only, no
   `syn`).
@@ -119,7 +119,7 @@ lookup sees the default-features `libdu_t3.rlib`):
   compile-time assertions and negative teeth in `crates/du-t3-core/src/teeth.rs`,
   `du-t3-macros` doctests, and `du-t3` facade doctests (with and without `std`).
 - **Layer 2 (`crates/du-t3-corpus`, `crates/du-t3-std`, `examples/*`)**:
-  passing corpus (`tests/pass.rs`), 45-fixture failing UI suite (`tests/fail.rs`
+  passing corpus (`tests/pass.rs`), 46-fixture failing UI suite (`tests/fail.rs`
   + `tests/ui/*.rs`), stdlib integration tests (`std_{pass,collections_pass,interop_pass,reify_pass}.rs`),
   and the 4 flagship showcase crates (runtime tests + `compile_fail` doctests).
 - **Layer 3 (`crates/du-t3-driver/tests/driver.rs`, `tests/snapshots/*.stderr`)**:
@@ -156,9 +156,10 @@ lookup sees the default-features `libdu_t3.rlib`):
   prefix, and `DttEmitter` / `DttCallbacks` keep their names — only crate,
   package, and macro names carry the `du-t3` / `du_t3` brand.
 - **Match scrutinees are expressions**, not restricted to bare identifiers:
-  top-level parameter matches dispatch directly on `Eval<...> for Body`, while
-  expression scrutinees and nested matches (in both `zfn` and `zfn as Sig`)
-  lower through `_match_k` child modules.
+  every `match` (top-level parameter matches, expression scrutinees, and nested
+  matches, in both `zfn` and `zfn as Sig`) lowers uniformly through `_match_k`
+  child modules using `HasElim::Elim<_match_k::Matcher<...>>` and `Arm*`
+  carriers (`Ctor<...> => !` omits `ImplCompute`/`Domain`).
 
 ## Banned vocabulary and commands
 

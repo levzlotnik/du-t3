@@ -7,8 +7,10 @@ use quote::quote_spanned;
 
 use crate::analyze::desugar_associated;
 use crate::diagnostics::compile_error;
+use crate::emit::cascade::emit_lowered_zfn;
 use crate::emit::macro_def::emit_macro;
-use crate::emit::zfn;
+use crate::ir::DomainIndexTable;
+use crate::lower::lower_zfn_in;
 use crate::syntax::{ImplBlock, ImplItem, Param, RustItem};
 
 /// The spanned `compile_error!` for an `impl` block whose target is neither a
@@ -26,15 +28,21 @@ pub fn unknown_target(target: &Ident) -> TokenStream {
 /// inside `pub mod Dom`, in declaration order. `indices` are the ATB indices
 /// the target `zenum` declares (empty for a `zstruct`); their bounds
 /// complete the index bindings of a refined receiver's scrutinee type.
-pub fn emit_impl_block(blk: &ImplBlock, indices: &[Param]) -> TokenStream {
+pub fn emit_impl_block(
+    blk: &ImplBlock,
+    indices: &[Param],
+    domain_table: &DomainIndexTable,
+) -> TokenStream {
     let mut inside = TokenStream::new();
     for item in &blk.items {
         match item {
             ImplItem::Macro(m) => inside.extend(emit_macro(&blk.target, m)),
             ImplItem::Zfn(f) => {
                 let mut f = f.clone();
-                match desugar_associated(&mut f, blk, indices) {
-                    Ok(()) => inside.extend(zfn::emit_zfn_in(&f, &blk.target)),
+                match desugar_associated(&mut f, blk, indices)
+                    .and_then(|()| lower_zfn_in(&f, &blk.target, domain_table))
+                {
+                    Ok(lowered) => inside.extend(emit_lowered_zfn(&lowered)),
                     Err(e) => inside.extend(e.into_compile_error()),
                 }
             }

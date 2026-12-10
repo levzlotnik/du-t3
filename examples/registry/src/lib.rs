@@ -536,7 +536,7 @@ impl<S: TVec::AsTrait<ColSpec::AsType>> TableRegistry<S> {
     /// The sum of the fixed byte widths of the schema's columns.
     pub fn row_byte_width(&self) -> usize
     where
-        RowWidth::Body: RowWidth::Eval<S>,
+        (): RowWidth::CanCall<S>,
         RowWidth::Call<S>: TNat::Reify,
     {
         TNat::to_usize::<RowWidth::Call<S>>()
@@ -545,7 +545,7 @@ impl<S: TVec::AsTrait<ColSpec::AsType>> TableRegistry<S> {
     /// The number of nullable columns declared by the schema.
     pub fn nullable_count(&self) -> usize
     where
-        NullableCount::Body: NullableCount::Eval<S>,
+        (): NullableCount::CanCall<S>,
         NullableCount::Call<S>: TNat::Reify,
     {
         TNat::to_usize::<NullableCount::Call<S>>()

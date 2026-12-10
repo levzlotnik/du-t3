@@ -168,7 +168,7 @@ pub trait ShapeCount {
 
 impl<S: TList::AsTrait<TNat::AsType>> ShapeCount for S
 where
-    Numel::Body: Numel::Eval<S>,
+    (): Numel::CanCall<S>,
     Numel::Call<S>: TNat::Reify,
 {
     const ELEMENTS: usize = TNat::to_usize::<Numel::Call<S>>();
@@ -243,7 +243,7 @@ impl<S: TList::AsTrait<TNat::AsType> + ShapeCount> DenseTensor<S> {
     /// A tensor of shape `S` filled with zeros.
     ///
     /// `ShapeCount` is the blanket projection of
-    /// `Numel::Body: Numel::Eval<S>` and `Numel::Call<S>: TNat::Reify`.
+    /// `(): Numel::CanCall<S>` and `Numel::Call<S>: TNat::Reify`.
     pub fn zeros() -> Self {
         Self::from_storage(DenseStorage(vec![0.0; S::ELEMENTS]))
     }
@@ -266,7 +266,7 @@ impl<S: TList::AsTrait<TNat::AsType> + ShapeCount> DenseTensor<S> {
     }
 
     /// Changes the shape without copying: the element count is proven equal
-    /// at compile time by `Numel::Call<S>: AssertEq<Numel::Call<S2>>`.
+    /// at compile time by `(): Numel::CanCall<S2, Out = Numel::Call<S>>`.
     ///
     /// # Compile-time shape checking
     ///
@@ -289,9 +289,9 @@ impl<S: TList::AsTrait<TNat::AsType> + ShapeCount> DenseTensor<S> {
     /// ```
     pub fn reshape<S2>(self) -> DenseTensor<S2>
     where
-        S2: TList::AsTrait<TNat::AsType> + ShapeCount,
-        Numel::Body: Numel::Eval<S> + Numel::Eval<S2>,
-        Numel::Call<S>: AssertEq<Numel::Call<S2>>,
+        S2: TList::AsTrait<TNat::AsType>,
+        (): Numel::CanCall<S>,
+        (): Numel::CanCall<S2, Out = Numel::Call<S>>,
     {
         DenseTensor(TensorBuf::Data::new(self.0.into_inner()))
     }

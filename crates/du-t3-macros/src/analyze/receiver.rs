@@ -137,6 +137,7 @@ fn rewrite_receiver_body(body: &mut Body, receiver_ty: Option<&TokenStream>) -> 
                 }
             }
         }
+        Body::Impossible(_) => {}
     }
     first
 }

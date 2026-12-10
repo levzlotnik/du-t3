@@ -5,6 +5,8 @@
 //! mismatches, or `E0603` private `seal` access) get crisp `[dtt]` surface
 //! context notes and cleaned-up DTT paths.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use rustc_errors::annotate_snippet_emitter_writer::AnnotateSnippetEmitter;
 use rustc_errors::emitter::Emitter;
 use rustc_errors::{DiagInner, DiagMessage, Level, MultiSpan, Style, Subdiag};
@@ -13,6 +15,31 @@ use rustc_span::source_map::SourceMap;
 use crate::compat;
 use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic, Severity};
 use crate::pretty;
+
+/// When set, the proactive Phase 2 passes drop incidental compiler
+/// diagnostics triggered by inspection queries and render only `[dtt]`
+/// diagnostics.
+pub(crate) static SUPPRESS_INCIDENTAL: AtomicBool = AtomicBool::new(false);
+
+/// Restores the incidental-diagnostic flag when dropped, including on unwind.
+struct SuppressGuard {
+    /// The flag value to restore.
+    previous: bool,
+}
+
+impl Drop for SuppressGuard {
+    fn drop(&mut self) {
+        SUPPRESS_INCIDENTAL.store(self.previous, Ordering::Relaxed);
+    }
+}
+
+/// Run `f` with incidental compiler diagnostics suppressed.
+pub(crate) fn with_incidental_suppressed<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = SuppressGuard {
+        previous: SUPPRESS_INCIDENTAL.swap(true, Ordering::Relaxed),
+    };
+    f()
+}
 
 /// A classified Phase 3 diagnostic with its structured counterpart.
 struct Classified {
@@ -74,9 +101,30 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
             expected: None,
             found: None,
         }),
-        "E0277" if text.contains("Eval") || text.contains("AsTrait") => Some(Classified {
+        "E0046" if text.contains("Matcher") => Some(Classified {
+            kind: DiagKind::MissingMatchArm,
+            note: "[dtt] non-exhaustive match: the generated `Matcher` record is missing a constructor arm"
+                .to_string(),
+            expected: None,
+            found: None,
+        }),
+        "E0277"
+            if text.contains("CanCall")
+                || text.contains("AsTrait")
+                || text.contains("InputArgs")
+                || text.contains(": Domain") =>
+        {
+            Some(Classified {
+                kind: DiagKind::CallMismatch,
+                note: "[dtt] DTT call/signature mismatch: check argument domain bounds and signature types"
+                    .to_string(),
+                expected: None,
+                found: None,
+            })
+        }
+        "E0271" if text.contains("CanCall") => Some(Classified {
             kind: DiagKind::CallMismatch,
-            note: "[dtt] DTT call/signature mismatch: check argument domain bounds and signature types"
+            note: "[dtt] DTT call result mismatch: the `CanCall::Out` result does not match the required domain"
                 .to_string(),
             expected: None,
             found: None,
@@ -88,12 +136,18 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
             expected: None,
             found: None,
         }),
-        "E0275" if text.contains("ComputeBlock") || text.contains("Eval") => Some(Classified {
-            kind: DiagKind::SolverOverflow,
-            note: "[dtt] trait-solver overflow during DTT reduction".to_string(),
-            expected: None,
-            found: None,
-        }),
+        "E0275"
+            if text.contains("ComputeBlock")
+                || text.contains("CanCall")
+                || text.contains("ImplCompute") =>
+        {
+            Some(Classified {
+                kind: DiagKind::SolverOverflow,
+                note: "[dtt] trait-solver overflow during DTT reduction".to_string(),
+                expected: None,
+                found: None,
+            })
+        }
         _ => None,
     }
 }
@@ -177,6 +231,14 @@ fn parse_assert_eq(text: &str) -> (Option<String>, Option<String>) {
 
 impl Emitter for DttEmitter {
     fn emit_diagnostic(&mut self, mut diag: DiagInner) {
+        if SUPPRESS_INCIDENTAL.load(Ordering::Relaxed)
+            && !diag
+                .messages
+                .iter()
+                .any(|(message, _)| message.as_str().is_some_and(|text| text.contains("[dtt]")))
+        {
+            return;
+        }
         let primary = diag.span.primary_span();
         if let Some(classified) = classify(&diag) {
             let note = classified.note.clone();

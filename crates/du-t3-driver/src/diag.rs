@@ -61,7 +61,7 @@ pub enum DiagKind {
     ReturnTypeMismatch,
     /// A concrete `AssertEq<L, R>` obligation failed.
     AssertEqMismatch,
-    /// A DTT call / signature `Eval` / `Apply` obligation failed.
+    /// A DTT call / signature `CanCall` / `Domain` / `Apply` obligation failed.
     CallMismatch,
     /// An `InferType` / `AsType` projection mismatch surfaced from rustc.
     InferTypeMismatch,

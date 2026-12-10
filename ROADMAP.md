@@ -74,7 +74,7 @@ Bridge compile-time type-level computation seamlessly to stateful runtime Rust, 
   - [x] Default method bodies in `zstruct` (inherited or overridden by an `Interface` impl) and user `impl` blocks attached to generated modules.
   - [x] Runtime reification helpers lifting compile-time terms into runtime values/consts (`TNat::to_usize`, `TBool::to_bool`, `TOrdering::to_ordering`, `TFin::to_usize` / `TFin::bound`, and `TVec` length reification). *(Generated runtime `enum`s for finite `zenum`s remain a future extension.)*
 - [x] **Lifetimes (`'a`) as first-class parameters**:
-  - [x] Permit lifetime parameters (`'a`, `'a: 'b`) on `zenum`, `zstruct`, `decl zfn`, `zfn`, and `impl<'a, ...> Dom<'a, ...>`, ordered before type parameters everywhere (`AsType<'a, ...>`, `AsTrait<'a, ...>`, `AsDynTrait<'a, ...>`, `Interface`, `Data`, `Eval`, `Call`, `Apply`, `Lambda`, `Motive`, `Matcher`, `HasElim`, and captures).
+  - [x] Permit lifetime parameters (`'a`, `'a: 'b`) on `zenum`, `zstruct`, `decl zfn`, `zfn`, and `impl<'a, ...> Dom<'a, ...>`, ordered before type parameters everywhere (`AsType<'a, ...>`, `AsTrait<'a, ...>`, `AsDynTrait<'a, ...>`, `Interface`, `Data`, `Input`, `InputArgs`, `ImplCompute`, `Domain`, `CanCall`, `Call`, `Apply`, `Lambda`, `Motive`, `Matcher`, `HasElim`, and captures).
   - [x] PhantomData spells a lifetime as `&'a ()`; captures thread ambient lifetimes through `_match_k` / `_block_k` / `_struct_k`, and `du-t3-driver` skips lifetime generic arguments without panicking.
   - [x] Enables zero-copy borrowed records (`Borrowed<'a>` returning `&'a str`) and lifetime-scoped typestate handles.
 
@@ -137,13 +137,16 @@ Make `du-t3` turnkey for both Nix and non-Nix Rust developers and effortless to 
 ### 5.2 Multi-Version `rustc_private` Compatibility Matrix (`compat/`)
 - Refactor `crates/du-t3-driver/src/compat.rs` into range-based version backends (`compat/mod.rs` + `compat/rustc_<start>_<end>.rs`) selected by `build.rs` via `rustc -vV` `(major, minor)` cfgs.
 - Keep 100% of `rustc_private` version churn quarantined behind the fixed `compat` facade so adding support for a new 6-week Rust release is a deterministic, agent-automatable PR validated against the Layer 3 & Layer 4 suites.
-- Teach the `du-t3-driver` shim to inspect active `rustc -vV` against `BUILT_RUSTC_VERSION` and dispatch to a matching versioned `du-t3-driver-impl` (or print an actionable one-line install hint).
+- Teach `cargo-du-t3` (when invoked in `RUSTC_WORKSPACE_WRAPPER` mode) to verify active `rustc -vV` against `BUILT_RUSTC_VERSION` and print an actionable one-line install hint on mismatch.
 
-### 5.3 Binary Distribution, Nix Flake & Agent Setup UX
-- **Target platforms**: library crates (`du-t3`, `du-t3-core`, `du-t3-macros`, `du-t3-builtins`, `du-t3-std`) are 100% stable pure Rust; `du-t3-driver` / `cargo-du-t3` target **Linux and macOS (Unix only — no Windows support)**.
-- **Non-Nix Rust users**: GitHub Actions release matrix building precompiled tarballs across Linux/macOS targets and recent stable `rustc` versions, wired to `[package.metadata.binstall]` so `cargo binstall du-t3-driver` installs `cargo-du-t3`, `du-t3-driver`, and `du-t3-driver-impl` in one command.
+### 5.3 Single-Binary `cargo-du-t3`, Distribution, Nix Flake & Agent UX
+- **Collapse to ONE executable (`cargo-du-t3`)**: delete the separate `du-t3-driver` shim and `du-t3-driver-impl` binaries; `cargo-du-t3` sets `RUSTC_WORKSPACE_WRAPPER = std::env::current_exe()` for Cargo builds (passing non-`du-t3` crates/probes directly to `rustc` via `exec`, and running `du_t3_driver::run` in-process for `du-t3` crates) and hosts all subcommands (`check`, `test`, `build`, `clippy`, `doc`, `run`, `mcp`, `lsp`, `init`, `doctor`, and JSON query commands) in a single binary.
+- **Mandatory `cargo-du-t3` DX**: make `require-driver` the expected/default mode for projects so plain `cargo check` fails cleanly with a one-line pointer to `cargo du-t3` instead of leaking raw macro expansions.
+- **`cargo du-t3 init` & CLI `--json` queries**: idempotent project setup installing a version-matched Agent Skill / cheat sheet, `.mcp.json` / OpenCode MCP config, LSP config, `doctor` check, plus `--json` CLI subcommands (`check --json`, `normalize`, `check-eq`, `suggest-arms`, `inspect-goal`) backed by `WorkspaceService`.
+- **Typed holes (`?` / `?name`)**: uninhabited `du_t3::Hole<__Hole_k>` marker emitted by `du-t3-macros` + `rustc_driver` `tcx` trait-bound inspection reporting exact trait goals (e.g., `TVec::AsTrait<T, N = M>`), normalized refinements, in-scope locals, and solver-verified candidates across CLI (`holes` / `hole`), MCP (`list_holes` / `inspect_hole`), and LSP (hover, inlay hints, code actions).
+- **Target platforms**: library crates (`du-t3`, `du-t3-core`, `du-t3-macros`, `du-t3-builtins`, `du-t3-std`) are 100% stable pure Rust; `cargo-du-t3` targets **Linux and macOS (Unix only — no Windows support)**.
+- **Non-Nix Rust users**: GitHub Actions release matrix building precompiled tarballs across Linux/macOS targets and recent stable `rustc` versions, wired to `[package.metadata.binstall]` so `cargo binstall du-t3-driver` installs the single `cargo-du-t3` binary in one command.
 - **Nix users**: Repo-root `flake.nix` pinning exact `rustc` + `rustc-dev` + `rust-src` + glibc rpath (`packages.default` + `devShells.default`) for zero-friction hermetic builds and downstream flake consumption.
-- **Turnkey MCP / LSP docs**: Copy-paste Claude Code, OpenCode, VS Code, and Neovim configs (`cargo du-t3 mcp --project-dir .` and `cargo du-t3 lsp`).
 
 ---
 
@@ -162,7 +165,10 @@ Make compile-time strings, chars, and numeric literals feel completely native in
 ---
 
 ## Open Design Explorations (Future / Next Canvas)
-- **Eliminator-driven `zfn` / GAT `Eval` & real `Matcher` computation**: revisit whether `zfn` matching can actually run through `HasElim::Elim<Matcher>` / GAT `Eval::Compute<Input>` rather than filling `Matcher` with `Unit::Tt` as a side-channel witness only.
+- **Decoupled `decl zfn` / post-hoc Pi attachment**: give every standalone `zfn` an `AsTerm` marker and let any compatible `decl zfn` interface be attached ad-hoc via an input-bundle adapter (`Sig::Input ──▶ Zfn::Input`, `Zfn::Out ──▶ Sig::Out`), rather than tying a `zfn` to a single nominal Pi signature at definition time.
+- **Inline lambdas with captures & returning lambdas inside `zfn` bodies**:
+  - Inline closure expressions inside `zfn` impls (lambda-lifted as nested capture modules with explicit captured `Input` / `InputArgs<Captures...>`, e.g. passing an inline lambda directly to `TList::Map` without naming a top-level `zfn as TFn`).
+  - Returning first-class lambdas / curried functions from `zfn`s — both named Pi returns (`zfn Adder<N: Nat::AsTrait>: NatEndo::AsTrait`) and potentially anonymous Pi return syntax (`zfn Adder<N: Nat::AsTrait>: <M: Nat::AsTrait> -> Nat::AsTrait`).
 - **`#[zderive(...)]` ABI**: module-attached `Dom::zderive!(@zenum ... / @zstruct ...)` macro protocol so domains like `BEq` or `Reify` can implement derives directly inside `impl BEq { pub macro_rules! zderive { ... } }`.
 - **Higher-order function ergonomics**: specialized `zfn as Sig<Args...>` or macro-generated mappers (`TList::define_map!`) alongside `TFn`.
 

@@ -1,5 +1,5 @@
-//! Non-exhaustive `match` on a `zenum`: omitting `Cons` triggers `E0046` on
-//! the `_match_0_check` `Unit`-motive matcher witness.
+//! Non-exhaustive `match` on a `zenum`: omitting `Cons` triggers `E0046`
+//! directly on the computation `_match_0::Matcher`.
 //! EXPECT_ERROR: E0046
 //! EXPECT_SUBSTRING: missing: `Cons`
 

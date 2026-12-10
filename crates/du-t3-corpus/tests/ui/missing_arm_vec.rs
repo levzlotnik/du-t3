@@ -1,7 +1,7 @@
 //! Non-exhaustive match on indexed `zenum Vec`: omitting `VNil` fails with
-//! `E0046` on `_match_0_check`.
+//! `E0046` directly on `_match_0::Matcher`.
 //! EXPECT_ERROR: E0046
-//! EXPECT_CONTAINS: missing: `VNil`
+//! EXPECT_SUBSTRING: missing: `VNil`
 
 du_t3::setup!();
 use du_t3_corpus::*;

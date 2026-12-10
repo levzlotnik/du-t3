@@ -35,7 +35,7 @@ match_expr ::= "match" scrut_expr ("as" Dom_path "::" "AsTrait" ("<" scrut_args 
 scrut_args ::= scrut_arg ("," scrut_arg)* ","?
 scrut_arg  ::= type_tokens                     (* positional domain parameter *)
              | Ident (":" bound)? "=" type_tokens (* ATB index binding *)
-arm        ::= doc_attr* ctor_path ("<" pat_args ">")? "=>" body
+arm        ::= doc_attr* ctor_path ("<" pat_args ">")? "=>" (body | "!")
 
 let_block  ::= "{" let_stmt* body "}"          (* the tail is itself a body form *)
 let_stmt   ::= "let" Ident ":" bound "=" expr_tokens ";"
@@ -51,7 +51,8 @@ lit_item   ::= doc_attr* (
 ### Key grammar notes
 
 - **Lifetime-first telescopes**: Lifetime parameters (`'a`, `'a: 'b`) precede
-  the type parameters and ride every emitted list (`Eval<'a, ...>`,
+  the type parameters and ride every emitted list (`Input<'a>`,
+  `InputArgs<'a, ...>`, `ImplCompute<'a>`, `Domain<'a>`, `CanCall<'a, ...>`,
   `Call<'a, ...>`, `AsTerm<'a, ...>`, `Apply<'a, TArgs..., F, TermArgs...>`).
   A recursive call passes them explicitly (`BorrowedLen::Call<'a, Tail>`), and
   ambient lifetimes referenced inside a compute block or struct literal are
@@ -61,7 +62,7 @@ lit_item   ::= doc_attr* (
   `Callee::Call<...>` and `Sig::Apply<TArgs..., F, TermArgs...>` rely on this
   order. Every other parameter — a DTT term (`N: Nat::AsTrait`), an ordinary
   Rust type with a trait bound (`K: core::fmt::Debug`), or an unbounded name
-  (`T`) — is a term argument riding the `Eval` telescope after `F` in `Apply`.
+  (`T`) — is a term argument riding `Interface::InputArgs` / `Apply` after `F`.
 - **Optional parameter bounds**: `<T>` is an unbounded generic parameter and
   `<T: SomeRustTrait>` an ordinary Rust trait bound; neither needs an
   artificial `Type` wrapper (see §7).
@@ -87,45 +88,52 @@ lit_item   ::= doc_attr* (
 
 ---
 
-## 2. What `zfn` and `decl zfn` Emit (`Body: Eval<AllArgs...>`)
+## 2. What `zfn` and `decl zfn` Emit (`CanCall` 0-Generic Cascade ABI)
 
 ### 2.1 `decl zfn`
 
 `decl zfn Sig<Args...>: Ret;` emits a full first-class domain
 (`formation`, `intro::{Interface, Lambda}`, `elim`, `AsTrait`, `conv`) plus:
-- `pub trait Eval<AllArgs...> where <sig_obligs>, <where_preds> { type Out: Ret; }`,
-- Forwarding blanket `impl<TArgs..., I: Interface<TArgs...>, TermArgs...> Eval<AllArgs...> for Lambda<TArgs..., I> where I: Eval<AllArgs...>, <sig_obligs>, <where_preds>`,
-- `pub type Apply<TArgs..., F: AsTrait<TArgs...>, TermArgs...> where <sig_obligs>, <where_preds> = <F as Eval<AllArgs...>>::Out;`.
+- Positional `pub trait Input` (`type _0`, `type _1`, ...), `InInput<AllArgs...>`,
+  `pub trait Domain: Input { type Out: Ret; }`, and `InDomain<AllArgs...>`,
+- `intro::Interface<TArgs...>` and `AsTrait<TArgs...>` carrying the GAT
+  `type InputArgs<TermArgs...>: InInput<AllArgs...>;` (forwarded on
+  `Lambda<TArgs..., I>` via `I::InputArgs<TermArgs...>`),
+- `pub type Apply<TArgs..., F: AsTrait<TArgs...>, TermArgs...> where F::InputArgs<TermArgs...>: Domain<...>, <where_preds> = <F::InputArgs<TermArgs...> as Domain>::Out;`.
 
-An explicit `where` clause is a precondition on the arguments: it rides `Eval`
-and `Apply`, so every call site must discharge it, and a `zfn as Sig`
-implementing the signature must carry it too (like any Rust impl).
+An explicit `where` clause is a precondition on the arguments: it rides `Input`,
+`InInput`, `Domain`, `InDomain`, `Interface`, `AsTrait`, and `Apply`, so every
+call site must discharge it, and a `zfn as Sig` implementing the signature must
+carry it too (like any Rust impl).
 
 ### 2.2 Standalone `zfn`
 
 `zfn Name<Args...>: Ret { ... }` emits `pub mod Name` containing:
-- `pub struct Body;` (registered with `Dtt::Meta::Interface` + `Dtt::IsDtt<Dtt::MetaKind::Zfn>`)
-- `pub trait Eval<AllArgs...> where <sig_obligs> { type Out: Ret; }`
-- `pub type Call<AllArgs...> where <sig_obligs> = <Body as Eval<AllArgs...>>::Out;`
-- Zero or one `_match_0_check` witness (when the body is a top-level direct
-  parameter match)
-- One `impl Eval<...> for Body` clause per arm (or one direct clause)
+- `pub trait Input` + `pub struct InputArgs<Args...>` (registered with
+  `Dtt::Meta::Interface` + `Dtt::IsDtt<Dtt::MetaKind::Zfn>`) + `InInput<Args...>`
+- `pub trait ImplCompute: Input { [type __PreK: ...;] type _Ret: Ret; }`
+- `pub trait Domain: Input { [type __PreK: ...;] type Out: Ret; }` + `InDomain<Args...>`
+- Hidden `Carrier<Args...>` (`impl Carrier for () { type In = InputArgs<Args...>; }`),
+  `pub trait CanCall<Args...>: Carrier<..., In = InputArgs<...>> + Carrier<..., In: Domain<..., Out = <Self as CanCall<...>>::Out>> { type Out: Ret; }`,
+  and `pub type Call<Args...> where (): CanCall<Args...> = <() as CanCall<Args...>>::Out;`
+- One `impl ImplCompute for InputArgs<...>` (direct expression or delegating to `_match_0`)
 - Any minted child modules (`_match_k`, `_block_k`, `_struct_k`).
 
 ### 2.3 Signature-implementing `zfn as Sig`
 
 `zfn as Sig Name<Args...>: Ret { ... }` emits `pub mod Name` containing:
-- `pub struct Body;` (registered with `Dtt::Meta::Interface` + `Dtt::IsDtt<Dtt::MetaKind::Zfn>`) + `impl<TArgs...> Sig::Interface<TArgs...> for Body {}`
-- `pub type AsTerm<TArgs...> = Sig::Lambda<TArgs..., Body>;`
-- `pub use Sig::Eval;` (directly re-exporting `Sig::Eval` — no local bridge trait needed!)
-- `pub type Call<AllArgs...> where <sig_obligs> = <Body as Sig::Eval<AllArgs...>>::Out;`
-- `_match_0_check` witness (if top-level direct match)
-- One `impl Sig::Eval<...> for Body` per arm (or one direct clause)
+- `pub struct Witness;` + `impl<TArgs...> Sig::Interface<TArgs...> for Witness { type InputArgs<TermArgs...> = InputArgs<AllArgs...>; }`
+- `pub type AsTerm<TArgs...> = Sig::Lambda<TArgs..., Witness>;`
+- Local `pub struct InputArgs<AllArgs...>` (registered with
+  `Dtt::Meta::Interface` + `Dtt::IsDtt<Dtt::MetaKind::Zfn>`) implementing
+  `Sig::Input` and `Sig::Domain`
+- Local pinned `pub trait ImplCompute: Sig::Input<...>` + `impl ImplCompute for InputArgs<...>`
+- Local `Carrier`, `CanCall`, and `Call` over `Sig::Domain`
 - Any minted child modules (`_match_k`, `_block_k`, `_struct_k`).
 
-Because `Body` is local to the defining crate, **`zfn as Sig` is RFC 2451
-orphan-safe in any downstream crate**, even when `Sig` was declared in an
-upstream crate.
+Because `Witness` and `InputArgs` are local to the defining crate,
+**`zfn as Sig` is RFC 2451 orphan-safe in any downstream crate**, even when
+`Sig` was declared in an upstream crate.
 
 ---
 
@@ -135,19 +143,18 @@ Inside `du_t3::program!`, functions are invoked in two forms:
 
 | Form | Surface spelling | Minted `where`-clause obligation |
 |---|---|---|
-| Direct call (`zfn` or `zfn as Sig`) | `Callee::Call<Args...>` | `Callee::Body: Callee::Eval<Args...>` |
-| Higher-order call (`decl zfn`) | `Sig::Apply<TArgs..., F, TermArgs...>` | `F: Sig::Eval<TArgs..., TermArgs...>` |
+| Direct call (`zfn` or `zfn as Sig`) | `Callee::Call<Args...>` | `(): Callee::CanCall<Args...>` |
+| Higher-order call (`decl zfn`) | `Sig::Apply<TArgs..., F, TermArgs...>` | `<F as Sig::AsTrait<TArgs...>>::InputArgs<TermArgs...>: Sig::InDomain<TArgs..., TermArgs...>` |
 
 Both forms support multi-segment qualified paths (e.g., `my_mod::Double::Call<N>`).
-Because all arguments live directly on `Eval<AllArgs...>`, direct calls need no
-syntactic `TypeArgs` guessing. For `Sig::Apply<TArgs..., F, TermArgs...>`, `: Type`
-arguments preceding `F` are still detected syntactically (`Type`-bound scope
-ident or path ending in `AsType`).
+Direct calls need no syntactic `TypeArgs` guessing. For
+`Sig::Apply<TArgs..., F, TermArgs...>`, `: Type` arguments preceding `F` are
+detected syntactically (`Type`-bound scope ident or path ending in `AsType`).
 
-Signature calls appearing in a `zfn`'s own parameter bounds or return bound
-(such as `Add::Call<V1::N, V2::N>` in `VecAppend` or `IfSuccOr::Call<T, V::N>`
-in `VecHeadHelper`) are minted onto `trait Eval` and `pub type Call`, and
-instantiated automatically at recursive self-call sites.
+Calls appearing in a `zfn`'s own return bound (such as `Add::Call<V1::N, V2::N>`
+in `VecAppend`) are extracted into ordered precondition pins (`__Pre0`, `__Pre1`,
+...) on `ImplCompute` and `Domain` and elaborated onto `CanCall`'s supertraits,
+keeping body-internal calls hidden from `CanCall`.
 
 ### Bottom-up ordering
 
@@ -157,34 +164,29 @@ outer call's obligation. For `DoubleConcat`'s body
 
 ```rust
 where
-    Concat::Body: Concat::Eval<T, L1, L2>,
-    Concat::Body: Concat::Eval<T, Concat::Call<T, L1, L2>, L3>,
+    (): Concat::CanCall<T, L1, L2>,
+    (): Concat::CanCall<T, Concat::Call<T, L1, L2>, L3>,
 ```
 
 ---
 
 ## 4. `match` Inside `zfn`
 
-`match <scrut_expr> [as Dom::AsTrait<Params..., Idx [: Bound] = Expr, ...>] { ... }`
-lowers in one of two ways:
+Every `match <scrut_expr> [as Dom::AsTrait<Params..., Idx [: Bound] = Expr, ...>] { ... }`
+(top-level parameter matches, expression scrutinees, and nested matches, in
+both `zfn` and `zfn as Sig`) lowers uniformly into a child module `_match_k`:
 
-1. **Direct parameter match (top-level `zfn` body, `<scrut_expr>` is a `zfn`
-   parameter):**
-   Each arm becomes an `impl Eval<..., Ctor<...>, ...> for Body` directly on
-   `Name` (qualifying `Scrut::Idx` projections in remaining parameter bounds as
-   `<Ctor<...> as Dom::HasElim<Params...>>::Idx`), plus `mod _match_0_check`.
-2. **Expression scrutinee or nested match (including inside `zfn as Sig`):**
-   Mints a standalone child module `_match_k` (`k >= 1`) with its own `Body`,
-   `Eval`, `Call`, clauses, and `_match_k_check`:
-   - If `<scrut_expr>` is an ambient identifier, `_match_k` captures the
-     transitive closure of ambient variables mentioned by the match and
-     dispatches on that variable's slot.
-   - If `<scrut_expr>` is a compound expression (e.g., `Double::Call<N>` or
-     `Config::Tag<C>`), `_match_k` captures the ambient variables needed by the
-     arms/type/return and appends a fresh `__Scrut: Dom::AsTrait<...>` slot.
-     The enclosing clause mints the scrutinee's call obligations first,
-     followed by `_match_k::Body: _match_k::Eval<caps..., scrut_expr>`, and
-     outputs `_match_k::Call<caps..., scrut_expr>`.
+- `_match_k` contains the stripped capture telescope `Input`, `ImplCompute`,
+  `Domain`, `InDomain`, zero-generic `DomainAsType`, `Motive`, `Matcher`, and
+  one unbounded `Arm{Ctor}` struct per constructor implementing
+  `InferType<Type = DomainAsType>` and `Input`.
+- Each normal arm emits `impl ImplCompute for Arm{Ctor}` and
+  `impl Domain for Arm{Ctor}`. An impossible arm (`Ctor<...> => !`) omits
+  `ImplCompute` and `Domain`, keeping `Matcher` exhaustive while ensuring any
+  call reaching that arm fails with `E0277` (`Arm{Ctor}: Domain`).
+- The enclosing `ImplCompute` mints any scrutinee call obligations first, then
+  `<<scrut_expr> as Dom::HasElim<...>>::Elim<_match_k::Matcher<...>>: _match_k::InDomain<...>`,
+  and sets `type _Ret = <<<scrut_expr> as Dom::HasElim<...>>::Elim<_match_k::Matcher<...>>> as _match_k::Domain>::Out;`.
 
 ### Inferred scrutinee types
 
@@ -276,19 +278,21 @@ du_t3::program! {
 }
 ```
 
-**Emitted clause + `_block_0` (the tail `match` is the child module `_match_1`):**
+**Emitted `ImplCompute` + `_block_0` (the tail `match` is the nested child module `_match_0` inside `_block_0`):**
 
 ```rust
-impl<M: Mode::AsTrait> Eval<M> for Body
+impl<M: Mode::AsTrait> ImplCompute for InputArgs<M>
 where
     _block_0::LocalCapture<M>: _block_0::ComputeBlock<M>,
 {
-    type Out = <_block_0::LocalCapture<M> as _block_0::ComputeBlock<M>>::__Return;
+    type _Ret = <_block_0::LocalCapture<M> as _block_0::ComputeBlock<M>>::__Return;
 }
 
 #[doc(hidden)]
 pub mod _block_0 {
-    use super::*;
+    use super::__fn::*;
+    use super::__scope;
+    use super::__fn;
 
     pub trait Capture<M: Mode::AsTrait> {}
 
@@ -305,12 +309,14 @@ pub mod _block_0 {
 
     impl<M: Mode::AsTrait> ComputeBlock<M> for LocalCapture<M>
     where
-        Flip::Body: Flip::Eval<M>,
-        _match_1::Body: _match_1::Eval<Flip::Call<M>>,
+        (): Flip::CanCall<M>,
+        <Flip::Call<M> as Mode::HasElim>::Elim<_match_0::Matcher>: _match_0::InDomain<Flip::Call<M>>,
     {
         type Once = Flip::Call<M>;
-        type __Return = _match_1::Call<Self::Once>;
+        type __Return = <<Self::Once as Mode::HasElim>::Elim<_match_0::Matcher> as _match_0::Domain>::Out;
     }
+
+    /* `pub mod _match_0 { ... }` nested directly inside `_block_0`. */
 }
 ```
 
@@ -349,25 +355,27 @@ du_t3::program! {
 }
 ```
 
-Emitted clauses + carriers:
+Emitted `ImplCompute` arms (inside `_match_0`) + carriers:
 ```rust
-impl Eval<Fast> for Body
+impl ImplCompute for ArmFast
 where
     _struct_0::Carrier: Config::Interface,
 {
-    type Out = Config::Data<_struct_0::Carrier>;
+    type _Ret = Config::Data<_struct_0::Carrier>;
 }
 
-impl Eval<Safe> for Body
+impl ImplCompute for ArmSafe
 where
     _struct_1::Carrier: Config::Interface,
 {
-    type Out = Config::Data<_struct_1::Carrier>;
+    type _Ret = Config::Data<_struct_1::Carrier>;
 }
 
 #[doc(hidden)]
 pub mod _struct_0 {
-    use super::*;
+    use super::__fn::*;
+    use super::__scope;
+    use super::__fn;
     pub struct Carrier;
     impl Config::Interface for Carrier {
         type Tag = Fast;
@@ -454,7 +462,7 @@ Only `: Type` parameters are *type arguments*: they parameterize `AsType`,
 `Interface`, and `Lambda`, and precede the function term `F` in
 `Sig::Apply`. Every other parameter — a DTT term (`R: Ring::AsTrait<K>`), a
 Rust-trait-bounded type (`K: core::fmt::Debug`), or an unbounded name — is a
-term argument: it rides the `Eval` telescope and follows `F` in `Apply`
+term argument: it rides `Interface::InputArgs` and follows `F` in `Apply`
 (`RingOp::Apply<RingId::AsTerm, K, R>`), so `decl zfn` stays unambiguous and
 its `AsType` / `Interface` / `Lambda` are only ever parameterized by `Type`s.
 Constructor fields with plain Rust bounds (`Head: core::fmt::Debug`) may be
@@ -464,10 +472,9 @@ matched like any other field.
 
 `zfn`, `zfn as Sig`, and `decl zfn` accept an optional `where` clause between
 the result type and the body (or the terminating `;`). Its predicates are
-preconditions on the arguments: they ride `Eval` and `Call` (and `Apply`), so
-**every call site must discharge them**, and every clause of a `match` carries
-them with the scrutinee replaced by the arm's constructor. Recursive
-self-calls re-establish them for the recursive arguments.
+preconditions on the arguments: they ride `InputArgs`, `InInput`, `InDomain`,
+`Carrier`, `CanCall`, `Call` (and `Apply`), and every `ImplCompute`/`Domain`
+arm impl, so **every call site must discharge them**.
 
 ```rust
 du_t3::program! {
@@ -532,45 +539,46 @@ du_t3::program! {
 }
 ```
 
-**Emitted Rust:**
+**Emitted Rust (summary):**
 ```rust
 pub mod Double {
     use super::*;
+    use super as __scope;
+    use self as __fn;
     use Nat::intro::*;
 
-    pub struct Body;
-    impl Dtt::Meta::Interface for Body { type Kind = Dtt::MetaKind::Zfn; }
-    impl Dtt::IsDtt<Dtt::MetaKind::Zfn> for Body {}
+    pub struct Witness;
+    impl NatOp::Interface for Witness {
+        type InputArgs<N: Nat::AsTrait> = InputArgs<N>;
+    }
+    pub type AsTerm = NatOp::Lambda<Witness>;
 
-    impl NatOp::Interface for Body {}
-    pub type AsTerm = NatOp::Lambda<Body>;
-    pub use NatOp::Eval;
+    pub struct InputArgs<N: Nat::AsTrait>(::core::marker::PhantomData<fn() -> N>);
+    impl<N: Nat::AsTrait> Dtt::Meta::Interface for InputArgs<N> { type Kind = Dtt::MetaKind::Zfn; }
+    impl<N: Nat::AsTrait> Dtt::IsDtt<Dtt::MetaKind::Zfn> for InputArgs<N> {}
 
-    pub type Call<N: Nat::AsTrait> = <Body as NatOp::Eval<N>>::Out;
+    impl<N: Nat::AsTrait> NatOp::Input for InputArgs<N> { type _0 = N; }
 
-    #[allow(dead_code)]
-    mod _match_0_check {
-        use super::*;
-        struct Motive;
-        impl Nat::Motive for Motive { type At<P: Nat::HasElim> = Unit::AsType; }
-        struct Matcher;
-        impl Nat::Matcher for Matcher {
-            type Motive = Motive;
-            type Zero = Unit::Tt;
-            type Succ<K: Nat::AsTrait, IH_K: TypeCheck<Unit::AsType>> = Unit::Tt;
-        }
+    pub trait ImplCompute: NatOp::Input {
+        type _Ret: Nat::AsTrait;
     }
 
-    impl NatOp::Eval<Zero> for Body {
-        type Out = Zero;
-    }
-
-    impl<K: Nat::AsTrait> NatOp::Eval<Succ<K>> for Body
+    impl<N: Nat::AsTrait> ImplCompute for InputArgs<N>
     where
-        Double::Body: Double::Eval<K>,
+        <N as Nat::HasElim>::Elim<_match_0::Matcher>: _match_0::InDomain<N>,
     {
-        type Out = Succ<Succ<Double::Call<K>>>;
+        type _Ret = <<N as Nat::HasElim>::Elim<_match_0::Matcher> as _match_0::Domain>::Out;
     }
+
+    impl<N: Nat::AsTrait> NatOp::Domain for InputArgs<N>
+    where
+        Self: ImplCompute,
+    {
+        type Out = <Self as ImplCompute>::_Ret;
+    }
+
+    /* `Carrier`, `CanCall`, `Call`, plus `pub mod _match_0` with
+       `ArmZero`, `ArmSucc<K, IH_K>` (`where (): Double::CanCall<K>`), `Motive`, and `Matcher`. */
 }
 ```
 
@@ -589,18 +597,18 @@ du_t3::program! {
 }
 ```
 
-**Key emitted clauses:**
+**Key emitted `_match_0` arm impls:**
 ```rust
-impl<T: Type, L2: List::AsTrait<T>> ListBinOp::Eval<T, Nil<T>, L2> for Body {
-    type Out = L2;
+impl<T: Type, L2: List::AsTrait<T>> ImplCompute for ArmNil<T, L2> {
+    type _Ret = L2;
 }
 
-impl<Head: TypeCheck<T>, Tail: List::AsTrait<T>, T: Type, L2: List::AsTrait<T>>
-    ListBinOp::Eval<T, Cons<T, Head, Tail>, L2> for Body
+impl<T: Type, L2: List::AsTrait<T>, Head: TypeCheck<T>, Tail: List::AsTrait<T>, IH_Tail: TypeCheck<DomainAsType>>
+    ImplCompute for ArmCons<T, L2, Head, Tail, IH_Tail>
 where
-    Concat::Body: Concat::Eval<T, Tail, L2>,
+    (): Concat::CanCall<T, Tail, L2>,
 {
-    type Out = Cons<T, Head, Concat::Call<T, Tail, L2>>;
+    type _Ret = Cons<T, Head, Concat::Call<T, Tail, L2>>;
 }
 ```
 
@@ -617,18 +625,20 @@ du_t3::program! {
 }
 ```
 
-**Emitted clause + `_block_0`:**
+**Emitted `ImplCompute` + `_block_0`:**
 ```rust
-impl<A: Nat::AsTrait, B: Nat::AsTrait> Eval<A, B> for Body
+impl<A: Nat::AsTrait, B: Nat::AsTrait> ImplCompute for InputArgs<A, B>
 where
     _block_0::LocalCapture<A, B>: _block_0::ComputeBlock<A, B>,
 {
-    type Out = <_block_0::LocalCapture<A, B> as _block_0::ComputeBlock<A, B>>::__Return;
+    type _Ret = <_block_0::LocalCapture<A, B> as _block_0::ComputeBlock<A, B>>::__Return;
 }
 
 #[doc(hidden)]
 pub mod _block_0 {
-    use super::*;
+    use super::__fn::*;
+    use super::__scope;
+    use super::__fn;
 
     pub trait Capture<A: Nat::AsTrait, B: Nat::AsTrait> {}
 
@@ -645,8 +655,8 @@ pub mod _block_0 {
 
     impl<A: Nat::AsTrait, B: Nat::AsTrait> ComputeBlock<A, B> for LocalCapture<A, B>
     where
-        Add::Body: Add::Eval<A, B>,
-        Double::Body: Double::Eval<Add::Call<A, B>>,
+        (): Add::CanCall<A, B>,
+        (): Double::CanCall<Add::Call<A, B>>,
     {
         type Sum = Add::Call<A, B>;
         type __Return = Double::Call<Self::Sum>;
@@ -669,15 +679,15 @@ du_t3::program! {
 }
 ```
 
-**Emitted `Cons` clause (notice the minted `Apply` obligation on `F`):**
+**Emitted `_match_0` `ArmCons` impl (notice the minted `Apply` obligation on `F`):**
 ```rust
-impl<Head: Nat::AsTrait, Tail: List::AsTrait<Nat::AsType>, F: NatOp::AsTrait>
-    Eval<F, Cons<Nat::AsType, Head, Tail>> for Body
+impl<F: NatOp::AsTrait, Head: Nat::AsTrait, Tail: List::AsTrait<Nat::AsType>, IH_Tail: TypeCheck<DomainAsType>>
+    ImplCompute for ArmCons<F, Head, Tail, IH_Tail>
 where
-    F: NatOp::Eval<Head>,
-    MapNat::Body: MapNat::Eval<F, Tail>,
+    <F as NatOp::AsTrait>::InputArgs<Head>: NatOp::InDomain<Head>,
+    (): MapNat::CanCall<F, Tail>,
 {
-    type Out = Cons<Nat::AsType, NatOp::Apply<F, Head>, MapNat::Call<F, Tail>>;
+    type _Ret = Cons<Nat::AsType, NatOp::Apply<F, Head>, MapNat::Call<F, Tail>>;
 }
 ```
 
@@ -699,10 +709,9 @@ du_t3::program! {
 }
 ```
 
-The `Cons` arm lowers the inner `match L2` into a standalone child module
-`_match_1` capturing `(T, L2, Head, Tail)` with `scrut_slot = 1` (`L2`) and
-mints `_match_1::Body: _match_1::Eval<T, L2, Head, Tail>` on `Body`'s `Cons`
-clause.
+The `Cons` arm inside `_match_0` lowers the inner `match L2` into a nested
+child module `_match_1` capturing `(T, L2, Head, Tail)` and delegates through
+`<L2 as List::HasElim<T>>::Elim<_match_1::Matcher<T, Head, Tail>>`.
 
 ### 8.6 `IsDoubleZero` (expression scrutinee)
 
@@ -718,21 +727,21 @@ du_t3::program! {
 }
 ```
 
-Because `Double::Call<N>` is not a bare parameter of `IsDoubleZero`, it lowers
-to a single forwarding clause delegating to child module `_match_1` (whose sole
-parameter is `__Scrut: Nat::AsTrait`):
+`Double::Call<N>` lowers to `_match_0`, with `ImplCompute for InputArgs<N>`
+minting `(): Double::CanCall<N>` first and delegating through
+`<Double::Call<N> as Nat::HasElim>::Elim<_match_0::Matcher>`:
 
 ```rust
-impl<N: Nat::AsTrait> Eval<N> for Body
+impl<N: Nat::AsTrait> ImplCompute for InputArgs<N>
 where
-    Double::Body: Double::Eval<N>,
-    _match_1::Body: _match_1::Eval<Double::Call<N>>,
+    (): Double::CanCall<N>,
+    <Double::Call<N> as Nat::HasElim>::Elim<_match_0::Matcher>: _match_0::InDomain<Double::Call<N>>,
 {
-    type Out = _match_1::Call<Double::Call<N>>;
+    type _Ret = <<Double::Call<N> as Nat::HasElim>::Elim<_match_0::Matcher> as _match_0::Domain>::Out;
 }
 ```
 
-### 8.7 `VecAppend` and constructive `VecHead` (ATB-indexed GADTs + large elimination)
+### 8.7 `VecAppend` and `VecHead` with `=> !` (ATB-indexed GADTs)
 
 ```rust
 du_t3::program! {
@@ -747,28 +756,12 @@ du_t3::program! {
         }
     }
 
-    zfn IfSuccOr<P: Type, M: Nat::AsTrait>: Type {
-        use Nat::intro::*;
-        match M as Nat::AsTrait {
-            Zero => P,
-            Succ<K: Nat::AsTrait> => Unit::AsType,
-        }
-    }
-
-    zfn VecHeadHelper<
-        T: Type,
-        V: Vec::AsTrait<T>,
-        H: TypeCheck<IfSuccOr::Call<T, V::N>>,
-    >: TypeCheck<T> {
+    zfn VecHead<T: Type, K: Nat::AsTrait, V: Vec::AsTrait<T, N = Nat::Succ<K>>>: TypeCheck<T> {
         use super::Vec::intro::*;
         match V as Vec::AsTrait<T, N: Nat::AsTrait = V::N> {
-            VNil<T> => H,
+            VNil<T> => !,
             VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> => Head,
         }
-    }
-
-    zfn VecHead<T: Type, K: Nat::AsTrait, V: Vec::AsTrait<T, N = Nat::Succ<K>>>: TypeCheck<T> {
-        VecHeadHelper::Call<T, V, Unit::Tt>
     }
 }
 ```
@@ -888,39 +881,40 @@ pub mod Nat {
         use super::super::Nat;
         #[allow(unused_imports)]
         use super::Add as Add;
+        #[allow(unused_imports)]
+        use super::super as __scope;
+        #[allow(unused_imports)]
+        use self as __fn;
         use Nat::intro::*;
 
-        pub struct Body;
-        impl Dtt::Meta::Interface for Body { type Kind = Dtt::MetaKind::Zfn; }
-        impl Dtt::IsDtt<Dtt::MetaKind::Zfn> for Body {}
-
-        pub trait Eval<__Self: Nat::AsTrait, M: Nat::AsTrait> {
-            type Out: Nat::AsTrait;
+        pub trait Input {
+            type __Self: Nat::AsTrait;
+            type M: Nat::AsTrait;
         }
-
-        pub type Call<__Self: Nat::AsTrait, M: Nat::AsTrait> = <Body as Eval<__Self, M>>::Out;
-
-        /* `_match_0_check` witness + `impl<M: Nat::AsTrait> Eval<Zero, M> for Body { type Out = M; }`
-           and the `Succ` clause, exactly as for a top-level `zfn`. */
+        pub struct InputArgs<__Self: Nat::AsTrait, M: Nat::AsTrait>(
+            ::core::marker::PhantomData<fn() -> (__Self, M)>,
+        );
+        /* `Dtt::IsDtt<Zfn>` on `InputArgs`, `ImplCompute`, `Domain`, `_match_0`,
+           `Carrier`, `CanCall`, and `Call<__Self, M>`, identical to a top-level `zfn`. */
     }
 }
 ```
 
 - `use super::super::*;` reaches the user's scope directly, skipping `Dom`'s
   ABI names (`AsTrait`, `Motive`, `Matcher`, ...), so they never collide with
-  the witness's own `Motive` / `Matcher` items by glob.
+  child module items by glob.
 - `use super::super::Nat;` binds the enclosing domain explicitly: `Nat::...`
   paths and `use Nat::intro::*;` resolve to it even when a prelude type has
   the same name (`Vec`, `Option`, ...).
 - `use super::Add as Add;` binds the function's own name, so a recursive
   `Add::Call<K, M>` always denotes this function — never an outer item of the
   same name, such as a top-level `zfn Add`.
-- Minted `_match_k`, `_block_k`, and `_struct_k` children keep their usual
-  `use super::*;`; the associated module's private imports are visible to its
-  descendants, so the chain still reaches the user's scope.
+- Minted `_match_k`, `_block_k`, and `_struct_k` children import through
+  `__scope` and `__fn` (`use super::__fn::*; use super::__scope; use super::__fn;`),
+  so the chain reaches the user's scope at any nesting depth.
 
 `du-t3-driver` discovers the associated function through the same
-`Dtt::IsDtt<Zfn>` marker on `Body` and verifies it identically
+`Dtt::IsDtt<Zfn>` marker on `InputArgs` and verifies it identically
 (`docs/driver.md` §2.2).
 
 ### 9.4 Naming Rules and Limits
@@ -931,12 +925,12 @@ pub mod Nat {
   (`Nat::Add::Call<Self, Self>`), never by its bare name.
 - An attached name must not collide with an item of the domain (`Nat::Succ`
   is the constructor, so an attached `zfn` cannot be called `Succ`).
-- On an ATB-indexed domain a refined receiver is for projections and
-  delegation, not for a direct `match`: `Self<N = Nat::Succ<K>>` puts the
-  index on the `Eval` trait's parameter bound, which every arm's constructor
-  would have to satisfy (the `VNil` arm cannot). To match an indexed receiver,
-  bind the index to the receiver's own projection, as for any indexed
-  scrutinee: `match Self as Vec::AsTrait<T, N: Nat::AsTrait = Self::N>`. An
+- On an ATB-indexed domain a refined receiver (`Self<N = Nat::Succ<K>>`) works
+  for projections, delegation, and direct `match Self` when impossible
+  constructors use `=> !` (for example `TVec::Head` writing `VNil<T> => !`).
+  Otherwise, to match an indexed receiver with all constructors live, bind the
+  index to the receiver's own projection:
+  `match Self as Vec::AsTrait<T, N: Nat::AsTrait = Self::N>`. An
   inferred `match Self` without any binding is rejected by `du-t3-driver` in
   Phase 2A, like any other indexed match.
 

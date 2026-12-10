@@ -875,10 +875,10 @@ fn phase3_emitter_enriches_userspace_errors() {
 }
 
 /// Associated `zfn`s lowered inside `impl Dom { ... }` are discovered and
-/// verified exactly like top-level ones: their `Body` marker registers with
-/// `Dtt::IsDtt<Zfn>` wherever its module is nested, so Phase 2A/2B see the
-/// clause impls, `_match_k_check` witnesses, and recursive self-calls of
-/// `Dom::Name` under the receiver sugar `Self`.
+/// verified exactly like top-level ones: their `InputArgs` bundle registers
+/// with `Dtt::IsDtt<Zfn>` wherever its module is nested, so Phase 2A/2B see
+/// the `ImplCompute` arms, `_match_k::Matcher` impls, and recursive self-calls
+/// of `Dom::Name` under the receiver sugar `Self`.
 #[test]
 fn associated_zfns_in_impl_blocks_under_driver() {
     let env = Env::new();

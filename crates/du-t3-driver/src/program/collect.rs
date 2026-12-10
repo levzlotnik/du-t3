@@ -13,8 +13,8 @@ use rustc_span::Symbol;
 use crate::compat;
 
 use super::types::{
-    ClauseDef, ComputeBlockDef, CtorDef, DeclZfnDef, Domain, GateImpl, InferImpl, KernelDefs,
-    StructItemDef, StructLitDef, ZenumDef, ZfnDef, ZfnKind, ZstructDef,
+    ArmDef, ComputeBlockDef, CtorDef, DeclZfnDef, Domain, DuplicateArm, GateImpl, InferImpl,
+    KernelDefs, StructItemDef, StructLitDef, ZenumDef, ZfnDef, ZfnKind, ZstructDef,
 };
 use super::Program;
 
@@ -159,9 +159,7 @@ pub(super) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Program<'tcx>> 
             fn_mod,
             is_as_sig,
             None,
-            &domains,
-            &as_type_to_domain,
-            &as_trait_to_domain,
+            fn_mod,
             &iface_to_domain,
             &mut functions,
             &mut local_fn_order,
@@ -362,13 +360,15 @@ fn collect_decl_zfn(tcx: TyCtxt<'_>, as_type: DefId) -> Option<DeclZfnDef> {
         .and_then(|s| compat::find_child(tcx, s, "Sealed").map(|(d, _)| d));
     let iface = compat::find_child(tcx, intro_mod, "Interface")?.0;
     let lambda = compat::find_child(tcx, intro_mod, "Lambda")?.0;
-    let eval_trait = compat::find_child(tcx, mod_id, "Eval").map(|(d, _)| d);
-    let out_assoc = eval_trait.and_then(|ev| {
-        compat::assoc_items(tcx, ev)
+    let input_trait = compat::find_child(tcx, mod_id, "Input").map(|(d, _)| d);
+    let domain_trait = compat::find_child(tcx, mod_id, "Domain").map(|(d, _)| d);
+    let out_assoc = domain_trait.and_then(|dom| {
+        compat::assoc_items(tcx, dom)
             .into_iter()
             .find(|(n, _, _)| n.as_str() == "Out")
             .map(|(_, d, _)| d)
     });
+    let apply_alias = compat::find_child(tcx, mod_id, "Apply").map(|(d, _)| d);
 
     Some(DeclZfnDef {
         mod_id,
@@ -381,22 +381,22 @@ fn collect_decl_zfn(tcx: TyCtxt<'_>, as_type: DefId) -> Option<DeclZfnDef> {
         intro_mod,
         iface,
         lambda,
-        eval_trait,
+        input_trait,
+        domain_trait,
         out_assoc,
+        apply_alias,
     })
 }
 
-/// Recursively collect a `zfn` / `zfn as Sig` module and (when local) its
-/// clauses, `_block_k`, `_struct_k`, and nested `_match_k` child modules.
+/// Recursively collect a `zfn` / `zfn as Sig` module and, for local modules,
+/// its compute arms, `_block_k`, `_struct_k`, and nested `_match_k` children.
 #[allow(clippy::too_many_arguments)]
 fn collect_zfn_tree<'tcx>(
     tcx: TyCtxt<'tcx>,
     mod_id: DefId,
     is_as_sig: bool,
-    nested_parent: Option<(DefId, bool, String)>,
-    domains: &HashMap<DefId, Domain>,
-    as_type_to_domain: &HashMap<DefId, DefId>,
-    as_trait_to_domain: &HashMap<DefId, DefId>,
+    nested_parent: Option<(DefId, DefId, bool, String)>,
+    root_fn: DefId,
     iface_to_domain: &HashMap<DefId, DefId>,
     functions: &mut HashMap<DefId, ZfnDef<'tcx>>,
     local_fn_order: &mut Vec<DefId>,
@@ -408,9 +408,10 @@ fn collect_zfn_tree<'tcx>(
     let meta = compat::read_local_meta_const(tcx, mod_id)
         .map(|s| MetaMap::parse(&s))
         .unwrap_or_default();
-    let scrut_slot = meta
+    let own_scrut_slot = meta
         .get("scrut_slot")
         .and_then(|v| v.parse::<usize>().ok());
+    let is_expr_scrut = meta.get("mode") == Some("expr_scrut");
     let match_atbs: Vec<Symbol> = meta
         .get("atbs")
         .unwrap_or("")
@@ -419,11 +420,18 @@ fn collect_zfn_tree<'tcx>(
         .map(Symbol::intern)
         .collect();
 
-    let mut eval_trait = compat::find_child(tcx, mod_id, "Eval").map(|(d, _)| d);
-    let body_struct = compat::find_child(tcx, mod_id, "Body").map(|(d, _)| d);
-
     let mut sig_mod: Option<DefId> = None;
-    let mut clauses = Vec::new();
+    let mut witness = None;
+    let mut input_args = None;
+    let mut input_trait = compat::find_child(tcx, mod_id, "Input").map(|(d, _)| d);
+    let mut impl_compute = None;
+    let mut domain_trait = compat::find_child(tcx, mod_id, "Domain").map(|(d, _)| d);
+    let mut can_call = None;
+    let mut matcher_impl = None;
+    let mut arm_input_impls: HashMap<DefId, Vec<LocalDefId>> = HashMap::new();
+    let mut arm_compute_impls: HashMap<DefId, LocalDefId> = HashMap::new();
+    let mut arm_domain_impls: HashMap<DefId, LocalDefId> = HashMap::new();
+    let mut arm_infer_impls: HashMap<DefId, DefId> = HashMap::new();
     let mut blocks = Vec::new();
     let mut struct_lits = Vec::new();
     let mut child_matches = Vec::new();
@@ -436,41 +444,57 @@ fn collect_zfn_tree<'tcx>(
             let trait_ref = compat::impl_trait_ref(tcx, impl_local.to_def_id());
             let tr_did = trait_ref.def_id;
             let tr_name = tcx.item_name(tr_did);
+            let self_ty = trait_ref.self_ty();
+            let TyKind::Adt(self_adt, _) = self_ty.kind() else {
+                continue;
+            };
+            let self_did = self_adt.did();
+            let self_parent = tcx.parent(self_did);
+            let self_name = tcx.item_name(self_did);
 
-            if is_as_sig && tr_name.as_str() == "Interface" {
+            if is_as_sig && tr_name.as_str() == "Interface" && self_parent == mod_id {
+                if self_name.as_str() == "Witness" {
+                    witness = Some(self_did);
+                }
                 if let Some(&dom_id) = iface_to_domain.get(&tr_did) {
                     sig_mod = Some(dom_id);
-                    if let Some(Domain::DeclZfn(d)) = domains.get(&dom_id) {
-                        if eval_trait.is_none() {
-                            eval_trait = d.eval_trait;
-                        }
-                    }
                 }
                 continue;
             }
 
-            if tr_name.as_str() != "Eval" {
-                continue;
+            match tr_name.as_str() {
+                "Input" if self_parent == mod_id => {
+                    if self_name.as_str() == "InputArgs" {
+                        input_args = Some(self_did);
+                        input_trait = Some(tr_did);
+                    } else if self_name.as_str().starts_with("Arm") {
+                        arm_input_impls
+                            .entry(self_did)
+                            .or_default()
+                            .push(impl_local);
+                    }
+                }
+                "ImplCompute" if self_parent == mod_id => {
+                    if self_name.as_str() == "InputArgs" {
+                        impl_compute = Some(impl_local);
+                    } else if self_name.as_str().starts_with("Arm") {
+                        arm_compute_impls.insert(self_did, impl_local);
+                    }
+                }
+                "Domain" if self_parent == mod_id => {
+                    if self_name.as_str() == "InputArgs" {
+                        domain_trait = Some(tr_did);
+                    } else if self_name.as_str().starts_with("Arm") {
+                        arm_domain_impls.insert(self_did, impl_local);
+                    }
+                }
+                "Matcher" => matcher_impl = Some(impl_local),
+                "CanCall" => can_call = Some(tr_did),
+                "InferType" if self_name.as_str().starts_with("Arm") => {
+                    arm_infer_impls.insert(self_did, impl_local.to_def_id());
+                }
+                _ => {}
             }
-
-            if eval_trait.is_none() {
-                eval_trait = Some(tr_did);
-            }
-
-            let eval_args = if trait_ref.args.len() > 1 {
-                compat::term_args(&trait_ref.args.as_slice()[1..])
-            } else {
-                &[]
-            };
-
-            let out = compat::impl_assoc_type(tcx, impl_local.to_def_id(), "Out")
-                .map(|(_, ty, sp)| (ty, sp));
-            clauses.push(ClauseDef {
-                impl_def_id: impl_local,
-                span: tcx.def_span(impl_local),
-                eval_args,
-                out,
-            });
         }
 
         for (sub_name, sub_local) in compat::local_submods_in_mod(tcx, local_mod) {
@@ -480,17 +504,15 @@ fn collect_zfn_tree<'tcx>(
                 let sub_meta = compat::read_local_meta_const(tcx, sub_def)
                     .map(|s| MetaMap::parse(&s))
                     .unwrap_or_default();
-                let is_expr_scrut = sub_meta.get("mode") == Some("expr_scrut");
+                let child_expr = sub_meta.get("mode") == Some("expr_scrut");
                 let scrut_text = sub_meta.get("scrut").unwrap_or("").to_string();
                 child_matches.push(sub_def);
                 collect_zfn_tree(
                     tcx,
                     sub_def,
                     false,
-                    Some((mod_id, is_expr_scrut, scrut_text)),
-                    domains,
-                    as_type_to_domain,
-                    as_trait_to_domain,
+                    Some((root_fn, mod_id, child_expr, scrut_text)),
+                    root_fn,
                     iface_to_domain,
                     functions,
                     local_fn_order,
@@ -499,34 +521,136 @@ fn collect_zfn_tree<'tcx>(
                 if let Some(blk) = collect_block(tcx, sub_local, mod_id) {
                     blocks.push(blk);
                 }
+                collect_descendants(
+                    tcx,
+                    sub_local,
+                    root_fn,
+                    iface_to_domain,
+                    &mut blocks,
+                    &mut struct_lits,
+                    functions,
+                    local_fn_order,
+                );
             } else if sub_str.starts_with("_struct_") {
                 if let Some(sl) = collect_struct_lit(tcx, sub_local, mod_id, iface_to_domain) {
                     struct_lits.push(sl);
                 }
+                collect_descendants(
+                    tcx,
+                    sub_local,
+                    root_fn,
+                    iface_to_domain,
+                    &mut blocks,
+                    &mut struct_lits,
+                    functions,
+                    local_fn_order,
+                );
             }
         }
     }
 
-    let out_assoc = eval_trait.and_then(|ev| {
-        compat::assoc_items(tcx, ev)
+    let out_assoc = domain_trait.and_then(|dom| {
+        compat::assoc_items(tcx, dom)
             .into_iter()
             .find(|(n, _, _)| n.as_str() == "Out")
             .map(|(_, d, _)| d)
     });
+    let call_alias = compat::find_child(tcx, mod_id, "Call").map(|(d, _)| d);
 
-    let scrut_dom = scrut_slot.and_then(|slot| {
-        let ev_did = eval_trait?;
-        resolve_slot_domain(tcx, ev_did, slot, as_type_to_domain, as_trait_to_domain)
-    });
+    let scrut_name = if is_expr_scrut {
+        "__Scrut".to_string()
+    } else {
+        meta.get("scrut").unwrap_or("").to_string()
+    };
+    let mut arms = Vec::new();
+    let mut duplicate_arms = Vec::new();
+    if let Some(mimpl) = matcher_impl {
+        let ctor_assocs: Vec<(Symbol, DefId)> = compat::assoc_items(tcx, mimpl.to_def_id())
+            .into_iter()
+            .filter(|(n, _, kind)| {
+                n.as_str() != "Motive" && matches!(kind, ty::AssocKind::Type { .. })
+            })
+            .map(|(n, d, _)| (n, d))
+            .collect();
+        for (ctor_name, _) in ctor_assocs {
+            let Some((_, rhs_ty, _)) =
+                compat::impl_assoc_type(tcx, mimpl.to_def_id(), ctor_name.as_str())
+            else {
+                continue;
+            };
+            let TyKind::Adt(rhs_adt, _) = rhs_ty.kind() else {
+                continue;
+            };
+            let arm_struct = rhs_adt.did();
+            let Some(inputs) = arm_input_impls.get(&arm_struct) else {
+                continue;
+            };
+            let Some(&first_input) = inputs.first() else {
+                continue;
+            };
+            for dup in inputs.iter().skip(1) {
+                duplicate_arms.push(DuplicateArm {
+                    name: ctor_name,
+                    first_span: tcx.def_span(first_input),
+                    span: tcx.def_span(*dup),
+                });
+            }
+            let scrut_ty = if scrut_name.is_empty() {
+                None
+            } else {
+                compat::impl_assoc_type(tcx, first_input.to_def_id(), &scrut_name).map(|(_, t, _)| t)
+            }
+            .unwrap_or(rhs_ty);
+            arms.push(ArmDef {
+                name: ctor_name,
+                arm_struct,
+                span: tcx.def_span(first_input),
+                scrut_ty,
+                input_impl: first_input,
+                impl_compute_impl: arm_compute_impls.get(&arm_struct).copied(),
+                domain_impl: arm_domain_impls.get(&arm_struct).copied(),
+                infer_impl: arm_infer_impls.get(&arm_struct).copied(),
+            });
+        }
+    }
 
-    let kind = match nested_parent {
-        Some((parent, is_expr_scrut, scrut_text)) => ZfnKind::NestedMatch {
-            parent,
-            is_expr_scrut,
-            scrut_text,
-        },
-        None if is_as_sig => ZfnKind::ImplOf { sig_mod },
-        None => ZfnKind::Standalone,
+    let mut scrut_dom = if let Some(mimpl) = matcher_impl {
+        let matcher_trait = compat::impl_trait_ref(tcx, mimpl.to_def_id()).def_id;
+        Some(tcx.parent(tcx.parent(matcher_trait)))
+    } else {
+        None
+    };
+
+    let mut scrut_slot = own_scrut_slot;
+    if matcher_impl.is_none() {
+        if own_scrut_slot.is_some() {
+            for &child in &child_matches {
+                if let Some(child_fn) = functions.get(&child) {
+                    if child_fn.own_scrut_slot == own_scrut_slot && child_fn.scrut_dom.is_some() {
+                        scrut_dom = child_fn.scrut_dom;
+                        break;
+                    }
+                }
+            }
+        } else if let Some(&child) = child_matches.first() {
+            if let Some(child_fn) = functions.get(&child) {
+                scrut_dom = child_fn.scrut_dom;
+                scrut_slot = child_fn.own_scrut_slot;
+            }
+        }
+    }
+
+    let (kind, match_owner) = match nested_parent {
+        Some((parent, owner, is_expr_scrut, scrut_text)) => (
+            ZfnKind::NestedMatch {
+                parent,
+                is_expr_scrut,
+                scrut_text,
+            },
+            Some(owner),
+        ),
+        None if is_as_sig => (ZfnKind::ImplOf { sig_mod }, None),
+        None => (ZfnKind::Standalone, None),
     };
 
     if is_local {
@@ -541,13 +665,22 @@ fn collect_zfn_tree<'tcx>(
             span,
             is_local,
             kind,
+            match_owner,
             scrut_slot,
+            own_scrut_slot,
             scrut_dom,
             match_atbs,
-            body_struct,
-            eval_trait,
+            input_args,
+            input_trait,
+            impl_compute,
+            domain_trait,
             out_assoc,
-            clauses,
+            can_call,
+            call_alias,
+            witness,
+            arms,
+            duplicate_arms,
+            matcher_impl,
             blocks,
             struct_lits,
             child_matches,
@@ -555,47 +688,70 @@ fn collect_zfn_tree<'tcx>(
     );
 }
 
-/// Resolve the DTT domain module `DefId` of argument `slot` on `Eval<A0, ...>`
-/// (where `Self` is generic param index 0, so argument `slot` is param index
-/// `slot + 1`).
-fn resolve_slot_domain(
-    tcx: TyCtxt<'_>,
-    eval_did: DefId,
-    slot: usize,
-    as_type_to_domain: &HashMap<DefId, DefId>,
-    as_trait_to_domain: &HashMap<DefId, DefId>,
-) -> Option<DefId> {
-    let lifetime_count = tcx
-        .generics_of(eval_did)
-        .own_params
-        .iter()
-        .filter(|p| matches!(p.kind, ty::GenericParamDefKind::Lifetime))
-        .count();
-    let target_param_idx = 1 + lifetime_count + slot;
-    for (clause, _) in compat::predicates_of(tcx, eval_did) {
-        let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() else {
-            continue;
-        };
-        let TyKind::Param(p) = tp.self_ty().kind() else {
-            continue;
-        };
-        if p.index as usize != target_param_idx {
-            continue;
-        }
-        if let Some(&dom) = as_trait_to_domain.get(&tp.def_id()) {
-            return Some(dom);
-        }
-        if tcx.item_name(tp.def_id()).as_str() == "TypeCheck" {
-            if let Some(arg_ty) = tp.trait_ref.args.types().nth(1) {
-                if let TyKind::Adt(adt, _) = arg_ty.kind() {
-                    if let Some(&dom) = as_type_to_domain.get(&adt.did()) {
-                        return Some(dom);
-                    }
-                }
+/// Recursively collect `_match_k`, `_block_k`, and `_struct_k` submodules that
+/// are nested inside a `_block_k` / `_struct_k` module, attaching descendant
+/// blocks and literals to the enclosing function node.
+#[allow(clippy::too_many_arguments)]
+fn collect_descendants<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    mod_local: LocalDefId,
+    root_fn: DefId,
+    iface_to_domain: &HashMap<DefId, DefId>,
+    blocks: &mut Vec<ComputeBlockDef<'tcx>>,
+    struct_lits: &mut Vec<StructLitDef<'tcx>>,
+    functions: &mut HashMap<DefId, ZfnDef<'tcx>>,
+    local_fn_order: &mut Vec<DefId>,
+) {
+    let parent_def = mod_local.to_def_id();
+    for (sub_name, sub_local) in compat::local_submods_in_mod(tcx, mod_local) {
+        let sub_str = sub_name.as_str();
+        let sub_def = sub_local.to_def_id();
+        if sub_str.starts_with("_match_") && !sub_str.ends_with("_check") {
+            let sub_meta = compat::read_local_meta_const(tcx, sub_def)
+                .map(|s| MetaMap::parse(&s))
+                .unwrap_or_default();
+            let child_expr = sub_meta.get("mode") == Some("expr_scrut");
+            let scrut_text = sub_meta.get("scrut").unwrap_or("").to_string();
+            collect_zfn_tree(
+                tcx,
+                sub_def,
+                false,
+                Some((root_fn, parent_def, child_expr, scrut_text)),
+                root_fn,
+                iface_to_domain,
+                functions,
+                local_fn_order,
+            );
+        } else if sub_str.starts_with("_block_") {
+            if let Some(blk) = collect_block(tcx, sub_local, parent_def) {
+                blocks.push(blk);
             }
+            collect_descendants(
+                tcx,
+                sub_local,
+                root_fn,
+                iface_to_domain,
+                blocks,
+                struct_lits,
+                functions,
+                local_fn_order,
+            );
+        } else if sub_str.starts_with("_struct_") {
+            if let Some(sl) = collect_struct_lit(tcx, sub_local, parent_def, iface_to_domain) {
+                struct_lits.push(sl);
+            }
+            collect_descendants(
+                tcx,
+                sub_local,
+                root_fn,
+                iface_to_domain,
+                blocks,
+                struct_lits,
+                functions,
+                local_fn_order,
+            );
         }
     }
-    None
 }
 
 /// Collect one `_block_k` compute block module.

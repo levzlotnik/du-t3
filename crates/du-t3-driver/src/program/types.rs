@@ -200,10 +200,14 @@ pub struct DeclZfnDef {
     pub iface: DefId,
     /// `intro::Lambda`.
     pub lambda: DefId,
-    /// `Eval` trait.
-    pub eval_trait: Option<DefId>,
-    /// `Eval::Out` associated type.
+    /// The positional `Input` telescope of the signature.
+    pub input_trait: Option<DefId>,
+    /// The public `Domain` trait of the signature.
+    pub domain_trait: Option<DefId>,
+    /// `Domain::Out` associated type.
     pub out_assoc: Option<DefId>,
+    /// The higher-order `Apply` alias.
+    pub apply_alias: Option<DefId>,
 }
 
 /// Classification of a `ZfnDef`.
@@ -224,17 +228,38 @@ pub enum ZfnKind {
     },
 }
 
-/// One lowered `Eval` clause impl of a local `ZfnDef`.
+/// One lowered compute arm of a local `_match_k` module.
 #[derive(Clone, Debug)]
-pub struct ClauseDef<'tcx> {
-    /// `LocalDefId` of the `impl ... Eval<...> for Body` item.
-    pub impl_def_id: LocalDefId,
-    /// Surface span of the arm (or body for a direct clause).
+pub struct ArmDef<'tcx> {
+    /// Constructor name (the `Matcher` associated-type name).
+    pub name: Symbol,
+    /// The `Arm{Ctor}` carrier struct `DefId`.
+    pub arm_struct: DefId,
+    /// Surface span of the arm.
     pub span: Span,
-    /// Generic args of `Eval<A_0, ..., A_{n-1}>` matched by this clause (excluding `Self`).
-    pub eval_args: &'tcx [GenericArg<'tcx>],
-    /// `type Out = Rhs;` type and surface span, when present.
-    pub out: Option<(Ty<'tcx>, Span)>,
+    /// The constructor applied to the arm's pattern parameters, expressed in
+    /// the arm `Input` impl's generic parameter space.
+    pub scrut_ty: Ty<'tcx>,
+    /// `impl Input for Arm{Ctor}<...>`.
+    pub input_impl: LocalDefId,
+    /// `impl ImplCompute for Arm{Ctor}<...>`; `None` for an impossible
+    /// (`=> !`) arm.
+    pub impl_compute_impl: Option<LocalDefId>,
+    /// `impl Domain for Arm{Ctor}<...>`; `None` for an impossible arm.
+    pub domain_impl: Option<LocalDefId>,
+    /// Canonical `impl InferType for Arm{Ctor}<...>`.
+    pub infer_impl: Option<DefId>,
+}
+
+/// A duplicated match arm reported from a repeated `Arm{Ctor}` `Input` impl.
+#[derive(Clone, Debug)]
+pub struct DuplicateArm {
+    /// Constructor name.
+    pub name: Symbol,
+    /// Span of the first arm.
+    pub first_span: Span,
+    /// Span of the repeated arm.
+    pub span: Span,
 }
 
 /// One lowered `_block_k` compute block inside a local `ZfnDef`.
@@ -288,23 +313,44 @@ pub struct ZfnDef<'tcx> {
     pub is_local: bool,
     /// Standalone, `zfn as Sig`, or `_match_k`.
     pub kind: ZfnKind,
-    /// Index of the scrutinee slot in `Eval<...>` when this module owns a match.
+    /// Immediate module that emitted this `_match_k` (the `zfn` for a body
+    /// match, a `_match_k` for a nested arm match, or a block/literal module).
+    pub match_owner: Option<DefId>,
+    /// Effective scrutinee slot in the input telescope when this function owns
+    /// a match (either its own top-level match or a delegated `_match_k`).
     pub scrut_slot: Option<usize>,
+    /// The scrutinee slot recorded in this module's own `__DTT_META` (only a
+    /// top-level parameter match records one).
+    pub own_scrut_slot: Option<usize>,
     /// Resolved scrutinee `Domain` module `DefId` when this module owns a match.
     pub scrut_dom: Option<DefId>,
     /// ATB index names explicitly written in `match ... as Dom::AsTrait<..., Idx = ...>`.
     pub match_atbs: Vec<Symbol>,
-    /// `Body` marker struct `DefId`.
-    pub body_struct: Option<DefId>,
-    /// `Eval` trait `DefId` (`Sig::Eval` for `zfn as Sig`, or local `Eval`).
-    pub eval_trait: Option<DefId>,
-    /// `Eval::Out` associated type `DefId`.
+    /// The local `InputArgs<...>` bundle struct (standalone `zfn` / `zfn as Sig`).
+    pub input_args: Option<DefId>,
+    /// The `Input` telescope trait (`Sig::Input` for `zfn as Sig`).
+    pub input_trait: Option<DefId>,
+    /// The body `impl ImplCompute for InputArgs<...>` (top-level) or `None`.
+    pub impl_compute: Option<LocalDefId>,
+    /// The public `Domain` trait (`Sig::Domain` for `zfn as Sig`).
+    pub domain_trait: Option<DefId>,
+    /// `Domain::Out` associated type `DefId`.
     pub out_assoc: Option<DefId>,
-    /// Local `Eval` clause impls (empty for upstream functions).
-    pub clauses: Vec<ClauseDef<'tcx>>,
-    /// Direct child `_block_k` modules.
+    /// The public `CanCall` trait (`Sig`'s own for `zfn as Sig` is local).
+    pub can_call: Option<DefId>,
+    /// The public `Call` alias.
+    pub call_alias: Option<DefId>,
+    /// The orphan-safe `Witness` struct of a `zfn as Sig`.
+    pub witness: Option<DefId>,
+    /// Compute arms (only populated for `_match_k` modules).
+    pub arms: Vec<ArmDef<'tcx>>,
+    /// Repeated match arms.
+    pub duplicate_arms: Vec<DuplicateArm>,
+    /// `impl Dom::Matcher for _match_k::Matcher`.
+    pub matcher_impl: Option<LocalDefId>,
+    /// Descendant `_block_k` modules.
     pub blocks: Vec<ComputeBlockDef<'tcx>>,
-    /// Direct child `_struct_k` modules.
+    /// Descendant `_struct_k` modules.
     pub struct_lits: Vec<StructLitDef<'tcx>>,
     /// Direct child `_match_k` module `DefId`s (also entered in `Program::functions`).
     pub child_matches: Vec<DefId>,

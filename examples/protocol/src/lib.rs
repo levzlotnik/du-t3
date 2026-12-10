@@ -283,7 +283,7 @@ impl<'a, C: TNat::AsTrait> Conn<'a, State::Ready<C>> {
         self,
     ) -> Conn<'a, State::Ready<TNat::Add::Call<C, Delta>>>
     where
-        TNat::Add::Body: TNat::Add::Eval<C, Delta>,
+        (): TNat::Add::CanCall<C, Delta>,
     {
         Conn(Transport::Data::new(self.0.into_inner()))
     }

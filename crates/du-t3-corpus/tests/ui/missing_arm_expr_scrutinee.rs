@@ -1,6 +1,6 @@
 //! Non-exhaustive `match` on an expression scrutinee: omitting `Succ` in
-//! `match Double::Call<N> as Nat::AsTrait` fails with `E0046` on the
-//! `_match_1_check` `Unit`-motive witness.
+//! `match Double::Call<N> as Nat::AsTrait` fails with `E0046` directly on
+//! `_match_0::Matcher`.
 //! EXPECT_ERROR: E0046
 //! EXPECT_SUBSTRING: missing: `Succ`
 

@@ -6,7 +6,7 @@
 //! `{formation, intro, elim, conv}` Rust trait ABI checked directly by rustc's
 //! trait solver.
 //!
-//! Pipeline: `TokenStream ──parse──▶ syntax ──analyze/emit──▶ TokenStream`,
+//! Pipeline: `TokenStream ──parse──▶ syntax ──lower──▶ ir ──emit──▶ TokenStream`,
 //! with `convention.rs` pinning the ABI vocabulary and `diagnostics.rs`
 //! emitting spanned `compile_error!` items.
 //!
@@ -344,6 +344,8 @@ mod analyze;
 mod convention;
 mod diagnostics;
 mod emit;
+mod ir;
+mod lower;
 mod parse;
 mod syntax;
 mod tokens;
