@@ -19,8 +19,8 @@ use crate::emit::render::{
     angle, decls_with_lifetimes, impl_head, life_names, life_phantoms, module_allow, phantom_tuple,
     where_ts,
 };
-use crate::tokens::app;
 use crate::syntax::{StructItem, Zstruct};
+use crate::tokens::app;
 
 /// Emit one `zstruct` module, followed by the lowered items of the
 /// `impl Dom { ... }` blocks attached to it (`attached`). An explicit `where`
@@ -74,8 +74,9 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
         dom.span(),
         "data carriers",
         abi::KIND_ZSTRUCT,
-        &decl,
-        &names,
+        lifetimes,
+        &params,
+        &[],
         &formation_phantoms,
         &user_where,
     );
@@ -109,8 +110,8 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
 
     let as_trait_items: Vec<TokenStream> = s.items.iter().map(items::struct_item_decl).collect();
     let as_trait_decl = quote_spanned! { dom.span() =>
-        #[doc = "The point judgement: gate, checking judgement, eliminator, DTT term marker, and the items together."]
-        pub trait AsTrait #generics : formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::IsDttTerm<Dtt::MetaKind::Zstruct> #user_where {
+        #[doc = "The point judgement: gate, checking judgement, eliminator, normal-form evaluation, DTT term marker, and the items together."]
+        pub trait AsTrait #generics : formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::Eval + Dtt::IsDttTerm<Dtt::MetaKind::Zstruct> #user_where {
             #(#as_trait_items)*
         }
     };

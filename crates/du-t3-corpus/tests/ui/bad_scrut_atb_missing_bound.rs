@@ -6,8 +6,7 @@
 //! checking. Write `N: Nat::AsTrait = V::N` (or bind an index declared
 //! unbounded) instead.
 //! EXPECT_ERROR: E0277
-//! EXPECT_SUBSTRING: required by a bound in
-//! EXPECT_SUBSTRING: Motive::N
+//! EXPECT_SUBSTRING: Nat::AsTrait
 
 du_t3::setup!();
 use du_t3_corpus::Nat;

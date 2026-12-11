@@ -74,10 +74,11 @@ du_t3::program! {
         }
     }
 
-    /// An implementation of the `Step` signature.
-    zfn as Step StepImpl<N: TNat::AsTrait>: TNat::AsTrait {
+    /// An implementation of the `Step` signature via ad-hoc attachment.
+    zfn StepImpl<N: TNat::AsTrait>: TNat::AsTrait {
         TNat::Succ<N>
     }
+    impl<N: TNat::AsTrait> StepImpl<N> as Step(N);
 
     /// The length of a `du_t3::std::TVec`, matching an indexed upstream domain.
     zfn VLen<T: Type, V: TVec::AsTrait<T>>: TNat::AsTrait {
@@ -124,10 +125,11 @@ du_t3::program! {
         }
     }
 
-    /// An implementation of the `Step` signature.
-    zfn as Step StepImpl<N: TNat::AsTrait>: TNat::AsTrait {
+    /// An implementation of the `Step` signature via ad-hoc attachment.
+    zfn StepImpl<N: TNat::AsTrait>: TNat::AsTrait {
         TNat::Succ<N>
     }
+    impl<N: TNat::AsTrait> StepImpl<N> as Step(N);
 
     /// The length of a `du_t3::std::TVec`, matching an indexed upstream domain.
     zfn VLen<T: Type, V: TVec::AsTrait<T>>: TNat::AsTrait {
@@ -303,9 +305,9 @@ async fn mcp_in_process_duplex_all_tools() {
     assert!(
         zfns.iter().any(|zfn| {
             zfn["name"].as_str().is_some_and(|name| name.ends_with("StepImpl"))
-                && zfn["kind"] == "zfn_as"
+                && zfn["kind"] == "zfn"
         }),
-        "zfn as Sig missing from {program:#?}"
+        "StepImpl missing from {program:#?}"
     );
 
     let clean = call_json(&client, "check_crate", json!({})).await;

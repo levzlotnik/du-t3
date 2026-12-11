@@ -7,7 +7,7 @@ use du_t3::std::{TBool, TList, TNat};
 use du_t3_example_tensor::*;
 
 /// Definitional equality assertion helper.
-fn assert_defeq<L: AssertEq<R>, R>() {}
+fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 
 type One = TNat::lit!(1);
 type Two = TNat::lit!(2);

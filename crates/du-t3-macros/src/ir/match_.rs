@@ -1,6 +1,6 @@
-//! Match-capture (`_match_k`) IR: stripped capture telescopes, arm carriers,
-//! motives, matchers, `=> !` impossible arms, and definition-time scrutinee
-//! ATB checks.
+//! Match-capture (`_match_k`) IR under the `Expr` / `Eval` ABI: stripped
+//! capture telescopes, arm carriers, motives, matchers, `ArmCheck`, `=> !`
+//! impossible arms, and definition-time scrutinee ATB checks.
 
 use proc_macro2::{Ident, Span, TokenStream};
 
@@ -23,19 +23,17 @@ pub struct ScrutAtbCheck {
 
 /// The body of one match arm inside `_match_k`.
 pub enum ArmBody {
-    /// An impossible arm (`Ctor<...> => !`): emits `Arm*` struct + `InferType`
-    /// + `Input`, with NO `ImplCompute` and NO `Domain`.
+    /// An impossible arm (`Ctor<...> => !`): emits `Arm*` struct + `Expr` +
+    /// `InferType` + `Input`, with NO `Eval` and NO `ArmCheck`.
     Impossible,
-    /// A computing arm: emits `ImplCompute` and `Domain` for `Arm*`.
+    /// A computing arm: emits `Eval` and `ArmCheck` for `Arm*`.
     Compute {
         /// Span of the arm body.
         rhs_span: Span,
         /// The lowered arm expression.
         expr: TokenStream,
-        /// Arm-local callee and nested-match obligations.
+        /// Arm-local callee, nested-match, and substituted return-bound obligations.
         obligs: Vec<Oblig>,
-        /// Pin assignments `type __PreK = ...;`.
-        precond_assigns: Vec<(Ident, TokenStream)>,
     },
 }
 
@@ -47,15 +45,14 @@ pub struct ArmSpec {
     pub ctor_name: Ident,
     /// Arm record struct name (`Arm{Ctor}`).
     pub arm_struct_name: Ident,
-    /// `true` on the first arm for `ctor_name` (emits struct, `InferType`, and
-    /// `Matcher` GAT item); `false` on a duplicate arm so rustc reports `E0119`
-    /// on conflicting `ImplCompute` impls.
+    /// `true` on the first arm for `ctor_name` (emits struct, `Expr`,
+    /// `InferType`, and `Matcher` GAT item); `false` on a duplicate arm so
+    /// rustc reports `E0119` on conflicting `Eval` impls.
     pub first_for_ctor: bool,
     /// Stripped capture parameters carried by this arm struct (excluding any
     /// captures derived by index unification).
     pub arm_captures: Vec<TypeParam>,
-    /// Surface field `(name, bound)` pairs (used on `Arm*`'s `Input` /
-    /// `ImplCompute` / `Domain` impls, preserving narrowed bounds like `Head: TNat::AsTrait`).
+    /// Surface field `(name, bound)` pairs.
     pub fields: Vec<(Ident, TokenStream)>,
     /// Restated `Matcher` GAT field `(name, bound)` pairs (via `arm_field_bound`).
     pub matcher_fields: Vec<(Ident, TokenStream)>,
@@ -64,7 +61,7 @@ pub struct ArmSpec {
     /// Assignments `type Param = Expr;` inside `impl Input for Arm*`.
     pub input_assigns: Vec<(Ident, TokenStream)>,
     /// Restored constructor-substituted capture bounds and arm-substituted
-    /// preconditions riding on `Input`, `ImplCompute`, and `Domain`.
+    /// user `where` predicates.
     pub restored_where: Vec<Oblig>,
     /// The arm body (`Impossible` or `Compute`).
     pub body: ArmBody,
@@ -84,9 +81,7 @@ pub struct MatchCaptureSpec {
     pub dom_params: Vec<TokenStream>,
     /// ATB index parameters (`Idx [: Bound]`) for `Motive` / `Matcher::Motive`.
     pub dom_indices: Vec<TypeParam>,
-    /// Scrutinee cell identifier in `_match_k::Input`.
-    pub scrut_param: Ident,
-    /// Stripped input telescope of `_match_k::Input`, `InDomain`, and `Call`.
+    /// Stripped input telescope of `_match_k::Input`.
     pub input_telescope: Telescope,
     /// Per-parameter bounds rewritten in `Self::` form for `_match_k::Input`.
     pub self_input_bounds: Vec<Option<TokenStream>>,
@@ -94,7 +89,7 @@ pub struct MatchCaptureSpec {
     pub input_plain_preds: Vec<Oblig>,
     /// Stripped capture parameters (all input params except `scrut_param`).
     pub captures: Vec<TypeParam>,
-    /// Return specification (including any `__PreK` pins).
+    /// Return specification (for `ArmCheck`).
     pub ret: RetSpec,
     /// Arms of the match, in declaration order.
     pub arms: Vec<ArmSpec>,

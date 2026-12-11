@@ -27,7 +27,7 @@ du_t3_macros::program! {
             use TOption::intro::*;
             match Self {
                 None<T> => None<U>,
-                Some<T, Val: TypeCheck<T>> => Some<U, TFn::Apply<T, U, F, Val>>,
+                Some<T, Val: TypeCheck<T>> => Some<U, TFn::Call<T, U, F, Val>>,
             }
         }
 

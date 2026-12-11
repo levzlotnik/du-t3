@@ -264,7 +264,7 @@ du_t3::program! {
             VNil<ColSpec::AsType> => TNat::Zero,
             VCons<ColSpec::AsType, Head: ColSpec::AsTrait, Tail: TVec::AsTrait<ColSpec::AsType>> =>
                 TNat::Add::Call<
-                    ColKind::ByteWidth::Call<Head::Kind>,
+                    ColKind::ByteWidth::Call<ColSpec::Kind<Head>>,
                     RowWidth::Call<Tail>,
                 >,
         }

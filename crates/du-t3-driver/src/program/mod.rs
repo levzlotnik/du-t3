@@ -34,7 +34,7 @@ pub struct Program<'tcx> {
     pub iface_to_domain: HashMap<DefId, DefId>,
     /// Reverse index: constructor struct `DefId` → `(domain_mod_id, ctor_index)`.
     pub ctor_to_domain: HashMap<DefId, (DefId, usize)>,
-    /// All discovered functions (local + upstream top-level `zfn`/`zfn as` +
+    /// All discovered functions (local + upstream top-level `zfn` +
     /// local `_match_k`), keyed by function module `DefId`.
     pub functions: HashMap<DefId, ZfnDef<'tcx>>,
     /// Deterministic order of local function module `DefId`s for diagnostics.

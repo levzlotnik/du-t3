@@ -5,16 +5,16 @@
 //! (from `du-t3-macros`).
 //!
 //! Rustc's trait solver is the entire type checker. The kernel defines only
-//! the four judgement traits (`Type`, `InferType`, `TypeCheck`, `AssertEq`),
-//! the uniform `Unit` domain (carrying the exact expanded `zenum Unit { Tt }`
-//! ABI so match-exhaustiveness witnesses need no special case), the empty
-//! `Void` domain, the self-hosted `Dtt` meta-domain (`MetaKind`, `Meta`,
-//! `IsDtt`, `IsDttTerm`) for O(1) cross-crate discovery in `du-t3-driver`, and
-//! the `prelude` re-export module that emitted modules and downstream crates
-//! import. Everything the kernel exports is re-exported here verbatim, so
-//! `du_t3::Type`, `du_t3::prelude::*`, `du_t3::Unit`, `du_t3::Void`, and
-//! `du_t3::Dtt` are spelled exactly as before the kernel moved to
-//! `du-t3-core`.
+//! the six judgement traits (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`,
+//! `TypeCheck`), the uniform `Unit` domain (carrying the exact expanded
+//! `zenum Unit { Tt }` ABI so match-exhaustiveness witnesses need no special
+//! case), the empty `Void` domain, the self-hosted `Dtt` meta-domain
+//! (`ExprKind`, `MetaKind`, `Meta`, `IsDtt`, `IsDttTerm`) for O(1) cross-crate
+//! discovery in `du-t3-driver`, and the `prelude` re-export module that
+//! emitted modules and downstream crates import. Everything the kernel exports
+//! is re-exported here verbatim, so `du_t3::Type`, `du_t3::prelude::*`,
+//! `du_t3::Unit`, `du_t3::Void`, and `du_t3::Dtt` are spelled exactly as
+//! before the kernel moved to `du-t3-core`.
 //!
 //! # Usage
 //!
@@ -34,7 +34,7 @@
 //!     }
 //! }
 //!
-//! fn assert_defeq<L: AssertEq<R>, R>() {}
+//! fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 //!
 //! fn main() {
 //!     assert_defeq::<Nat::Succ<Nat::Zero>, Nat::Succ<Nat::Zero>>();
@@ -75,7 +75,7 @@
 //!     }
 //! }
 //!
-//! fn assert_defeq<L: AssertEq<R>, R>() {}
+//! fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 //!
 //! fn main() {
 //!     type Two = Nat::lit!(2);
@@ -109,7 +109,7 @@ pub use du_t3_core::*;
 /// du_t3::setup!();
 /// use du_t3::std::{TBool, TList, TNat, TOption, TResult, TVec};
 ///
-/// fn assert_defeq<L: AssertEq<R>, R>() {}
+/// fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 ///
 /// fn main() {
 ///     type Two = TNat::lit!(2);
@@ -155,12 +155,12 @@ pub use du_t3_macros::program;
 ///
 /// Expands to `use $crate::prelude::*;` (spelled with `$crate`, so it also
 /// works when the `du-t3` dependency is renamed in `Cargo.toml`, and inside
-/// `du_t3` itself), bringing `Type`, `InferType`, `TypeCheck`, `AssertEq`,
-/// `Unit`, `Void`, and `Dtt` into scope. `du_t3::...` paths (such as
-/// `du_t3::program!`) already resolve through the extern prelude, so `setup!`
-/// deliberately does not bind the name `du_t3` itself: it never conflicts
-/// with an explicit `use du_t3;`, and it is safe to invoke more than once in
-/// the same module.
+/// `du_t3` itself), bringing `Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`,
+/// `TypeCheck`, `Unit`, `Void`, and `Dtt` into scope. `du_t3::...` paths (such
+/// as `du_t3::program!`) already resolve through the extern prelude, so
+/// `setup!` deliberately does not bind the name `du_t3` itself: it never
+/// conflicts with an explicit `use du_t3;`, and it is safe to invoke more than
+/// once in the same module.
 ///
 /// # Examples
 ///
@@ -186,7 +186,7 @@ pub use du_t3_macros::program;
 ///     }
 /// }
 ///
-/// fn assert_defeq<L: AssertEq<R>, R>() {}
+/// fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 ///
 /// fn main() {
 ///     assert_defeq::<Nat::Zero, Nat::Zero>();

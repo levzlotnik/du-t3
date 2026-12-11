@@ -1,12 +1,10 @@
 //! Call-site scanning: structural bottom-up walks over token streams find every
-//! `Path::Call<Args...>` and `Path::Apply<Args...>`, emitting `CanCall` /
-//! `InDomain` obligations and rewriting direct calls for return-bound
-//! preconditions.
+//! `Path::Call<Args...>`, emitting uniform `(): Callee::CanCall<Args...>`
+//! obligations and rewriting direct calls for return-bound preconditions.
 
 use proc_macro2::{Group, Ident, TokenStream, TokenTree};
 use quote::quote;
 
-use crate::analyze::telescope::is_type_arg;
 use crate::convention::names;
 use crate::tokens::{angle_end, app, path_ts, split_commas};
 
@@ -31,19 +29,17 @@ pub fn dedup_obligs(obligs: Vec<Oblig>) -> Vec<Oblig> {
     out
 }
 
-/// One syntactic call site: a `Path::Call<...>` or `Path::Apply<...>`.
+/// One syntactic call site: a `Path::Call<...>`.
 struct CallSite {
-    /// The full path segments, ending in `Call` or `Apply`.
+    /// The full path segments, ending in `Call`.
     segs: Vec<Ident>,
-    /// Whether the final segment is `Apply` (rather than `Call`).
-    is_apply: bool,
     /// The tokens inside the angle brackets.
     inner: TokenStream,
 }
 
-/// If `toks[i..]` starts with `Path::Call<...>` or `Path::Apply<...>`, return
-/// `(segs, is_apply, inner_stream, end_index)`.
-fn match_call_site(toks: &[TokenTree], i: usize) -> Option<(Vec<Ident>, bool, TokenStream, usize)> {
+/// If `toks[i..]` starts with `Path::Call<...>`, return
+/// `(segs, inner_stream, end_index)`.
+fn match_call_site(toks: &[TokenTree], i: usize) -> Option<(Vec<Ident>, TokenStream, usize)> {
     let TokenTree::Ident(first) = &toks[i] else {
         return None;
     };
@@ -61,28 +57,23 @@ fn match_call_site(toks: &[TokenTree], i: usize) -> Option<(Vec<Ident>, bool, To
         }
     }
     let is_call = segs.len() >= 2 && segs.last().is_some_and(|s| s == names::CALL);
-    let is_apply = segs.len() >= 2 && segs.last().is_some_and(|s| s == names::APPLY);
-    if !(is_call || is_apply) {
+    if !is_call {
         return None;
     }
     let close = angle_end(toks, end)?;
     let inner: TokenStream = toks[end + 1..close - 1].to_vec().into_iter().collect();
-    Some((segs, is_apply, inner, close))
+    Some((segs, inner, close))
 }
 
 /// Walk `ts` bottom-up (inner calls first), invoking `visit` for every
-/// `Path::Call<...>` / `Path::Apply<...>` occurrence.
+/// `Path::Call<...>` occurrence.
 fn scan_call_sites(ts: &TokenStream, visit: &mut impl FnMut(CallSite)) {
     let toks: Vec<TokenTree> = ts.clone().into_iter().collect();
     let mut i = 0;
     while i < toks.len() {
-        if let Some((segs, is_apply, inner, close)) = match_call_site(&toks, i) {
+        if let Some((segs, inner, close)) = match_call_site(&toks, i) {
             scan_call_sites(&inner, visit);
-            visit(CallSite {
-                segs,
-                is_apply,
-                inner,
-            });
+            visit(CallSite { segs, inner });
             i = close;
             continue;
         }
@@ -96,7 +87,6 @@ fn scan_call_sites(ts: &TokenStream, visit: &mut impl FnMut(CallSite)) {
 /// Structurally rewrite every `Path::Call<Args...>` in `ts` bottom-up (inner
 /// calls first), passing `(callee_path_segs, raw_args, rewritten_args)` to
 /// `on_call` and replacing the call with the token stream `on_call` returns.
-/// `Path::Apply<...>` arguments are still traversed for nested `Call`s.
 pub fn rewrite_direct_calls<F>(ts: &TokenStream, on_call: &mut F) -> TokenStream
 where
     F: FnMut(&[Ident], &[TokenStream], &[TokenStream]) -> TokenStream,
@@ -105,20 +95,14 @@ where
     let mut out: Vec<TokenTree> = Vec::new();
     let mut i = 0;
     while i < toks.len() {
-        if let Some((segs, is_apply, inner, close)) = match_call_site(&toks, i) {
+        if let Some((segs, inner, close)) = match_call_site(&toks, i) {
             let raw_args = split_commas(&inner);
             let rw_args: Vec<TokenStream> = raw_args
                 .iter()
                 .map(|a| rewrite_direct_calls(a, on_call))
                 .collect();
-            if !is_apply {
-                let replacement = on_call(&segs[..segs.len() - 1], &raw_args, &rw_args);
-                out.extend(replacement);
-            } else {
-                let path = path_ts(&segs);
-                let rebuilt = app(path, &rw_args);
-                out.extend(rebuilt);
-            }
+            let replacement = on_call(&segs[..segs.len() - 1], &raw_args, &rw_args);
+            out.extend(replacement);
             i = close;
             continue;
         }
@@ -136,48 +120,18 @@ where
     out.into_iter().collect()
 }
 
-/// Collect every `Path::Call<Args...>` and `Path::Apply<TArgs..., F,
-/// TermArgs...>` obligation bottom-up (inner calls first) under the
-/// `(): Callee::CanCall<Args...>` / `InDomain` ABI.
-pub fn collect_calls(ts: &TokenStream, scope: &[(Ident, TokenStream)]) -> Vec<Oblig> {
+/// Collect every `Path::Call<Args...>` obligation bottom-up (inner calls
+/// first) under the uniform `(): Callee::CanCall<Args...>` ABI (shared by
+/// standalone `zfn`, associated `zfn`, and `decl zfn`).
+pub fn collect_calls(ts: &TokenStream, _scope: &[(Ident, TokenStream)]) -> Vec<Oblig> {
     let mut out = Vec::new();
     scan_call_sites(ts, &mut |site| {
         let args = split_commas(&site.inner);
         let callee = path_ts(&site.segs[..site.segs.len() - 1]);
-        if !site.is_apply {
-            let can_call = app(quote! { #callee::CanCall }, &args);
-            out.push(Oblig {
-                pred: quote! { (): #can_call },
-            });
-            return;
-        }
-        let mut targs: Vec<TokenStream> = Vec::new();
-        let mut f_arg: Option<TokenStream> = None;
-        let mut term_args: Vec<TokenStream> = Vec::new();
-        for a in &args {
-            if f_arg.is_none() {
-                if is_type_arg(a, scope) {
-                    targs.push(a.clone());
-                } else {
-                    f_arg = Some(a.clone());
-                }
-            } else {
-                term_args.push(a.clone());
-            }
-        }
-        if let Some(f) = f_arg {
-            let as_trait = app(quote! { #callee::AsTrait }, &targs);
-            let input_args = app(quote! { <#f as #as_trait>::InputArgs }, &term_args);
-            let in_dom_args: Vec<TokenStream> = targs
-                .iter()
-                .cloned()
-                .chain(term_args.iter().cloned())
-                .collect();
-            let in_dom = app(quote! { #callee::InDomain }, &in_dom_args);
-            out.push(Oblig {
-                pred: quote! { #input_args: #in_dom },
-            });
-        }
+        let can_call = app(quote! { #callee::CanCall }, &args);
+        out.push(Oblig {
+            pred: quote! { (): #can_call },
+        });
     });
     dedup_obligs(out)
 }
@@ -188,8 +142,7 @@ pub fn collect_calls(ts: &TokenStream, scope: &[(Ident, TokenStream)]) -> Vec<Ob
 pub fn collect_self_call_args(ts: &TokenStream, self_name: &str) -> Vec<Vec<TokenStream>> {
     let mut out = Vec::new();
     scan_call_sites(ts, &mut |site| {
-        let is_self_call = !site.is_apply
-            && site.segs.len() >= 2
+        let is_self_call = site.segs.len() >= 2
             && (site.segs[site.segs.len() - 2] == self_name
                 || site.segs[site.segs.len() - 2] == names::FN_ALIAS);
         if is_self_call {

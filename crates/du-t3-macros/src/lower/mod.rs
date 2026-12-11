@@ -1,6 +1,7 @@
 //! Surface AST -> IR lowering: builds the same-block `DomainIndexTable` and
-//! lowers `decl zfn`, `zfn`, and `zfn as Sig` items into `ir/`.
+//! lowers `decl zfn`, `zfn`, and ad-hoc `impl ... as Sig` attachments into `ir/`.
 
+mod attach;
 mod body;
 mod carrier;
 mod match_;
@@ -8,21 +9,22 @@ mod pi;
 mod precond;
 
 use proc_macro2::{Ident, Span, TokenStream};
-use quote::{format_ident, quote};
+use quote::format_ident;
 
 use crate::analyze::{
-    collect_self_call_args, ctor_view, dedup_obligs, first_receiver_span,
-    first_receiver_span_body, scrut_has_elim_no_atbs, split_scrut_type, subst_param, Oblig,
+    Oblig, collect_self_call_args, ctor_view, dedup_obligs, first_receiver_span,
+    first_receiver_span_body, scrut_has_elim_no_atbs, split_scrut_type, subst_param,
 };
 use crate::diagnostics::Error;
 use crate::emit::oblig::user_where_obligs;
 use crate::ir::{
     CascadeBody, CascadeSpec, ChildMod, CtorIndexInfo, DomainIndexInfo, DomainIndexTable,
-    PiImplSpec, PiSigSpec, ScopeNesting, Telescope,
+    PiSigSpec, ScopeNesting, Telescope,
 };
 use crate::syntax::{Body, DeclZfn, Item, LifetimeParam, Param, Zfn};
-use crate::tokens::{app, first_span, single_ident};
+use crate::tokens::{first_span, single_ident};
 
+pub use attach::lower_attach;
 pub use pi::lower_decl_zfn;
 
 /// Build the same-block `DomainIndexTable` from every indexed `zenum` in
@@ -57,14 +59,6 @@ pub fn build_domain_index_table(items: &[Item]) -> DomainIndexTable {
         });
     }
     DomainIndexTable { domains }
-}
-
-/// The lowered result of a `zfn` or `zfn as Sig` item.
-pub enum LoweredZfn {
-    /// A standalone `zfn`.
-    Standalone(Box<CascadeSpec>),
-    /// A `zfn as Sig[<Args...>]` implementation.
-    PiImpl(Box<PiImplSpec>),
 }
 
 /// Signature information of the enclosing top-level `zfn` for instantiating
@@ -221,42 +215,28 @@ pub(crate) fn body_span(b: &Body, fallback: Span) -> Span {
     }
 }
 
-/// Lower one top-level `zfn` or `zfn as Sig`.
-pub fn lower_zfn(f: &Zfn, domain_table: &DomainIndexTable) -> Result<LoweredZfn, Error> {
+/// Lower one top-level `zfn`.
+pub fn lower_zfn(f: &Zfn, domain_table: &DomainIndexTable) -> Result<CascadeSpec, Error> {
     if let Some(span) = top_level_receiver_span(f) {
         return Err(Error::new(
             span,
             "du_t3::program!: the `Self` receiver is only available in an associated `zfn` inside `impl Dom { ... }`; write the parameter's bound explicitly",
         ));
     }
-    lower_zfn_at(f, ScopeNesting::TopLevel, domain_table)
+    lower_standalone_zfn(f, ScopeNesting::TopLevel, domain_table)
 }
 
-/// Lower one associated `zfn` or `zfn as Sig` inside `impl Dom { ... }`.
+/// Lower one associated `zfn` inside `impl Dom { ... }`.
 pub fn lower_zfn_in(
     f: &Zfn,
     dom: &Ident,
     domain_table: &DomainIndexTable,
-) -> Result<LoweredZfn, Error> {
-    lower_zfn_at(
+) -> Result<CascadeSpec, Error> {
+    lower_standalone_zfn(
         f,
         ScopeNesting::InDomain { dom: dom.clone() },
         domain_table,
     )
-}
-
-/// Lower a `zfn` or `zfn as Sig` at the given `ScopeNesting`.
-fn lower_zfn_at(
-    f: &Zfn,
-    nesting: ScopeNesting,
-    domain_table: &DomainIndexTable,
-) -> Result<LoweredZfn, Error> {
-    if let Some(sig) = &f.sig {
-        return pi::lower_pi_impl(f, sig, nesting, domain_table)
-            .map(|spec| LoweredZfn::PiImpl(Box::new(spec)));
-    }
-    lower_standalone_zfn(f, nesting, domain_table)
-        .map(|spec| LoweredZfn::Standalone(Box::new(spec)))
 }
 
 /// Lower a standalone `zfn` into `CascadeSpec`.
@@ -270,24 +250,12 @@ fn lower_standalone_zfn(
     let user_obligs = user_where_obligs(&tel_pairs, &f.where_preds)?;
 
     let self_map = precond::named_self_map(&tel_pairs);
-    let self_input_bounds = precond::selfify_param_bounds(&tel_pairs, &self_map);
     let input_plain_preds = precond::input_preds(&tel_pairs, &user_obligs);
 
     let ret = precond::extract_ret_spec(&f.ret, &self_map);
 
     let mut rec_obligs = input_plain_preds.clone();
-    for p in &ret.preconds {
-        let cc = app(
-            {
-                let c = &p.callee;
-                quote! { #c::CanCall }
-            },
-            &p.raw_args,
-        );
-        rec_obligs.push(Oblig {
-            pred: quote! { (): #cc },
-        });
-    }
+    rec_obligs.extend(ret.plain_precond_obligs.iter().cloned());
     let recursion = Recursion::new(&f.name, &f.lifetimes, &tel_pairs, dedup_obligs(rec_obligs));
     let mut ctx = LowerCtx::new(recursion, domain_table);
 
@@ -300,7 +268,6 @@ fn lower_standalone_zfn(
         &ret,
         &input_plain_preds,
         &user_obligs,
-        None,
         &mut ctx,
     )?;
 
@@ -312,7 +279,6 @@ fn lower_standalone_zfn(
         uses: f.uses.clone(),
         meta,
         telescope,
-        self_input_bounds,
         input_plain_preds,
         ret,
         body,
@@ -320,10 +286,10 @@ fn lower_standalone_zfn(
     })
 }
 
-/// Lower the top-level body of a standalone `zfn` or `zfn as Sig` into a
-/// `CascadeBody` (either `CascadeBody::Match` for a top-level `match` or
-/// `CascadeBody::Direct` for expressions, `let` blocks, and struct literals),
-/// returning `(body, meta_string)`.
+/// Lower the top-level body of a standalone `zfn` into a `CascadeBody`
+/// (`CascadeBody::Match` for a top-level parameter `match`, or
+/// `CascadeBody::Direct` for expressions, expression matches, `let` blocks,
+/// and struct literals), returning `(body, meta_string)`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_top_body(
     b: &Body,
@@ -334,7 +300,6 @@ pub(crate) fn lower_top_body(
     ret_spec: &crate::ir::RetSpec,
     enclosing_sig_obligs: &[Oblig],
     user_obligs: &[Oblig],
-    sig_meta_prefix: Option<&str>,
     ctx: &mut LowerCtx<'_>,
 ) -> Result<(CascadeBody, String), Error> {
     if let Body::Match(m) = b {
@@ -350,17 +315,14 @@ pub(crate) fn lower_top_body(
                 user_obligs,
                 ctx,
             )?;
-            let meta = crate::emit::meta::top_zfn_meta(sig_meta_prefix, is_param, &atb_names);
-            let precond_names = ret_spec.preconds.iter().map(|p| p.name.clone()).collect();
+            let meta = crate::emit::meta::top_zfn_meta(None, is_param, &atb_names);
             return Ok((
                 CascadeBody::Match {
                     span: m.span,
                     scrut_expr: delegation.scrut_expr,
                     dom_has_elim: delegation.dom_has_elim,
                     matcher_args: delegation.matcher_args,
-                    in_domain_args: delegation.in_domain_args,
                     obligs: delegation.obligs,
-                    precond_names,
                     match_mod: Box::new(match_mod),
                 },
                 meta,
@@ -370,30 +332,13 @@ pub(crate) fn lower_top_body(
 
     let lowered = body::lower_body(b, lifetimes, tel_pairs, raw_ret, ctx)?;
     let mut obligs = lowered.obligs;
-    for p in &ret_spec.preconds {
-        let cc = app(
-            {
-                let c = &p.callee;
-                quote! { #c::CanCall }
-            },
-            &p.raw_args,
-        );
-        obligs.push(Oblig {
-            pred: quote! { (): #cc },
-        });
-    }
-    let precond_assigns: Vec<(Ident, TokenStream)> = ret_spec
-        .preconds
-        .iter()
-        .map(|p| (p.name.clone(), p.assign_bundle.clone()))
-        .collect();
-    let meta = crate::emit::meta::top_zfn_meta(sig_meta_prefix, None, &[]);
+    obligs.extend(ret_spec.plain_precond_obligs.iter().cloned());
+    let meta = crate::emit::meta::top_zfn_meta(None, None, &[]);
     Ok((
         CascadeBody::Direct {
             span: body_span(b, fn_span),
             expr: lowered.expr,
             obligs: dedup_obligs(obligs),
-            precond_assigns,
         },
         meta,
     ))

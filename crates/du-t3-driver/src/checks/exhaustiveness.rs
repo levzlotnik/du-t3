@@ -85,7 +85,7 @@ pub(crate) fn match_source<'a, 'tcx>(
 ) -> Option<(&'a ZfnDef<'tcx>, &'a [ArmDef<'tcx>])> {
     if !zfn.arms.is_empty() {
         if let Some(owner) = zfn.match_owner.and_then(|id| prog.functions.get(&id)) {
-            if matches!(owner.kind, ZfnKind::Standalone | ZfnKind::ImplOf { .. })
+            if matches!(owner.kind, ZfnKind::Standalone)
                 && zfn.own_scrut_slot.is_some()
                 && owner.own_scrut_slot == zfn.own_scrut_slot
             {

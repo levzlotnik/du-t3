@@ -13,9 +13,7 @@
 
 du_t3::setup!();
 
-use du_t3::std::{
-    TBool, TFin, TList, TNat, TOption, TOrdering, TPair, TResult, TVec,
-};
+use du_t3::std::{TBool, TFin, TList, TNat, TOption, TOrdering, TPair, TResult, TVec};
 
 du_t3::program! {
     /// The sum of a list of natural numbers.
@@ -119,7 +117,7 @@ impl TPair::Interface<TNat::AsType, TNat::AsType> for Pair12Witness {
 type Pair12 = TPair::Data<TNat::AsType, TNat::AsType, Pair12Witness>;
 
 /// Definitional equality assertion.
-fn assert_defeq<L: AssertEq<R>, R>() {}
+fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 
 #[test]
 fn downstream_zfns_consume_std_domains() {

@@ -55,7 +55,7 @@ du_t3_macros::program! {
             match Self {
                 Nil<T> => Nil<U>,
                 Cons<T, Head: TypeCheck<T>, Tail: TList::AsTrait<T>> =>
-                    Cons<U, TFn::Apply<T, U, F, Head>, Map::Call<T, U, F, Tail>>,
+                    Cons<U, TFn::Call<T, U, F, Head>, Map::Call<T, U, F, Tail>>,
             }
         }
 

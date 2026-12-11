@@ -7,7 +7,7 @@ mod elim;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 
-use crate::analyze::{ctor_view, rewrite_self, CtorView};
+use crate::analyze::{CtorView, ctor_view, rewrite_self};
 use crate::convention::names as abi;
 use crate::diagnostics::compile_error;
 use crate::emit::domain::formation::emit_formation_mod;
@@ -37,13 +37,9 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream) -> TokenStream {
         .iter()
         .map(|p| (p.name.clone(), rewrite_self(&p.bound, &dom_str)))
         .collect();
-    let mut all_formation_params: Vec<(Ident, TokenStream)> = params.clone();
-    all_formation_params.extend(z.indices.iter().map(|p| (p.name.clone(), p.bound.clone())));
-    let formation_decl = decls_with_lifetimes(lifetimes, &all_formation_params);
-    let mut formation_names: Vec<TokenStream> = life_names(lifetimes);
-    formation_names.extend(all_formation_params.iter().map(|(n, _)| quote! { #n }));
     let mut formation_phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
-    formation_phantoms.extend(all_formation_params.iter().map(|(n, _)| quote! { #n }));
+    formation_phantoms.extend(params.iter().map(|(n, _)| quote! { #n }));
+    formation_phantoms.extend(indices.iter().map(|(n, _)| quote! { #n }));
 
     let decl = decls_with_lifetimes(lifetimes, &params);
     let mut names: Vec<TokenStream> = life_names(lifetimes);
@@ -60,8 +56,9 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream) -> TokenStream {
         dom.span(),
         "constructors",
         abi::KIND_ZENUM,
-        &formation_decl,
-        &formation_names,
+        lifetimes,
+        &params,
+        &indices,
         &formation_phantoms,
         &TokenStream::new(),
     );
@@ -197,8 +194,8 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream) -> TokenStream {
     let as_type_self = app(quote! { AsType }, &as_type_self_args);
 
     let as_trait_decl = quote::quote_spanned! { dom.span() =>
-        #[doc = "The point judgement: gate, checking judgement, eliminator, and DTT term marker together."]
-        pub trait AsTrait #generics : formation::Gate + #has_elim + TypeCheck<#as_type_self> + Dtt::IsDttTerm<Dtt::MetaKind::Zenum> {}
+        #[doc = "The point judgement: gate, checking judgement, eliminator, normal-form evaluation, and DTT term marker together."]
+        pub trait AsTrait #generics : formation::Gate + #has_elim + TypeCheck<#as_type_self> + Dtt::Eval + Dtt::IsDttTerm<Dtt::MetaKind::Zenum> {}
     };
 
     let term = Ident::new("Term", Span::call_site());
@@ -213,7 +210,7 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream) -> TokenStream {
         .cloned()
         .chain(std::iter::once((
             term.clone(),
-            quote! { formation::Gate + #has_elim + TypeCheck<#as_type_term> + Dtt::IsDttTerm<Dtt::MetaKind::Zenum> },
+            quote! { formation::Gate + #has_elim + TypeCheck<#as_type_term> + Dtt::Eval + Dtt::IsDttTerm<Dtt::MetaKind::Zenum> },
         )))
         .collect();
     let blanket_decl = decls_with_lifetimes(lifetimes, &blanket_entries);

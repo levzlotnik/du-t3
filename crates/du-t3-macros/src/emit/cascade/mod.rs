@@ -1,27 +1,22 @@
-//! `Eval`-free + `CanCall` cascade emission: standalone `zfn`, `zfn as Sig`,
-//! `_match_k`, `_block_k`, and `_struct_k`.
+//! `Expr` + `Eval` + `CanCall` emission for standalone `zfn`, `_match_k`,
+//! `_block_k`, and `_struct_k`.
 
 mod carrier;
 mod match_;
-mod pi_impl;
 mod traits;
 
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
 
+use crate::analyze::{Oblig, dedup_obligs};
+use crate::convention::names;
 use crate::emit::meta::{meta_const, zfn_marker};
-use crate::emit::render::{decls_with_lifetimes, impl_head_spanned, life_names, module_allow, where_ts};
+use crate::emit::render::{
+    angle, decls_with_lifetimes, impl_head, impl_head_spanned, life_names, life_phantoms,
+    module_allow, phantom_tuple, where_ts,
+};
 use crate::ir::{CascadeBody, CascadeSpec, ChildMod};
-use crate::lower::LoweredZfn;
 use crate::tokens::app;
-
-/// Emit one lowered `zfn` or `zfn as Sig`.
-pub fn emit_lowered_zfn(lowered: &LoweredZfn) -> TokenStream {
-    match lowered {
-        LoweredZfn::Standalone(spec) => emit_cascade(spec),
-        LoweredZfn::PiImpl(spec) => pi_impl::emit_pi_impl(spec),
-    }
-}
 
 /// Emit one child helper module (`_match_k`, `_block_k`, or `_struct_k`).
 pub(crate) fn emit_child_mod(child: &ChildMod) -> TokenStream {
@@ -33,7 +28,7 @@ pub(crate) fn emit_child_mod(child: &ChildMod) -> TokenStream {
 }
 
 /// Emit one standalone `zfn` module from `CascadeSpec`.
-pub fn emit_cascade(spec: &CascadeSpec) -> TokenStream {
+pub fn emit_zfn(spec: &CascadeSpec) -> TokenStream {
     let attrs = &spec.attrs;
     let name = &spec.name;
     let span = spec.span;
@@ -42,120 +37,154 @@ pub fn emit_cascade(spec: &CascadeSpec) -> TokenStream {
     let use_items: Vec<TokenStream> = spec.uses.iter().map(|u| quote! { use #u; }).collect();
     let meta = meta_const(span, &spec.meta);
 
+    let lifetimes = &spec.telescope.lifetimes;
     let pairs = spec.telescope.as_pairs();
-    let decl = decls_with_lifetimes(&spec.telescope.lifetimes, &pairs);
-    let life_args = life_names(&spec.telescope.lifetimes);
+    let decl = decls_with_lifetimes(lifetimes, &pairs);
+    let generics = angle(&decl);
+    let head = impl_head(&decl);
+    let life_args = life_names(lifetimes);
+
     let mut arg_names: Vec<TokenStream> = life_args.clone();
     arg_names.extend(spec.telescope.params.iter().map(|p| {
         let n = &p.name;
         quote! { #n }
     }));
-    let input_args_app = app(quote! { InputArgs }, &arg_names);
+
+    let as_term_id = traits::abi_ident(names::AS_TERM);
+    let app_id = traits::abi_ident(names::APP);
+    let can_call_id = traits::abi_ident(names::CAN_CALL);
+    let call_id = traits::abi_ident(names::CALL);
+
+    let app_ref = app(quote! { #app_id }, &arg_names);
+    let can_call_ref = app(quote! { #can_call_id }, &arg_names);
     let plain_where = where_ts(&spec.input_plain_preds);
-    let marker = zfn_marker(span, &decl, &input_args_app, &plain_where);
 
-    let trait_block = traits::emit_standalone_traits(spec);
+    let app_decl = if arg_names.is_empty() {
+        quote! { pub struct #app_id #plain_where; }
+    } else {
+        let mut phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
+        phantoms.extend(spec.telescope.params.iter().map(|p| {
+            let n = &p.name;
+            quote! { #n }
+        }));
+        let tuple = phantom_tuple(&phantoms);
+        quote! { pub struct #app_id #generics (::core::marker::PhantomData<fn() -> #tuple>) #plain_where; }
+    };
 
-    let impl_compute_ref = app(quote! { ImplCompute }, &life_args);
-    let domain_ref = app(quote! { Domain }, &life_args);
-    let impl_head = impl_head_spanned(&decl, span);
+    let marker = zfn_marker(span, &decl, &app_ref, &plain_where);
+    let raw_ret = &spec.ret.raw_bound;
+    let call_ret = &spec.ret.call_bound;
 
-    let (impl_compute, top_match_mod) = match &spec.body {
+    let (eval_impl, return_check_items, top_match_mod) = match &spec.body {
         CascadeBody::Direct {
             span: bspan,
             expr,
             obligs,
-            precond_assigns,
         } => {
             let mut all_preds = spec.input_plain_preds.clone();
             all_preds.extend(obligs.iter().cloned());
-            let all_preds = crate::analyze::dedup_obligs(all_preds);
-            let body_where = where_ts(&all_preds);
-            let pin_items: Vec<TokenStream> = precond_assigns
-                .iter()
-                .map(|(n, b)| quote! { type #n = #b; })
-                .collect();
-            let head = impl_head_spanned(&decl, *bspan);
-            let ic = quote_spanned! { *bspan =>
-                #[doc = "The body computation."]
-                #head #impl_compute_ref for #input_args_app #body_where {
-                    #(#pin_items)*
+            let body_where = where_ts(&dedup_obligs(all_preds));
+            let bhead = impl_head_spanned(&decl, *bspan);
+
+            let mut ret_check_trait_preds = spec.input_plain_preds.clone();
+            ret_check_trait_preds.extend(spec.ret.plain_precond_obligs.iter().cloned());
+            let ret_check_trait_where = where_ts(&dedup_obligs(ret_check_trait_preds));
+            let ret_check_ref = app(quote! { _ReturnCheck }, &arg_names);
+
+            let ev = quote_spanned! { *bspan =>
+                #[doc = "Evaluates this application expression to its direct body."]
+                #bhead Dtt::Eval for #app_ref #body_where {
+                    type Out = #expr;
+                }
+            };
+            let rc = quote_spanned! { *bspan =>
+                #[doc(hidden)]
+                pub trait _ReturnCheck #generics #ret_check_trait_where {
+                    type _Ret: #raw_ret;
+                }
+
+                #[doc(hidden)]
+                #bhead #ret_check_ref for #app_ref #body_where {
                     type _Ret = #expr;
                 }
             };
-            (ic, TokenStream::new())
+            (ev, rc, TokenStream::new())
         }
         CascadeBody::Match {
             span: mspan,
             scrut_expr,
             dom_has_elim,
             matcher_args,
-            in_domain_args,
             obligs,
-            precond_names,
             match_mod,
         } => {
             let mod_ident = &match_mod.mod_name;
             let matcher_app = app(quote! { #mod_ident::Matcher }, matcher_args);
             let elim = quote! { <#scrut_expr as #dom_has_elim>::Elim<#matcher_app> };
-            let in_dom_app = app(quote! { #mod_ident::InDomain }, in_domain_args);
-            let match_domain_ref = app(quote! { #mod_ident::Domain }, &life_args);
             let mut all_preds = spec.input_plain_preds.clone();
-            all_preds.extend(traits::pin_wf_obligs(&spec.ret.preconds));
+            all_preds.extend(spec.ret.plain_precond_obligs.iter().cloned());
             all_preds.extend(obligs.iter().cloned());
-            let ret_needs_in_domain = !spec.ret.preconds.is_empty()
-                || crate::analyze::token_occurs("Self", &spec.ret.self_bound);
-            let elim_pred = if ret_needs_in_domain {
-                quote! { #elim: #in_dom_app }
-            } else {
-                quote! { #elim: #match_domain_ref }
-            };
-            all_preds.push(crate::analyze::Oblig { pred: elim_pred });
-            let all_preds = crate::analyze::dedup_obligs(all_preds);
-            let body_where = where_ts(&all_preds);
-            let pin_items: Vec<TokenStream> = precond_names
-                .iter()
-                .map(|n| quote! { type #n = <#elim as #match_domain_ref>::#n; })
-                .collect();
-            let head = impl_head_spanned(&decl, *mspan);
-            let ic = quote_spanned! { *mspan =>
-                #[doc = "The body computation, delegating through the match capture."]
-                #head #impl_compute_ref for #input_args_app #body_where {
-                    #(#pin_items)*
-                    type _Ret = <#elim as #match_domain_ref>::Out;
+            all_preds.push(Oblig {
+                pred: quote! { #elim: Dtt::Eval<Out: #raw_ret> },
+            });
+            let body_where = where_ts(&dedup_obligs(all_preds));
+            let mhead = impl_head_spanned(&decl, *mspan);
+            let ev = quote_spanned! { *mspan =>
+                #[doc = "Evaluates this application expression through its match capture."]
+                #mhead Dtt::Eval for #app_ref #body_where {
+                    type Out = <#elim as Dtt::Eval>::Out;
                 }
             };
             let mm = match_::emit_match_capture(match_mod);
-            (ic, mm)
+            (ev, TokenStream::new(), mm)
         }
     };
 
-    let mut dom_preds = vec![crate::analyze::Oblig {
-        pred: quote! { Self: #impl_compute_ref },
-    }];
-    dom_preds.extend(spec.input_plain_preds.iter().cloned());
-    let dom_where = where_ts(&crate::analyze::dedup_obligs(dom_preds));
-    let domain_pin_forwards: Vec<TokenStream> = spec
+    let type_impl = if spec.ret.returns_type {
+        let mut type_preds = spec.input_plain_preds.clone();
+        type_preds.push(Oblig {
+            pred: quote! { Self: Dtt::Eval<Out: Type> },
+        });
+        let type_where = where_ts(&dedup_obligs(type_preds));
+        quote! {
+            #[doc = "A type-returning application is a `Type` whenever it evaluates to a `Type`."]
+            #head Type for #app_ref #type_where {}
+        }
+    } else {
+        TokenStream::new()
+    };
+
+    let can_call_supers: Vec<TokenStream> = spec
         .ret
         .preconds
         .iter()
         .map(|p| {
-            let pn = &p.name;
-            quote! { type #pn = <Self as #impl_compute_ref>::#pn; }
+            let callee = &p.callee;
+            app(quote! { #callee::CanCall }, &p.can_call_args)
         })
         .collect();
-
-    let domain_impl = quote_spanned! { span =>
-        #[doc = "Every computed input bundle is in the function's public domain."]
-        #impl_head #domain_ref for #input_args_app #dom_where {
-            #(#domain_pin_forwards)*
-            type Out = <Self as #impl_compute_ref>::_Ret;
-        }
+    let can_call_super_clause = if can_call_supers.is_empty() {
+        TokenStream::new()
+    } else {
+        quote! { : #(#can_call_supers)+* }
     };
+
+    let mut impl_cc_preds = spec.input_plain_preds.clone();
+    impl_cc_preds.extend(spec.ret.plain_precond_obligs.iter().cloned());
+    impl_cc_preds.push(Oblig {
+        pred: quote! { #app_ref: Dtt::Eval<Out: #raw_ret> },
+    });
+    let impl_cc_where = where_ts(&dedup_obligs(impl_cc_preds));
+
+    let mut call_preds = vec![Oblig {
+        pred: quote! { (): #can_call_ref },
+    }];
+    call_preds.extend(spec.input_plain_preds.iter().cloned());
+    let call_where = where_ts(&dedup_obligs(call_preds));
 
     let child_mods: Vec<TokenStream> = spec.child_mods.iter().map(emit_child_mod).collect();
     let module_doc = format!(
-        "The {name} clause-function: lowered into the Eval-free CanCall trait cascade."
+        "The {name} clause-function: lowered into the Expr/Eval + CanCall ABI."
     );
 
     quote_spanned! { span =>
@@ -168,13 +197,43 @@ pub fn emit_cascade(spec: &CascadeSpec) -> TokenStream {
 
             #meta
 
-            #trait_block
+            #[doc = "Zero-generic term token for attaching this function to `decl zfn` signatures."]
+            pub struct #as_term_id;
+
+            #[doc = "The function term token is an expression."]
+            impl Dtt::Expr for #as_term_id {
+                type Kind = Dtt::ExprKind::Zfn;
+            }
+
+            #[doc = "The unevaluated application expression."]
+            #app_decl
 
             #marker
 
-            #impl_compute
+            #[doc = "The application is an expression."]
+            #head Dtt::Expr for #app_ref #plain_where {
+                type Kind = Dtt::ExprKind::ZfnApp;
+            }
 
-            #domain_impl
+            #eval_impl
+
+            #return_check_items
+
+            #type_impl
+
+            #[doc = "The public call judgement (body-internal calls never appear here)."]
+            pub trait #can_call_id #generics #can_call_super_clause #plain_where {
+                #[doc = "The normalized call result."]
+                type Out: #call_ret;
+            }
+
+            #[doc = "Discharges `CanCall` by evaluating `App`."]
+            #head #can_call_ref for () #impl_cc_where {
+                type Out = <#app_ref as Dtt::Eval>::Out;
+            }
+
+            #[doc = "The public call alias."]
+            pub type #call_id #generics #call_where = <() as #can_call_ref>::Out;
 
             #top_match_mod
 

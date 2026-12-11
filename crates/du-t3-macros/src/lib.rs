@@ -1,8 +1,8 @@
 //! `du-t3-macros` — the proc-macro crate behind `du_t3::program!`.
 //!
 //! A hand-rolled, `syn`-free compiler lowering surface syntax (`zenum`,
-//! `zstruct`, `decl zfn`, `zfn`, `zfn as Sig`, and module-attached
-//! `impl Dom { ... }` blocks) into the uniform
+//! `zstruct`, `decl zfn`, `zfn`, ad-hoc `impl ... as Sig` attachments, and
+//! module-attached `impl Dom { ... }` blocks) into the uniform
 //! `{formation, intro, elim, conv}` Rust trait ABI checked directly by rustc's
 //! trait solver.
 //!
@@ -14,8 +14,9 @@
 //! `#[allow(non_snake_case, non_camel_case_types, type_alias_bounds)]`, so
 //! `program!` blocks compile warning-free without any crate-level
 //! `#![allow(...)]`. Emitted code resolves the kernel judgement traits
-//! (`Type`, `InferType`, `TypeCheck`, `Dtt`, ...) through the enclosing scope,
-//! so callers keep `du_t3::setup!();` (or `use du_t3::prelude::*;`) in scope.
+//! (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`, `Dtt`, ...)
+//! through the enclosing scope, so callers keep `du_t3::setup!();` (or
+//! `use du_t3::prelude::*;`) in scope.
 //!
 //! # Empty invocation
 //!
@@ -46,7 +47,7 @@
 //!     }
 //! }
 //!
-//! fn check<L: AssertEq<R>, R>() {}
+//! fn check<L: IsDefEq<R>, R: Eval>() {}
 //! fn main() {
 //!     type One = Nat::Succ<Nat::Zero>;
 //!     type Two = Nat::Succ<One>;
@@ -110,7 +111,7 @@
 //!     }
 //! }
 //!
-//! fn assert_defeq<L: AssertEq<R>, R>() {}
+//! fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 //! fn main() {
 //!     assert_defeq::<FlipTwice::Call<Mode::Fast>, Mode::Fast>();
 //! }
@@ -174,24 +175,25 @@
 //!             }
 //!         }
 //!
-//!         /// An associated `zfn as Sig` keeps its first-class term. A
-//!         /// sibling associated function is named through the domain.
-//!         zfn as NatOp Twice<Self>: Nat::AsTrait {
+//!         /// An associated `zfn` can be attached to any `decl zfn`.
+//!         zfn Twice<Self>: Nat::AsTrait {
 //!             Nat::Add::Call<Self, Self>
 //!         }
 //!
 //!         /// An ordinary Rust item, passed through verbatim.
 //!         pub const NAME: &'static str = "Nat";
 //!     }
+//!
+//!     impl<N: Nat::AsTrait> Nat::Twice<N> as NatOp(N);
 //! }
 //!
-//! fn assert_defeq<L: AssertEq<R>, R>() {}
+//! fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 //!
 //! fn main() {
 //!     type Two = Nat::lit!(2);
 //!     type Four = Nat::lit!(4);
 //!     assert_defeq::<Nat::Add::Call<Two, Two>, Four>();
-//!     assert_defeq::<NatOp::Apply<Nat::Twice::AsTerm, Two>, Four>();
+//!     assert_defeq::<NatOp::Call<NatOp::Lambda<Nat::Twice::AsTerm>, Two>, Four>();
 //!     assert_eq!(Nat::NAME, "Nat");
 //! }
 //! ```
@@ -232,7 +234,7 @@
 //!     }
 //! }
 //!
-//! fn assert_defeq<L: AssertEq<R>, R>() {}
+//! fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 //!
 //! fn main() {
 //!     type Swapped = Pair::Swap::Call<Bool::AsType, Unit::AsType, MkPair::Call<Unit::Tt>>;
@@ -353,8 +355,8 @@ mod tokens;
 use proc_macro::TokenStream;
 
 /// Lower `du_t3::program!` surface syntax (`zenum`, `zstruct`, `decl zfn`,
-/// `zfn`, `zfn as Sig`, and `impl Dom { ... }` blocks) into traits and impls
-/// checked by rustc's trait solver.
+/// `zfn`, ad-hoc `impl ... as Sig` attachments, and `impl Dom { ... }` blocks)
+/// into traits and impls checked by rustc's trait solver.
 #[proc_macro]
 pub fn program(input: TokenStream) -> TokenStream {
     let stream: proc_macro2::TokenStream = input.into();

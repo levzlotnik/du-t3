@@ -176,7 +176,7 @@ impl DttMcpServer {
     }
 
     /// Decide definitional equality of two type-level expressions.
-    #[tool(name = "check_eq", description = "Decide definitional equality between two type-level DTT expressions via AssertEq.")]
+    #[tool(name = "check_eq", description = "Decide definitional equality between two type-level DTT expressions via IsDefEq.")]
     async fn check_eq(&self, params: Parameters<CheckEqParams>) -> Result<CallToolResult, String> {
         let service = self.service.clone();
         let params = params.0;

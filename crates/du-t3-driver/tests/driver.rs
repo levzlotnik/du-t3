@@ -686,7 +686,7 @@ du_t3::program! {
     /// `where` precondition riding every clause.
     zfn Guarded<N: Nat::AsTrait>: Mode::AsTrait
     where
-        AssertEq<Add::Call<N, Nat::Zero>, N>,
+        Add::Call<N, Nat::Zero>: IsDefEq<N>,
     {
         match N {
             Nat::Zero => Mode::Safe,
@@ -695,7 +695,7 @@ du_t3::program! {
     }
 }
 
-fn assert_defeq<L: AssertEq<R>, R>() {}
+fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 pub fn checks() {
     type One = Nat::Succ<Nat::Zero>;
     type Three = Nat::Succ<Nat::Succ<One>>;
@@ -860,7 +860,7 @@ fn phase3_emitter_enriches_userspace_errors() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success());
     assert!(
-        stderr.contains("error[E0277]")
+        stderr.contains("error[E0271]")
             && stderr.contains("[dtt] definitional equality failed"),
         "unexpected stderr:\n{stderr}"
     );
@@ -875,9 +875,9 @@ fn phase3_emitter_enriches_userspace_errors() {
 }
 
 /// Associated `zfn`s lowered inside `impl Dom { ... }` are discovered and
-/// verified exactly like top-level ones: their `InputArgs` bundle registers
+/// verified exactly like top-level ones: their `App` expression registers
 /// with `Dtt::IsDtt<Zfn>` wherever its module is nested, so Phase 2A/2B see
-/// the `ImplCompute` arms, `_match_k::Matcher` impls, and recursive self-calls
+/// the `Eval` arms, `_match_k::Matcher` impls, and recursive self-calls
 /// of `Dom::Name` under the receiver sugar `Self`.
 #[test]
 fn associated_zfns_in_impl_blocks_under_driver() {
@@ -942,7 +942,7 @@ fn associated_zfns_in_impl_blocks_under_driver() {
         }}
     }}
 
-    fn assert_defeq<L: AssertEq<R>, R>() {{}}
+    fn assert_defeq<L: IsDefEq<R>, R: Eval>() {{}}
     pub fn checks() {{
         assert_defeq::<Bool::Not::Call<Bool::Tt>, Bool::Ff>();
         assert_defeq::<Bool::Not::Call<Bool::Ff>, Bool::Tt>();
@@ -1287,7 +1287,7 @@ du_t3::program! {
     }
 }
 
-fn assert_defeq<L: AssertEq<R>, R>() {}
+fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 
 pub fn check() {
     assert_defeq::<Nat::Zero, Nat::Zero>();
@@ -1421,20 +1421,21 @@ du_t3::program! {
         }
     }
 
-    /// A lifetime-carrying `decl zfn` implementation.
-    zfn as BorrowOp BorrowOpImpl<'a, L: BorrowedList::AsTrait<'a>>: Nat::AsTrait {
+    /// A lifetime-carrying `decl zfn` implementation via ad-hoc attachment.
+    zfn BorrowOpImpl<'a, L: BorrowedList::AsTrait<'a>>: Nat::AsTrait {
         BorrowLen::Call<'a, L>
     }
+    impl<'a, L: BorrowedList::AsTrait<'a>> BorrowOpImpl<'a, L> as BorrowOp<'a>(L);
 }
 
 type BOne = BorrowedList::BCons<'static, Nat::Zero, BorrowedList::BNil<'static>>;
 
-fn assert_defeq<L: AssertEq<R>, R>() {}
+fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 pub fn checks() {
     use Borrowed::AsTrait as _;
     check_stateful();
     assert_defeq::<BorrowLen::Call<'static, BOne>, Nat::Succ<Nat::Zero>>();
-    assert_defeq::<BorrowOp::Apply<'static, BorrowOpImpl::AsTerm<'static>, BOne>, Nat::Succ<Nat::Zero>>();
+    assert_defeq::<BorrowOp::Call<'static, BorrowOp::Lambda<'static, BorrowOpImpl::AsTerm>, BOne>, Nat::Succ<Nat::Zero>>();
     let owned = String::from("borrowed");
     let record = Borrowed::Data::new(StrRef(owned.as_str()));
     let _ = record.len();
@@ -1476,7 +1477,7 @@ du_t3::program! {
     }
 }
 
-fn assert_defeq<L: AssertEq<R>, R>() {}
+fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 pub fn checks() {
     type Two = TNat::lit!(2);
     type Three = TNat::lit!(3);
@@ -1736,9 +1737,9 @@ use du_t3::std::TFn;
 use du_t3_corpus::Mode;
 
 du_t3::program! {
-    /// A mismatched return type: the body is a `TFn` application projection.
+    /// A mismatched return type: the body is a `TFn` call projection.
     zfn BadApply<T: Type, U: Type, F: TFn::AsTrait<T, U>, Head: TypeCheck<T>>: Mode::AsTrait {
-        TFn::Apply<T, U, F, Head>
+        TFn::Call<T, U, F, Head>
     }
 }
 "#;
@@ -1934,8 +1935,8 @@ fn in_process_diagnostics_and_pretty_printer() {
         );
     }
     assert!(
-        expected.contains("Nat::lit!("),
-        "Peano literals must fold in the expected term: {expected}"
+        expected.contains("Cons<AsType, Zero") && found.contains("Succ<Succ<Zero>>") && expected != found,
+        "expected distinct normalized list terms in IsDefEq diagnostic: expected={expected}, found={found}"
     );
 
     let file = env.out_dir.join("proc_literal_fold.rs");
@@ -1967,8 +1968,8 @@ fn in_process_diagnostics_and_pretty_printer() {
     assert!(
         diags.iter().any(|diag| {
             diag.message
-                .contains("TFn::Apply<T, U, F, Head>")
+                .contains("TFn::Call<T, U, F, Head>")
         }),
-        "pretty_ty must render `TFn::Apply<T, U, F, Head>` in exact surface order: {diags:?}"
+        "pretty_ty must render `TFn::Call<T, U, F, Head>` in exact surface order: {diags:?}"
     );
 }

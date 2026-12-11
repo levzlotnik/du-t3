@@ -1,17 +1,18 @@
-//! The surface AST for `program!`: `zenum`, `zstruct`, `decl zfn`, and `zfn`
-//! (both standalone and `zfn as Sig`), module-attached `impl Dom { ... }`
-//! blocks, together with expressions, matches, `let` compute blocks, and
-//! struct literals.
+//! The surface AST for `program!`: `zenum`, `zstruct`, `decl zfn`, `zfn`,
+//! ad-hoc signature attachments (`impl<...> [Name =] Zfn<...> as Sig...;`),
+//! and module-attached `impl Dom { ... }` blocks.
 
+mod attach;
 mod attached;
 mod domain;
 mod params;
 mod zfn;
 
+pub use attach::{Attach, TermCellBinding, TypeCellBinding};
 pub use attached::{ImplBlock, ImplItem, MacroDef, RustItem};
 pub use domain::{Ctor, DeclZfn, StructItem, Zenum, Zstruct};
 pub use params::{Arg, LifetimeParam, Param, Telescope};
-pub use zfn::{Arm, Body, Let, LitItem, Match, SigRef, StructLit, Zfn};
+pub use zfn::{Arm, Body, Let, LitItem, Match, StructLit, Zfn};
 
 /// A top-level item inside a `program! { ... }` block.
 #[derive(Clone)]
@@ -22,9 +23,11 @@ pub enum Item {
     Zstruct(Zstruct),
     /// A declared function signature: `decl zfn Name<Args>: Ret;`.
     DeclZfn(DeclZfn),
-    /// A clause-function: `zfn [as Sig] Name<Args>: Ret { body }`.
+    /// A standalone clause-function: `zfn Name<Args>: Ret { body }`.
     Zfn(Zfn),
     /// A module-attached block: `impl<Params...> Dom<Args...> { items }`,
     /// merged into the `zenum` / `zstruct` of the same name.
     Impl(ImplBlock),
+    /// An ad-hoc attachment: `impl<...> [Name =] Zfn<...> as Sig<...>(...) [where ...];`.
+    Attach(Attach),
 }

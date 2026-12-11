@@ -19,10 +19,15 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    /// Cross-crate implementation of `du_t3_corpus::ListBinOp`.
-    zfn as ListBinOp RevConcat<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T> {
+    /// Cross-crate implementation of `du_t3_corpus::ListBinOp` via ad-hoc attachment.
+    zfn RevConcat<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T> {
         Concat::Call<T, L2, L1>
     }
+    impl<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>
+        RevConcat<T, L1, L2> as ListBinOp<T = T>(L1, L2);
+
+    /// Cross-crate named partial-application attachment: `AddOne(N) = Add(1, N)` as `NatOp`.
+    impl<N: Nat::AsTrait> AddOne = Add<Nat::Succ<Nat::Zero>, N> as NatOp(N);
 }
 
 du_t3::program! {
@@ -72,7 +77,7 @@ du_t3::program! {
 
         /// Only callable on `Tt`: an explicit receiver bound replaces the
         /// default one, so it spells out the point judgement itself.
-        zfn OnlyTrue<Self: Bool::AsTrait + AssertEq<Bool::Tt>>: Bool::AsTrait {
+        zfn OnlyTrue<Self: Bool::AsTrait + IsDefEq<Bool::Tt>>: Bool::AsTrait {
             Self
         }
 
@@ -158,8 +163,8 @@ type MyPair = Pair::Data<Nat::AsType, List::AsType<Nat::AsType>, MyPairWitness>;
 /// A `Pair` storing two first-class `NatOp` functions.
 struct FnPairWitness;
 impl Pair::Interface<NatOp::AsType, NatOp::AsType> for FnPairWitness {
-    type Fst = Double::AsTerm;
-    type Snd = Inc::AsTerm;
+    type Fst = NatOp::Lambda<Double::AsTerm>;
+    type Snd = NatOp::Lambda<Inc::AsTerm>;
 }
 type FnPair = Pair::Data<NatOp::AsType, NatOp::AsType, FnPairWitness>;
 
@@ -177,20 +182,16 @@ type PairList = List::Cons<
 >;
 
 /// Definitional equality assertion helper.
-fn assert_defeq<L: AssertEq<R>, R>() {}
+fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 
 /// Abstract parametric identity: `Concat<T, Nil<T>, L> == L`.
-fn check_concat_nil_left<T: Type, L: List::AsTrait<T>>()
-where
-    Concat::Call<T, List::Nil<T>, L>: AssertEq<L>,
-{
+fn check_concat_nil_left<T: Type, L: List::AsTrait<T>>() {
+    assert_defeq::<Concat::Call<T, List::Nil<T>, L>, L>();
 }
 
-/// Abstract higher-order identity: `ApplyOp<T, Second::AsTerm<T>, L1, L2> == L2`.
-fn check_second_abstract<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>()
-where
-    ApplyOp::Call<T, Second::AsTerm<T>, L1, L2>: AssertEq<L2>,
-{
+/// Abstract higher-order identity: `ApplyOp<T, ListBinOp::Lambda<T, Second::AsTerm>, L1, L2> == L2`.
+fn check_second_abstract<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>() {
+    assert_defeq::<ApplyOp::Call<T, ListBinOp::Lambda<T, Second::AsTerm>, L1, L2>, L2>();
 }
 
 #[test]
@@ -270,22 +271,34 @@ fn zstruct_runtime_const_and_fn() {
 
 #[test]
 fn higher_order_and_cross_crate_zfn_as() {
-    assert_defeq::<ApplyOp::Call<Nat::AsType, Concat::AsTerm<Nat::AsType>, List12, List34>, List1234>();
-    assert_defeq::<ApplyOp::Call<Nat::AsType, Second::AsTerm<Nat::AsType>, List12, List34>, List34>();
     assert_defeq::<
-        ApplyOp::Call<Nat::AsType, RevConcat::AsTerm<Nat::AsType>, List12, List34>,
+        ApplyOp::Call<Nat::AsType, ListBinOp::Lambda<Nat::AsType, Concat::AsTerm>, List12, List34>,
+        List1234,
+    >();
+    assert_defeq::<
+        ApplyOp::Call<Nat::AsType, ListBinOp::Lambda<Nat::AsType, Second::AsTerm>, List12, List34>,
+        List34,
+    >();
+    assert_defeq::<
+        ApplyOp::Call<Nat::AsType, ListBinOp::Lambda<Nat::AsType, RevConcat::AsTerm>, List12, List34>,
         List3412,
     >();
-    assert_defeq::<ApplyTwice::Call<Nat::AsType, Concat::AsTerm<Nat::AsType>, List1, List2>, List122>();
-    assert_defeq::<MapNat::Call<Double::AsTerm, List012>, List024>();
-    assert_defeq::<MapNat::Call<Inc::AsTerm, List012>, List123>();
-    assert_defeq::<MapNat::Call<Inc::AsTerm, MapNat::Call<Double::AsTerm, List012>>, List135>();
+    assert_defeq::<
+        ApplyTwice::Call<Nat::AsType, ListBinOp::Lambda<Nat::AsType, Concat::AsTerm>, List1, List2>,
+        List122,
+    >();
+    assert_defeq::<MapNat::Call<NatOp::Lambda<Double::AsTerm>, List012>, List024>();
+    assert_defeq::<MapNat::Call<NatOp::Lambda<Inc::AsTerm>, List012>, List123>();
+    assert_defeq::<
+        MapNat::Call<NatOp::Lambda<Inc::AsTerm>, MapNat::Call<NatOp::Lambda<Double::AsTerm>, List012>>,
+        List135,
+    >();
 }
 
 #[test]
 fn first_class_function_stored_in_pair() {
-    assert_defeq::<NatOp::Apply<Pair::Fst<NatOp::AsType, NatOp::AsType, FnPair>, Two>, Four>();
-    assert_defeq::<NatOp::Apply<Pair::Snd<NatOp::AsType, NatOp::AsType, FnPair>, Two>, Three>();
+    assert_defeq::<NatOp::Call<Pair::Fst<NatOp::AsType, NatOp::AsType, FnPair>, Two>, Four>();
+    assert_defeq::<NatOp::Call<Pair::Snd<NatOp::AsType, NatOp::AsType, FnPair>, Two>, Three>();
 }
 
 #[test]
@@ -294,7 +307,12 @@ fn nested_match_inside_zfn_as() {
     assert_defeq::<SmartConcat::Call<Nat::AsType, List12, NilNat>, List12>();
     assert_defeq::<SmartConcat::Call<Nat::AsType, List12, List34>, List1234>();
     assert_defeq::<
-        ApplyOp::Call<Nat::AsType, SmartConcat::AsTerm<Nat::AsType>, List12, List34>,
+        ApplyOp::Call<
+            Nat::AsType,
+            ListBinOp::Lambda<Nat::AsType, SmartConcat::AsTerm>,
+            List12,
+            List34,
+        >,
         List1234,
     >();
 }
@@ -348,10 +366,8 @@ fn indexed_vec_operations_and_noconfusion() {
     assert_defeq::<DoubleVecAppend::Call<Nat::AsType, Vec1, Vec2, Vec34>, Vec1234>();
 
     /// Parametric identity: `VecAppend<T, VNil<T>, V2> == V2`.
-    fn check_vec_append_nil<T: Type, V2: du_t3_corpus::Vec::AsTrait<T>>()
-    where
-        VecAppend::Call<T, du_t3_corpus::Vec::VNil<T>, V2>: AssertEq<V2>,
-    {
+    fn check_vec_append_nil<T: Type, V2: du_t3_corpus::Vec::AsTrait<T>>() {
+        assert_defeq::<VecAppend::Call<T, du_t3_corpus::Vec::VNil<T>, V2>, V2>();
     }
     check_vec_append_nil::<Nat::AsType, Vec34>();
 
@@ -390,18 +406,21 @@ fn indexed_fin_eq_expr_and_void() {
         T: Type,
         X: TypeCheck<T>,
         P2: du_t3_corpus::Eq::AsTrait<T, A = X>,
-    >()
-    where
-        EqSym::Call<T, du_t3_corpus::Eq::Refl<T, X>>: AssertEq<du_t3_corpus::Eq::Refl<T, X>>,
-        EqTrans::Call<T, du_t3_corpus::Eq::Refl<T, X>, P2>: AssertEq<P2>,
-    {
+    >() {
+        assert_defeq::<EqSym::Call<T, du_t3_corpus::Eq::Refl<T, X>>, du_t3_corpus::Eq::Refl<T, X>>();
+        assert_defeq::<EqTrans::Call<T, du_t3_corpus::Eq::Refl<T, X>, P2>, P2>();
     }
     check_eq_parametric::<Nat::AsType, Two, Refl2>();
 
-    fn check_nat_expr<E: Expr::AsTrait<T = Nat::AsType>>() {}
-    fn check_mode_expr<E: Expr::AsTrait<T = Mode::AsType>>() {}
-    check_nat_expr::<Expr::AddExpr<Expr::LitNat<Two>, Expr::LitNat<Three>>>();
-    check_mode_expr::<Expr::LitMode<Mode::Fast>>();
+    fn check_nat_expr<E: du_t3_corpus::Expr::AsTrait<T = Nat::AsType>>() {}
+    fn check_mode_expr<E: du_t3_corpus::Expr::AsTrait<T = Mode::AsType>>() {}
+    check_nat_expr::<
+        du_t3_corpus::Expr::AddExpr<
+            du_t3_corpus::Expr::LitNat<Two>,
+            du_t3_corpus::Expr::LitNat<Three>,
+        >,
+    >();
+    check_mode_expr::<du_t3_corpus::Expr::LitMode<Mode::Fast>>();
 
     #[allow(dead_code)]
     fn check_void<T: Type, V: Void::AsTrait>()
@@ -510,8 +529,8 @@ fn explicit_where_clauses() {
         Zero,
     >();
 
-    /// `zstruct` `where` clause naming a `zfn` call (bare `AssertEq` sugar
-    /// with a trailing comma), discharged at a concrete call site.
+    /// `zstruct` `where` clause naming a `zfn` call, discharged at a concrete
+    /// call site.
     type DoubledAtZero = MakeDoubled::Call<Unit::Tt>;
     assert_defeq::<Doubled::Note<Nat::Zero, DoubledAtZero>, Zero>();
 }
@@ -527,7 +546,7 @@ fn unbounded_captures_in_compute_blocks() {
     fn check_block_abstract<U, K: core::fmt::Debug, R: Ring::AsTrait<K>, W: Wrap::AsTrait<U>>() {}
     fn block_is_pure<U, K: core::fmt::Debug, R: Ring::AsTrait<K>>()
     where
-        BlockUnbounded::Call<U, K, R>: AssertEq<Wrap::Pure<U>>,
+        BlockUnbounded::Call<U, K, R>: IsDefEq<Wrap::Pure<U>>,
     {
     }
     check_block_abstract::<Nat::AsType, u8, RingNilU8, PureNat>();
@@ -566,12 +585,12 @@ fn impl_dom_blocks_and_builtin_literals() {
     }
     check_receiver_zfns();
 
-    /// An associated `zfn as Sig` keeps its first-class `AsTerm`.
+    /// An associated `zfn` attached to `NatOp` keeps its first-class `AsTerm`.
     fn check_receiver_zfn_as() {
         assert_defeq::<Nat::Next::Call<Three>, Four>();
-        assert_defeq::<NatOp::Apply<Nat::Next::AsTerm, Two>, Three>();
+        assert_defeq::<NatOp::Call<NatOp::Lambda<Nat::Next::AsTerm>, Two>, Three>();
         assert_defeq::<
-            MapNat::Call<Nat::Next::AsTerm, List012>,
+            MapNat::Call<NatOp::Lambda<Nat::Next::AsTerm>, List012>,
             List::Cons<Nat::AsType, One, List::Cons<Nat::AsType, Two, List::Cons<Nat::AsType, Three, NilNat>>>,
         >();
     }
@@ -696,10 +715,13 @@ fn matches_on_gadts_with_astrait_bounded_fields() {
 
     /// A match on the index-`Type` GADT `Expr` reads fields bounded by
     /// `Nat::AsTrait` and `Mode::AsTrait`, and recurses at a concrete index.
-    type SafeExpr = Expr::LitMode<Mode::Safe>;
-    type FastExpr = Expr::LitMode<Mode::Fast>;
-    type OneExpr = Expr::LitNat<One>;
-    type SumExpr = Expr::AddExpr<Expr::LitNat<One>, Expr::LitNat<Two>>;
+    type SafeExpr = du_t3_corpus::Expr::LitMode<Mode::Safe>;
+    type FastExpr = du_t3_corpus::Expr::LitMode<Mode::Fast>;
+    type OneExpr = du_t3_corpus::Expr::LitNat<One>;
+    type SumExpr = du_t3_corpus::Expr::AddExpr<
+        du_t3_corpus::Expr::LitNat<One>,
+        du_t3_corpus::Expr::LitNat<Two>,
+    >;
     assert_defeq::<ExprTag::Call<SafeExpr>, Mode::Safe>();
     assert_defeq::<ExprTag::Call<FastExpr>, Mode::Fast>();
     assert_defeq::<ExprTag::Call<OneExpr>, Mode::Fast>();
@@ -921,7 +943,7 @@ fn lifetime_parameterized_zenum_and_zfn() {
     assert_defeq::<BorrowedLen::Call<'static, BTwo>, Nat::Succ<Nat::Succ<Nat::Zero>>>();
 
     assert_defeq::<
-        BorrowOp::Apply<'static, BorrowOpImpl::AsTerm<'static>, BTwo>,
+        BorrowOp::Call<'static, BorrowOp::Lambda<'static, BorrowOpImpl::AsTerm>, BTwo>,
         Nat::Succ<Nat::Succ<Nat::Zero>>,
     >();
 
@@ -972,8 +994,8 @@ fn strong_indexed_pi_three_deep_and_can_call_defeq() {
         du_t3_corpus::Vec::VCons<Nat::AsType, Two, du_t3_corpus::Vec::VNil<Nat::AsType>>,
     >;
 
-    /// Strong indexed `decl zfn VecEndo` preserves `N = V::N` through `Apply`.
-    type Applied = VecEndo::Apply<Nat::AsType, VecId::AsTerm, Vec12>;
+    /// Strong indexed `decl zfn VecEndo` preserves `N = V::N` through `Call`.
+    type Applied = VecEndo::Call<Nat::AsType, VecEndo::Lambda<Nat::AsType, VecId::AsTerm>, Vec12>;
     assert_defeq::<Applied, Vec12>();
     assert_defeq::<<Applied as du_t3_corpus::Vec::HasElim<Nat::AsType>>::N, Two>();
     assert_defeq::<VecId::Call<Vec12>, Vec12>();
@@ -999,4 +1021,103 @@ fn strong_indexed_pi_three_deep_and_can_call_defeq() {
         assert_defeq::<Double::Call<A>, Double::Call<B>>();
     }
     same_double::<Two, Two>();
+}
+
+#[test]
+fn dependent_codomain_attachments_multi_sig_and_type_conversion() {
+    /// Dependent indexed signature `AppendSig`: `Vec<T, n> -> Vec<T, m> -> Vec<T, n + m>`.
+    type Appended = AppendSig::Call<
+        Nat::AsType,
+        AppendSig::Lambda<Nat::AsType, VecAppend::AsTerm>,
+        Vec12,
+        Vec34,
+    >;
+    assert_defeq::<Appended, Vec1234>();
+    assert_defeq::<<Appended as du_t3_corpus::Vec::HasElim<Nat::AsType>>::N, Four>();
+
+    /// Dependent Pi signature `DepPi<N>: TypeCheck<Fam::Call<N>>`.
+    type DepF = DepPi::Lambda<DepFn::AsTerm>;
+    assert_defeq::<DepPi::Call<DepF, Zero>, Zero>();
+    assert_defeq::<DepPi::Call<DepF, One>, Mode::Safe>();
+    fn check_dep_zero<X: TypeCheck<Fam::Call<Zero>>>() {}
+    fn check_dep_one<X: TypeCheck<Fam::Call<One>>>() {}
+    check_dep_zero::<DepPi::Call<DepF, Zero>>();
+    check_dep_one::<DepPi::Call<DepF, One>>();
+
+    /// Call-bearing cell bound signature `HeadDecl`.
+    type HeadF = HeadDecl::Lambda<HeadFn::AsTerm>;
+    assert_defeq::<HeadDecl::Call<HeadF, Zero, Unit::Tt>, Unit::Tt>();
+    assert_defeq::<HeadDecl::Call<HeadF, One, Nat::Zero>, Unit::Tt>();
+
+    /// 3-deep `VecReverse` attached polymorphically to `VecEndo`.
+    type Vec21 = du_t3_corpus::Vec::VCons<
+        Nat::AsType,
+        Two,
+        du_t3_corpus::Vec::VCons<Nat::AsType, One, VNilNat>,
+    >;
+    type Vec4321 = du_t3_corpus::Vec::VCons<
+        Nat::AsType,
+        Four,
+        du_t3_corpus::Vec::VCons<
+            Nat::AsType,
+            Three,
+            du_t3_corpus::Vec::VCons<
+                Nat::AsType,
+                Two,
+                du_t3_corpus::Vec::VCons<Nat::AsType, One, VNilNat>,
+            >,
+        >,
+    >;
+    type RevF = VecEndo::Lambda<Nat::AsType, VecReverse::AsTerm>;
+    assert_defeq::<VecEndo::Call<Nat::AsType, RevF, Vec12>, Vec21>();
+    assert_defeq::<VecEndo::Call<Nat::AsType, RevF, Vec1234>, Vec4321>();
+    assert_defeq::<VecEndo::Call<Nat::AsType, RevF, VecEndo::Call<Nat::AsType, RevF, Vec1234>>, Vec1234>();
+
+    /// One standalone `zfn` (`Double`) attached to two unrelated signatures (`NatOp` and `du_t3::std::TFn`).
+    fn check_multi_sig_double() {
+        assert_defeq::<NatOp::Call<NatOp::Lambda<Double::AsTerm>, Three>, Six>();
+        assert_defeq::<
+            du_t3::std::TFn::Call<
+                Nat::AsType,
+                Nat::AsType,
+                du_t3::std::TFn::Lambda<Nat::AsType, Nat::AsType, Double::AsTerm>,
+                Three,
+            >,
+            Six,
+        >();
+    }
+    check_multi_sig_double();
+
+    /// Named cross-crate partial-application attachment: `AddOne(N) = Add(1, N)` as `NatOp`.
+    fn check_named_partial_app() {
+        assert_defeq::<NatOp::Call<NatOp::Lambda<AddOne>, Three>, Four>();
+        assert_defeq::<MapNat::Call<NatOp::Lambda<AddOne>, List012>, List123>();
+    }
+    check_named_partial_app();
+
+    /// Type-level conversion under `Dtt::Eval`: `Vec::AsType<Fam::App<Zero>, Add::App<Two, Two>>`
+    /// is definitionally equal to `Vec::AsType<Nat::AsType, Four>`, so `Vec1234` checks at both.
+    fn check_converted_vec<V: TypeCheck<du_t3_corpus::Vec::AsType<Fam::App<Zero>, Add::App<Two, Two>>>>() {}
+    assert_defeq::<
+        du_t3_corpus::Vec::AsType<Fam::App<Zero>, Add::App<Two, Two>>,
+        du_t3_corpus::Vec::AsType<Nat::AsType, Four>,
+    >();
+    check_converted_vec::<Vec1234>();
+
+    /// Every syntactic form carries its exact `Dtt::ExprKind` before evaluation.
+    fn check_expr_kinds() {
+        assert_defeq::<<Nat::AsType as Dtt::Expr>::Kind, Dtt::ExprKind::Zenum>();
+        assert_defeq::<<Nat::Zero as Dtt::Expr>::Kind, Dtt::ExprKind::ZenumCtor>();
+        assert_defeq::<<Pair::AsType<Nat::AsType, Nat::AsType> as Dtt::Expr>::Kind, Dtt::ExprKind::Zstruct>();
+        assert_defeq::<<NatPair as Dtt::Expr>::Kind, Dtt::ExprKind::ZstructData>();
+        assert_defeq::<<NatOp::AsType as Dtt::Expr>::Kind, Dtt::ExprKind::Pi>();
+        assert_defeq::<<NatOp::Lambda<Double::AsTerm> as Dtt::Expr>::Kind, Dtt::ExprKind::PiLambda>();
+        assert_defeq::<<NatOp::App<NatOp::Lambda<Double::AsTerm>, Two> as Dtt::Expr>::Kind, Dtt::ExprKind::PiApp>();
+        assert_defeq::<<Double::AsTerm as Dtt::Expr>::Kind, Dtt::ExprKind::Zfn>();
+        assert_defeq::<<AddOne as Dtt::Expr>::Kind, Dtt::ExprKind::Zfn>();
+        assert_defeq::<<Add::App<Two, Three> as Dtt::Expr>::Kind, Dtt::ExprKind::ZfnApp>();
+        assert_defeq::<<Add::_match_0::MatchAsType as Dtt::Expr>::Kind, Dtt::ExprKind::MatchArm>();
+        assert_defeq::<<Dtt::ExprKind::Hole as Dtt::Expr>::Kind, Dtt::ExprKind::ZenumCtor>();
+    }
+    check_expr_kinds();
 }

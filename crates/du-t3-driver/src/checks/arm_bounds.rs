@@ -2,7 +2,7 @@
 //! field bounds.
 //!
 //! Preempts rustc's `E0271`/`E0284` on `_match_k::Arm{Ctor}` `Input` /
-//! `ImplCompute` impls AND closes the partial-arm gap (an arm `Input` impl
+//! `Eval` impls AND closes the partial-arm gap (an arm `Input` impl
 //! strips extra bounds from pattern vars).
 //! Permits only:
 //! 1. Exact declared constructor bounds (instantiated at the pattern args).
@@ -49,7 +49,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
         let scrut_dom_name = compat::clean_def_path(tcx, scrut_dom_id);
 
         for arm in arms {
-            let Some(compute_impl) = arm.impl_compute_impl else {
+            let Some(compute_impl) = arm.eval_impl else {
                 continue;
             };
             let TyKind::Adt(ctor_adt, ctor_args) = arm.scrut_ty.kind() else {

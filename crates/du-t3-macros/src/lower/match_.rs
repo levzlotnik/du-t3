@@ -7,10 +7,10 @@ use proc_macro2::{Ident, TokenStream, TokenTree};
 use quote::{format_ident, quote};
 
 use crate::analyze::{
-    arm_field_bound, capture_closure, collect_calls, dedup_obligs, has_interface,
+    Oblig, ScrutType, arm_field_bound, capture_closure, collect_calls, dedup_obligs, has_interface,
     is_recursive_arm_field, resolve_scrut, scan_match, scan_match_arms_and_ty,
     scrut_has_elim_no_atbs, split_pat_args, split_scrut_type, strip_astrait_atbs,
-    strip_scrut_atb_bounds, subst_idents, subst_param, token_occurs, Oblig, ScrutType,
+    strip_scrut_atb_bounds, subst_idents, subst_param, token_occurs,
 };
 use crate::convention::names;
 use crate::diagnostics::Error;
@@ -19,14 +19,16 @@ use crate::emit::render::life_names;
 use crate::ir::{
     ArmBody, ArmSpec, ChildMod, MatchCaptureSpec, ScrutAtbCheck, Telescope, TypeParam,
 };
-use crate::lower::body::{lower_body, LoweredExpr};
+use crate::lower::LowerCtx;
+use crate::lower::body::{LoweredExpr, lower_body};
 use crate::lower::carrier::rewrite_inline_struct_lits;
 use crate::lower::precond::{extract_ret_spec, input_preds, named_self_map, selfify_param_bounds};
-use crate::lower::LowerCtx;
 use crate::syntax::{Body, LifetimeParam, Match};
-use crate::tokens::{app, is_lifetime, leading_path, path_ts, single_ident, split_commas, trailing_angle_start};
+use crate::tokens::{
+    app, is_lifetime, leading_path, path_ts, single_ident, split_commas, trailing_angle_start,
+};
 
-/// Delegation metadata returned to the owning `zfn` / `zfn as Sig` or arm.
+/// Delegation metadata returned to the owning `zfn` or outer arm.
 pub(crate) struct MatchDelegation {
     /// Scrutinee expression (`N`, `Double::Call<N>`, etc.).
     pub scrut_expr: TokenStream,
@@ -34,14 +36,11 @@ pub(crate) struct MatchDelegation {
     pub dom_has_elim: TokenStream,
     /// Arguments passed to `_match_k::Matcher<...>`.
     pub matcher_args: Vec<TokenStream>,
-    /// Arguments passed to `_match_k::InDomain<...>`.
-    pub in_domain_args: Vec<TokenStream>,
     /// Any obligations needed to form the scrutinee expression itself.
     pub obligs: Vec<Oblig>,
 }
 
-/// Lower a top-level parameter `match` (for `zfn` or `zfn as Sig`) into
-/// `_match_0`.
+/// Lower a top-level parameter `match` into `_match_0`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_top_match(
     m: &Match,
@@ -88,8 +87,8 @@ pub(crate) fn lower_top_match(
 }
 
 /// Lower a nested variable `match` or an expression-scrutinee `match` into a
-/// child `_match_k` module, returning its `Elim<Matcher>::Out` projection and
-/// `InDomain` obligation.
+/// child `_match_k` module, returning its `ArmCheck::Result` projection and
+/// obligation.
 pub(crate) fn lower_nested_match(
     inner: &Match,
     lifetimes: &[LifetimeParam],
@@ -177,19 +176,28 @@ pub(crate) fn lower_nested_match(
         ctx,
     )?;
 
-    ctx.child_mods.push(ChildMod::Match(Box::new(spec)));
-
     let scrut_expr = delegation.scrut_expr;
     let dom_has_elim = delegation.dom_has_elim;
     let matcher = app(quote! { #mod_name::Matcher }, &delegation.matcher_args);
     let elim = quote! { <#scrut_expr as #dom_has_elim>::Elim<#matcher> };
-    let in_domain = app(quote! { #mod_name::InDomain }, &delegation.in_domain_args);
+    let mut arm_check_args: Vec<TokenStream> = life_names(lifetimes);
+    for cap in &spec.captures {
+        let name_str = cap.name.to_string();
+        if token_occurs(&name_str, ret_bound) {
+            let n = &cap.name;
+            arm_check_args.push(quote! { #n = #n });
+        }
+    }
+    let arm_check_bound = app(quote! { #mod_name::ArmCheck }, &arm_check_args);
+    let arm_check_proj = app(quote! { #mod_name::ArmCheck }, &life_names(lifetimes));
     let mut obligs = delegation.obligs;
+    obligs.extend(collect_calls(ret_bound, ambient));
     obligs.push(Oblig {
-        pred: quote! { #elim: #in_domain },
+        pred: quote! { #elim: #arm_check_bound },
     });
+    ctx.child_mods.push(ChildMod::Match(Box::new(spec)));
     Ok(LoweredExpr {
-        expr: quote! { <#elim as #mod_name::Domain>::Out },
+        expr: quote! { <#elim as #arm_check_proj>::Result },
         obligs: dedup_obligs(obligs),
     })
 }
@@ -401,23 +409,16 @@ fn lower_match_core(
                 };
                 let lowered = lower_body(other, lifetimes, &arm_ambient, &arm_ret, &mut match_ctx)?;
                 let mut body_obligs = lowered.obligs;
-                let mut precond_assigns = Vec::new();
-                for pre in &ret.preconds {
-                    let b1 = subst_param(
-                        &pre.assign_bundle,
-                        &scrut_str,
-                        &ctor_app,
-                        Some(&dom_has_elim),
-                    );
-                    let b2 = subst_idents(&b1, &derived);
-                    body_obligs.extend(collect_calls(&b2, &arm_ambient));
-                    precond_assigns.push((pre.name.clone(), b2));
+                for ob in collect_calls(ret_bound, &full_telescope) {
+                    if !token_occurs(&scrut_str, &ob.pred) {
+                        let p1 = subst_idents(&ob.pred, &derived);
+                        body_obligs.push(Oblig { pred: p1 });
+                    }
                 }
                 ArmBody::Compute {
                     rhs_span: arm.rhs_span,
                     expr: lowered.expr,
                     obligs: dedup_obligs(body_obligs),
-                    precond_assigns,
                 }
             }
         };
@@ -442,14 +443,6 @@ fn lower_match_core(
         let n = &c.name;
         quote! { #n }
     }));
-    let mut in_domain_args: Vec<TokenStream> = life_names(lifetimes);
-    for (n, _) in &full_telescope {
-        if *n == scrut_param {
-            in_domain_args.push(scrut_expr.clone());
-        } else {
-            in_domain_args.push(quote! { #n });
-        }
-    }
 
     let spec = MatchCaptureSpec {
         mod_name,
@@ -458,7 +451,6 @@ fn lower_match_core(
         dom_path,
         dom_params,
         dom_indices,
-        scrut_param,
         input_telescope,
         self_input_bounds,
         input_plain_preds,
@@ -473,7 +465,6 @@ fn lower_match_core(
         scrut_expr,
         dom_has_elim,
         matcher_args,
-        in_domain_args,
         obligs: scrut_obligs,
     };
 

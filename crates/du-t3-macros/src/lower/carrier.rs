@@ -5,19 +5,19 @@ use proc_macro2::{Ident, Span, TokenStream, TokenTree};
 use quote::quote;
 
 use crate::analyze::{
-    capture_closure, capture_lifetimes, collect_calls, dedup_obligs, recognize_inline_struct_lit,
-    rewrite_scope, scan_body, scan_struct_lit, subst_lets, Oblig,
+    Oblig, capture_closure, capture_lifetimes, collect_calls, dedup_obligs,
+    recognize_inline_struct_lit, rewrite_scope, scan_body, scan_struct_lit, subst_lets,
 };
 use crate::convention::names;
 use crate::diagnostics::Error;
 use crate::emit::meta::{block_meta, struct_lit_meta};
 use crate::emit::render::life_names;
 use crate::ir::{BlockSpec, CarrierSpec, ChildMod, LetBinding, Telescope};
-use crate::lower::body::{lower_body, LoweredExpr};
 use crate::lower::LowerCtx;
+use crate::lower::body::{LoweredExpr, lower_body};
 use crate::parse::parse_lit_items;
 use crate::syntax::{Body, Let, LifetimeParam, LitItem, StructLit};
-use crate::tokens::{app, first_span, path_ts, rewrite_groups, GroupMode, Step};
+use crate::tokens::{GroupMode, Step, app, first_span, path_ts, rewrite_groups};
 
 /// Lower a `let` compute block into a `_block_k` child module whose result
 /// tail may be an expression, a `match`, a struct literal, or a nested block.
@@ -194,6 +194,7 @@ pub(crate) fn lower_struct_lit(
         pred: quote! { #carrier: #iface },
     };
 
+    let has_rhs_obligs = !rhs_obligs.is_empty();
     let spec = CarrierSpec {
         mod_name,
         span: sl.span,
@@ -210,7 +211,11 @@ pub(crate) fn lower_struct_lit(
 
     Ok(LoweredExpr {
         expr: data,
-        obligs: vec![iface_oblig],
+        obligs: if has_rhs_obligs {
+            vec![iface_oblig]
+        } else {
+            Vec::new()
+        },
     })
 }
 

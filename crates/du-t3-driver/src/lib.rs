@@ -15,7 +15,7 @@
 //!   `let` bindings (preempting `E0275` overflow), expression scrutinees,
 //!   `zstruct` field RHSs, and `zfn` arm return RHSs.
 //! - **Phase 3 (`emitter`)**: `DttEmitter` wrapper for remaining userspace
-//!   `analysis` diagnostics (concrete `AssertEq`, external calls, `E0603`).
+//!   `analysis` diagnostics (concrete `IsDefEq`, external calls, `E0603`).
 //! - **`pretty`**: the shared DTT term printer folding lowered `rustc` types
 //!   back into surface syntax (always-available string helpers plus
 //!   `driver`-gated `Ty<'tcx>` renderers).

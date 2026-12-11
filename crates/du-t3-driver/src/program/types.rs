@@ -7,20 +7,24 @@ use rustc_hir::def_id::{CrateNum, DefId, LocalDefId};
 use rustc_middle::ty::{self, GenericArg, Ty};
 use rustc_span::{Span, Symbol};
 
-/// Fixed `DefId`s of the `du_t3_core` kernel traits and `Dtt::MetaKind` tags.
+/// Fixed `DefId`s of the `du_t3_core` kernel traits and `Dtt::{MetaKind, ExprKind}` tags.
 #[derive(Clone, Debug)]
 pub struct KernelDefs {
     /// Crate number of the kernel crate (`du_t3_core`, or the `du_t3` facade
     /// when only the facade is linked).
     pub kernel_crate: CrateNum,
+    /// `du_t3_core::Expr` (re-exported as `du_t3::Expr`).
+    pub expr_trait: DefId,
+    /// `du_t3_core::Eval` (re-exported as `du_t3::Eval`).
+    pub eval_trait: DefId,
+    /// `du_t3_core::IsDefEq` (re-exported as `du_t3::IsDefEq`).
+    pub is_def_eq: DefId,
     /// `du_t3_core::Type` (re-exported as `du_t3::Type`).
     pub type_trait: DefId,
     /// `du_t3_core::InferType` (re-exported as `du_t3::InferType`).
     pub infer_type: DefId,
     /// `du_t3_core::TypeCheck` (re-exported as `du_t3::TypeCheck`).
     pub type_check: DefId,
-    /// `du_t3_core::AssertEq` (re-exported as `du_t3::AssertEq`).
-    pub assert_eq: DefId,
     /// `Dtt::IsDtt`.
     pub is_dtt: DefId,
     /// `Dtt::IsDttTerm`.
@@ -33,6 +37,28 @@ pub struct KernelDefs {
     pub kind_decl_zfn: DefId,
     /// `Dtt::MetaKind::Zfn`.
     pub kind_zfn: DefId,
+    /// `Dtt::ExprKind::Zenum`.
+    pub expr_kind_zenum: DefId,
+    /// `Dtt::ExprKind::ZenumCtor`.
+    pub expr_kind_zenum_ctor: DefId,
+    /// `Dtt::ExprKind::Zstruct`.
+    pub expr_kind_zstruct: DefId,
+    /// `Dtt::ExprKind::ZstructData`.
+    pub expr_kind_zstruct_data: DefId,
+    /// `Dtt::ExprKind::Pi`.
+    pub expr_kind_pi: DefId,
+    /// `Dtt::ExprKind::PiLambda`.
+    pub expr_kind_pi_lambda: DefId,
+    /// `Dtt::ExprKind::PiApp`.
+    pub expr_kind_pi_app: DefId,
+    /// `Dtt::ExprKind::Zfn`.
+    pub expr_kind_zfn: DefId,
+    /// `Dtt::ExprKind::ZfnApp`.
+    pub expr_kind_zfn_app: DefId,
+    /// `Dtt::ExprKind::MatchArm`.
+    pub expr_kind_match_arm: DefId,
+    /// `Dtt::ExprKind::Hole`.
+    pub expr_kind_hole: DefId,
 }
 
 /// Discovered DTT domain (`zenum`, `zstruct`, or `decl zfn`), local or upstream.
@@ -200,14 +226,16 @@ pub struct DeclZfnDef {
     pub iface: DefId,
     /// `intro::Lambda`.
     pub lambda: DefId,
-    /// The positional `Input` telescope of the signature.
+    /// The 0-generic `Input` telescope trait of the signature.
     pub input_trait: Option<DefId>,
-    /// The public `Domain` trait of the signature.
-    pub domain_trait: Option<DefId>,
-    /// `Domain::Out` associated type.
+    /// The 0-generic `ReturnCheck` trait of the signature.
+    pub return_check: Option<DefId>,
+    /// The public `CanCall` trait of the signature.
+    pub can_call: Option<DefId>,
+    /// `CanCall::Out` associated type.
     pub out_assoc: Option<DefId>,
-    /// The higher-order `Apply` alias.
-    pub apply_alias: Option<DefId>,
+    /// The higher-order `Call` alias.
+    pub call_alias: Option<DefId>,
 }
 
 /// Classification of a `ZfnDef`.
@@ -215,8 +243,6 @@ pub struct DeclZfnDef {
 pub enum ZfnKind {
     /// Standalone `zfn F`.
     Standalone,
-    /// `zfn as Sig F`, linked to its `DeclZfn` module `DefId` when resolved.
-    ImplOf { sig_mod: Option<DefId> },
     /// Lowered child `_match_k` module.
     NestedMatch {
         /// Enclosing function or `_match_j` module.
@@ -242,16 +268,15 @@ pub struct ArmDef<'tcx> {
     pub scrut_ty: Ty<'tcx>,
     /// `impl Input for Arm{Ctor}<...>`.
     pub input_impl: LocalDefId,
-    /// `impl ImplCompute for Arm{Ctor}<...>`; `None` for an impossible
-    /// (`=> !`) arm.
-    pub impl_compute_impl: Option<LocalDefId>,
-    /// `impl Domain for Arm{Ctor}<...>`; `None` for an impossible arm.
-    pub domain_impl: Option<LocalDefId>,
+    /// `impl Dtt::Eval for Arm{Ctor}<...>`; `None` for an impossible (`=> !`) arm.
+    pub eval_impl: Option<LocalDefId>,
+    /// `impl ArmCheck for Arm{Ctor}<...>`; `None` for an impossible arm.
+    pub arm_check_impl: Option<LocalDefId>,
     /// Canonical `impl InferType for Arm{Ctor}<...>`.
     pub infer_impl: Option<DefId>,
 }
 
-/// A duplicated match arm reported from a repeated `Arm{Ctor}` `Input` impl.
+/// A duplicated match arm reported from a repeated `Arm{Ctor}` `Eval` impl.
 #[derive(Clone, Debug)]
 pub struct DuplicateArm {
     /// Constructor name.
@@ -300,7 +325,7 @@ pub struct StructLitDef<'tcx> {
     pub carrier_args: &'tcx [GenericArg<'tcx>],
 }
 
-/// Discovered `zfn`, `zfn as Sig`, or local `_match_k` function.
+/// Discovered standalone `zfn` or local `_match_k` function.
 #[derive(Clone, Debug)]
 pub struct ZfnDef<'tcx> {
     /// Function module `DefId`.
@@ -311,7 +336,7 @@ pub struct ZfnDef<'tcx> {
     pub span: Span,
     /// Whether defined in the local crate.
     pub is_local: bool,
-    /// Standalone, `zfn as Sig`, or `_match_k`.
+    /// Standalone or `_match_k`.
     pub kind: ZfnKind,
     /// Immediate module that emitted this `_match_k` (the `zfn` for a body
     /// match, a `_match_k` for a nested arm match, or a block/literal module).
@@ -320,28 +345,28 @@ pub struct ZfnDef<'tcx> {
     /// a match (either its own top-level match or a delegated `_match_k`).
     pub scrut_slot: Option<usize>,
     /// The scrutinee slot recorded in this module's own `__DTT_META` (only a
-    /// top-level parameter match records one).
+    /// top-level parameter match or `_match_k` records one).
     pub own_scrut_slot: Option<usize>,
     /// Resolved scrutinee `Domain` module `DefId` when this module owns a match.
     pub scrut_dom: Option<DefId>,
     /// ATB index names explicitly written in `match ... as Dom::AsTrait<..., Idx = ...>`.
     pub match_atbs: Vec<Symbol>,
-    /// The local `InputArgs<...>` bundle struct (standalone `zfn` / `zfn as Sig`).
-    pub input_args: Option<DefId>,
-    /// The `Input` telescope trait (`Sig::Input` for `zfn as Sig`).
+    /// The local `App<...>` unevaluated application struct (standalone `zfn`).
+    pub app_struct: Option<DefId>,
+    /// The `Input` telescope trait (on `_match_k`).
     pub input_trait: Option<DefId>,
-    /// The body `impl ImplCompute for InputArgs<...>` (top-level) or `None`.
-    pub impl_compute: Option<LocalDefId>,
-    /// The public `Domain` trait (`Sig::Domain` for `zfn as Sig`).
-    pub domain_trait: Option<DefId>,
-    /// `Domain::Out` associated type `DefId`.
-    pub out_assoc: Option<DefId>,
-    /// The public `CanCall` trait (`Sig`'s own for `zfn as Sig` is local).
+    /// The body `impl Dtt::Eval for App<...>` (top-level `zfn`) or `None`.
+    pub eval_impl: Option<LocalDefId>,
+    /// The direct-body `impl _ReturnCheck<...> for App<...>` (direct `zfn`) or `None`.
+    pub return_check_impl: Option<LocalDefId>,
+    /// The `ArmCheck` trait (on `_match_k`).
+    pub arm_check_trait: Option<DefId>,
+    /// The public `CanCall` trait.
     pub can_call: Option<DefId>,
+    /// `CanCall::Out` associated type `DefId`.
+    pub out_assoc: Option<DefId>,
     /// The public `Call` alias.
     pub call_alias: Option<DefId>,
-    /// The orphan-safe `Witness` struct of a `zfn as Sig`.
-    pub witness: Option<DefId>,
     /// Compute arms (only populated for `_match_k` modules).
     pub arms: Vec<ArmDef<'tcx>>,
     /// Repeated match arms.

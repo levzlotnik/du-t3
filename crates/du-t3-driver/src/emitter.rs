@@ -1,7 +1,7 @@
 //! Phase 3 — Diagnostic `Emitter` wrapper (`DttEmitter`).
 //!
 //! Installed via `Callbacks::config` so any remaining rustc `analysis` errors
-//! (primarily concrete userspace `AssertEq` mismatches, external `Apply`/`Call`
+//! (primarily concrete userspace `IsDefEq` mismatches, external `Call`
 //! mismatches, or `E0603` private `seal` access) get crisp `[dtt]` surface
 //! context notes and cleaned-up DTT paths.
 
@@ -74,13 +74,13 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
     let code = diag.code.map(|c| c.to_string())?;
     let text = compat::diag_plain_text(diag);
     match code.as_str() {
-        "E0277" if text.contains("AssertEq") => {
-            let (expected, found) = parse_assert_eq(&text);
+        "E0271" | "E0277" if text.contains("IsDefEq") => {
+            let (expected, found) = parse_def_eq(&text);
             Some(Classified {
                 kind: DiagKind::AssertEqMismatch,
                 note: format!(
                     "[dtt] definitional equality failed: the normalized LHS and RHS are not equal\n      {}",
-                    extract_assert_eq_summary(&text)
+                    extract_def_eq_summary(&text)
                 ),
                 expected,
                 found,
@@ -111,8 +111,8 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
         "E0277"
             if text.contains("CanCall")
                 || text.contains("AsTrait")
-                || text.contains("InputArgs")
-                || text.contains(": Domain") =>
+                || text.contains("ReturnCheck")
+                || text.contains("ArmCheck") =>
         {
             Some(Classified {
                 kind: DiagKind::CallMismatch,
@@ -139,7 +139,7 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
         "E0275"
             if text.contains("ComputeBlock")
                 || text.contains("CanCall")
-                || text.contains("ImplCompute") =>
+                || text.contains("Eval") =>
         {
             Some(Classified {
                 kind: DiagKind::SolverOverflow,
@@ -152,18 +152,21 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
     }
 }
 
-/// Extract a cleaned-up single-line summary of an `AssertEq` bound error,
-/// preferring the full normalized types from rustc's `is not implemented for`
-/// help line and folding them back into surface syntax.
-fn extract_assert_eq_summary(text: &str) -> String {
+/// Extract a cleaned-up single-line summary of an `IsDefEq` bound error,
+/// preferring the full normalized types from rustc's `expected ... found ...`
+/// or `IsDefEq<...>` line and folding them back into surface syntax.
+fn extract_def_eq_summary(text: &str) -> String {
     let mut fallback = None;
     for line in text.lines() {
-        if line.contains("AssertEq<") {
-            let pretty = pretty::pretty_dtt_string(line.trim());
-            if line.contains("is not implemented for") {
+        let trimmed = line.trim();
+        if trimmed.contains("IsDefEq<") {
+            let pretty = pretty::pretty_dtt_string(trimmed);
+            if trimmed.contains("required for") || trimmed.contains("is not implemented for") {
                 return pretty;
             }
             fallback.get_or_insert(pretty);
+        } else if trimmed.starts_with("type mismatch resolving") {
+            fallback.get_or_insert_with(|| pretty::pretty_dtt_string(trimmed));
         }
     }
     fallback.unwrap_or_else(|| "check the two normalized DTT terms above".to_string())
@@ -178,49 +181,77 @@ fn severity_of(level: Level) -> Severity {
     }
 }
 
-/// Extract the pretty-printed RHS of the first `AssertEq<...>` in `line`.
-fn assert_eq_rhs(line: &str) -> Option<String> {
-    let marker = line.find("AssertEq<")?;
-    let open = marker + "AssertEq".len();
+/// Extract the pretty-printed RHS of the first `IsDefEq<...>` in `line`.
+fn def_eq_rhs(line: &str) -> Option<String> {
+    let marker = line.find("IsDefEq<")?;
+    let open = marker + "IsDefEq".len();
     let close = pretty::matching_angle_str(line, open)?;
     Some(pretty::pretty_dtt_string(line[open + 1..close].trim()))
 }
 
-/// Parse the `expected` (RHS) and `found` (LHS) terms of an `AssertEq` failure.
+/// Extract a backtick-quoted type immediately after `prefix` inside `s`.
+fn backtick_after<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let start = s.find(prefix)? + prefix.len();
+    let rest = &s[start..];
+    let tick = rest.find('`')?;
+    let inner = &rest[tick + 1..];
+    let end = inner.find('`')?;
+    Some(inner[..end].trim())
+}
+
+/// Parse the `expected` (RHS) and `found` (LHS) terms of an `IsDefEq` failure.
 ///
-/// The full normalized types appear in rustc's `... is not implemented for ...`
-/// help line, so that line is preferred over the abbreviated main message.
-fn parse_assert_eq(text: &str) -> (Option<String>, Option<String>) {
+/// Prefers rustc's full `required for `LHS` to implement `IsDefEq<RHS>`` or
+/// `... is not implemented for ...` lines, then `expected `...`, found `...``
+/// / `the trait bound `LHS: IsDefEq<RHS>`` lines.
+fn parse_def_eq(text: &str) -> (Option<String>, Option<String>) {
     for line in text.lines() {
-        if !line.contains("AssertEq<") || !line.contains("is not implemented for `") {
-            continue;
+        if line.contains("IsDefEq<") && line.contains("required for `") {
+            if let (Some(rhs), Some(lhs_raw)) = (def_eq_rhs(line), backtick_after(line, "required for "))
+            {
+                return (Some(rhs), Some(pretty::pretty_dtt_string(lhs_raw)));
+            }
         }
-        let Some(rhs) = assert_eq_rhs(line) else {
-            continue;
-        };
-        let marker = "is not implemented for `";
-        let Some(lhs_start) = line.find(marker).map(|i| i + marker.len()) else {
-            continue;
-        };
-        let Some(lhs_end) = line[lhs_start..].find('`') else {
-            continue;
-        };
-        let lhs = pretty::pretty_dtt_string(line[lhs_start..lhs_start + lhs_end].trim());
-        return (Some(rhs), Some(lhs));
     }
 
     for line in text.lines() {
-        if !line.contains("AssertEq<") {
+        if !line.contains("IsDefEq<") || !line.contains("is not implemented for `") {
             continue;
         }
-        let Some(rhs) = assert_eq_rhs(line) else {
+        let Some(rhs) = def_eq_rhs(line) else {
+            continue;
+        };
+        let Some(lhs_raw) = backtick_after(line, "is not implemented for ") else {
+            continue;
+        };
+        return (Some(rhs), Some(pretty::pretty_dtt_string(lhs_raw)));
+    }
+
+    for line in text.lines() {
+        if line.contains("expected ") && line.contains("found ") {
+            if let (Some(exp_raw), Some(found_raw)) =
+                (backtick_after(line, "expected "), backtick_after(line, "found "))
+            {
+                return (
+                    Some(pretty::pretty_dtt_string(exp_raw)),
+                    Some(pretty::pretty_dtt_string(found_raw)),
+                );
+            }
+        }
+    }
+
+    for line in text.lines() {
+        if !line.contains("IsDefEq<") {
+            continue;
+        }
+        let Some(rhs) = def_eq_rhs(line) else {
             continue;
         };
         let marker = "the trait bound `";
         let Some(lhs_start) = line.find(marker).map(|i| i + marker.len()) else {
             continue;
         };
-        let Some(colon) = line[lhs_start..].find(": AssertEq<") else {
+        let Some(colon) = line[lhs_start..].find(": IsDefEq<") else {
             continue;
         };
         let lhs = pretty::pretty_dtt_string(line[lhs_start..lhs_start + colon].trim());
@@ -280,16 +311,18 @@ impl Emitter for DttEmitter {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_assert_eq;
+    use super::parse_def_eq;
 
     #[test]
-    fn parses_full_assert_eq_help_line() {
-        let text = "the trait bound `Cons<AsType, Zero, Cons<AsType, Succ<Succ<Zero>>, _>>: AssertEq<_>` is not satisfied\n\
-                    the trait `du_t3::AssertEq<du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Zero, du_t3_corpus::List::Nil<du_t3_corpus::Nat::AsType>>>>` is not implemented for `Cons<AsType, Zero, _>`\n";
-        let (expected, found) = parse_assert_eq(text);
+    fn parses_full_is_def_eq_required_for_line() {
+        let text = "type mismatch resolving `<Cons<AsType, Zero, _> as Eval>::Out == Cons<AsType, Zero, _>`\n\
+                    required for `Cons<AsType, Zero, _>` to implement `du_t3::IsDefEq<du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Zero, du_t3_corpus::List::Nil<du_t3_corpus::Nat::AsType>>>`\n";
+        let (expected, found) = parse_def_eq(text);
         assert_eq!(
             expected.as_deref(),
-            Some("du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Zero, du_t3_corpus::List::Nil<du_t3_corpus::Nat::AsType>>")
+            Some(
+                "du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Zero, du_t3_corpus::List::Nil<du_t3_corpus::Nat::AsType>>"
+            )
         );
         assert_eq!(found.as_deref(), Some("Cons<AsType, Zero, _>"));
     }

@@ -88,7 +88,7 @@ du_t3_macros::program! {
             match Self as TVec::AsTrait<T, N: TNat::AsTrait = Self::N> {
                 VNil<T> => VNil<U>,
                 VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T>> =>
-                    VCons<U, TFn::Apply<T, U, F, Head>, Map::Call<T, U, F, Tail>>,
+                    VCons<U, TFn::Call<T, U, F, Head>, Map::Call<T, U, F, Tail>>,
             }
         }
 

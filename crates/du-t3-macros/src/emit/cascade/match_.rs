@@ -1,15 +1,16 @@
-//! `_match_k` emission: stripped input telescope, `ImplCompute`, `Domain`,
-//! `InDomain`, zero-generic `DomainAsType`, unbounded `Arm*` carriers, `Motive`,
-//! `Matcher` (providing real `E0046` exhaustiveness directly on computation),
-//! `=> !` impossible arms, optional definition-time ATB check, and `Call`.
+//! `_match_k` emission under the `Expr` / `Eval` ABI: stripped `Input`,
+//! 0-generic `ArmCheck`, `MatchAsType`, unbounded `Arm*` carriers implementing
+//! `Expr` + `InferType` + `Input` (+ `Eval` and `ArmCheck` for computing arms),
+//! `Motive`, `Matcher` (real `E0046` exhaustiveness), `=> !` impossible arms,
+//! and optional definition-time ATB check.
 
-use proc_macro2::{Ident, Span, TokenStream};
+use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
 
-use crate::analyze::{dedup_obligs, Oblig};
+use crate::analyze::dedup_obligs;
 use crate::convention::names;
 use crate::emit::cascade::emit_child_mod;
-use crate::emit::cascade::traits::{abi_ident, pin_decls, pin_eqs, pin_wf_obligs, scope_imports};
+use crate::emit::cascade::traits::{abi_ident, scope_imports};
 use crate::emit::meta::meta_const;
 use crate::emit::render::{
     angle, assoc_type_decl, decls_with_lifetimes, impl_head, impl_head_spanned, life_decls,
@@ -31,28 +32,13 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
     let life_generics = angle(&life_decl);
     let life_args = life_names(lifetimes);
 
-    let input_pairs = spec.input_telescope.as_pairs();
-    let input_decl = decls_with_lifetimes(lifetimes, &input_pairs);
-    let input_generics = angle(&input_decl);
-
-    let mut all_names: Vec<TokenStream> = life_args.clone();
-    all_names.extend(spec.input_telescope.params.iter().map(|p| {
-        let n = &p.name;
-        quote! { #n }
-    }));
-
-    let mut dom_eqs: Vec<TokenStream> = life_args.clone();
-    dom_eqs.extend(spec.input_telescope.params.iter().map(|p| {
-        let n = &p.name;
-        quote! { #n = #n }
-    }));
-    dom_eqs.extend(pin_eqs(&spec.ret.preconds));
-
-    let input_ref = app(quote! { Input }, &life_args);
-    let impl_compute_ref = app(quote! { ImplCompute }, &life_args);
-    let domain_ref = app(quote! { Domain }, &life_args);
-    let domain_eq_ref = app(quote! { Domain }, &dom_eqs);
-    let in_domain_ref = app(quote! { InDomain }, &all_names);
+    let input_id = abi_ident(names::INPUT);
+    let input_ref = app(quote! { #input_id }, &life_args);
+    let expr_id = abi_ident(names::EXPR);
+    let eval_id = abi_ident(names::EVAL);
+    let arm_check_id = abi_ident(names::ARM_CHECK);
+    let arm_check_ref = app(quote! { #arm_check_id }, &life_args);
+    let match_as_type_id = abi_ident(names::MATCH_AS_TYPE);
 
     let input_types: Vec<TokenStream> = spec
         .input_telescope
@@ -65,20 +51,15 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
         })
         .collect();
 
-    let plain_where = where_ts(&spec.input_plain_preds);
-
-    let mut in_domain_obligs = spec.input_plain_preds.clone();
-    in_domain_obligs.extend(pin_wf_obligs(&spec.ret.preconds));
-    let in_domain_where = where_ts(&dedup_obligs(in_domain_obligs));
-
-    let d_ident = Ident::new("__D", Span::call_site());
-    let mut in_domain_impl_pairs = input_pairs.clone();
-    in_domain_impl_pairs.push((d_ident.clone(), domain_eq_ref.clone()));
-    let in_domain_impl_head = impl_head(&decls_with_lifetimes(lifetimes, &in_domain_impl_pairs));
-
-    let domain_as_type_id = abi_ident(names::DOMAIN_AS_TYPE);
-    let pins = pin_decls(&spec.ret.preconds);
     let ret_self = &spec.ret.self_bound;
+    let arm_check_where = where_ts(&spec.ret.self_precond_obligs);
+    let arm_check_decl = quote! {
+        #[doc = "Definition-time arm return-type check and result projection."]
+        pub trait #arm_check_id #life_generics : #input_ref + Dtt::#eval_id #arm_check_where {
+            #[doc = "The checked arm result."]
+            type Result: #ret_self;
+        }
+    };
 
     let mut arm_items = TokenStream::new();
     let mut matcher_arms = TokenStream::new();
@@ -111,7 +92,7 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
             impl_pairs.push((fname.clone(), fbound.clone()));
         }
         for ih in &arm.ih_names {
-            impl_pairs.push((ih.clone(), quote! { TypeCheck<DomainAsType> }));
+            impl_pairs.push((ih.clone(), quote! { TypeCheck<#match_as_type_id> }));
         }
         let impl_decl = decls_with_lifetimes(lifetimes, &impl_pairs);
         let arm_impl_head = impl_head_spanned(&impl_decl, arm.span);
@@ -131,8 +112,12 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
                 #[doc = "The arm carrier record."]
                 #struct_def
 
+                #struct_head Dtt::#expr_id for #arm_app {
+                    type Kind = Dtt::ExprKind::MatchArm;
+                }
+
                 #struct_head InferType for #arm_app {
-                    type Type = DomainAsType;
+                    type Type = #match_as_type_id;
                 }
             });
 
@@ -142,7 +127,7 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
                 .map(|(n, b)| quote! { #n: #b })
                 .collect();
             for ih in &arm.ih_names {
-                gat_params.push(quote! { #ih: TypeCheck<DomainAsType> });
+                gat_params.push(quote! { #ih: TypeCheck<#match_as_type_id> });
             }
             let gat_decl = if gat_params.is_empty() {
                 TokenStream::new()
@@ -164,52 +149,33 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
         input_obligs.extend(arm.restored_where.iter().cloned());
         let arm_input_where = where_ts(&dedup_obligs(input_obligs.clone()));
 
-        arm_items.extend(quote_spanned! { arm.span =>
-            #arm_impl_head #input_ref for #arm_app #arm_input_where {
-                #(#input_assigns)*
-            }
-        });
+        if arm.first_for_ctor {
+            arm_items.extend(quote_spanned! { arm.span =>
+                #arm_impl_head #input_ref for #arm_app #arm_input_where {
+                    #(#input_assigns)*
+                }
+            });
+        }
 
         if let ArmBody::Compute {
             rhs_span,
             expr,
             obligs,
-            precond_assigns,
         } = &arm.body
         {
-            let mut compute_obligs = input_obligs.clone();
+            let mut compute_obligs = input_obligs;
             compute_obligs.extend(obligs.iter().cloned());
             let compute_where = where_ts(&dedup_obligs(compute_obligs));
-            let pin_items: Vec<TokenStream> = precond_assigns
-                .iter()
-                .map(|(n, b)| quote! { type #n = #b; })
-                .collect();
-            let ret_item = quote_spanned! { *rhs_span => type _Ret = #expr; };
-
-            let mut dom_obligs = input_obligs;
-            dom_obligs.push(Oblig {
-                pred: quote! { Self: #impl_compute_ref },
-            });
-            let dom_where = where_ts(&dedup_obligs(dom_obligs));
-            let dom_pins: Vec<TokenStream> = spec
-                .ret
-                .preconds
-                .iter()
-                .map(|p| {
-                    let pn = &p.name;
-                    quote! { type #pn = <Self as #impl_compute_ref>::#pn; }
-                })
-                .collect();
+            let eval_out = quote_spanned! { *rhs_span => type Out = #expr; };
+            let check_res = quote_spanned! { *rhs_span => type Result = #expr; };
 
             arm_items.extend(quote_spanned! { arm.span =>
-                #arm_impl_head #impl_compute_ref for #arm_app #compute_where {
-                    #(#pin_items)*
-                    #ret_item
+                #arm_impl_head Dtt::#eval_id for #arm_app #compute_where {
+                    #eval_out
                 }
 
-                #arm_impl_head #domain_ref for #arm_app #dom_where {
-                    #(#dom_pins)*
-                    type Out = <Self as #impl_compute_ref>::_Ret;
+                #arm_impl_head #arm_check_ref for #arm_app #compute_where {
+                    #check_res
                 }
             });
         }
@@ -321,14 +287,6 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
         quote! { type Motive<#idx_decl_ts> = #motive_app; }
     };
 
-    let scrut = &spec.scrut_param;
-    let elim_expr = quote! { <#scrut as #dom_has_elim_base>::Elim<#matcher_app> };
-    let mut call_obligs = vec![Oblig {
-        pred: quote! { #elim_expr: #domain_ref },
-    }];
-    call_obligs.extend(spec.input_plain_preds.iter().cloned());
-    let call_where = where_ts(&dedup_obligs(call_obligs));
-
     let scrut_atb_check = spec
         .scrut_atb_check
         .as_ref()
@@ -338,7 +296,7 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
     let child_mods: Vec<TokenStream> = spec.child_mods.iter().map(emit_child_mod).collect();
 
     quote_spanned! { span =>
-        #[doc = "The match capture module: arms, motive, complete matcher, and call alias."]
+        #[doc = "The match capture module: arms, motive, complete matcher, and definition-time arm check."]
         #[doc(hidden)]
         #lint
         pub mod #mod_name {
@@ -351,50 +309,36 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
                 #(#input_types)*
             }
 
-            #[doc = "The arm computation trait."]
-            pub trait ImplCompute #life_generics : #input_ref {
-                #pins
-                #[doc = "The arm's computed result."]
-                type _Ret: #ret_self;
+            #arm_check_decl
+
+            #[doc = "Zero-generic constant motive type former for this match."]
+            pub struct #match_as_type_id;
+
+            impl Dtt::#expr_id for #match_as_type_id {
+                type Kind = Dtt::ExprKind::MatchArm;
             }
-
-            #[doc = "The arm domain trait."]
-            pub trait Domain #life_generics : #input_ref {
-                #pins
-                #[doc = "The arm's result."]
-                type Out: #ret_self;
+            impl Dtt::#eval_id for #match_as_type_id {
+                type Out = Self;
             }
-
-            #[doc = "The positional arm domain judgement."]
-            pub trait InDomain #input_generics : #domain_eq_ref #in_domain_where {}
-
-            #in_domain_impl_head #in_domain_ref for #d_ident #in_domain_where {}
-
-            #[doc = "The constant motive result type former."]
-            pub struct #domain_as_type_id;
-
-            impl Type for #domain_as_type_id {}
+            impl Type for #match_as_type_id {}
 
             #arm_items
 
-            #[doc = "The motive family."]
+            #[doc = "The constant match motive."]
             #motive_struct_def
 
-            #motive_impl_head #dom_motive for #motive_app #plain_where {
+            #motive_impl_head #dom_motive for #motive_app {
                 #(#motive_idx_items)*
-                type At<#at_binder: #has_elim_at_self_idx> = DomainAsType;
+                type At<#at_binder: #has_elim_at_self_idx> = #match_as_type_id;
             }
 
-            #[doc = "The match-arms record; omitting any constructor fails here with E0046."]
+            #[doc = "The exhaustive match-arms record."]
             #matcher_struct_def
 
-            #cap_impl_head #dom_matcher for #matcher_app #plain_where {
+            #cap_impl_head #dom_matcher for #matcher_app {
                 #matcher_motive_item
                 #matcher_arms
             }
-
-            #[doc = "The match call alias."]
-            pub type Call #input_generics #call_where = <#elim_expr as #domain_ref>::Out;
 
             #scrut_atb_check
 
@@ -403,7 +347,8 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
     }
 }
 
-/// Emit the definition-time scrutinee ATB check helper.
+/// Emit the definition-time check verifying that a variable scrutinee satisfies
+/// explicit ATB index bindings in `match V as Dom::AsTrait<..., Idx = Expr>`.
 fn emit_scrut_atb_check(chk: &ScrutAtbCheck) -> TokenStream {
     let assert_pairs = chk.assert_telescope.as_pairs();
     let assert_decl = decls_with_lifetimes(&chk.assert_telescope.lifetimes, &assert_pairs);
@@ -411,13 +356,18 @@ fn emit_scrut_atb_check(chk: &ScrutAtbCheck) -> TokenStream {
     let check_decl = decls_with_lifetimes(&chk.check_telescope.lifetimes, &check_pairs);
     let check_where = where_ts(&chk.check_where);
     let call_args = &chk.check_call_args;
+    let call = if call_args.is_empty() {
+        quote! { _assert_scrut() }
+    } else {
+        quote! { _assert_scrut::<#(#call_args),*>() }
+    };
     quote! {
-        #[doc(hidden)]
-        pub fn _assert_scrut<#assert_decl>() {}
+        #[allow(dead_code)]
+        fn _assert_scrut<#assert_decl>() {}
 
-        #[doc(hidden)]
-        pub fn _scrut_atb_check<#check_decl>() #check_where {
-            _assert_scrut::<#(#call_args),*>();
+        #[allow(dead_code)]
+        fn _scrut_atb_check<#check_decl>() #check_where {
+            #call;
         }
     }
 }

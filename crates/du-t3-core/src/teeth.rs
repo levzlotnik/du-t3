@@ -7,10 +7,22 @@ use crate::prelude::*;
 
 /// Sample open type for testing `TypeCheck` blanket discharge.
 struct SampleType;
+impl Expr for SampleType {
+    type Kind = Dtt::ExprKind::Zenum;
+}
+impl Eval for SampleType {
+    type Out = Self;
+}
 impl Type for SampleType {}
 
 /// Sample term inhabiting `SampleType`.
 struct SampleTerm;
+impl Expr for SampleTerm {
+    type Kind = Dtt::ExprKind::ZenumCtor;
+}
+impl Eval for SampleTerm {
+    type Out = Self;
+}
 impl InferType for SampleTerm {
     type Type = SampleType;
 }
@@ -55,15 +67,19 @@ const _: () = {
     /// `Tt` arm.
     fn unit_elim_beta()
     where
-        <Unit::Tt as Unit::HasElim>::Elim<ToSampleMatcher>: AssertEq<SampleTerm>,
+        <Unit::Tt as Unit::HasElim>::Elim<ToSampleMatcher>: IsDefEq<SampleTerm>,
     {
     }
 
-    /// `AssertEq` is reflexive for abstract types.
-    fn assert_eq_abstract<T>()
-    where
-        T: AssertEq<T>,
-    {
+    /// `IsDefEq` is reflexive for any abstract evaluable type `T` and exposes
+    /// `<L as Eval>::Out == <R as Eval>::Out` whenever `L: IsDefEq<R>`.
+    fn assert_eq_abstract<T: Eval>() {
+        fn check<L: Eval, R: Eval>()
+        where
+            L: IsDefEq<R>,
+        {
+        }
+        check::<T, T>();
     }
 
     /// Concrete instantiation of `assert_eq_abstract`.
@@ -94,7 +110,7 @@ const _: () = {
             + Dtt::IsDtt<Dtt::MetaKind::Zenum>,
         Dtt::Meta::Data<Unit::AsType>:
             Dtt::Meta::AsTrait<Kind = Dtt::MetaKind::Zenum> + TypeCheck<Dtt::Meta::AsType>,
-        Dtt::Meta::Kind<Dtt::Meta::Data<Unit::AsType>>: AssertEq<Dtt::MetaKind::Zenum>,
+        Dtt::Meta::Kind<Dtt::Meta::Data<Unit::AsType>>: IsDefEq<Dtt::MetaKind::Zenum>,
         Unit::Tt: Dtt::IsDttTerm<Dtt::MetaKind::Zenum>,
     {
     }
@@ -136,7 +152,14 @@ mod tests {
 
     #[test]
     fn prelude_reexports_all_judgements() {
-        fn check_unit<T: Type, X: TypeCheck<T> + AssertEq<X>>() {}
+        fn check_unit<T: Type, X: TypeCheck<T> + Eval>() {
+            fn check_defeq<L: Eval, R: Eval>()
+            where
+                L: IsDefEq<R>,
+            {
+            }
+            check_defeq::<X, X>();
+        }
         check_unit::<Unit::AsType, Unit::Tt>();
         check_unit::<Dtt::MetaKind::AsType, Dtt::MetaKind::Zenum>();
         check_unit::<Dtt::Meta::AsType, Dtt::Meta::Data<Unit::AsType>>();

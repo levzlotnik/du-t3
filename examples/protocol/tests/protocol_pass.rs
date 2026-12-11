@@ -7,7 +7,7 @@ use du_t3::std::{TBool, TNat};
 use du_t3_example_protocol::*;
 
 /// Definitional equality assertion helper.
-fn assert_defeq<L: AssertEq<R>, R>() {}
+fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 
 type Zero = TNat::Zero;
 type One = TNat::lit!(1);

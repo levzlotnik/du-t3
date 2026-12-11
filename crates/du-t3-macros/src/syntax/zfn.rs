@@ -1,23 +1,12 @@
-//! Clause-function syntax: `zfn` / `zfn as Sig` declarations and the body
-//! forms they lower from — direct expressions, matches, composable `let`
-//! compute blocks, and struct literals.
+//! Clause-function syntax: `zfn` declarations and the body forms they lower
+//! from — direct expressions, matches, composable `let` compute blocks, and
+//! struct literals.
 
 use proc_macro2::{Ident, Span, TokenStream};
 
 use super::params::{Arg, LifetimeParam, Param};
 
-/// A signature reference written `as Sig` or `as Sig<TArg0, ...>` on a
-/// `zfn as Sig` implementation.
-#[derive(Clone)]
-pub struct SigRef {
-    /// The declared signature path segments (e.g. `[NatOp]` or `[TFn]`).
-    pub path: Vec<Ident>,
-    /// Optional specialized signature type arguments (empty for polymorphic
-    /// `zfn as ListBinOp`, non-empty for specialized `zfn as TFn<A, B>`).
-    pub args: Vec<TokenStream>,
-}
-
-/// A clause-function: standalone or implementing a declared signature.
+/// A standalone clause-function.
 #[derive(Clone)]
 pub struct Zfn {
     /// Leading attributes (doc comments included), placed on the module.
@@ -26,8 +15,6 @@ pub struct Zfn {
     pub name: Ident,
     /// Lifetime parameters (`'a`, `'a: 'b`), emitted before type parameters.
     pub lifetimes: Vec<LifetimeParam>,
-    /// The declared signature reference when written `zfn as Sig[<Args...>]`.
-    pub sig: Option<SigRef>,
     /// The input telescope: `(name, bound)` per argument, in order.
     pub args: Vec<Param>,
     /// The declared result bound.
@@ -55,7 +42,7 @@ pub enum Body {
     /// A struct literal: `Dom::AsTrait<TArgs...> { items }`.
     StructLit(StructLit),
     /// An impossible match arm (`Ctor<...> => !`): emits the arm carrier and
-    /// `Input` impl, with no `ImplCompute` and no `Domain` impl.
+    /// `Input` impl, with no `Eval` impl.
     Impossible(Span),
 }
 

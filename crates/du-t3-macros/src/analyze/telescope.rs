@@ -8,46 +8,11 @@ use quote::quote;
 use crate::analyze::capture::token_occurs;
 use crate::convention::names;
 use crate::syntax::{Arg, Telescope};
-use crate::tokens::{
-    angle_end, is_lifetime, leading_path, single_ident, split_commas, trailing_angle_start,
-};
+use crate::tokens::{angle_end, single_ident, split_commas};
 
 /// Whether a parameter bound is the kernel sort `Type`.
 pub fn is_type_bound(bound: &TokenStream) -> bool {
     single_ident(bound).is_some_and(|id| id == names::TYPE)
-}
-
-/// Whether a single argument expression denotes a `Type`: an in-scope
-/// identifier bound by `Type`, or a path whose final segment (ignoring a
-/// trailing `<...>`) is `AsType`.
-pub fn is_type_arg(arg: &TokenStream, scope: &[(Ident, TokenStream)]) -> bool {
-    if is_lifetime(arg) {
-        return true;
-    }
-    let toks: Vec<TokenTree> = arg.clone().into_iter().collect();
-    if toks.len() == 1 {
-        if let TokenTree::Ident(id) = &toks[0] {
-            let name = id.to_string();
-            if let Some((_, bound)) = scope.iter().find(|(n, _)| n == &name) {
-                return is_type_bound(bound);
-            }
-            return false;
-        }
-        return false;
-    }
-    matches!(final_path_segment(&toks).as_deref(), Some(names::AS_TYPE))
-}
-
-/// Final identifier segment of a path with an optional trailing `<...>`
-/// argument list, when `toks` has exactly that shape.
-fn final_path_segment(toks: &[TokenTree]) -> Option<String> {
-    let end = trailing_angle_start(toks)?;
-    let (segs, consumed) = leading_path(&toks[..end])?;
-    if consumed == end {
-        segs.last().map(|s| s.to_string())
-    } else {
-        None
-    }
 }
 
 /// Split a telescope into its `Type`-bound parameter names and the remaining

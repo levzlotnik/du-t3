@@ -36,7 +36,7 @@
 //! use du_t3::std::{TBool, TList, TNat, TOption, TVec};
 //!
 //! /// Definitional equality assertion.
-//! fn assert_defeq<L: AssertEq<R>, R>() {}
+//! fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 //!
 //! /// The literal macros need nothing in scope: every path is `$crate`-relative.
 //! fn literals_need_no_imports() {
@@ -109,10 +109,10 @@
 //!   when a bare `use` would be ambiguous with a local domain.
 //! * **Functions for `Map`.** A `Map` takes its function at the shared `TFn`
 //!   signature. A term of `TFn<A, B>` is authored directly with
-//!   `zfn as TFn<A, B> Name<X: TypeCheck<A>>: TypeCheck<B> { ... }` (producing
-//!   `Name::AsTerm`), or in plain Rust as `TFn::Lambda<A, B, Witness>` over a
-//!   witness implementing `TFn::Interface<A, B>` with an `InputArgs` bundle
-//!   implementing `TFn::Input` and `TFn::Domain`.
+//!   `impl<X: TypeCheck<A>> Name<X> as TFn<A = A, B = B>(X) [where ...];` (producing
+//!   `TFn::Lambda<A, B, Name::AsTerm>`), or in plain Rust as `TFn::Lambda<A, B, Witness>` over a
+//!   witness implementing `TFn::Interface<A, B>` with an adapter implementing
+//!   `TFn::Input`, `Eval`, and `TFn::ReturnCheck`.
 
 #[doc(hidden)]
 pub use du_t3_builtins as __du_t3_builtins;

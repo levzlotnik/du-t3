@@ -1,6 +1,6 @@
 //! Phase 2A, Check 5 — Structural termination via Lee–Jones–Ben-Amram
 //! Size-Change Termination (SCT) over the unified call graph of local `zfn`,
-//! `zfn as Sig`, `_match_k`, `_block_k`, and `_struct_k` modules.
+//! `_match_k`, `_block_k`, and `_struct_k` modules.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -194,12 +194,12 @@ fn extract_edges<'tcx>(
         let tr_parent = tcx.parent(tr_did);
         let tr_name = tcx.item_name(tr_did);
 
-        let target: Option<(DefId, &'tcx [GenericArg<'tcx>])> = match tr_name.as_str() {
+        let target: Option<(DefId, Vec<GenericArg<'tcx>>)> = match tr_name.as_str() {
             "CanCall" => {
                 if node_arity.contains_key(&tr_parent) && tp.trait_ref.args.len() > 1 {
                     Some((
                         tr_parent,
-                        compat::term_args(&tp.trait_ref.args.as_slice()[1..]),
+                        compat::term_args(&tp.trait_ref.args.as_slice()[1..]).to_vec(),
                     ))
                 } else {
                     None
@@ -208,7 +208,9 @@ fn extract_edges<'tcx>(
             "ComputeBlock" => {
                 if node_arity.contains_key(&tr_parent) {
                     match tp.self_ty().kind() {
-                        TyKind::Adt(_, args) => Some((tr_parent, compat::term_args(args.as_slice()))),
+                        TyKind::Adt(_, args) => {
+                            Some((tr_parent, compat::term_args(args.as_slice()).to_vec()))
+                        }
                         _ => None,
                     }
                 } else {
@@ -219,7 +221,7 @@ fn extract_edges<'tcx>(
                 if let TyKind::Adt(carrier_adt, args) = tp.self_ty().kind() {
                     let struct_mod = tcx.parent(carrier_adt.did());
                     if node_arity.contains_key(&struct_mod) {
-                        Some((struct_mod, compat::term_args(args.as_slice())))
+                        Some((struct_mod, compat::term_args(args.as_slice()).to_vec()))
                     } else {
                         None
                     }
@@ -227,17 +229,10 @@ fn extract_edges<'tcx>(
                     None
                 }
             }
-            "InDomain" | "Domain" if match_nodes.contains(&tr_parent) => {
-                if compat::as_projection(tp.self_ty()).is_none() {
-                    None
-                } else if tp.trait_ref.args.len() > 1 {
-                    Some((
-                        tr_parent,
-                        compat::term_args(&tp.trait_ref.args.as_slice()[1..]),
-                    ))
-                } else {
-                    None
-                }
+            _ if tr_did == prog.kernel.eval_trait
+                || (tr_name.as_str() == "ArmCheck" && match_nodes.contains(&tr_parent)) =>
+            {
+                match_elim_edge_target(tcx, prog, tp.self_ty(), match_nodes)
             }
             _ => None,
         };
@@ -278,18 +273,64 @@ fn extract_edges<'tcx>(
     edges
 }
 
-/// The number of non-lifetime generic slots of a `zfn` / `_match_k` node, read
-/// off its public `Call` alias (or its `Input` telescope as a fallback).
+/// Reconstruct a call-graph edge target `(_match_k, callee_args)` from an
+/// eliminator projection `<Scrut as Dom::HasElim<...>>::Elim<_match_k::Matcher<Caps...>>`
+/// by inserting `Scrut` into `Matcher`'s term arguments at `_match_k`'s
+/// `own_scrut_slot`.
+fn match_elim_edge_target<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    self_ty: Ty<'tcx>,
+    match_nodes: &HashSet<DefId>,
+) -> Option<(DefId, Vec<GenericArg<'tcx>>)> {
+    let TyKind::Alias(_, alias) = self_ty.kind() else {
+        return None;
+    };
+    let ty::AliasTyKind::Projection { def_id: elim_assoc } = alias.kind else {
+        return None;
+    };
+    if tcx.item_name(elim_assoc).as_str() != "Elim" {
+        return None;
+    }
+    let matcher_ty = alias.args.types().last()?;
+    let TyKind::Adt(matcher_adt, matcher_args) = matcher_ty.kind() else {
+        return None;
+    };
+    if tcx.item_name(matcher_adt.did()).as_str() != "Matcher" {
+        return None;
+    }
+    let match_mod = tcx.parent(matcher_adt.did());
+    if !match_nodes.contains(&match_mod) {
+        return None;
+    }
+    let match_zfn = prog.functions.get(&match_mod)?;
+    let scrut_slot = match_zfn.own_scrut_slot?;
+    let mut args = compat::term_args(matcher_args.as_slice()).to_vec();
+    if scrut_slot > args.len() {
+        return None;
+    }
+    args.insert(scrut_slot, GenericArg::from(alias.self_ty()));
+    Some((match_mod, args))
+}
+
+/// The number of non-lifetime generic slots of a `zfn` / `_match_k` node:
+/// for standalone `zfn`s read off `Call` (or `App`), and for `_match_k` read
+/// off the number of associated `type` items on `_match_k::Input`.
 fn zfn_arity(tcx: TyCtxt<'_>, zfn: &crate::program::ZfnDef<'_>) -> Option<usize> {
-    let def_id = zfn
-        .call_alias
-        .or(zfn.input_trait)
-        .or(zfn.input_args)?;
+    if let Some(def_id) = zfn.call_alias.or(zfn.app_struct) {
+        return Some(
+            tcx.generics_of(def_id)
+                .own_params
+                .iter()
+                .filter(|p| !matches!(p.kind, ty::GenericParamDefKind::Lifetime))
+                .count(),
+        );
+    }
+    let input = zfn.input_trait?;
     Some(
-        tcx.generics_of(def_id)
-            .own_params
-            .iter()
-            .filter(|p| !matches!(p.kind, ty::GenericParamDefKind::Lifetime))
+        compat::assoc_items(tcx, input)
+            .into_iter()
+            .filter(|(_, _, kind)| matches!(kind, ty::AssocKind::Type { .. }))
             .count(),
     )
 }
@@ -381,11 +422,11 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
             continue;
         };
         let mut reps: Vec<(LocalDefId, Vec<GenericArg<'tcx>>)> = Vec::new();
-        if let Some(im) = zfn.impl_compute {
+        if let Some(im) = zfn.eval_impl {
             reps.push((im, identity_args(tcx, im)));
         }
         for arm in &zfn.arms {
-            if let Some(im) = arm.impl_compute_impl {
+            if let Some(im) = arm.eval_impl {
                 reps.push((im, arm_slot_args(tcx, arm.input_impl)));
             }
         }
@@ -584,7 +625,7 @@ fn shortest_cycle<'tcx>(
 }
 
 /// Walk up `_match_k` / `_block_k` / `_struct_k` ownership to the enclosing
-/// top-level `zfn` / `zfn as Sig` module `DefId`.
+/// top-level `zfn` module `DefId`.
 fn top_level_owner<'tcx>(prog: &Program<'tcx>, mut node: DefId) -> DefId {
     loop {
         if let Some(zfn) = prog.functions.get(&node) {

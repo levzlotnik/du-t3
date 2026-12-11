@@ -1,8 +1,8 @@
-//! A `zfn` `where AssertEq<...>` precondition is checked at the call site:
-//! `AddOneId` requires `Add::Call<N, One> == N`, which is false for `One`, so
-//! the call fails with `E0277`.
-//! EXPECT_ERROR: E0277
-//! EXPECT_SUBSTRING: AssertEq
+//! A `zfn` `where ...: IsDefEq<...>` precondition is checked at the call site:
+//! `AddOneId` requires `Add::Call<N, One>: IsDefEq<N>`, which is false for
+//! `One`, so the call fails with `E0271`.
+//! EXPECT_ERROR: E0271
+//! EXPECT_SUBSTRING: IsDefEq
 
 du_t3::setup!();
 use du_t3_corpus::*;

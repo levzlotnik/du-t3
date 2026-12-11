@@ -29,11 +29,12 @@ fn display_fn_name<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, zfn: &ZfnDef<'
 }
 
 /// Infer the DTT `AsType` of `rhs` in `param_env` by normalizing
-/// `<rhs as du_t3::InferType>::Type`. Returns `Some(ty)` if it normalized cleanly
-/// to a non-projection concrete/param type (never triggers recursive
-/// `CanCall` overflow because `Domain::Out` carries `AsTrait` →
-/// `TypeCheck<AsType>` in
-/// `param_env`!).
+/// `<rhs as du_t3::InferType>::Type`, falling back to
+/// `<<rhs as du_t3::InferType>::Type as du_t3::Eval>::Out` when `rhs` carries
+/// `TypeCheck<T>` (which constrains `InferType::Type: IsDefEq<T>`, equating
+/// `Eval::Out` rather than `InferType::Type` itself). Never triggers recursive
+/// `CanCall` overflow because `CanCall::Out` carries `AsTrait` →
+/// `TypeCheck<AsType>` in `param_env`.
 fn infer_dtt_type<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -46,10 +47,19 @@ fn infer_dtt_type<'tcx>(
         .1;
     let proj = compat::new_projection(tcx, type_assoc, rhs);
     let norm = compat::normalize_ty(tcx, param_env, proj);
-    if norm == proj || compat::as_projection(norm).is_some() {
+    if norm != proj && compat::as_projection(norm).is_none() {
+        return Some(norm);
+    }
+    let eval_out = compat::assoc_items(tcx, prog.kernel.eval_trait)
+        .into_iter()
+        .find(|(n, _, _)| n.as_str() == "Out")?
+        .1;
+    let eval_proj = compat::new_projection(tcx, eval_out, norm);
+    let eval_norm = compat::normalize_ty(tcx, param_env, eval_proj);
+    if eval_norm == eval_proj || compat::as_projection(eval_norm).is_some() {
         None
     } else {
-        Some(norm)
+        Some(eval_norm)
     }
 }
 
@@ -126,13 +136,25 @@ fn check_rhs_against_bound<'tcx>(
             if found_ty == exp_norm {
                 return BoundCheck::Ok;
             }
-            let exp_is_rigid = matches!(exp_norm.kind(), TyKind::Adt(..) | TyKind::Param(_));
-            let found_is_rigid = matches!(found_ty.kind(), TyKind::Adt(..) | TyKind::Param(_));
-            if exp_is_rigid && found_is_rigid {
-                return BoundCheck::DttTypeMismatch {
-                    expected_bound: format_bound(tcx, bound_tr),
-                    found_type: compat::format_dtt_ty(tcx, found_ty),
-                };
+            if !ty_has_alias(found_ty) {
+                let exp_is_rigid = matches!(exp_norm.kind(), TyKind::Adt(..) | TyKind::Param(_));
+                let found_is_rigid =
+                    matches!(found_ty.kind(), TyKind::Adt(..) | TyKind::Param(_));
+                if exp_is_rigid && found_is_rigid {
+                    return BoundCheck::DttTypeMismatch {
+                        expected_bound: format_bound(tcx, bound_tr),
+                        found_type: compat::format_dtt_ty(tcx, found_ty),
+                    };
+                }
+            } else if let (TyKind::Adt(exp_adt, _), TyKind::Adt(found_adt, _)) =
+                (exp_norm.kind(), found_ty.kind())
+            {
+                if exp_adt.did() != found_adt.did() {
+                    return BoundCheck::DttTypeMismatch {
+                        expected_bound: format_bound(tcx, bound_tr),
+                        found_type: compat::format_dtt_ty(tcx, found_ty),
+                    };
+                }
             }
         }
     }
@@ -313,18 +335,18 @@ fn in_tree<'tcx>(prog: &Program<'tcx>, mut node: DefId, root: DefId) -> bool {
 }
 
 /// Every impl that can carry a delegation obligation to a child match of
-/// `root`: body computations, arm computations, blocks, and literals.
+/// `root`: body evaluations, arm evaluations, blocks, and literals.
 fn tree_impls<'tcx>(prog: &Program<'tcx>, root: DefId) -> Vec<rustc_hir::def_id::LocalDefId> {
     let mut out = Vec::new();
     for (&fn_id, zfn) in &prog.functions {
         if !in_tree(prog, fn_id, root) {
             continue;
         }
-        if let Some(im) = zfn.impl_compute {
+        if let Some(im) = zfn.eval_impl {
             out.push(im);
         }
         for arm in &zfn.arms {
-            if let Some(im) = arm.impl_compute_impl {
+            if let Some(im) = arm.eval_impl {
                 out.push(im);
             }
         }
@@ -494,7 +516,8 @@ fn check_struct_lits<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagS
     }
 }
 
-/// Check 9 — `zfn` arm / body return RHSs (`type _Ret = Rhs;`).
+/// Check 9 — `zfn` arm / direct-body return RHSs (`type _Ret = Rhs;` on
+/// `_ReturnCheck` and `type Result = Rhs;` on `_match_k::ArmCheck`).
 fn check_clause_returns<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     for &fn_id in &prog.local_fn_order {
         let Some(zfn) = prog.functions.get(&fn_id) else {
@@ -502,15 +525,19 @@ fn check_clause_returns<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
         };
         let fn_name = display_fn_name(tcx, prog, zfn);
 
-        let mut compute_impls: Vec<rustc_hir::def_id::LocalDefId> = Vec::new();
-        if let Some(im) = zfn.impl_compute {
-            compute_impls.push(im);
+        let mut return_impls: Vec<(rustc_hir::def_id::LocalDefId, &str)> = Vec::new();
+        if let Some(im) = zfn.return_check_impl {
+            return_impls.push((im, "_Ret"));
         }
-        compute_impls.extend(zfn.arms.iter().filter_map(|arm| arm.impl_compute_impl));
+        for arm in &zfn.arms {
+            if let Some(im) = arm.arm_check_impl {
+                return_impls.push((im, "Result"));
+            }
+        }
 
-        for impl_local in compute_impls {
+        for (impl_local, assoc_name) in return_impls {
             let impl_did = impl_local.to_def_id();
-            let Some((_, out_ty, out_span)) = compat::impl_assoc_type(tcx, impl_did, "_Ret")
+            let Some((_, out_ty, out_span)) = compat::impl_assoc_type(tcx, impl_did, assoc_name)
             else {
                 continue;
             };
@@ -525,7 +552,7 @@ fn check_clause_returns<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
             let impl_tr = compat::impl_trait_ref(tcx, impl_did);
             let Some(out_assoc) = compat::assoc_items(tcx, impl_tr.def_id)
                 .into_iter()
-                .find(|(n, _, _)| n.as_str() == "_Ret")
+                .find(|(n, _, _)| n.as_str() == assoc_name)
                 .map(|(_, d, _)| d)
             else {
                 continue;

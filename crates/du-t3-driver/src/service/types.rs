@@ -76,14 +76,14 @@ pub struct DeclZfnSummary {
     pub span: Option<SpanInfo>,
 }
 
-/// One discovered `zfn` or `zfn as Sig`.
+/// One discovered `zfn`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ZfnSummary {
     /// Fully qualified function name.
     pub name: String,
-    /// `"zfn"` for a standalone function, `"zfn_as"` for a signature instance.
+    /// `"zfn"` for a standalone clause-function.
     pub kind: String,
-    /// The signature domain name for a `zfn as Sig`.
+    /// Reserved signature name (unused since ad-hoc attachments replaced `zfn as Sig`).
     pub sig_name: Option<String>,
     /// Declared parameters.
     pub params: Vec<String>,
@@ -108,7 +108,7 @@ pub struct ProgramSummary {
     pub zstructs: Vec<ZstructSummary>,
     /// Discovered `decl zfn` signatures.
     pub decl_zfns: Vec<DeclZfnSummary>,
-    /// Discovered `zfn` and `zfn as Sig` functions.
+    /// Discovered `zfn` clause-functions.
     pub zfns: Vec<ZfnSummary>,
 }
 

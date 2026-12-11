@@ -6,12 +6,12 @@
 //! `TOrdering` (`IsLess`, `IsEqual`, `IsGreater`, `Reverse`), `TNat` (`lit!`,
 //! `Add`, `Mul`, `Sub`, `Pred`, `Cmp`, `EqNat`, `Lt`, `Le`, `Min`, `Max`),
 //! `TFin` (`lit!`), `TOption` (`IsSome`, `Map`, `UnwrapOr`), `TResult` (`IsOk`,
-//! `Map`, `MapErr`), and `TPair` (`Swap`) is checked with `AssertEq` through
+//! `Map`, `MapErr`), and `TPair` (`Swap`) is checked with `IsDefEq` through
 //! `du_t3::std::...`. The `Map` operations take their function at the shared
-//! `TFn` signature, authored directly via `zfn as TFn<A, B>` inside
-//! `du_t3::program!`. Pairs
-//! are compared through their projections: two `zstruct` terms built from
-//! different witnesses are distinct types even when their fields agree.
+//! `TFn` signature, authored via ad-hoc `impl ... as TFn` attachments inside
+//! `du_t3::program!`. Pairs are compared through their projections: two
+//! `zstruct` terms built from different witnesses are distinct types even when
+//! their fields agree.
 
 du_t3::setup!();
 
@@ -40,51 +40,52 @@ type SndOf<P> = TPair::Snd<TNat::AsType, TNat::AsType, P>;
 
 du_t3::program! {
     /// A `TFn<TNat, TNat>` term doubling its argument.
-    zfn as TFn<TNat::AsType, TNat::AsType> Double<X: TypeCheck<TNat::AsType>>: TypeCheck<TNat::AsType>
-    where
-        X: TNat::AsTrait,
-    {
+    zfn Double<X: TNat::AsTrait>: TNat::AsTrait {
         TNat::Add::Call<X, X>
     }
+    impl<X: TypeCheck<TNat::AsType>> Double<X> as TFn<A = TNat::AsType, B = TNat::AsType>(X)
+    where
+        X: TNat::AsTrait;
 
     /// A `TFn<TNat, TNat>` term taking the successor of its argument.
-    zfn as TFn<TNat::AsType, TNat::AsType> Succ<X: TypeCheck<TNat::AsType>>: TypeCheck<TNat::AsType>
-    where
-        X: TNat::AsTrait,
-    {
+    zfn Succ<X: TNat::AsTrait>: TNat::AsTrait {
         TNat::Succ<X>
     }
+    impl<X: TypeCheck<TNat::AsType>> Succ<X> as TFn<A = TNat::AsType, B = TNat::AsType>(X)
+    where
+        X: TNat::AsTrait;
 
     /// A `TFn<TNat, TBool>` term telling whether its argument is `Zero`.
-    zfn as TFn<TNat::AsType, TBool::AsType> IsZero<X: TypeCheck<TNat::AsType>>: TypeCheck<TBool::AsType>
-    where
-        X: TNat::AsTrait,
-    {
+    zfn IsZero<X: TNat::AsTrait>: TBool::AsTrait {
         TNat::EqNat::Call<X, TNat::Zero>
     }
+    impl<X: TypeCheck<TNat::AsType>> IsZero<X> as TFn<A = TNat::AsType, B = TBool::AsType>(X)
+    where
+        X: TNat::AsTrait;
 
     /// A `TFn<TBool, TBool>` term negating its argument.
-    zfn as TFn<TBool::AsType, TBool::AsType> Negate<X: TypeCheck<TBool::AsType>>: TypeCheck<TBool::AsType>
-    where
-        X: TBool::AsTrait,
-    {
+    zfn Negate<X: TBool::AsTrait>: TBool::AsTrait {
         TBool::Not::Call<X>
     }
+    impl<X: TypeCheck<TBool::AsType>> Negate<X> as TFn<A = TBool::AsType, B = TBool::AsType>(X)
+    where
+        X: TBool::AsTrait;
 
     /// A `TFn<TBool, TNat>` term mapping any Boolean to `Zero`.
-    zfn as TFn<TBool::AsType, TNat::AsType> ToZero<X: TypeCheck<TBool::AsType>>: TypeCheck<TNat::AsType> {
+    zfn ToZero<X: TypeCheck<TBool::AsType>>: TypeCheck<TNat::AsType> {
         TNat::Zero
     }
+    impl<X: TypeCheck<TBool::AsType>> ToZero<X> as TFn<A = TBool::AsType, B = TNat::AsType>(X);
 }
 
-type DoubleFn = Double::AsTerm;
-type SuccFn = Succ::AsTerm;
-type IsZeroFn = IsZero::AsTerm;
-type NegateFn = Negate::AsTerm;
-type ToZeroFn = ToZero::AsTerm;
+type DoubleFn = TFn::Lambda<TNat::AsType, TNat::AsType, Double::AsTerm>;
+type SuccFn = TFn::Lambda<TNat::AsType, TNat::AsType, Succ::AsTerm>;
+type IsZeroFn = TFn::Lambda<TNat::AsType, TBool::AsType, IsZero::AsTerm>;
+type NegateFn = TFn::Lambda<TBool::AsType, TBool::AsType, Negate::AsTerm>;
+type ToZeroFn = TFn::Lambda<TBool::AsType, TNat::AsType, ToZero::AsTerm>;
 
 /// Definitional equality assertion.
-fn assert_defeq<L: AssertEq<R>, R>() {}
+fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 
 #[test]
 fn nat_literals() {
@@ -129,7 +130,9 @@ fn nat_arithmetic() {
     assert_defeq::<TNat::Max::Call<Zero, Zero>, Zero>();
 
     /// `Zero` is a left identity of addition, for every natural number.
-    fn add_zero_left<A: TNat::AsTrait>() where TNat::Add::Call<Zero, A>: AssertEq<A> {}
+    fn add_zero_left<A: TNat::AsTrait>() {
+        assert_defeq::<TNat::Add::Call<Zero, A>, A>();
+    }
     add_zero_left::<Three>();
 }
 
@@ -305,7 +308,7 @@ fn option_operations() {
     /// Mapping a function over `None` is `None`, for every element type.
     fn map_none_is_none<T: Type, U: Type, F: TFn::AsTrait<T, U>>()
     where
-        TOption::Map::Call<T, U, F, TOption::None<T>>: AssertEq<TOption::None<U>>,
+        TOption::Map::Call<T, U, F, TOption::None<T>>: IsDefEq<TOption::None<U>>,
     {
     }
     map_none_is_none::<TNat::AsType, TBool::AsType, IsZeroFn>();

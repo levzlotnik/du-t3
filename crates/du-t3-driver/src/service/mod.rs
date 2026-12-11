@@ -8,6 +8,7 @@
 //! fresh analysis automatically.
 
 mod context;
+mod extract;
 mod query;
 mod types;
 

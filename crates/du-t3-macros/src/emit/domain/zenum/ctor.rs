@@ -4,13 +4,13 @@
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{quote, quote_spanned};
 
-use crate::analyze::{rewrite_self, CtorView};
+use crate::analyze::{CtorView, rewrite_self};
 use crate::emit::render::{decls_with_lifetimes, impl_head, life_names, life_phantoms, phantom_tuple};
 use crate::syntax::{Ctor, Zenum};
 use crate::tokens::app;
 
 /// Emit one constructor's introduction items (`struct`, `Sealed`, `Gate`,
-/// `IsDttTerm`, `InferType`).
+/// `IsDttTerm`, `Expr`, `Eval`, `InferType`).
 pub fn emit_intro_ctor(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
     let dom = z.name.to_string();
     let cname = &c.name;
@@ -55,6 +55,16 @@ pub fn emit_intro_ctor(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
 
         #[doc = #term_doc]
         #head Dtt::IsDttTerm<Dtt::MetaKind::Zenum> for #applied {}
+
+        #[doc = "The constructor is an expression."]
+        #head Dtt::Expr for #applied {
+            type Kind = Dtt::ExprKind::ZenumCtor;
+        }
+
+        #[doc = "The constructor is already in normal form."]
+        #head Dtt::Eval for #applied {
+            type Out = Self;
+        }
 
         #[doc = #infer_doc]
         #head InferType for #applied {

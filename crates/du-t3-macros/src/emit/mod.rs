@@ -1,5 +1,6 @@
 //! Token emission from the surface AST / IR to the uniform DTT Rust ABI.
 
+mod attach;
 mod attached;
 pub mod cascade;
 mod domain;
@@ -11,7 +12,7 @@ pub mod render;
 use proc_macro2::{Ident, TokenStream};
 
 use crate::ir::DomainIndexTable;
-use crate::lower::{build_domain_index_table, lower_pi, lower_zfn};
+use crate::lower::{build_domain_index_table, lower_attach, lower_pi, lower_zfn};
 use crate::syntax::{Item, Param};
 
 /// Expand every parsed surface item into Rust module tokens. An empty item
@@ -43,7 +44,7 @@ pub fn expand(items: &[Item]) -> TokenStream {
                 Err(e) => out.extend(e.into_compile_error()),
             },
             Item::Zfn(f) => match lower_zfn(f, &domain_table) {
-                Ok(lowered) => out.extend(cascade::emit_lowered_zfn(&lowered)),
+                Ok(spec) => out.extend(cascade::emit_zfn(&spec)),
                 Err(e) => out.extend(e.into_compile_error()),
             },
             Item::Impl(block) => {
@@ -51,6 +52,10 @@ pub fn expand(items: &[Item]) -> TokenStream {
                     out.extend(attached::unknown_target(&block.target));
                 }
             }
+            Item::Attach(a) => match lower_attach(a) {
+                Ok(spec) => out.extend(attach::emit_attach(&spec)),
+                Err(e) => out.extend(e.into_compile_error()),
+            },
         }
     }
     out

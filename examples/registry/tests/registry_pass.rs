@@ -7,7 +7,7 @@ use du_t3::std::*;
 use du_t3_example_registry::*;
 
 /// Definitional equality assertion helper.
-fn assert_defeq<L: AssertEq<R>, R>() {}
+fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 
 type IdAt0 = TVec::Index::Call<ColSpec::AsType, FourColumnSchema, TFin::lit!(0 below 4)>;
 type ScoreAt1 = TVec::Index::Call<ColSpec::AsType, FourColumnSchema, TFin::lit!(1 below 4)>;

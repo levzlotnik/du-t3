@@ -6,7 +6,7 @@
 //! requires the explicit form `match V as Vec::AsTrait<T, N: Nat::AsTrait =
 //! Nat::Succ<K>>`).
 //! EXPECT_ERROR: E0277
-//! EXPECT_SUBSTRING: Motive::N
+//! EXPECT_SUBSTRING: Nat::AsTrait
 
 du_t3::setup!();
 use du_t3_corpus::*;

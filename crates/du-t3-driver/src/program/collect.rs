@@ -12,11 +12,11 @@ use rustc_span::Symbol;
 
 use crate::compat;
 
+use super::Program;
 use super::types::{
     ArmDef, ComputeBlockDef, CtorDef, DeclZfnDef, Domain, DuplicateArm, GateImpl, InferImpl,
     KernelDefs, StructItemDef, StructLitDef, ZenumDef, ZfnDef, ZfnKind, ZstructDef,
 };
-use super::Program;
 
 /// Parsed key-value fields from `pub const __DTT_META: &str = "k1=v1;k2=v2"`.
 #[derive(Default, Debug)]
@@ -54,7 +54,7 @@ pub(super) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Program<'tcx>> 
     let mut iface_to_domain: HashMap<DefId, DefId> = HashMap::new();
     let mut ctor_to_domain: HashMap<DefId, (DefId, usize)> = HashMap::new();
 
-    let mut top_zfn_mods: Vec<(DefId, bool)> = Vec::new();
+    let mut top_zfn_mods: Vec<DefId> = Vec::new();
 
     let mut infer_type_impls = Vec::new();
     let mut ctor_infer_map: HashMap<DefId, DefId> = HashMap::new();
@@ -136,14 +136,7 @@ pub(super) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Program<'tcx>> 
         } else if kind_did == kernel.kind_zfn {
             let fn_mod = tcx.parent(self_did);
             if tcx.def_kind(fn_mod) == DefKind::Mod {
-                let is_as_sig = if fn_mod.is_local() {
-                    compat::read_local_meta_const(tcx, fn_mod)
-                        .map(|s| MetaMap::parse(&s).get("kind") == Some("zfn_as"))
-                        .unwrap_or(false)
-                } else {
-                    compat::find_child(tcx, fn_mod, "AsTerm").is_some()
-                };
-                top_zfn_mods.push((fn_mod, is_as_sig));
+                top_zfn_mods.push(fn_mod);
             }
         }
     }
@@ -151,13 +144,14 @@ pub(super) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Program<'tcx>> 
     let mut functions: HashMap<DefId, ZfnDef<'tcx>> = HashMap::new();
     let mut local_fn_order: Vec<DefId> = Vec::new();
 
-    top_zfn_mods.sort_by_key(|(did, _)| (did.is_local(), tcx.def_span(*did).lo()));
+    top_zfn_mods.sort_by_key(|did| (did.is_local(), tcx.def_span(*did).lo()));
+    top_zfn_mods.dedup();
 
-    for (fn_mod, is_as_sig) in top_zfn_mods {
+    for fn_mod in top_zfn_mods {
         collect_zfn_tree(
             tcx,
+            &kernel,
             fn_mod,
-            is_as_sig,
             None,
             fn_mod,
             &iface_to_domain,
@@ -205,14 +199,16 @@ pub(super) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Program<'tcx>> 
 /// lives in `du_t3_core`; the `du_t3` facade re-exports every kernel item, so
 /// it serves as a fallback for compilations that link only the facade.
 fn discover_kernel(tcx: TyCtxt<'_>) -> Option<KernelDefs> {
-    let kernel_crate = compat::find_crate(tcx, "du_t3_core")
-        .or_else(|| compat::find_crate(tcx, "du_t3"))?;
+    let kernel_crate =
+        compat::find_crate(tcx, "du_t3_core").or_else(|| compat::find_crate(tcx, "du_t3"))?;
     let root = kernel_crate.as_def_id();
 
+    let expr_trait = compat::find_child(tcx, root, "Expr")?.0;
+    let eval_trait = compat::find_child(tcx, root, "Eval")?.0;
+    let is_def_eq = compat::find_child(tcx, root, "IsDefEq")?.0;
     let type_trait = compat::find_child(tcx, root, "Type")?.0;
     let infer_type = compat::find_child(tcx, root, "InferType")?.0;
     let type_check = compat::find_child(tcx, root, "TypeCheck")?.0;
-    let assert_eq = compat::find_child(tcx, root, "AssertEq")?.0;
 
     let meta_mod = compat::find_child_mod(tcx, root, "Dtt")?;
     let is_dtt = compat::find_child(tcx, meta_mod, "IsDtt")?.0;
@@ -225,18 +221,45 @@ fn discover_kernel(tcx: TyCtxt<'_>) -> Option<KernelDefs> {
     let kind_decl_zfn = compat::find_child(tcx, mk_intro, "DeclZfn")?.0;
     let kind_zfn = compat::find_child(tcx, mk_intro, "Zfn")?.0;
 
+    let expr_kind_mod = compat::find_child_mod(tcx, meta_mod, "ExprKind")?;
+    let ek_intro = compat::find_child_mod(tcx, expr_kind_mod, "intro")?;
+    let expr_kind_zenum = compat::find_child(tcx, ek_intro, "Zenum")?.0;
+    let expr_kind_zenum_ctor = compat::find_child(tcx, ek_intro, "ZenumCtor")?.0;
+    let expr_kind_zstruct = compat::find_child(tcx, ek_intro, "Zstruct")?.0;
+    let expr_kind_zstruct_data = compat::find_child(tcx, ek_intro, "ZstructData")?.0;
+    let expr_kind_pi = compat::find_child(tcx, ek_intro, "Pi")?.0;
+    let expr_kind_pi_lambda = compat::find_child(tcx, ek_intro, "PiLambda")?.0;
+    let expr_kind_pi_app = compat::find_child(tcx, ek_intro, "PiApp")?.0;
+    let expr_kind_zfn = compat::find_child(tcx, ek_intro, "Zfn")?.0;
+    let expr_kind_zfn_app = compat::find_child(tcx, ek_intro, "ZfnApp")?.0;
+    let expr_kind_match_arm = compat::find_child(tcx, ek_intro, "MatchArm")?.0;
+    let expr_kind_hole = compat::find_child(tcx, ek_intro, "Hole")?.0;
+
     Some(KernelDefs {
         kernel_crate,
+        expr_trait,
+        eval_trait,
+        is_def_eq,
         type_trait,
         infer_type,
         type_check,
-        assert_eq,
         is_dtt,
         is_dtt_term,
         kind_zenum,
         kind_zstruct,
         kind_decl_zfn,
         kind_zfn,
+        expr_kind_zenum,
+        expr_kind_zenum_ctor,
+        expr_kind_zstruct,
+        expr_kind_zstruct_data,
+        expr_kind_pi,
+        expr_kind_pi_lambda,
+        expr_kind_pi_app,
+        expr_kind_zfn,
+        expr_kind_zfn_app,
+        expr_kind_match_arm,
+        expr_kind_hole,
     })
 }
 
@@ -361,14 +384,15 @@ fn collect_decl_zfn(tcx: TyCtxt<'_>, as_type: DefId) -> Option<DeclZfnDef> {
     let iface = compat::find_child(tcx, intro_mod, "Interface")?.0;
     let lambda = compat::find_child(tcx, intro_mod, "Lambda")?.0;
     let input_trait = compat::find_child(tcx, mod_id, "Input").map(|(d, _)| d);
-    let domain_trait = compat::find_child(tcx, mod_id, "Domain").map(|(d, _)| d);
-    let out_assoc = domain_trait.and_then(|dom| {
-        compat::assoc_items(tcx, dom)
+    let return_check = compat::find_child(tcx, mod_id, "ReturnCheck").map(|(d, _)| d);
+    let can_call = compat::find_child(tcx, mod_id, "CanCall").map(|(d, _)| d);
+    let out_assoc = can_call.and_then(|cc| {
+        compat::assoc_items(tcx, cc)
             .into_iter()
             .find(|(n, _, _)| n.as_str() == "Out")
             .map(|(_, d, _)| d)
     });
-    let apply_alias = compat::find_child(tcx, mod_id, "Apply").map(|(d, _)| d);
+    let call_alias = compat::find_child(tcx, mod_id, "Call").map(|(d, _)| d);
 
     Some(DeclZfnDef {
         mod_id,
@@ -382,19 +406,20 @@ fn collect_decl_zfn(tcx: TyCtxt<'_>, as_type: DefId) -> Option<DeclZfnDef> {
         iface,
         lambda,
         input_trait,
-        domain_trait,
+        return_check,
+        can_call,
         out_assoc,
-        apply_alias,
+        call_alias,
     })
 }
 
-/// Recursively collect a `zfn` / `zfn as Sig` module and, for local modules,
+/// Recursively collect a standalone `zfn` module and, for local modules,
 /// its compute arms, `_block_k`, `_struct_k`, and nested `_match_k` children.
 #[allow(clippy::too_many_arguments)]
 fn collect_zfn_tree<'tcx>(
     tcx: TyCtxt<'tcx>,
+    kernel: &KernelDefs,
     mod_id: DefId,
-    is_as_sig: bool,
     nested_parent: Option<(DefId, DefId, bool, String)>,
     root_fn: DefId,
     iface_to_domain: &HashMap<DefId, DefId>,
@@ -420,17 +445,16 @@ fn collect_zfn_tree<'tcx>(
         .map(Symbol::intern)
         .collect();
 
-    let mut sig_mod: Option<DefId> = None;
-    let mut witness = None;
-    let mut input_args = None;
+    let mut app_struct = compat::find_child(tcx, mod_id, "App").map(|(d, _)| d);
     let mut input_trait = compat::find_child(tcx, mod_id, "Input").map(|(d, _)| d);
-    let mut impl_compute = None;
-    let mut domain_trait = compat::find_child(tcx, mod_id, "Domain").map(|(d, _)| d);
-    let mut can_call = None;
+    let mut eval_impl = None;
+    let mut return_check_impl = None;
+    let mut arm_check_trait = compat::find_child(tcx, mod_id, "ArmCheck").map(|(d, _)| d);
+    let mut can_call = compat::find_child(tcx, mod_id, "CanCall").map(|(d, _)| d);
     let mut matcher_impl = None;
     let mut arm_input_impls: HashMap<DefId, Vec<LocalDefId>> = HashMap::new();
-    let mut arm_compute_impls: HashMap<DefId, LocalDefId> = HashMap::new();
-    let mut arm_domain_impls: HashMap<DefId, LocalDefId> = HashMap::new();
+    let mut arm_eval_impls: HashMap<DefId, Vec<LocalDefId>> = HashMap::new();
+    let mut arm_check_impls: HashMap<DefId, LocalDefId> = HashMap::new();
     let mut arm_infer_impls: HashMap<DefId, DefId> = HashMap::new();
     let mut blocks = Vec::new();
     let mut struct_lits = Vec::new();
@@ -445,6 +469,12 @@ fn collect_zfn_tree<'tcx>(
             let tr_did = trait_ref.def_id;
             let tr_name = tcx.item_name(tr_did);
             let self_ty = trait_ref.self_ty();
+
+            if tr_name.as_str() == "CanCall" && tcx.parent(tr_did) == mod_id {
+                can_call = Some(tr_did);
+                continue;
+            }
+
             let TyKind::Adt(self_adt, _) = self_ty.kind() else {
                 continue;
             };
@@ -452,47 +482,45 @@ fn collect_zfn_tree<'tcx>(
             let self_parent = tcx.parent(self_did);
             let self_name = tcx.item_name(self_did);
 
-            if is_as_sig && tr_name.as_str() == "Interface" && self_parent == mod_id {
-                if self_name.as_str() == "Witness" {
-                    witness = Some(self_did);
+            if tr_did == kernel.eval_trait && self_parent == mod_id {
+                if self_name.as_str() == "App" {
+                    app_struct = Some(self_did);
+                    eval_impl = Some(impl_local);
+                } else if self_name.as_str().starts_with("Arm") {
+                    arm_eval_impls
+                        .entry(self_did)
+                        .or_default()
+                        .push(impl_local);
                 }
-                if let Some(&dom_id) = iface_to_domain.get(&tr_did) {
-                    sig_mod = Some(dom_id);
-                }
+                continue;
+            }
+
+            if tr_did == kernel.infer_type
+                && self_parent == mod_id
+                && self_name.as_str().starts_with("Arm")
+            {
+                arm_infer_impls.insert(self_did, impl_local.to_def_id());
                 continue;
             }
 
             match tr_name.as_str() {
                 "Input" if self_parent == mod_id => {
-                    if self_name.as_str() == "InputArgs" {
-                        input_args = Some(self_did);
-                        input_trait = Some(tr_did);
-                    } else if self_name.as_str().starts_with("Arm") {
+                    input_trait = Some(tr_did);
+                    if self_name.as_str().starts_with("Arm") {
                         arm_input_impls
                             .entry(self_did)
                             .or_default()
                             .push(impl_local);
                     }
                 }
-                "ImplCompute" if self_parent == mod_id => {
-                    if self_name.as_str() == "InputArgs" {
-                        impl_compute = Some(impl_local);
-                    } else if self_name.as_str().starts_with("Arm") {
-                        arm_compute_impls.insert(self_did, impl_local);
-                    }
+                "_ReturnCheck" if self_parent == mod_id && self_name.as_str() == "App" => {
+                    return_check_impl = Some(impl_local);
                 }
-                "Domain" if self_parent == mod_id => {
-                    if self_name.as_str() == "InputArgs" {
-                        domain_trait = Some(tr_did);
-                    } else if self_name.as_str().starts_with("Arm") {
-                        arm_domain_impls.insert(self_did, impl_local);
-                    }
+                "ArmCheck" if self_parent == mod_id && self_name.as_str().starts_with("Arm") => {
+                    arm_check_trait = Some(tr_did);
+                    arm_check_impls.entry(self_did).or_insert(impl_local);
                 }
                 "Matcher" => matcher_impl = Some(impl_local),
-                "CanCall" => can_call = Some(tr_did),
-                "InferType" if self_name.as_str().starts_with("Arm") => {
-                    arm_infer_impls.insert(self_did, impl_local.to_def_id());
-                }
                 _ => {}
             }
         }
@@ -509,8 +537,8 @@ fn collect_zfn_tree<'tcx>(
                 child_matches.push(sub_def);
                 collect_zfn_tree(
                     tcx,
+                    kernel,
                     sub_def,
-                    false,
                     Some((root_fn, mod_id, child_expr, scrut_text)),
                     root_fn,
                     iface_to_domain,
@@ -523,6 +551,7 @@ fn collect_zfn_tree<'tcx>(
                 }
                 collect_descendants(
                     tcx,
+                    kernel,
                     sub_local,
                     root_fn,
                     iface_to_domain,
@@ -537,6 +566,7 @@ fn collect_zfn_tree<'tcx>(
                 }
                 collect_descendants(
                     tcx,
+                    kernel,
                     sub_local,
                     root_fn,
                     iface_to_domain,
@@ -549,8 +579,8 @@ fn collect_zfn_tree<'tcx>(
         }
     }
 
-    let out_assoc = domain_trait.and_then(|dom| {
-        compat::assoc_items(tcx, dom)
+    let out_assoc = can_call.and_then(|cc| {
+        compat::assoc_items(tcx, cc)
             .into_iter()
             .find(|(n, _, _)| n.as_str() == "Out")
             .map(|(_, d, _)| d)
@@ -588,12 +618,26 @@ fn collect_zfn_tree<'tcx>(
             let Some(&first_input) = inputs.first() else {
                 continue;
             };
-            for dup in inputs.iter().skip(1) {
-                duplicate_arms.push(DuplicateArm {
-                    name: ctor_name,
-                    first_span: tcx.def_span(first_input),
-                    span: tcx.def_span(*dup),
-                });
+            let evals = arm_eval_impls
+                .get(&arm_struct)
+                .map(|v| v.as_slice())
+                .unwrap_or(&[]);
+            if let Some(&first_eval) = evals.first() {
+                for dup in evals.iter().skip(1) {
+                    duplicate_arms.push(DuplicateArm {
+                        name: ctor_name,
+                        first_span: tcx.def_span(first_eval),
+                        span: tcx.def_span(*dup),
+                    });
+                }
+            } else {
+                for dup in inputs.iter().skip(1) {
+                    duplicate_arms.push(DuplicateArm {
+                        name: ctor_name,
+                        first_span: tcx.def_span(first_input),
+                        span: tcx.def_span(*dup),
+                    });
+                }
             }
             let scrut_ty = if scrut_name.is_empty() {
                 None
@@ -607,8 +651,8 @@ fn collect_zfn_tree<'tcx>(
                 span: tcx.def_span(first_input),
                 scrut_ty,
                 input_impl: first_input,
-                impl_compute_impl: arm_compute_impls.get(&arm_struct).copied(),
-                domain_impl: arm_domain_impls.get(&arm_struct).copied(),
+                eval_impl: evals.first().copied(),
+                arm_check_impl: arm_check_impls.get(&arm_struct).copied(),
                 infer_impl: arm_infer_impls.get(&arm_struct).copied(),
             });
         }
@@ -649,7 +693,6 @@ fn collect_zfn_tree<'tcx>(
             },
             Some(owner),
         ),
-        None if is_as_sig => (ZfnKind::ImplOf { sig_mod }, None),
         None => (ZfnKind::Standalone, None),
     };
 
@@ -670,14 +713,14 @@ fn collect_zfn_tree<'tcx>(
             own_scrut_slot,
             scrut_dom,
             match_atbs,
-            input_args,
+            app_struct,
             input_trait,
-            impl_compute,
-            domain_trait,
-            out_assoc,
+            eval_impl,
+            return_check_impl,
+            arm_check_trait,
             can_call,
+            out_assoc,
             call_alias,
-            witness,
             arms,
             duplicate_arms,
             matcher_impl,
@@ -694,6 +737,7 @@ fn collect_zfn_tree<'tcx>(
 #[allow(clippy::too_many_arguments)]
 fn collect_descendants<'tcx>(
     tcx: TyCtxt<'tcx>,
+    kernel: &KernelDefs,
     mod_local: LocalDefId,
     root_fn: DefId,
     iface_to_domain: &HashMap<DefId, DefId>,
@@ -714,8 +758,8 @@ fn collect_descendants<'tcx>(
             let scrut_text = sub_meta.get("scrut").unwrap_or("").to_string();
             collect_zfn_tree(
                 tcx,
+                kernel,
                 sub_def,
-                false,
                 Some((root_fn, parent_def, child_expr, scrut_text)),
                 root_fn,
                 iface_to_domain,
@@ -728,6 +772,7 @@ fn collect_descendants<'tcx>(
             }
             collect_descendants(
                 tcx,
+                kernel,
                 sub_local,
                 root_fn,
                 iface_to_domain,
@@ -742,6 +787,7 @@ fn collect_descendants<'tcx>(
             }
             collect_descendants(
                 tcx,
+                kernel,
                 sub_local,
                 root_fn,
                 iface_to_domain,

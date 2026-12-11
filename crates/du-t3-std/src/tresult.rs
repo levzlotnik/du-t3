@@ -27,7 +27,7 @@ du_t3_macros::program! {
         zfn Map<U: Type, F: TFn::AsTrait<T, U>, Self>: TResult::AsTrait<U, E> {
             use TResult::intro::*;
             match Self {
-                Ok<T, E, Val: TypeCheck<T>> => Ok<U, E, TFn::Apply<T, U, F, Val>>,
+                Ok<T, E, Val: TypeCheck<T>> => Ok<U, E, TFn::Call<T, U, F, Val>>,
                 Err<T, E, ErrVal: TypeCheck<E>> => Err<U, E, ErrVal>,
             }
         }
@@ -37,7 +37,7 @@ du_t3_macros::program! {
             use TResult::intro::*;
             match Self {
                 Ok<T, E, Val: TypeCheck<T>> => Ok<T, F2, Val>,
-                Err<T, E, ErrVal: TypeCheck<E>> => Err<T, F2, TFn::Apply<E, F2, F, ErrVal>>,
+                Err<T, E, ErrVal: TypeCheck<E>> => Err<T, F2, TFn::Call<E, F2, F, ErrVal>>,
             }
         }
     }

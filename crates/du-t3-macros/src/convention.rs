@@ -3,15 +3,16 @@
 //! conceptually by `du-t3-macros` and `du-t3-driver`.
 
 /// Fixed trait, struct, and associated-type names of the uniform domain
-/// contract and clause-function ABI.
+/// contract and `Expr` / `Eval` clause-function ABI.
 pub mod names {
+    /// Kernel syntax trait.
+    pub const EXPR: &str = "Expr";
+    /// Kernel evaluation trait.
+    pub const EVAL: &str = "Eval";
     /// Kernel type sort bound.
     pub const TYPE: &str = "Type";
     /// Kernel checking judgement.
     pub const TYPE_CHECK: &str = "TypeCheck";
-    /// Kernel definitional-equality judgement (its subject is the first type
-    /// argument, so a bare `AssertEq<L, R>` predicate means `L: AssertEq<R>`).
-    pub const ASSERT_EQ: &str = "AssertEq";
 
     /// Construct discovery marker kind for `zstruct` (`Dtt::IsDtt<...>`).
     pub const KIND_ZSTRUCT: &str = "Zstruct";
@@ -33,35 +34,32 @@ pub mod names {
     /// Record / function-body interface trait (`{Dom}::Interface<...>`).
     pub const INTERFACE: &str = "Interface";
 
+    /// Unevaluated application expression struct (`{Fn}::App<...>`).
+    pub const APP: &str = "App";
+    /// Zero-generic term token struct (`{Fn}::AsTerm`).
+    pub const AS_TERM: &str = "AsTerm";
     /// Direct-call type alias (`Callee::Call<Args...>`).
     pub const CALL: &str = "Call";
-    /// Higher-order application alias (`Sig::Apply<TArgs..., F, TermArgs...>`).
-    pub const APPLY: &str = "Apply";
-
-    /// Input telescope trait (`pub trait Input`).
-    pub const INPUT: &str = "Input";
-    /// Input bundle struct (`pub struct InputArgs<...>`).
-    pub const INPUT_ARGS: &str = "InputArgs";
-    /// Positional input judgement (`pub trait InInput<...>: Input<...>`).
-    pub const IN_INPUT: &str = "InInput";
-    /// Internal computation trait (`pub trait ImplCompute: Input`).
-    pub const IMPL_COMPUTE: &str = "ImplCompute";
-    /// Public domain trait (`pub trait Domain: Input`).
-    pub const DOMAIN: &str = "Domain";
-    /// Positional domain judgement (`pub trait InDomain<...>: Domain<...>`).
-    pub const IN_DOMAIN: &str = "InDomain";
-    /// Call-side input carrier (`pub trait Carrier<...>`).
-    pub const CARRIER: &str = "Carrier";
     /// Public call judgement (`pub trait CanCall<...>`).
     pub const CAN_CALL: &str = "CanCall";
-    /// Interface witness struct inside `zfn as Sig` (`pub struct Witness;`).
-    pub const WITNESS: &str = "Witness";
-    /// Match-capture constant motive type former (`pub struct DomainAsType;`).
-    pub const DOMAIN_AS_TYPE: &str = "DomainAsType";
+
+    /// Input telescope trait (`pub trait Input` on `decl zfn` and `_match_k`).
+    pub const INPUT: &str = "Input";
+    /// Strictly 0-generic return-type check trait (`pub trait ReturnCheck` on `decl zfn`).
+    pub const RETURN_CHECK: &str = "ReturnCheck";
+    /// Application-matcher carrier type former on `decl zfn`.
+    pub const APPLY_AS_TYPE: &str = "ApplyAsType";
+    /// Application-matcher constant motive on `decl zfn`.
+    pub const APPLY_MOTIVE: &str = "ApplyMotive";
+    /// Eliminator-driven application matcher on `decl zfn`.
+    pub const APPLY_MATCHER: &str = "ApplyMatcher";
+
+    /// Match-capture constant motive type former (`pub struct MatchAsType;`).
+    pub const MATCH_AS_TYPE: &str = "MatchAsType";
+    /// Match-capture definition-time arm return-type check trait (`pub trait ArmCheck`).
+    pub const ARM_CHECK: &str = "ArmCheck";
     /// Arm record prefix inside `_match_k` (`pub struct Arm{Ctor}<...>`).
     pub const ARM_PREFIX: &str = "Arm";
-    /// Return-precondition pin prefix (`type __Pre0`, `type __Pre1`, ...).
-    pub const PRE_PREFIX: &str = "__Pre";
     /// Scope-forwarding alias (`use ... as __scope`).
     pub const SCOPE_ALIAS: &str = "__scope";
     /// Owning-function forwarding alias (`use ... as __fn`).
@@ -75,8 +73,6 @@ pub mod names {
     pub const SELF_PARAM: &str = "__Self";
     /// Prefix of the hidden name under which a `macro_rules!` attached inside
     /// `impl Dom { ... }` is defined: `__du_t3_<Dom>_<name>_<hash>`, re-imported
-    /// as `<name>`. A `pub` macro is `#[macro_export]`ed under this name (and
-    /// hoisted to the crate root with it), so macros of the same name attached
-    /// in different modules never collide there.
+    /// as `<name>`.
     pub const MACRO_EXPORT_PREFIX: &str = "__du_t3_";
 }

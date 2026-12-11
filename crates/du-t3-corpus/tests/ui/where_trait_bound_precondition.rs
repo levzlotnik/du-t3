@@ -9,5 +9,5 @@ pub struct NotClone;
 
 pub fn apply_without_clone() {
     fn force<T>() {}
-    force::<MkCloned::Apply<MkClonedImpl::AsTerm, NotClone>>();
+    force::<MkCloned::Call<MkCloned::Lambda<MkClonedImpl::AsTerm>, NotClone>>();
 }

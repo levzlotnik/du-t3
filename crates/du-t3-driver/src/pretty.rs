@@ -16,12 +16,9 @@
 //! - Closed `List` / `TList` and `Vec` / `TVec` chains become
 //!   `List::lit![T; ...]` / `TList::lit![T; ...]` and `Vec::lit![T; ...]` /
 //!   `TVec::lit![T; ...]`.
-//! - `<() as Fn::CanCall<...>>::Out` projections become `Fn::Call<...>`.
-//! - `<Fn::InputArgs<...> as Fn::Domain>::Out` projections become
-//!   `Fn::Call<...>`.
-//! - `<F::InputArgs<...> as Sig::Domain>::Out` projections become
-//!   `Sig::Apply<..., F, ...>` when the signature's type-argument count is
-//!   recoverable (`driver`-gated renderer).
+//! - `<() as Fn::CanCall<...>>::Out` projections become `Fn::Call<...>`
+//!   (uniform for both `zfn` and `decl zfn`).
+//! - `<Fn::App<...> as ...::Eval>::Out` projections become `Fn::Call<...>`.
 //! - `<V as Dom::HasElim<...>>::Idx` projections become `V::Idx`.
 
 const ABI_SEGMENTS: [&str; 4] = ["::intro::", "::formation::", "::elim::", "::conv::"];
@@ -182,10 +179,10 @@ fn split_trait_path<'a>(chars: &'a [char], name: &str) -> Option<(&'a [char], &'
     }
 }
 
-/// Split a self type ending in `...::InputArgs<...>` into its prefix and the
-/// input argument list.
-fn split_input_args(chars: &[char]) -> Option<(&[char], &[char])> {
-    let needle = "::InputArgs";
+/// Split a self type ending in `...::App<...>` into its prefix and the
+/// application argument list.
+fn split_app_args(chars: &[char]) -> Option<(&[char], &[char])> {
+    let needle = "::App";
     let idx = find_top_level(chars, needle)?;
     let open = idx + needle.chars().count();
     let path = &chars[..idx];
@@ -199,44 +196,13 @@ fn split_input_args(chars: &[char]) -> Option<(&[char], &[char])> {
     }
 }
 
-/// Render a direct call `Base::Call<args...>`.
+/// Render a direct or higher-order call `Base::Call<args...>`.
 fn render_call(base: &str, args: &str) -> String {
     if args.is_empty() {
         format!("{base}::Call")
     } else {
         format!("{base}::Call<{args}>")
     }
-}
-
-/// Fold `<F as Sig::AsTrait<TArgs...>>::InputArgs<Args...>` into
-/// `Sig::Apply<TArgs..., F, Args...>`.
-fn render_signature_apply(sig: &str, self_str: &str, args: &str) -> String {
-    let chars: Vec<char> = self_str.trim().chars().collect();
-    if chars.first() != Some(&'<') {
-        return render_call(&rewrite_projections(sig.chars().collect::<Vec<_>>().as_slice()), args);
-    }
-    let close = match matching_angle(&chars, 0) {
-        Some(c) if c + 1 == chars.len() => c,
-        _ => return format!("{sig}::Apply<{args}>"),
-    };
-    let inner = &chars[1..close];
-    let Some(as_idx) = find_top_level_as(inner) else {
-        return format!("{sig}::Apply<{args}>");
-    };
-    let f_str = rewrite_projections(&inner[..as_idx]);
-    let trait_chars: Vec<char> = inner[as_idx + 4..].to_vec();
-    let targs = split_trait_path(&trait_chars, "AsTrait")
-        .map(|(_, t)| rewrite_projections(t))
-        .unwrap_or_default();
-    let mut parts: Vec<String> = Vec::new();
-    if !targs.is_empty() {
-        parts.push(targs);
-    }
-    parts.push(f_str);
-    if !args.is_empty() {
-        parts.push(args.to_string());
-    }
-    format!("{sig}::Apply<{}>", parts.join(", "))
 }
 
 /// Recover the attached index name from a `<... as ...::HasElim<...>>::Name`
@@ -315,19 +281,12 @@ fn rewrite_one_projection(inner: &[char], after: &[char]) -> Option<(String, usi
             let args = rewrite_projections(args);
             return Some((render_call(&base, &args), assoc_len));
         }
-        if let Some((path, _)) = split_trait_path(&trait_str, "Domain") {
-            let sig = rewrite_projections(path);
-            let self_chars: Vec<char> = self_str.trim_end().chars().collect();
-            if let Some((base, args)) = split_input_args(&self_chars) {
-                let args = rewrite_projections(args);
-                if base.first() == Some(&'<') {
-                    let base_str: String = base.iter().collect();
-                    return Some((
-                        render_signature_apply(&sig, &base_str, &args),
-                        assoc_len,
-                    ));
-                }
+        let trait_s: String = trait_str.iter().collect();
+        if trait_s == "Eval" || trait_s.ends_with("::Eval") {
+            let self_chars: Vec<char> = self_str.trim().chars().collect();
+            if let Some((base, args)) = split_app_args(&self_chars) {
                 let base = rewrite_projections(base);
+                let args = rewrite_projections(args);
                 return Some((render_call(&base, &args), assoc_len));
             }
         }
@@ -446,8 +405,6 @@ pub fn pretty_dtt_string(raw: &str) -> String {
 mod driver {
     use rustc_hir::def_id::DefId;
     use rustc_middle::ty::{self, GenericArg, GenericArgKind, Ty, TyCtxt, TyKind};
-
-    use crate::compat;
 
     use super::{
         is_fin_prefix, is_list_prefix, is_nat_prefix, is_vec_prefix, pretty_dtt_string,
@@ -618,26 +575,7 @@ mod driver {
         }
     }
 
-    /// Count the non-lifetime type parameters declared by a signature
-    /// module's `AsType`, i.e. the signature's type-level telescope prefix.
-    fn signature_arg_count(tcx: TyCtxt<'_>, sig_mod: DefId) -> usize {
-        let as_type = compat::find_child(tcx, sig_mod, "AsType")
-            .map(|(id, _)| id)
-            .or_else(|| {
-                let formation = compat::find_child_mod(tcx, sig_mod, "formation")?;
-                compat::find_child(tcx, formation, "AsType").map(|(id, _)| id)
-            });
-        let Some(as_type) = as_type else {
-            return 0;
-        };
-        tcx.generics_of(as_type)
-            .own_params
-            .iter()
-            .filter(|p| !matches!(p.kind, ty::GenericParamDefKind::Lifetime))
-            .count()
-    }
-
-    /// Render a projection alias (`Call`, `Apply`, ATB index, or fallback).
+    /// Render a projection alias (`Call`, ATB index, or fallback).
     fn pretty_alias<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, alias: &ty::AliasTy<'tcx>) -> String {
         if let ty::AliasTyKind::Projection { def_id } = alias.kind {
             let assoc = tcx.item_name(def_id);
@@ -654,10 +592,10 @@ mod driver {
                 };
             }
 
-            if assoc.as_str() == "Out" && trait_name.as_deref() == Some("Domain") {
+            if assoc.as_str() == "Out" && trait_name.as_deref() == Some("Eval") {
                 let self_ty = alias.self_ty();
                 if let TyKind::Adt(self_adt, self_args) = self_ty.kind() {
-                    if tcx.item_name(self_adt.did()).as_str() == "InputArgs" {
+                    if tcx.item_name(self_adt.did()).as_str() == "App" {
                         let fn_path = clean_def_path(tcx, tcx.parent(self_adt.did()));
                         let rendered = render_args(tcx, self_args.as_slice());
                         return if rendered.is_empty() {
@@ -665,43 +603,6 @@ mod driver {
                         } else {
                             format!("{fn_path}::Call<{}>", rendered.join(", "))
                         };
-                    }
-                }
-                if let TyKind::Alias(_, inner) = self_ty.kind() {
-                    if let ty::AliasTyKind::Projection { def_id: input_assoc } = inner.kind {
-                        if tcx.item_name(input_assoc).as_str() == "InputArgs" {
-                            let as_trait = tcx.parent(input_assoc);
-                            let sig_mod = tcx.parent(as_trait);
-                            let sig_path = clean_def_path(tcx, sig_mod);
-                            let targ_count = signature_arg_count(tcx, sig_mod);
-                            let mut lifetimes = Vec::new();
-                            let mut type_args = Vec::new();
-                            let mut term_args = Vec::new();
-                            for (index, arg) in inner.args.iter().enumerate() {
-                                if index == 0 {
-                                    continue;
-                                }
-                                match arg.kind() {
-                                    GenericArgKind::Lifetime(lt) => {
-                                        if !lt.is_erased() {
-                                            lifetimes.push(lt.to_string());
-                                        }
-                                    }
-                                    GenericArgKind::Type(t) => {
-                                        if index <= targ_count {
-                                            type_args.push(pretty_ty(tcx, t));
-                                        } else {
-                                            term_args.push(pretty_ty(tcx, t));
-                                        }
-                                    }
-                                    GenericArgKind::Const(c) => term_args.push(c.to_string()),
-                                }
-                            }
-                            type_args.push(pretty_ty(tcx, inner.self_ty()));
-                            lifetimes.extend(type_args);
-                            lifetimes.extend(term_args);
-                            return format!("{sig_path}::Apply<{}>", lifetimes.join(", "));
-                        }
                     }
                 }
             }
@@ -866,28 +767,28 @@ mod tests {
     }
 
     #[test]
-    fn rewrites_domain_projections_to_calls() {
+    fn rewrites_eval_app_projections_to_calls() {
         assert_eq!(
             pretty_dtt_string(
-                "<du_t3_corpus::Double::InputArgs<N> as du_t3_corpus::Double::Domain>::Out"
+                "<du_t3_corpus::Double::App<N> as du_t3::Eval>::Out"
             ),
             "du_t3_corpus::Double::Call<N>"
         );
         assert_eq!(
             pretty_dtt_string(
-                "<du_t3_corpus::Nat::Add::InputArgs<N, M> as du_t3_corpus::Nat::Add::Domain>::Out"
+                "<du_t3_corpus::Nat::Add::App<N, M> as Eval>::Out"
             ),
             "du_t3_corpus::Nat::Add::Call<N, M>"
         );
     }
 
     #[test]
-    fn rewrites_signature_domain_projections_to_apply() {
+    fn rewrites_signature_app_projections_to_call() {
         assert_eq!(
             pretty_dtt_string(
-                "<<F as du_t3_corpus::ListBinOp::AsTrait<T>>::InputArgs<L1, L2> as du_t3_corpus::ListBinOp::Domain>::Out"
+                "<du_t3_corpus::ListBinOp::App<T, F, L1, L2> as du_t3::Eval>::Out"
             ),
-            "du_t3_corpus::ListBinOp::Apply<T, F, L1, L2>"
+            "du_t3_corpus::ListBinOp::Call<T, F, L1, L2>"
         );
     }
 
@@ -909,7 +810,7 @@ mod tests {
         );
         assert_eq!(
             pretty_dtt_string(
-                "<du_t3_corpus::Nullary::InputArgs as du_t3_corpus::Nullary::Domain>::Out"
+                "<du_t3_corpus::Nullary::App as du_t3::Eval>::Out"
             ),
             "du_t3_corpus::Nullary::Call"
         );

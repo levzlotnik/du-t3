@@ -7,7 +7,7 @@ use quote::quote_spanned;
 
 use crate::analyze::desugar_associated;
 use crate::diagnostics::compile_error;
-use crate::emit::cascade::emit_lowered_zfn;
+use crate::emit::cascade::emit_zfn;
 use crate::emit::macro_def::emit_macro;
 use crate::ir::DomainIndexTable;
 use crate::lower::lower_zfn_in;
@@ -42,7 +42,7 @@ pub fn emit_impl_block(
                 match desugar_associated(&mut f, blk, indices)
                     .and_then(|()| lower_zfn_in(&f, &blk.target, domain_table))
                 {
-                    Ok(lowered) => inside.extend(emit_lowered_zfn(&lowered)),
+                    Ok(spec) => inside.extend(emit_zfn(&spec)),
                     Err(e) => inside.extend(e.into_compile_error()),
                 }
             }

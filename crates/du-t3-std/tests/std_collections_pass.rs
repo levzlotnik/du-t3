@@ -2,15 +2,15 @@
 //! `TVec`), compiled as a downstream crate that depends on the `du-t3` facade
 //! alone and carries no crate-level `#![allow(...)]`.
 //!
-//! Every operation is checked with `AssertEq` through `du_t3::std::...`:
+//! Every operation is checked with `IsDefEq` through `du_t3::std::...`:
 //! `TList` (`lit!`, `Append`, `Length`, `Map`, `Snoc`, `Reverse`) and `TVec`
 //! (`lit!`, `Append`, `Head`, `Tail`, `Zip`, `Map`, `Snoc`, `Reverse`,
 //! `Index`, including indexing elements 0, 1, and 2 of a three-element vector).
 //! The `Map` operations take their function at the shared `TFn` signature,
-//! authored directly via `zfn as TFn<A, B>` inside `du_t3::program!`. Literal results are
-//! bound by type aliases first: rustc's parser rejects a type-level macro
-//! invocation followed directly by `>` inside another type's generic
-//! arguments, so `TVec<TVec::lit![T; a]>` does not parse while
+//! authored via ad-hoc `impl ... as TFn` attachments inside `du_t3::program!`.
+//! Literal results are bound by type aliases first: rustc's parser rejects a
+//! type-level macro invocation followed directly by `>` inside another type's
+//! generic arguments, so `TVec<TVec::lit![T; a]>` does not parse while
 //! `type V = TVec::lit![T; a]; TVec<V>` does.
 
 du_t3::setup!();
@@ -31,55 +31,55 @@ type SndOf<P> = TPair::Snd<TNat::AsType, TNat::AsType, P>;
 
 du_t3::program! {
     /// A `TFn<TNat, TNat>` term doubling its argument.
-    zfn as TFn<TNat::AsType, TNat::AsType> Double<X: TypeCheck<TNat::AsType>>: TypeCheck<TNat::AsType>
-    where
-        X: TNat::AsTrait,
-    {
+    zfn Double<X: TNat::AsTrait>: TNat::AsTrait {
         TNat::Add::Call<X, X>
     }
+    impl<X: TypeCheck<TNat::AsType>> Double<X> as TFn<A = TNat::AsType, B = TNat::AsType>(X)
+    where
+        X: TNat::AsTrait;
 
     /// A `TFn<TNat, TNat>` term taking the successor of its argument.
-    zfn as TFn<TNat::AsType, TNat::AsType> Succ<X: TypeCheck<TNat::AsType>>: TypeCheck<TNat::AsType>
-    where
-        X: TNat::AsTrait,
-    {
+    zfn Succ<X: TNat::AsTrait>: TNat::AsTrait {
         TNat::Succ<X>
     }
+    impl<X: TypeCheck<TNat::AsType>> Succ<X> as TFn<A = TNat::AsType, B = TNat::AsType>(X)
+    where
+        X: TNat::AsTrait;
 
     /// A `TFn<TNat, TBool>` term telling whether its argument is `Zero`.
-    zfn as TFn<TNat::AsType, TBool::AsType> IsZero<X: TypeCheck<TNat::AsType>>: TypeCheck<TBool::AsType>
-    where
-        X: TNat::AsTrait,
-    {
+    zfn IsZero<X: TNat::AsTrait>: TBool::AsTrait {
         TNat::EqNat::Call<X, TNat::Zero>
     }
+    impl<X: TypeCheck<TNat::AsType>> IsZero<X> as TFn<A = TNat::AsType, B = TBool::AsType>(X)
+    where
+        X: TNat::AsTrait;
 
     /// A `TFn<TBool, TBool>` term negating its argument.
-    zfn as TFn<TBool::AsType, TBool::AsType> Negate<X: TypeCheck<TBool::AsType>>: TypeCheck<TBool::AsType>
-    where
-        X: TBool::AsTrait,
-    {
+    zfn Negate<X: TBool::AsTrait>: TBool::AsTrait {
         TBool::Not::Call<X>
     }
+    impl<X: TypeCheck<TBool::AsType>> Negate<X> as TFn<A = TBool::AsType, B = TBool::AsType>(X)
+    where
+        X: TBool::AsTrait;
 
     /// A `TFn<TPair<TNat, TNat>, TNat>` term taking the first component.
-    zfn as TFn<TPair::AsType<TNat::AsType, TNat::AsType>, TNat::AsType>
-        First<X: TypeCheck<TPair::AsType<TNat::AsType, TNat::AsType>>>: TypeCheck<TNat::AsType>
-    where
-        X: TPair::AsTrait<TNat::AsType, TNat::AsType>,
-    {
+    zfn First<X: TPair::AsTrait<TNat::AsType, TNat::AsType>>: TypeCheck<TNat::AsType> {
         X::Fst
     }
+    impl<X: TypeCheck<TPair::AsType<TNat::AsType, TNat::AsType>>>
+        First<X> as TFn<A = TPair::AsType<TNat::AsType, TNat::AsType>, B = TNat::AsType>(X)
+    where
+        X: TPair::AsTrait<TNat::AsType, TNat::AsType>;
 }
 
-type DoubleFn = Double::AsTerm;
-type SuccFn = Succ::AsTerm;
-type IsZeroFn = IsZero::AsTerm;
-type NegateFn = Negate::AsTerm;
-type FirstFn = First::AsTerm;
+type DoubleFn = TFn::Lambda<TNat::AsType, TNat::AsType, Double::AsTerm>;
+type SuccFn = TFn::Lambda<TNat::AsType, TNat::AsType, Succ::AsTerm>;
+type IsZeroFn = TFn::Lambda<TNat::AsType, TBool::AsType, IsZero::AsTerm>;
+type NegateFn = TFn::Lambda<TBool::AsType, TBool::AsType, Negate::AsTerm>;
+type FirstFn = TFn::Lambda<TPair::AsType<TNat::AsType, TNat::AsType>, TNat::AsType, First::AsTerm>;
 
 /// Definitional equality assertion.
-fn assert_defeq<L: AssertEq<R>, R>() {}
+fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 
 #[test]
 fn list_literals() {
@@ -158,10 +158,8 @@ fn list_operations() {
     assert_defeq::<TwiceReversed, List1234>();
 
     /// Appending the empty list on the left is the identity, for any list.
-    fn append_nil_left<T: Type, L: TList::AsTrait<T>>()
-    where
-        TList::Append::Call<T, TList::Nil<T>, L>: AssertEq<L>,
-    {
+    fn append_nil_left<T: Type, L: TList::AsTrait<T>>() {
+        assert_defeq::<TList::Append::Call<T, TList::Nil<T>, L>, L>();
     }
     append_nil_left::<TNat::AsType, List34>();
 }
@@ -214,10 +212,8 @@ fn vec_append() {
 
     /// Appending to the empty vector is the identity, for any element type
     /// and vector.
-    fn append_nil_left<T: Type, V2: TVec::AsTrait<T>>()
-    where
-        TVec::Append::Call<T, TVec::VNil<T>, V2>: AssertEq<V2>,
-    {
+    fn append_nil_left<T: Type, V2: TVec::AsTrait<T>>() {
+        assert_defeq::<TVec::Append::Call<T, TVec::VNil<T>, V2>, V2>();
     }
     append_nil_left::<TNat::AsType, V3>();
 }
@@ -254,7 +250,11 @@ fn vec_head_and_tail() {
     assert_defeq::<TailOfTail123, V3>();
 
     /// Reversing the empty vector is the empty vector, for any element type.
-    fn reverse_nil<T: Type>() where TVec::Reverse::Call<T, TVec::VNil<T>>: AssertEq<TVec::VNil<T>> {}
+    fn reverse_nil<T: Type>()
+    where
+        TVec::Reverse::Call<T, TVec::VNil<T>>: IsDefEq<TVec::VNil<T>>,
+    {
+    }
     reverse_nil::<TNat::AsType>();
 }
 
@@ -376,10 +376,10 @@ fn vec_index() {
 /// The literal macros spell every path with `$crate`, so they also work in a
 /// module that imports nothing from `du_t3::std`.
 mod without_imports {
-    use du_t3::AssertEq;
+    use du_t3::{Eval, IsDefEq};
 
     /// Definitional equality assertion.
-    fn assert_defeq<L: AssertEq<R>, R>() {}
+    fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
 
     #[test]
     fn literal_macros_need_no_imports() {

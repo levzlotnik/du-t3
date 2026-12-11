@@ -39,7 +39,7 @@ pub fn parse_items(ts: TokenStream) -> Result<Vec<Item>, Error> {
         } else if cur.peek_ident("impl") {
             let span = cur.span();
             cur.pos += 1;
-            items.push(Item::Impl(impl_block::parse_impl_block(&mut cur, span)?));
+            items.push(impl_block::parse_impl_or_attach(&mut cur, span, attrs)?);
         } else {
             return Err(Error::new(
                 cur.span(),
