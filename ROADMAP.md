@@ -1,6 +1,6 @@
 # `du-t3` Roadmap
 
-`du-t3` is a dependent-type-theory layer embedded in Rust where **`rustc` itself is the kernel**: `du_t3::program!` lowers surface syntax (`zenum`, `zstruct`, `decl zfn`, `zfn`, `zfn as Sig`) into a uniform `{formation, intro, elim, conv}` trait ABI checked directly by `rustc`'s trait solver.
+`du-t3` is a dependent-type-theory layer embedded in Rust where **`rustc` itself is the kernel**: `du_t3::program!` lowers surface syntax (`zenum`, `zstruct`, `decl zfn`, `zfn`, `impl Dom { ... }`, ad-hoc `impl ... as Sig;` attachments, and named `?name` typed holes) into a uniform `{formation, intro, elim, conv}` trait ABI over `Expr`/`Eval`/`IsDefEq` checked directly by `rustc`'s trait solver. See [`README.md`](README.md) and [`docs/README.md`](docs/README.md) for the complete 6-directory documentation (`docs/01-userspace/` .. `docs/06-architecture/`).
 
 **Scope focus**: Deeply correct, ergonomic **type-level computation** and **runtime Rust interop** (indexed data structures, stateful records, dyn-compatible dispatch, lifetimes, Lean-4-faithful Pi/Sigma, and first-class compiler/IDE/agent tooling). Formal theorem proving (`Eq` proof combinators, `Not`, `Decidable`, etc.) is intentionally postponed indefinitely until the rest of the language and tooling mature.
 
@@ -129,24 +129,23 @@ End-to-end example crates under `examples/*` (each depending solely on `du-t3`, 
 
 Make `du-t3` turnkey for both Nix and non-Nix Rust developers and effortless to wire into Claude Code, OpenCode, and editors.
 
-### 5.1 Crates.io Publication (100% Stable Library DAG)
-- Add dual `MIT OR Apache-2.0` license files, `[workspace.package]` publishing metadata (`license`, `repository`, `keywords`, `categories`), crate-level `description` / `README.md`, and dual `version` + `path` internal deps.
-- Verify with `cargo package --list` and `cargo publish --dry-run` (keeping `du-t3-corpus` as `publish = false`).
-- Publish bottom-up: `du-t3-core` → `du-t3-macros` & `du-t3-builtins` → `du-t3-std` → `du-t3` (single user dependency) → `du-t3-driver`.
+### 5.1 Crates.io Publication (100% Stable Library DAG) — Metadata Ready
+- [x] Dual `MIT OR Apache-2.0` license files (`LICENSE-MIT`, `LICENSE-APACHE`), `[workspace.package]` publishing metadata (`license`, `keywords`, `categories`), crate-level descriptions, and `.github/workflows/ci.yml` 5-check CI pipeline.
+- [ ] Verify with `cargo package --list` and `cargo publish --dry-run` (keeping `du-t3-corpus` as `publish = false`), and publish bottom-up: `du-t3-core` → `du-t3-macros` & `du-t3-builtins` → `du-t3-std` → `du-t3` → `du-t3-driver`.
 
 ### 5.2 Multi-Version `rustc_private` Compatibility Matrix (`compat/`)
-- Refactor `crates/du-t3-driver/src/compat.rs` into range-based version backends (`compat/mod.rs` + `compat/rustc_<start>_<end>.rs`) selected by `build.rs` via `rustc -vV` `(major, minor)` cfgs.
-- Keep 100% of `rustc_private` version churn quarantined behind the fixed `compat` facade so adding support for a new 6-week Rust release is a deterministic, agent-automatable PR validated against the Layer 3 & Layer 4 suites.
-- Teach `cargo-du-t3` (when invoked in `RUSTC_WORKSPACE_WRAPPER` mode) to verify active `rustc -vV` against `BUILT_RUSTC_VERSION` and print an actionable one-line install hint on mismatch.
+- [ ] Refactor `crates/du-t3-driver/src/compat.rs` into range-based version backends (`compat/mod.rs` + `compat/rustc_<start>_<end>.rs`) selected by `build.rs` via `rustc -vV` `(major, minor)` cfgs.
+- [ ] Keep 100% of `rustc_private` version churn quarantined behind the fixed `compat` facade so adding support for a new 6-week Rust release is a deterministic PR validated against Layer 3 & Layer 4 suites.
+- [ ] Teach `cargo-du-t3` (when invoked in `RUSTC_WORKSPACE_WRAPPER` mode) to verify active `rustc -vV` against `BUILT_RUSTC_VERSION` and print an actionable one-line install hint on mismatch.
 
-### 5.3 Single-Binary `cargo-du-t3`, Distribution, Nix Flake & Agent UX
-- **Collapse to ONE executable (`cargo-du-t3`)**: delete the separate `du-t3-driver` shim and `du-t3-driver-impl` binaries; `cargo-du-t3` sets `RUSTC_WORKSPACE_WRAPPER = std::env::current_exe()` for Cargo builds (passing non-`du-t3` crates/probes directly to `rustc` via `exec`, and running `du_t3_driver::run` in-process for `du-t3` crates) and hosts all subcommands (`check`, `test`, `build`, `clippy`, `doc`, `run`, `mcp`, `lsp`, `init`, `doctor`, and JSON query commands) in a single binary.
-- **Mandatory `cargo-du-t3` DX**: make `require-driver` the expected/default mode for projects so plain `cargo check` fails cleanly with a one-line pointer to `cargo du-t3` instead of leaking raw macro expansions.
-- **`cargo du-t3 init` & CLI `--json` queries**: idempotent project setup installing a version-matched Agent Skill / cheat sheet, `.mcp.json` / OpenCode MCP config, LSP config, `doctor` check, plus `--json` CLI subcommands (`check --json`, `normalize`, `check-eq`, `suggest-arms`, `inspect-goal`) backed by `WorkspaceService`.
-- **Typed holes (`?` / `?name`)**: uninhabited `du_t3::Hole<__Hole_k>` marker emitted by `du-t3-macros` + `rustc_driver` `tcx` trait-bound inspection reporting exact trait goals (e.g., `TVec::AsTrait<T, N = M>`), normalized refinements, in-scope locals, and solver-verified candidates across CLI (`holes` / `hole`), MCP (`list_holes` / `inspect_hole`), and LSP (hover, inlay hints, code actions).
-- **Target platforms**: library crates (`du-t3`, `du-t3-core`, `du-t3-macros`, `du-t3-builtins`, `du-t3-std`) are 100% stable pure Rust; `cargo-du-t3` targets **Linux and macOS (Unix only — no Windows support)**.
-- **Non-Nix Rust users**: GitHub Actions release matrix building precompiled tarballs across Linux/macOS targets and recent stable `rustc` versions, wired to `[package.metadata.binstall]` so `cargo binstall du-t3-driver` installs the single `cargo-du-t3` binary in one command.
-- **Nix users**: Repo-root `flake.nix` pinning exact `rustc` + `rustc-dev` + `rust-src` + glibc rpath (`packages.default` + `devShells.default`) for zero-friction hermetic builds and downstream flake consumption.
+### 5.3 Single-Binary `cargo-du-t3`, Typed Holes, Docs Remake & Distribution
+- [x] **Unified `Expr`/`Eval`/`IsDefEq` ABI & 17-constructor `Dtt::ExprKind`**: replaced `AssertEq`/`MetaKind`/`__DTT_META`, added ad-hoc Pi attachments (`impl<...> [Handle =] Zfn<...> as Sig<...>(...);` under `adapters::pi_<hash>`), and moved `du-t3-driver` to a deep-embedded zero-`String` `Program<'tcx>` + real `tcx`-level `checks/def_eq.rs`.
+- [x] **Collapse to ONE executable (`cargo-du-t3`)**: removed separate `du-t3-driver` and `du-t3-driver-impl` binaries; `cargo-du-t3` self-dispatches as `RUSTC_WORKSPACE_WRAPPER` (passing non-`du-t3` crates directly to `rustc` via `exec`, injecting `RUSTDOCFLAGS` for `test`/`doc`, and running `du_t3_driver::run` in-process for `du-t3` crates).
+- [x] **Named `?name` typed holes & interactive refinement**: `<zfn>::holes::<name>::Hole<Caps...>` + 7-file deep-embedded `holes/` engine (direct + indirect backwards inference, solver-based meet-semilattice, GADT-filtered suggestions), speculative `fill-hole` (CLI + MCP + LSP quick-fixes), `show-definition`, and full-block `eval`.
+- [x] **`cargo du-t3 init`, `doctor`, direct `--json` CLI queries & 9-tool MCP**: idempotent setup with opt-in `--with-mcp` (`.mcp.json`) and `--with-skill` (tracked `crates/du-t3-driver/assets/SKILL.md`), `doctor` preflight, `--json` CLI queries (`check --json`, `holes`, `fill-hole`, `show-definition`, `list`, `eval`, `check-eq`, `suggest-arms`, `inspect-goal`), and 9-tool `rmcp` MCP server + UTF-16 LSP.
+- [x] **6-directory documentation remake (`docs/01-userspace/` .. `docs/06-architecture/`) + root `README.md` + `mdBook`** (`book.toml` + `docs/SUMMARY.md`), replacing superseded flat `DESIGN.md`, `DIAGNOSTICS.md`, and `docs/*.md`.
+- [ ] **Non-Nix distribution**: GitHub Actions release matrix building precompiled tarballs across Linux/macOS targets and recent stable `rustc` versions, wired to `[package.metadata.binstall]`.
+- [ ] **Nix users**: Repo-root `flake.nix` pinning exact `rustc` + `rustc-dev` + `rust-src` + glibc rpath (`packages.default` + `devShells.default`).
 
 ---
 

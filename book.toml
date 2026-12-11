@@ -1,0 +1,16 @@
+[book]
+title = "du-t3 — Dependent Uniform Type Theory in Traits"
+description = "Practical dependent types for stable Rust — compiled straight to Rust traits, verified by rustc, powered by cargo-du-t3."
+authors = ["du-t3 contributors"]
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "target/book"
+
+[output.html]
+default-theme = "rust"
+preferred-dark-theme = "ayu"
+additional-js = ["docs/theme/mermaid-init.js"]
+git-repository-url = "https://github.com/levzlotnik/rust-as-theorem-prover"
+edit-url-template = "https://github.com/levzlotnik/rust-as-theorem-prover/edit/main/docs/{path}"

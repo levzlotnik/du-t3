@@ -17,15 +17,14 @@ non-goal; `du-t3` targets practical compile-time computation, indexed structures
 typestates, zero-overhead runtime `zstruct`/`AsDynTrait` interop, and interactive
 IDE/agent DX.
 
-Design canon (read before nontrivial work; note that a 6-directory docs remake is
-planned in `docs_remake.md`):
-- `docs/kernel.md` — minimal kernel (`crates/du-t3-core`, re-exported by `crates/du-t3`), uniform `{formation, intro, elim, conv}` ABI, and pure-Rust module shapes.
-- `docs/zenum.md`, `docs/zstruct.md`, `docs/zfn.md` — surface syntax, emissions, and worked examples for each construct.
-- `docs/userspace.md` — application patterns (typestates, trait-level environments, runtime `const`/`fn`, `AsDynTrait`, cross-crate `impl Fn as Sig`).
-- `docs/macro_edsl.md` — `crates/du-t3-macros` compiler stages (`parse/` → `analyze/` → `ir/` + `lower/` → `emit/`) and type pipeline.
-- `docs/driver.md` — `crates/du-t3-driver` proactive `rustc_driver` pass (`Program<'tcx>`, `holes/`, Phase 2A/2B checks, `pretty.rs`, `diag.rs`, `DttEmitter`, single-binary `cargo-du-t3`, in-process `service/`, `rmcp` MCP, `lsp-server` LSP).
-- `DESIGN.md` — concise architectural overview.
-- `DIAGNOSTICS.md` — the DTT failure-mode ↔ rustc-code map backed by live failing fixtures.
+Design canon (read before nontrivial work; also buildable as an `mdBook` via `book.toml` + `docs/SUMMARY.md`):
+- `README.md` & `docs/README.md` — front door and master reading guide by audience.
+- `docs/01-userspace/` — authoring & tooling (`zenum`, `zstruct`, `zfn-and-pi`, `runtime-and-dyn`, `macros-and-std`, `patterns`, `tooling`).
+- `docs/02-foundations/` — minimal kernel (`crates/du-t3-core`), 6 judgement traits (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`), evaluation, uniform `{formation, intro, elim, conv}` ABI, self-hosted `Dtt::ExprKind`, and solver mechanics (`default` + `-Znext-solver`).
+- `docs/03-macro/` — zero-`syn` `crates/du-t3-macros` & `crates/du-t3-builtins` compiler stages (`parse/` → `analyze/` → `lower/` → `ir/` → `emit/`), formal grammar, desugarings, and emitted ABI.
+- `docs/04-driver/` — `crates/du-t3-driver` proactive `rustc_driver` pass (`Program<'tcx>`, Phase 2A/2B checks, 7-file `holes/` engine, `pretty.rs` & `DttEmitter`, single-binary `cargo-du-t3`, in-process `WorkspaceService`, LSP, 9-tool `rmcp` MCP).
+- `docs/05-type-theory/` — Lean 4 / Agda / Coq / Idris Rosetta Stone, stable `rustc` error-code map backed by 57 live UI fixtures, and `[dtt]` driver diagnostics map.
+- `docs/06-architecture/` — workspace crate graph, full compilation lifecycle, `compat.rs` toolchain pinning, and 4-layer testing strategy.
 - `ROADMAP.md` & `IDEAS.md` — phased plan and parked `v0.2+` directions.
 
 ## Design discipline: consult Lean 4 / Agda

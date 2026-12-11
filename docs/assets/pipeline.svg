@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 128" width="880" height="128" role="img" aria-label="du-t3 compilation pipeline: du_t3::program! lowers to Rust traits verified by rustc and enhanced by cargo-du-t3">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#E4572E"/>
+    </marker>
+  </defs>
+
+  <!-- Step 1: Surface EDSL -->
+  <rect x="8" y="14" width="246" height="100" rx="14" fill="#FAF3E0" stroke="#1B263B" stroke-width="3"/>
+  <rect x="8" y="14" width="246" height="30" rx="12" fill="#1B263B"/>
+  <rect x="8" y="32" width="246" height="12" fill="#1B263B"/>
+  <text x="131" y="35" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#FAF3E0">du_t3::program! { ... }</text>
+  <text x="131" y="68" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#1B263B">zenum · zstruct · decl zfn · zfn</text>
+  <text x="131" y="88" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#415A77">?name holes · impl Dom · no syn</text>
+  <text x="131" y="104" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#1B998B">du-t3-macros</text>
+
+  <!-- Arrow 1 -->
+  <line x1="258" y1="64" x2="306" y2="64" stroke="#E4572E" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="282" y="52" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#E4572E">lower</text>
+
+  <!-- Step 2: rustc Kernel -->
+  <rect x="314" y="14" width="252" height="100" rx="14" fill="#FAF3E0" stroke="#E4572E" stroke-width="3"/>
+  <rect x="314" y="14" width="252" height="30" rx="12" fill="#E4572E"/>
+  <rect x="314" y="32" width="252" height="12" fill="#E4572E"/>
+  <text x="440" y="35" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#FAF3E0">rustc Trait Solver (Kernel)</text>
+  <text x="440" y="68" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#1B263B">Expr · Eval · IsDefEq · TypeCheck</text>
+  <text x="440" y="88" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#415A77">100% stable · zero runtime baggage</text>
+  <text x="440" y="104" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#E4572E">du-t3-core</text>
+
+  <!-- Arrow 2 -->
+  <line x1="570" y1="64" x2="618" y2="64" stroke="#E4572E" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="594" y="52" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#E4572E">reflect</text>
+
+  <!-- Step 3: cargo-du-t3 DX -->
+  <rect x="626" y="14" width="246" height="100" rx="14" fill="#FAF3E0" stroke="#1B998B" stroke-width="3"/>
+  <rect x="626" y="14" width="246" height="30" rx="12" fill="#1B998B"/>
+  <rect x="626" y="32" width="246" height="12" fill="#1B998B"/>
+  <text x="749" y="35" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#FAF3E0">cargo-du-t3 (DX Stack)</text>
+  <text x="749" y="68" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#1B263B">CLI · LSP · 9-Tool MCP · Holes</text>
+  <text x="749" y="88" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#415A77">[dtt] errors · SCT · fill-hole · eval</text>
+  <text x="749" y="104" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#1B998B">du-t3-driver</text>
+</svg>
