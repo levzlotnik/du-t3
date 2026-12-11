@@ -554,3 +554,184 @@ fn cargo_du_t3_init_bootstrap_and_existing_project_e2e() {
     );
     let _ = fs::remove_dir_all(&existing);
 }
+
+/// End-to-end test for full-block `eval` (`{ let ...; match ... }` and inline
+/// `zstruct` literals), `show-definition`, and `fill-hole` (bad fill rejected,
+/// progressive sub-hole refinement, and `--apply` writing a verified fill).
+#[test]
+fn cargo_du_t3_block_eval_show_def_and_fill_hole_e2e() {
+    use serde_json::Value;
+
+    const FIXTURE: &str = r#"
+du_t3::setup!();
+use du_t3::std::TNat;
+
+du_t3::program! {
+    /// Execution mode.
+    zenum Mode {
+        Fast,
+        Safe,
+    }
+
+    /// Record with a mode tag.
+    zstruct Config {
+        type Tag: Mode::AsTrait;
+    }
+
+    /// Double a type-level natural number.
+    zfn Double<N: TNat::AsTrait>: TNat::AsTrait {
+        TNat::Add::Call<N, N>
+    }
+
+    /// Unfinished function with a named typed hole.
+    zfn Todo<N: TNat::AsTrait>: TNat::AsTrait {
+        TNat::Succ<?inner>
+    }
+}
+"#;
+
+    let pkg = RequireDriverPackage::new("cargo-du-t3-dx", FIXTURE);
+
+    let block_let = pkg.cargo_du_t3(&[
+        "du-t3",
+        "eval",
+        "{ let A: TNat::AsTrait = TNat::lit!(2); let B: TNat::AsTrait = TNat::lit!(3); TNat::Add::Call<A, B> }",
+        "--json",
+    ]);
+    assert!(
+        block_let.status.success(),
+        "block let eval failed:\n{}\n{}",
+        String::from_utf8_lossy(&block_let.stdout),
+        String::from_utf8_lossy(&block_let.stderr)
+    );
+    let let_json: Value = serde_json::from_slice(&block_let.stdout).expect("parse block let json");
+    assert_eq!(let_json["ok"], Value::Bool(true));
+    assert!(let_json["normalized"]
+        .as_str()
+        .is_some_and(|s| s.ends_with("TNat::lit!(5)")));
+    assert!(let_json["inferred_type"]
+        .as_str()
+        .is_some_and(|s| s.ends_with("TNat::AsType")));
+
+    let block_match = pkg.cargo_du_t3(&[
+        "du-t3",
+        "eval",
+        "{ let A: TNat::AsTrait = TNat::lit!(2); match A as TNat::AsTrait { TNat::Zero => TNat::Zero, TNat::Succ<P: TNat::AsTrait> => Double::Call<P> } }",
+        "--json",
+    ]);
+    assert!(
+        block_match.status.success(),
+        "block match eval failed:\n{}\n{}",
+        String::from_utf8_lossy(&block_match.stdout),
+        String::from_utf8_lossy(&block_match.stderr)
+    );
+    let match_json: Value =
+        serde_json::from_slice(&block_match.stdout).expect("parse block match json");
+    assert!(match_json["normalized"]
+        .as_str()
+        .is_some_and(|s| s.ends_with("TNat::lit!(2)")));
+
+    let block_struct = pkg.cargo_du_t3(&[
+        "du-t3",
+        "eval",
+        "{ let C: Config::AsTrait = Config::AsTrait { type Tag = Mode::Safe; }; Config::Tag<C> }",
+        "--json",
+    ]);
+    assert!(
+        block_struct.status.success(),
+        "inline zstruct eval failed:\n{}\n{}",
+        String::from_utf8_lossy(&block_struct.stdout),
+        String::from_utf8_lossy(&block_struct.stderr)
+    );
+    let struct_json: Value =
+        serde_json::from_slice(&block_struct.stdout).expect("parse block struct json");
+    assert!(struct_json["normalized"]
+        .as_str()
+        .is_some_and(|s| s.ends_with("Mode::Safe")));
+    assert!(struct_json["inferred_type"]
+        .as_str()
+        .is_some_and(|s| s.ends_with("Mode::AsType")));
+
+    let def_out = pkg.cargo_du_t3(&["du-t3", "show-definition", "Double", "--json"]);
+    assert!(
+        def_out.status.success(),
+        "show-definition failed:\n{}",
+        String::from_utf8_lossy(&def_out.stderr)
+    );
+    let def_json: Value = serde_json::from_slice(&def_out.stdout).expect("parse def json");
+    assert_eq!(def_json["kind"], "zfn");
+    let def_src = def_json["source"].as_str().expect("source snippet");
+    assert!(def_src.contains("/// Double a type-level natural number."));
+    assert!(def_src.contains("zfn Double<N: TNat::AsTrait>: TNat::AsTrait"));
+    assert!(def_src.contains("TNat::Add::Call<N, N>"));
+
+    let bad_fill = pkg.cargo_du_t3(&[
+        "du-t3",
+        "fill-hole",
+        "inner",
+        "Mode::Safe",
+        "--apply",
+        "--json",
+    ]);
+    assert!(!bad_fill.status.success(), "ill-typed fill must exit non-zero");
+    let bad_json: Value = serde_json::from_slice(&bad_fill.stdout).expect("parse bad fill json");
+    assert_eq!(bad_json["typechecks"], Value::Bool(false));
+    assert_eq!(bad_json["applied"], Value::Bool(false));
+    assert!(!bad_json["errors"].as_array().expect("errors").is_empty());
+    assert!(
+        fs::read_to_string(pkg.root().join("src/lib.rs"))
+            .expect("read lib.rs")
+            .contains("?inner"),
+        "failed fill with --apply must never modify disk"
+    );
+
+    let refine = pkg.cargo_du_t3(&[
+        "du-t3",
+        "fill-hole",
+        "inner",
+        "TNat::Succ<?rest>",
+        "--json",
+    ]);
+    assert!(
+        refine.status.success(),
+        "progressive sub-hole fill must typecheck:\n{}",
+        String::from_utf8_lossy(&refine.stdout)
+    );
+    let refine_json: Value = serde_json::from_slice(&refine.stdout).expect("parse refine json");
+    assert_eq!(refine_json["typechecks"], Value::Bool(true));
+    assert_eq!(refine_json["crate_ok"], Value::Bool(false));
+    assert_eq!(refine_json["applied"], Value::Bool(false));
+    assert_eq!(
+        refine_json["remaining_holes"]["Todo::rest"]["goal"]["direct"][0],
+        "du_t3::du_t3_std::TNat::AsTrait"
+    );
+
+    let good_fill = pkg.cargo_du_t3(&[
+        "du-t3",
+        "fill-hole",
+        "Todo::inner",
+        "N",
+        "--apply",
+        "--json",
+    ]);
+    assert!(
+        good_fill.status.success(),
+        "valid fill --apply must succeed:\n{}",
+        String::from_utf8_lossy(&good_fill.stdout)
+    );
+    let good_json: Value = serde_json::from_slice(&good_fill.stdout).expect("parse good fill json");
+    assert_eq!(good_json["typechecks"], Value::Bool(true));
+    assert_eq!(good_json["crate_ok"], Value::Bool(true));
+    assert_eq!(good_json["applied"], Value::Bool(true));
+    assert!(good_json["remaining_holes"]
+        .as_object()
+        .expect("remaining_holes")
+        .is_empty());
+
+    let final_check = pkg.cargo_du_t3(&["du-t3", "check", "--json"]);
+    assert!(
+        final_check.status.success(),
+        "crate must pass check --json after applied fill:\n{}",
+        String::from_utf8_lossy(&final_check.stdout)
+    );
+}

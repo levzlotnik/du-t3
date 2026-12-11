@@ -34,12 +34,14 @@ fn help_text(program: &str) -> String {
          \x20 run            Run `cargo run`\n\
          \n\
          Query commands (add `--json` for machine-readable output):\n\
-         \x20 holes          Inspect named `?name` typed holes (`--hole <name>`, `--json`)\n\
-         \x20 list           Summarize `zenum`, `zstruct`, `decl zfn`, `zfn`, and holes\n\
-         \x20 eval           Evaluate a type-level DTT expression: eval <expr>\n\
-         \x20 check-eq       Decide definitional equality: check-eq <lhs> <rhs>\n\
-         \x20 suggest-arms   Print paste-ready match arms: suggest-arms <domain>\n\
-         \x20 inspect-goal   Inspect proof goal at cursor: inspect-goal <file:line:col>\n\
+         \x20 holes            Inspect named `?name` typed holes (`--hole <name>`, `--json`)\n\
+         \x20 fill-hole        Speculatively test/apply a fill: fill-hole <hole> <expr> [--apply]\n\
+         \x20 show-definition  Print the original surface definition: show-definition <name>\n\
+         \x20 list             Summarize `zenum`, `zstruct`, `decl zfn`, `zfn`, and holes\n\
+         \x20 eval             Evaluate a DTT expression or surface block: eval <expr>\n\
+         \x20 check-eq         Decide definitional equality: check-eq <lhs> <rhs>\n\
+         \x20 suggest-arms     Print paste-ready match arms: suggest-arms <domain>\n\
+         \x20 inspect-goal     Inspect proof goal at cursor: inspect-goal <file:line:col>\n\
          \n\
          Project & servers:\n\
          \x20 init           Configure an existing crate or bootstrap a new one (`--with-mcp`, `--with-skill`)\n\
@@ -151,6 +153,8 @@ pub fn main() -> ExitCode {
         "check" if tail.iter().any(|a| a == "--json") => query::run_check_json(tail),
         sub if CARGO_SUBCOMMANDS.contains(&sub) => wrapper::run_cargo(sub, tail),
         "holes" => query::run_holes(tail),
+        "fill-hole" => query::run_fill_hole(tail),
+        "show-definition" => query::run_show_definition(tail),
         "list" => query::run_list(tail),
         "eval" => query::run_eval(tail),
         "check-eq" => query::run_check_eq(tail),

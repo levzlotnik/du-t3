@@ -230,8 +230,8 @@ async fn call_json(
         .unwrap_or_else(|err| panic!("tool `{name}` returned invalid JSON ({err}): {text}"))
 }
 
-/// The seven tool names the server must advertise.
-const TOOL_NAMES: [&str; 7] = [
+/// The nine tool names the server must advertise.
+const TOOL_NAMES: [&str; 9] = [
     "list_program",
     "check_crate",
     "eval",
@@ -239,6 +239,8 @@ const TOOL_NAMES: [&str; 7] = [
     "suggest_arms",
     "inspect_goal",
     "du_t3_holes",
+    "show_definition",
+    "fill_hole",
 ];
 
 /// Serve `DttMcpServer` over a duplex pipe and drive all six tools with the
@@ -813,6 +815,31 @@ du_t3::program! {
     let mcp_holes: std::collections::BTreeMap<String, HoleInfoView> =
         serde_json::from_value(mcp_holes_val).expect("deserialize du_t3_holes");
     assert_eq!(mcp_holes, summary.holes);
+
+    let def = call_json(&client, "show_definition", json!({ "name": "Step" })).await;
+    assert_eq!(def["kind"], "zfn");
+    assert!(
+        def["source"]
+            .as_str()
+            .is_some_and(|s| s.contains("zfn Step<A: TNat::AsTrait, B: TNat::AsTrait>")),
+        "unexpected show_definition output: {def:#?}"
+    );
+
+    let filled = call_json(
+        &client,
+        "fill_hole",
+        json!({ "hole": "Step::lhs", "expr": "P", "apply": false }),
+    )
+    .await;
+    assert_eq!(filled["typechecks"], Value::Bool(true));
+    assert_eq!(filled["applied"], Value::Bool(false));
+    assert!(
+        !filled["remaining_holes"]
+            .as_object()
+            .expect("remaining_holes")
+            .contains_key("Step::lhs"),
+        "Step::lhs should be resolved in remaining_holes: {filled:#?}"
+    );
 
     client.cancel().await.expect("cancel client");
     server_task.await.expect("join server task").expect("server ok");

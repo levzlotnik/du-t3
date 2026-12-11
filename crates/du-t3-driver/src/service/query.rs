@@ -396,7 +396,27 @@ pub(crate) fn analyze_crate(
     Ok(result)
 }
 
+/// Whether `expr` uses `du_t3::program!` surface-block syntax (`{ let ...; ... }`,
+/// `match ...`, leading `use ...;`, or an inline `zstruct` literal containing `{`)
+/// and should therefore be lowered through a synthetic `zfn` inside `du_t3::program!`.
+fn is_surface_block(expr: &str) -> bool {
+    let t = expr.trim();
+    t.starts_with('{')
+        || t.starts_with("match ")
+        || t.starts_with("match\n")
+        || t.starts_with("match\t")
+        || t.starts_with("use ")
+        || t.starts_with("use\n")
+        || t.starts_with("use\t")
+        || t.contains('{')
+}
+
 /// Evaluate `expr` in the target crate's context.
+///
+/// Accepts both plain Rust type-level DTT expressions (e.g.
+/// `TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>`) and full `du_t3::program!`
+/// surface blocks (`{ let X: ... = ...; ... }`, `match ...`, inline `zstruct`
+/// literals, `use ...; ...`).
 pub(crate) fn eval(
     ctx: &CrateContext,
     overlays: &BTreeMap<PathBuf, String>,
@@ -404,16 +424,35 @@ pub(crate) fn eval(
     imports: &[String],
 ) -> Result<EvalResult, String> {
     let mut overlays = overlays.clone();
-    let probe = format!(
-        "\n\n#[doc(hidden)]\n\
-         #[allow(unused_imports, dead_code, non_snake_case, non_camel_case_types)]\n\
-         mod __du_t3_query_probe {{\n\
-             use super::*;\n{}\
-             pub type __Probe = {};\n\
-         }}\n",
-        import_lines(imports),
-        expr
-    );
+    let probe = if is_surface_block(expr) {
+        format!(
+            "\n\n#[doc(hidden)]\n\
+             #[allow(unused_imports, dead_code, non_snake_case, non_camel_case_types)]\n\
+             mod __du_t3_query_probe {{\n\
+                 use super::*;\n{}\
+                 du_t3::setup!();\n\
+                 du_t3::program! {{\n\
+                     zfn __Eval<__U: Unit::AsTrait>: Eval {{\n\
+                         {}\n\
+                     }}\n\
+                 }}\n\
+                 pub type __Probe = __Eval::Call<Unit::Tt>;\n\
+             }}\n",
+            import_lines(imports),
+            expr
+        )
+    } else {
+        format!(
+            "\n\n#[doc(hidden)]\n\
+             #[allow(unused_imports, dead_code, non_snake_case, non_camel_case_types)]\n\
+             mod __du_t3_query_probe {{\n\
+                 use super::*;\n{}\
+                 pub type __Probe = {};\n\
+             }}\n",
+            import_lines(imports),
+            expr
+        )
+    };
     install_probe(ctx, &mut overlays, &probe);
     let sink = DiagSink::new();
     let texts = Arc::new(Mutex::new(Vec::new()));
@@ -717,7 +756,7 @@ fn eval_impl(tcx: TyCtxt<'_>, expr: &str, _imports: &[String]) -> EvalResult {
         ok: true,
         input: expr.to_string(),
         normalized: Some(pretty::pretty_ty(tcx, normalized)),
-        inferred_type: inferred_type(tcx, ty),
+        inferred_type: inferred_type(tcx, normalized).or_else(|| inferred_type(tcx, ty)),
         error: None,
     }
 }

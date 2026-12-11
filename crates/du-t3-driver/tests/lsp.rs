@@ -937,8 +937,42 @@ du_t3::program! {
         "### typed hole ?inner\n\n**Type:** `du_t3::du_t3_std::TNat::AsTrait`\n\nOwner: `Todo`\nSite (zfn_body): `du_t3::du_t3_std::TNat::Succ<?inner>`\n\nIn scope:\n- `N: du_t3::du_t3_std::TNat::AsTrait`\n\nMatching in scope: N\n"
     );
 
-    send_request(&client, 3, "shutdown", json!(null));
-    let _ = recv_response(&client, 3);
+    send_request(
+        &client,
+        3,
+        "textDocument/codeAction",
+        json!({
+            "textDocument": { "uri": uri },
+            "range": diags[0]["range"],
+            "context": { "diagnostics": [] },
+        }),
+    );
+    let actions = recv_response(&client, 3);
+    let action_list = actions
+        .as_array()
+        .unwrap_or_else(|| panic!("expected codeAction array: {actions:#?}"));
+    let titles: Vec<&str> = action_list
+        .iter()
+        .filter_map(|a| a["title"].as_str())
+        .collect();
+    assert!(
+        titles.contains(&"Fill ?inner with `N`"),
+        "missing in-scope fill quickfix in {titles:?}"
+    );
+    assert!(
+        titles
+            .iter()
+            .any(|t| t.contains("Fill ?inner with `") && t.contains("Zero")),
+        "missing constructor fill quickfix in {titles:?}"
+    );
+    let preferred = action_list
+        .iter()
+        .find(|a| a["title"].as_str() == Some("Fill ?inner with `N`"))
+        .expect("preferred N action");
+    assert_eq!(preferred["isPreferred"], Value::Bool(true));
+
+    send_request(&client, 4, "shutdown", json!(null));
+    let _ = recv_response(&client, 4);
     send_notification(&client, "exit", json!(null));
     server_thread
         .join()

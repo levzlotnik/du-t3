@@ -523,6 +523,65 @@ fn code_action_response(
             data: None,
         }));
     }
+
+    if let Ok(holes) = service.holes(None) {
+        for info in holes.values() {
+            let Some(span) = &info.span else {
+                continue;
+            };
+            if !same_file(&span.file, &path_string) {
+                continue;
+            }
+            let hole_range = span_to_range(span, source.as_deref());
+            if !ranges_overlap(hole_range, params.range) {
+                continue;
+            }
+            let candidates = info
+                .suggestions
+                .in_scope
+                .iter()
+                .map(|c| (c.as_str(), true))
+                .chain(
+                    info.suggestions
+                        .constructors
+                        .iter()
+                        .map(|c| (c.as_str(), false)),
+                )
+                .chain(
+                    info.suggestions
+                        .functions
+                        .iter()
+                        .take(5)
+                        .map(|c| (c.as_str(), false)),
+                );
+            let mut preferred_used = false;
+            for (replacement, prefer) in candidates {
+                let is_preferred = prefer && !preferred_used;
+                if is_preferred {
+                    preferred_used = true;
+                }
+                let mut changes = HashMap::new();
+                changes.insert(
+                    params.text_document.uri.clone(),
+                    vec![TextEdit::new(hole_range, replacement.to_string())],
+                );
+                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                    title: format!("Fill ?{} with `{replacement}`", info.name),
+                    kind: Some(CodeActionKind::QUICKFIX),
+                    diagnostics: None,
+                    edit: Some(WorkspaceEdit {
+                        changes: Some(changes),
+                        document_changes: None,
+                        change_annotations: None,
+                    }),
+                    command: None,
+                    is_preferred: Some(is_preferred),
+                    disabled: None,
+                    data: None,
+                }));
+            }
+        }
+    }
     Ok(actions)
 }
 

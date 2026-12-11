@@ -1,10 +1,10 @@
 //! The official `rmcp` Model Context Protocol server for `du-t3`.
 //!
-//! [`DttMcpServer`] wraps a [`WorkspaceService`] and exposes seven tools:
-//! `list_program`, `holes`, `check_crate`, `eval`, `check_eq`,
-//! `suggest_arms`, and `inspect_goal`. Every tool invokes the blocking Rust
-//! service on Tokio's blocking pool and returns crisp JSON text; no subprocess
-//! and no temporary JSON files are involved.
+//! [`DttMcpServer`] wraps a [`WorkspaceService`] and exposes nine tools:
+//! `list_program`, `du_t3_holes`, `check_crate`, `eval`, `check_eq`,
+//! `suggest_arms`, `inspect_goal`, `show_definition`, and `fill_hole`. Every
+//! tool invokes the blocking Rust service on Tokio's blocking pool and returns
+//! crisp JSON text; no subprocess and no temporary JSON files are involved.
 
 use std::path::PathBuf;
 
@@ -108,6 +108,31 @@ pub struct InspectGoalParams {
     /// The 1-based column of the cursor.
     #[serde(default)]
     pub col: usize,
+    /// Optional Cargo package name.
+    #[serde(default)]
+    pub package: Option<String>,
+}
+
+/// Parameters of `show_definition`.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub struct ShowDefinitionParams {
+    /// Item name (`Shape`, `Instr::OpCount`, or `Todo::inner`).
+    pub name: String,
+    /// Optional Cargo package name.
+    #[serde(default)]
+    pub package: Option<String>,
+}
+
+/// Parameters of `fill_hole`.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub struct FillHoleParams {
+    /// Hole key (`Fn::hole`) or unambiguous bare name (`hole` / `?hole`).
+    pub hole: String,
+    /// Replacement DTT expression (may contain new sub-holes like `TNat::Succ<?rest>`).
+    pub expr: String,
+    /// Write the edit to disk when `true` and the fill typechecks cleanly (defaults to dry-run `false`).
+    #[serde(default)]
+    pub apply: bool,
     /// Optional Cargo package name.
     #[serde(default)]
     pub package: Option<String>,
@@ -247,12 +272,47 @@ impl DttMcpServer {
             tokio::task::spawn_blocking(move || service.holes(package.as_deref())).await;
         join_result(joined)
     }
+
+    /// Show the original surface source snippet defining a DTT item or hole.
+    #[tool(name = "show_definition", description = "Return the original surface source snippet (including doc comments and balanced body) defining a local zenum, zstruct, decl zfn, zfn, or named hole.")]
+    async fn show_definition(
+        &self,
+        params: Parameters<ShowDefinitionParams>,
+    ) -> Result<CallToolResult, String> {
+        let service = self.service.clone();
+        let params = params.0;
+        let joined = tokio::task::spawn_blocking(move || {
+            service.show_definition(&params.name, params.package.as_deref())
+        })
+        .await;
+        join_result(joined)
+    }
+
+    /// Speculatively fill a named typed hole (`?name`) in memory and optionally apply to disk.
+    #[tool(name = "fill_hole", description = "Speculatively substitute a replacement expression for a named typed hole (`?name`) in an in-memory overlay, report whether it typechecks and any remaining/new sub-holes, and write to disk only when `apply: true` and it typechecks.")]
+    async fn fill_hole(
+        &self,
+        params: Parameters<FillHoleParams>,
+    ) -> Result<CallToolResult, String> {
+        let service = self.service.clone();
+        let params = params.0;
+        let joined = tokio::task::spawn_blocking(move || {
+            service.fill_hole(
+                &params.hole,
+                &params.expr,
+                params.apply,
+                params.package.as_deref(),
+            )
+        })
+        .await;
+        join_result(joined)
+    }
 }
 
 #[tool_handler(
     router = self.tool_router,
     name = "du-t3-mcp",
-    instructions = "DTT tools for Rust crates written with du_t3::program!: list_program discovers zenums, zstructs, decl zfns, zfns, and named typed holes; check_crate runs Phase 2A/2B checks; normalize reduces type-level expressions; check_eq decides definitional equality; suggest_arms returns paste-ready match arms; inspect_goal reports the proof context at a cursor; du_t3_holes lists named typed holes with expected trait obligations and local context."
+    instructions = "DTT tools for Rust crates written with du_t3::program!: list_program discovers zenums, zstructs, decl zfns, zfns, and named typed holes; check_crate runs Phase 2A/2B checks; eval evaluates type-level expressions or full du_t3::program! expression blocks; check_eq decides definitional equality; suggest_arms returns paste-ready match arms; inspect_goal reports the proof context at a cursor; du_t3_holes lists named typed holes with expected trait obligations and local context; show_definition returns the original surface source snippet for an item; fill_hole speculatively checks and optionally applies a hole fill."
 )]
 impl ServerHandler for DttMcpServer {}
 

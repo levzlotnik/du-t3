@@ -49,13 +49,17 @@ type-level expressions:
    - `goal.direct` — maximal required trait/ATB bounds on the hole
    - `goal.indirect` — residual super-expression obligations (`CanCall`, `IsDefEq`)
    - `suggestions` — solver-validated `in_scope` variables, GADT-filtered `constructors` (including `zstruct` literals & Pi attachments), and matching `functions`
-3. Fill one hole at a time and re-run **`cargo du-t3 check --json`** or
-   **`cargo du-t3 test`**.
+3. Speculatively test and apply fills with
+   **`cargo du-t3 fill-hole <hole> "<expr>" [--apply] --json`** (or MCP
+   `fill_hole` — supports progressive refinement with new sub-holes like
+   `TNat::Succ<?rest>`, and only writes to disk when `--apply` / `apply: true`
+   passes typechecking).
 
 ## Other Useful Commands
 
 - `cargo du-t3 list --json` — list all `zenum`, `zstruct`, `decl zfn`, `zfn`, and holes
-- `cargo du-t3 eval "<expr>" --json` — evaluate a type-level expression + infer its type
+- `cargo du-t3 show-definition <Name> --json` — print the original surface definition snippet
+- `cargo du-t3 eval "<expr or block>" --json` — evaluate a type-level expression or full `du_t3::program!` block (`{ let ...; match ... }`, inline `zstruct`s) + infer its type
 - `cargo du-t3 check-eq "<lhs>" "<rhs>" --json` — decide `IsDefEq`
 - `cargo du-t3 suggest-arms <Domain>` — generate paste-ready match arms + ATB hints
 - `cargo du-t3 doctor` — verify toolchain pin (`1.99.1`), `rustc-dev`, and `rust-src`

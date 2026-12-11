@@ -261,3 +261,43 @@ pub struct InspectGoalResult {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub holes: BTreeMap<String, HoleInfoView>,
 }
+
+/// One resolved DTT item definition and its original surface source snippet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DefinitionResult {
+    /// Canonical qualified item name (e.g. `Shape`, `Instr::OpCount`, `Todo::inner`).
+    pub name: String,
+    /// Item kind: `"zenum"`, `"zstruct"`, `"decl_zfn"`, `"zfn"`, or `"hole"`.
+    pub kind: String,
+    /// Source location covering the full extracted definition snippet.
+    pub span: SpanInfo,
+    /// Original surface source snippet (including leading doc comments through
+    /// the balanced closing `}` or `;`).
+    pub source: String,
+}
+
+/// Result of speculatively testing (and optionally applying) a fill for a
+/// named typed hole (`?name`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FillHoleResult {
+    /// Qualified hole key (`"{fn_name}::{hole_name}"`).
+    pub hole: String,
+    /// Replacement expression tested for the hole.
+    pub replacement: String,
+    /// Source file containing the hole.
+    pub file: String,
+    /// Exact span of `?name` replaced.
+    pub span: SpanInfo,
+    /// Whether substituting `replacement` produced zero non-hole errors
+    /// (remaining `?name` holes — including newly introduced sub-holes — are allowed).
+    pub typechecks: bool,
+    /// Whether the entire crate is now completely error-free and hole-free.
+    pub crate_ok: bool,
+    /// Whether the edit was written to disk (only when `apply == true` and `typechecks == true`).
+    pub applied: bool,
+    /// Non-hole error diagnostics produced by the speculative fill.
+    pub errors: Vec<DttDiagnostic>,
+    /// Remaining named typed holes after substituting `replacement`
+    /// (including any new sub-holes such as `TNat::Succ<?rest>` with inferred goals).
+    pub remaining_holes: BTreeMap<String, HoleInfoView>,
+}

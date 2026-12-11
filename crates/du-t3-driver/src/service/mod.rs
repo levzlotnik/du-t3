@@ -10,6 +10,7 @@
 mod context;
 mod extract;
 mod query;
+mod source;
 mod types;
 
 use std::collections::{BTreeMap, HashMap};
@@ -18,9 +19,10 @@ use std::sync::{Arc, Mutex};
 
 pub use types::{
     AmbientBinding, CheckCrateResult, CheckEqResult, CrateSummary, CtorSummary, DeclZfnSummary,
-    EvalResult, GoalView, HoleContextEntry, HoleInfoView, HoleSiteView, HoverInfo, InlayHintInfo,
-    InspectGoalResult, ProgramSummary, SpanInfo, StructItemSummary, SuggestArmsResult,
-    SuggestionsView, ZenumSummary, ZfnSummary, ZstructSummary,
+    DefinitionResult, EvalResult, FillHoleResult, GoalView, HoleContextEntry, HoleInfoView,
+    HoleSiteView, HoverInfo, InlayHintInfo, InspectGoalResult, ProgramSummary, SpanInfo,
+    StructItemSummary, SuggestArmsResult, SuggestionsView, ZenumSummary, ZfnSummary,
+    ZstructSummary,
 };
 
 pub(crate) use query::same_file;
@@ -169,6 +171,180 @@ impl WorkspaceService {
             scrutinee_hint: found.scrutinee_hint.clone(),
             arms: found.arms.clone(),
             snippet: found.snippet.clone(),
+        })
+    }
+
+    /// Return the original surface source snippet defining `name` (any local
+    /// `zenum`, `zstruct`, `decl zfn`, `zfn`, or named `?hole`).
+    pub fn show_definition(
+        &self,
+        name: &str,
+        package: Option<&str>,
+    ) -> Result<DefinitionResult, String> {
+        let analysis = self.analysis(package)?;
+        let query = name.trim().trim_start_matches('?');
+        if query.is_empty() {
+            return Err("definition name cannot be empty".to_string());
+        }
+
+        let mut candidates: Vec<(String, &'static str, SpanInfo)> = Vec::new();
+        for z in &analysis.summary.zenums {
+            if let Some(span) = &z.span {
+                candidates.push((z.name.clone(), "zenum", span.clone()));
+            }
+        }
+        for s in &analysis.summary.zstructs {
+            if let Some(span) = &s.span {
+                candidates.push((s.name.clone(), "zstruct", span.clone()));
+            }
+        }
+        for d in &analysis.summary.decl_zfns {
+            if let Some(span) = &d.span {
+                candidates.push((d.name.clone(), "decl_zfn", span.clone()));
+            }
+        }
+        for f in &analysis.summary.zfns {
+            if let Some(span) = &f.span {
+                candidates.push((f.name.clone(), "zfn", span.clone()));
+            }
+        }
+        for (key, h) in &analysis.summary.holes {
+            if let Some(span) = &h.span {
+                candidates.push((key.clone(), "hole", span.clone()));
+            }
+        }
+
+        let exact: Vec<_> = candidates
+            .iter()
+            .filter(|(n, _, _)| n == query)
+            .collect();
+        let chosen = if exact.len() == 1 {
+            exact[0]
+        } else if exact.len() > 1 {
+            exact[0]
+        } else {
+            let suffix = format!("::{query}");
+            let matched: Vec<_> = candidates
+                .iter()
+                .filter(|(n, _, _)| {
+                    n.ends_with(&suffix)
+                        || n.rsplit("::").next().is_some_and(|short| short == query)
+                })
+                .collect();
+            match matched.as_slice() {
+                [] => return Err(format!("unknown DTT definition `{name}`")),
+                [one] => *one,
+                many => {
+                    let names: Vec<&str> = many.iter().map(|(n, _, _)| n.as_str()).collect();
+                    return Err(format!(
+                        "ambiguous DTT definition `{name}`; matches: {}",
+                        names.join(", ")
+                    ));
+                }
+            }
+        };
+
+        let (item_name, kind, raw_span) = chosen;
+        let text = self.source_text(&raw_span.file).ok_or_else(|| {
+            format!(
+                "cannot read source file `{}` for `{item_name}`",
+                raw_span.file
+            )
+        })?;
+        let (snippet_span, snippet) = source::extract_definition_snippet(&text, raw_span, kind);
+        Ok(DefinitionResult {
+            name: item_name.clone(),
+            kind: (*kind).to_string(),
+            span: snippet_span,
+            source: snippet,
+        })
+    }
+
+    /// Speculatively substitute `expr` for a named typed hole (`?name`) inside
+    /// an in-memory overlay, re-run the DTT verifier, and optionally write the
+    /// result to disk when `apply == true` and the fill introduces zero
+    /// non-hole errors.
+    pub fn fill_hole(
+        &self,
+        hole: &str,
+        expr: &str,
+        apply: bool,
+        package: Option<&str>,
+    ) -> Result<FillHoleResult, String> {
+        let ctx = self.context(package)?;
+        let analysis = self.analysis(package)?;
+        let query = hole.trim().trim_start_matches('?');
+        if query.is_empty() {
+            return Err("hole name cannot be empty".to_string());
+        }
+
+        let (hole_key, info) = if let Some((k, v)) = analysis.summary.holes.get_key_value(query) {
+            (k.clone(), v.clone())
+        } else {
+            let suffix = format!("::{query}");
+            let matched: Vec<(&String, &HoleInfoView)> = analysis
+                .summary
+                .holes
+                .iter()
+                .filter(|(k, v)| k.ends_with(&suffix) || v.name == query)
+                .collect();
+            match matched.as_slice() {
+                [] => return Err(format!("unknown named typed hole `{hole}`")),
+                [(k, v)] => ((*k).clone(), (*v).clone()),
+                many => {
+                    let keys: Vec<&str> = many.iter().map(|(k, _)| k.as_str()).collect();
+                    return Err(format!(
+                        "ambiguous hole name `{hole}`; matches: {}",
+                        keys.join(", ")
+                    ));
+                }
+            }
+        };
+
+        let span = info
+            .span
+            .clone()
+            .ok_or_else(|| format!("hole `{hole_key}` has no recorded source span"))?;
+        let original = self
+            .source_text(&span.file)
+            .ok_or_else(|| format!("cannot read source file `{}`", span.file))?;
+        let updated = source::splice_span(&original, &span, expr)?;
+
+        let file_path = self.resolve_overlay_path(Path::new(&span.file));
+        let mut speculative_overlays = self.overlays();
+        speculative_overlays.insert(file_path.clone(), updated.clone());
+
+        let checked = query::analyze_crate(&ctx, &speculative_overlays)?;
+        let errors: Vec<crate::diag::DttDiagnostic> = checked
+            .diagnostics
+            .iter()
+            .filter(|d| {
+                d.severity == crate::diag::Severity::Error
+                    && d.kind != crate::diag::DiagKind::TypedHole
+            })
+            .cloned()
+            .collect();
+        let typechecks = errors.is_empty();
+
+        let applied = if apply && typechecks {
+            std::fs::write(&file_path, &updated)
+                .map_err(|err| format!("cannot write `{}`: {err}", file_path.display()))?;
+            self.clear_overlay(&file_path);
+            true
+        } else {
+            false
+        };
+
+        Ok(FillHoleResult {
+            hole: hole_key,
+            replacement: expr.to_string(),
+            file: span.file.clone(),
+            span,
+            typechecks,
+            crate_ok: checked.ok,
+            applied,
+            errors,
+            remaining_holes: checked.summary.holes,
         })
     }
 

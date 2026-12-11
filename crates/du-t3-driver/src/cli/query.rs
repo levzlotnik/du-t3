@@ -17,6 +17,7 @@ struct QueryArgs {
     project_dir: PathBuf,
     package: Option<String>,
     json: bool,
+    apply: bool,
     imports: Vec<String>,
     hole_filter: Option<String>,
     positionals: Vec<String>,
@@ -28,10 +29,12 @@ fn parse_query_args(
     subcmd: &str,
     allow_imports: bool,
     allow_hole_filter: bool,
+    allow_apply: bool,
 ) -> Result<QueryArgs, String> {
     let mut project_dir = PathBuf::from(".");
     let mut package: Option<String> = None;
     let mut json = false;
+    let mut apply = false;
     let mut imports: Vec<String> = Vec::new();
     let mut hole_filter: Option<String> = None;
     let mut positionals: Vec<String> = Vec::new();
@@ -41,6 +44,8 @@ fn parse_query_args(
         let arg = rest[i].to_string_lossy();
         if arg == "--json" {
             json = true;
+        } else if allow_apply && arg == "--apply" {
+            apply = true;
         } else if let Some(val) = arg.strip_prefix("--project-dir=") {
             if val.is_empty() {
                 return Err("`--project-dir` needs a directory".to_string());
@@ -90,6 +95,7 @@ fn parse_query_args(
         project_dir,
         package,
         json,
+        apply,
         imports,
         hole_filter,
         positionals,
@@ -112,7 +118,7 @@ fn print_json<T: Serialize>(value: &T) -> ExitCode {
 
 /// `cargo du-t3 check --json [-p <pkg>] [--project-dir <dir>]`
 pub(crate) fn run_check_json(rest: &[OsString]) -> ExitCode {
-    let args = match parse_query_args(rest, "check --json", false, false) {
+    let args = match parse_query_args(rest, "check --json", false, false, false) {
         Ok(a) => a,
         Err(err) => {
             eprintln!("[dtt] {err}");
@@ -189,7 +195,7 @@ fn print_hole_human(key: &str, info: &HoleInfoView) {
 
 /// `cargo du-t3 holes [--json] [--hole <name>] [-p <pkg>] [--project-dir <dir>]`
 pub(crate) fn run_holes(rest: &[OsString]) -> ExitCode {
-    let args = match parse_query_args(rest, "holes", false, true) {
+    let args = match parse_query_args(rest, "holes", false, true, false) {
         Ok(a) => a,
         Err(err) => {
             eprintln!("[dtt] {err}");
@@ -236,7 +242,7 @@ pub(crate) fn run_holes(rest: &[OsString]) -> ExitCode {
 
 /// `cargo du-t3 list [--json] [-p <pkg>] [--project-dir <dir>]`
 pub(crate) fn run_list(rest: &[OsString]) -> ExitCode {
-    let args = match parse_query_args(rest, "list", false, false) {
+    let args = match parse_query_args(rest, "list", false, false, false) {
         Ok(a) => a,
         Err(err) => {
             eprintln!("[dtt] {err}");
@@ -306,7 +312,7 @@ pub(crate) fn run_list(rest: &[OsString]) -> ExitCode {
 
 /// `cargo du-t3 eval <expr> [--import <path>]... [--json] [-p <pkg>] [--project-dir <dir>]`
 pub(crate) fn run_eval(rest: &[OsString]) -> ExitCode {
-    let args = match parse_query_args(rest, "eval", true, false) {
+    let args = match parse_query_args(rest, "eval", true, false, false) {
         Ok(a) => a,
         Err(err) => {
             eprintln!("[dtt] {err}");
@@ -352,7 +358,7 @@ pub(crate) fn run_eval(rest: &[OsString]) -> ExitCode {
 
 /// `cargo du-t3 check-eq <lhs> <rhs> [--import <path>]... [--json] [-p <pkg>] [--project-dir <dir>]`
 pub(crate) fn run_check_eq(rest: &[OsString]) -> ExitCode {
-    let args = match parse_query_args(rest, "check-eq", true, false) {
+    let args = match parse_query_args(rest, "check-eq", true, false, false) {
         Ok(a) => a,
         Err(err) => {
             eprintln!("[dtt] {err}");
@@ -411,7 +417,7 @@ pub(crate) fn run_check_eq(rest: &[OsString]) -> ExitCode {
 
 /// `cargo du-t3 suggest-arms <domain> [--json] [-p <pkg>] [--project-dir <dir>]`
 pub(crate) fn run_suggest_arms(rest: &[OsString]) -> ExitCode {
-    let args = match parse_query_args(rest, "suggest-arms", false, false) {
+    let args = match parse_query_args(rest, "suggest-arms", false, false, false) {
         Ok(a) => a,
         Err(err) => {
             eprintln!("[dtt] {err}");
@@ -449,7 +455,7 @@ fn parse_location(spec: &str) -> Option<(&str, usize, usize)> {
 
 /// `cargo du-t3 inspect-goal <file:line:col> [--json] [-p <pkg>] [--project-dir <dir>]`
 pub(crate) fn run_inspect_goal(rest: &[OsString]) -> ExitCode {
-    let args = match parse_query_args(rest, "inspect-goal", false, false) {
+    let args = match parse_query_args(rest, "inspect-goal", false, false, false) {
         Ok(a) => a,
         Err(err) => {
             eprintln!("[dtt] {err}");
@@ -506,4 +512,96 @@ pub(crate) fn run_inspect_goal(rest: &[OsString]) -> ExitCode {
         None => println!("No DTT function at {file}:{line}:{col}."),
     }
     ExitCode::SUCCESS
+}
+
+/// `cargo du-t3 show-definition <name> [--json] [-p <pkg>] [--project-dir <dir>]`
+pub(crate) fn run_show_definition(rest: &[OsString]) -> ExitCode {
+    let args = match parse_query_args(rest, "show-definition", false, false, false) {
+        Ok(a) => a,
+        Err(err) => {
+            eprintln!("[dtt] {err}");
+            return ExitCode::from(2);
+        }
+    };
+    if args.positionals.len() != 1 {
+        eprintln!("[dtt] usage: cargo du-t3 show-definition <name> [--json]");
+        return ExitCode::from(2);
+    }
+    let service = WorkspaceService::new(args.project_dir);
+    let result = match service.show_definition(&args.positionals[0], args.package.as_deref()) {
+        Ok(res) => res,
+        Err(err) => {
+            eprintln!("[dtt] {err}");
+            return ExitCode::from(1);
+        }
+    };
+    if args.json {
+        return print_json(&result);
+    }
+    println!(
+        "{} `{}` ({}:{}-{}):",
+        result.kind, result.name, result.span.file, result.span.line, result.span.end_line
+    );
+    println!("{}", result.source);
+    ExitCode::SUCCESS
+}
+
+/// `cargo du-t3 fill-hole <hole> <expr> [--apply] [--json] [-p <pkg>] [--project-dir <dir>]`
+pub(crate) fn run_fill_hole(rest: &[OsString]) -> ExitCode {
+    let args = match parse_query_args(rest, "fill-hole", false, false, true) {
+        Ok(a) => a,
+        Err(err) => {
+            eprintln!("[dtt] {err}");
+            return ExitCode::from(2);
+        }
+    };
+    if args.positionals.len() != 2 {
+        eprintln!("[dtt] usage: cargo du-t3 fill-hole <hole> <expr> [--apply] [--json]");
+        return ExitCode::from(2);
+    }
+    let service = WorkspaceService::new(args.project_dir);
+    let result = match service.fill_hole(
+        &args.positionals[0],
+        &args.positionals[1],
+        args.apply,
+        args.package.as_deref(),
+    ) {
+        Ok(res) => res,
+        Err(err) => {
+            eprintln!("[dtt] {err}");
+            return ExitCode::from(1);
+        }
+    };
+    if args.json {
+        let ok = result.typechecks;
+        let code = print_json(&result);
+        if code != ExitCode::SUCCESS {
+            return code;
+        }
+        return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
+    }
+    if result.typechecks {
+        let status = if result.applied { "applied" } else { "dry-run ok" };
+        println!(
+            "{status}: filled `{}` with `{}` ({} remaining hole(s))",
+            result.hole,
+            result.replacement,
+            result.remaining_holes.len()
+        );
+        for (key, info) in &result.remaining_holes {
+            println!("  - ?{} ({key}): {}", info.name, info.goal.direct.join(" + "));
+        }
+        ExitCode::SUCCESS
+    } else {
+        eprintln!(
+            "[dtt] fill `{}` -> `{}` failed typechecking ({} error(s)):",
+            result.hole,
+            result.replacement,
+            result.errors.len()
+        );
+        for err in &result.errors {
+            eprintln!("  - {}", err.message);
+        }
+        ExitCode::from(1)
+    }
 }
