@@ -89,8 +89,14 @@ pub struct HoleSpec {
     pub span: Span,
     /// Captured ambient lifetimes and variables in scope at the hole site.
     pub captures: Telescope,
-    /// Well-formedness obligations for `captures`'s bounds (`(): Callee::CanCall<...>`).
+    /// Well-formedness obligations for `captures`'s bounds and `enclosing`'s `impl Dtt::Expr`.
     pub obligs: Vec<Oblig>,
+    /// Enclosing `Dtt::Expr` carrier type relative to `holes::<name>`
+    /// (e.g. `super::super::App<...>`, `super::super::_match_0::ArmZero<...>`,
+    /// `super::super::_match_0::_match_1::Matcher<...>`,
+    /// `super::super::_block_0::LocalCapture<...>`, or
+    /// `super::super::_struct_0::Carrier<...>`).
+    pub enclosing: TokenStream,
 }
 
 /// Complete IR of one standalone `zfn` module.

@@ -14,14 +14,16 @@ use rustc_middle::ty::{self, Ty, TyCtxt, TyKind};
 use crate::compat;
 
 use super::Program;
+use crate::holes::{HoleGoal, HoleInfo, HoleSuggestions};
+
 use super::expr_kind::{ExprKind, RawExprMap, decode_raw_expr};
 use super::ids::{
     AttachmentId, BlockId, DeclZfnId, DomainId, HoleId, MatchId, MatchOwner, MatchScrut, ModuleId,
     StructLitId, ZenumId, ZfnBody, ZfnId, ZfnTarget, ZstructId,
 };
 use super::types::{
-    AttachmentDef, BlockDef, DeclZfnDef, ExprEntry, GateImpl, HoleDef, InferImpl, KernelDefs,
-    MatchDef, StructLitDef, ZenumDef, ZfnDef, ZstructDef,
+    AttachmentDef, BlockDef, DeclZfnDef, ExprEntry, GateImpl, InferImpl, KernelDefs, MatchDef,
+    StructLitDef, ZenumDef, ZfnDef, ZstructDef,
 };
 
 /// Eagerly collect the entire DTT program in one unified pass over
@@ -102,7 +104,7 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
     let mut blocks: HashMap<BlockId, BlockDef<'tcx>> = HashMap::new();
     let mut struct_lits: HashMap<StructLitId, StructLitDef<'tcx>> = HashMap::new();
     let mut attachments: HashMap<AttachmentId, AttachmentDef<'tcx>> = HashMap::new();
-    let mut holes: HashMap<HoleId, HoleDef> = HashMap::new();
+    let mut holes: HashMap<HoleId, HoleInfo<'tcx>> = HashMap::new();
 
     let mut as_type_to_domain: HashMap<DefId, DomainId> = HashMap::new();
     let mut as_trait_to_domain: HashMap<DefId, DomainId> = HashMap::new();
@@ -293,13 +295,19 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
                 modules.insert(hole_mod, ModuleId::Hole(hid));
                 holes.insert(
                     hid,
-                    HoleDef {
+                    HoleInfo {
                         id: hid,
                         hole_struct: h.def_id,
+                        expr_impl: entry.impl_def_id,
                         name: h.name,
                         owner_fn,
+                        enclosing: (*h.enclosing).clone(),
                         span: tcx.def_span(h.def_id),
                         is_local: h.def_id.is_local(),
+                        site: None,
+                        context: Vec::new(),
+                        goal: HoleGoal::default(),
+                        suggestions: HoleSuggestions::default(),
                     },
                 );
             }
@@ -483,7 +491,7 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
         }
     }
 
-    Some(Program {
+    let mut prog = Program {
         kernel,
         exprs,
         exprs_by_mod,
@@ -512,7 +520,9 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
         ctor_to_zenum,
         infer_type_impls,
         local_gate_impls,
-    })
+    };
+    crate::holes::analyze_program_holes(tcx, &mut prog);
+    Some(prog)
 }
 
 /// Check if a local `_match_k` module is matching an indexed `zenum` without

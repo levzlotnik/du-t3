@@ -121,6 +121,24 @@ fn join_spans(a: Span, b: Span) -> Span {
     a.join(b).unwrap_or(b)
 }
 
+/// Build the path to an enclosing carrier type relative to `<zfn>::holes::<name>`:
+/// `super::super::[mod_path::]*Carrier<lifetimes..., arg_idents...>`.
+pub(crate) fn carrier_in_path(
+    mod_path: &[Ident],
+    carrier: &Ident,
+    lifetimes: &[LifetimeParam],
+    arg_idents: &[Ident],
+) -> TokenStream {
+    let head = if mod_path.is_empty() {
+        quote::quote! { super::super::#carrier }
+    } else {
+        quote::quote! { super::super::#(#mod_path)::*::#carrier }
+    };
+    let mut args: Vec<TokenStream> = life_names(lifetimes);
+    args.extend(arg_idents.iter().map(|n| quote::quote! { #n }));
+    app(head, &args)
+}
+
 /// Register one named hole `?name` in `ctx` and return its lowered carrier
 /// type `__fn::holes::<name>::Hole<Caps...>`.
 fn register_hole(
@@ -131,7 +149,7 @@ fn register_hole(
     ctx: &mut LowerCtx<'_>,
 ) -> Result<TokenStream, Error> {
     let deduped = dedup_ambient(ambient);
-    let mut obligs = Vec::new();
+    let mut obligs = ctx.hole_enclosing_obligs.clone();
     for (_, bound) in &deduped {
         if !bound.is_empty() {
             obligs.extend(collect_calls(bound, &deduped));
@@ -143,6 +161,7 @@ fn register_hole(
         span,
         captures: Telescope::from_pairs(lifetimes.to_vec(), &deduped),
         obligs,
+        enclosing: ctx.hole_enclosing.clone(),
     };
     ctx.push_hole(spec)?;
 

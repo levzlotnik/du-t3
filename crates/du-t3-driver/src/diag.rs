@@ -75,27 +75,70 @@ pub enum DiagKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 pub struct HoleContextEntry {
-    /// Variable or lifetime name (`N`, `P`, `IH_P`, `'a`, ...).
+    /// Variable or lifetime name (`N`, `P`, `Self`, `'a`, ...).
     pub name: String,
-    /// Rendered trait or lifetime bounds in clean DTT syntax.
+    /// Rendered maximal trait or lifetime bounds in clean DTT syntax.
     pub bounds: Vec<String>,
 }
 
-/// Complete structured metadata for one named typed hole (`?name`).
+/// Structural site where a named typed hole (`?name`) appears inside its
+/// enclosing `zfn`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
-pub struct HoleInfo {
+pub struct HoleSiteView {
+    /// Structural role (`"zfn_body"`, `"match_arm"`, `"match_scrutinee"`,
+    /// `"let_rhs"`, `"block_tail"`, `"struct_field"`, `"struct_type_arg"`).
+    pub kind: String,
+    /// Pretty-printed enclosing expression containing `?name`.
+    pub enclosing_expr: String,
+}
+
+/// Backwards-inferred obligations for a named typed hole (`?name`), split into
+/// direct maximal bounds on `?name` itself and residual indirect bounds on
+/// enclosing super-expressions.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
+pub struct GoalView {
+    /// Maximal elements of the trait-implication meet-semilattice on `?name`.
+    pub direct: Vec<String>,
+    /// Additional irreducible trait bounds on super-expressions containing `?name`
+    /// (e.g. `"(): TNat::Add::CanCall<?add_arg, MPrev>"`).
+    pub indirect: Vec<String>,
+}
+
+/// Solver-validated fill suggestions for a named typed hole (`?name`).
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
+pub struct SuggestionsView {
+    /// In-scope bindings from `context` whose bounds satisfy `goal.direct`.
+    pub in_scope: Vec<String>,
+    /// Compatible domain constructors, struct-literal skeletons, or attached `zfn`s.
+    pub constructors: Vec<String>,
+    /// Callable `zfn` templates whose return bound matches `goal.direct`.
+    pub functions: Vec<String>,
+}
+
+/// Complete serializable inspection view of one named typed hole (`?name`),
+/// projected from the deep-embedded `'tcx` `holes::HoleInfo`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
+pub struct HoleInfoView {
     /// Hole identifier (`name` from `?name`).
     pub name: String,
-    /// Enclosing top-level `zfn` path (e.g. `Add` or `Nat::Add`).
+    /// Enclosing top-level `zfn` path (e.g. `Mul` or `TNat::Mul`).
     pub owner: String,
     /// Exact source span of `?name`, when available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub span: Option<SpanInfo>,
-    /// Expected trait obligations at the hole site.
-    pub expected: Vec<String>,
+    /// Structural site and enclosing expression, when resolved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site: Option<HoleSiteView>,
     /// Local bindings in scope at the hole site, in declaration order.
     pub context: Vec<HoleContextEntry>,
+    /// Backwards-inferred direct + indirect trait obligations.
+    pub goal: GoalView,
+    /// Solver-validated replacement suggestions.
+    pub suggestions: SuggestionsView,
 }
 
 /// A 1-based source span (both start and end positions are 1-based).

@@ -324,17 +324,33 @@ pub mod intro {
         type Type = AsType;
     }
 
-    /// Kind tag for named typed holes (`?name`) inside function `In`.
-    pub struct Hole<In: Expr<__DttExprKind = Zfn>>(PhantomData<fn() -> In>);
-    impl<In: Expr<__DttExprKind = Zfn>> seal::Sealed for Hole<In> {}
-    impl<In: Expr<__DttExprKind = Zfn>> Gate for Hole<In> {}
-    impl<In: Expr<__DttExprKind = Zfn>> Expr for Hole<In> {
+    /// Kind tag for named typed holes (`?name`) inside function `In` and
+    /// directly enclosed by carrier `Enclosing`.
+    pub struct Hole<
+        In: Expr<__DttExprKind = Zfn>,
+        Enclosing: Expr<__DttExprKind: IsHoleEnclosingKind>,
+    >(PhantomData<fn() -> (In, Enclosing)>);
+    impl<In: Expr<__DttExprKind = Zfn>, Enclosing: Expr<__DttExprKind: IsHoleEnclosingKind>>
+        seal::Sealed for Hole<In, Enclosing>
+    {
+    }
+    impl<In: Expr<__DttExprKind = Zfn>, Enclosing: Expr<__DttExprKind: IsHoleEnclosingKind>> Gate
+        for Hole<In, Enclosing>
+    {
+    }
+    impl<In: Expr<__DttExprKind = Zfn>, Enclosing: Expr<__DttExprKind: IsHoleEnclosingKind>> Expr
+        for Hole<In, Enclosing>
+    {
         type __DttExprKind = ZenumCtor<AsType>;
     }
-    impl<In: Expr<__DttExprKind = Zfn>> Eval for Hole<In> {
+    impl<In: Expr<__DttExprKind = Zfn>, Enclosing: Expr<__DttExprKind: IsHoleEnclosingKind>> Eval
+        for Hole<In, Enclosing>
+    {
         type __DttEvalOut = Self;
     }
-    impl<In: Expr<__DttExprKind = Zfn>> InferType for Hole<In> {
+    impl<In: Expr<__DttExprKind = Zfn>, Enclosing: Expr<__DttExprKind: IsHoleEnclosingKind>>
+        InferType for Hole<In, Enclosing>
+    {
         type Type = AsType;
     }
 }
@@ -418,9 +434,10 @@ pub mod elim {
         /// The `InternalType` arm.
         type InternalType: TypeCheck<<Self::ElimMotive as Motive>::At<intro::InternalType>>;
         /// The `Hole` arm.
-        type Hole<In: Expr<__DttExprKind = intro::Zfn>>: TypeCheck<
-            <Self::ElimMotive as Motive>::At<intro::Hole<In>>,
-        >;
+        type Hole<
+            In: Expr<__DttExprKind = intro::Zfn>,
+            Enclosing: Expr<__DttExprKind: IsHoleEnclosingKind>,
+        >: TypeCheck<<Self::ElimMotive as Motive>::At<intro::Hole<In, Enclosing>>>;
     }
 
     /// The eliminator: every `ExprKind` point eliminates.
@@ -446,6 +463,26 @@ pub trait IsDomainKind: formation::seal::Sealed + AsTrait {}
 impl IsDomainKind for intro::Zenum {}
 impl IsDomainKind for intro::Zstruct {}
 impl IsDomainKind for intro::Pi {}
+
+/// Sealed marker trait for the five expression kinds that can directly enclose
+/// a named typed hole: `ZfnApp`, `MatchArm`, `Matcher`, `Block`, and
+/// `StructCarrier`.
+pub trait IsHoleEnclosingKind: formation::seal::Sealed + AsTrait {}
+
+impl<Fn: Expr<__DttExprKind = intro::Zfn>> IsHoleEnclosingKind for intro::ZfnApp<Fn> {}
+impl<
+    Dom: Expr<__DttExprKind: IsDomainKind>,
+    M: Expr<__DttExprKind = intro::Motive<Dom>>,
+    Of: Expr<__DttExprKind = intro::Matcher<Dom, M>>,
+> IsHoleEnclosingKind for intro::MatchArm<Dom, M, Of>
+{
+}
+impl<Dom: Expr<__DttExprKind: IsDomainKind>, Of: Expr<__DttExprKind = intro::Motive<Dom>>>
+    IsHoleEnclosingKind for intro::Matcher<Dom, Of>
+{
+}
+impl<In: Expr<__DttExprKind = intro::Zfn>> IsHoleEnclosingKind for intro::Block<In> {}
+impl<Of: Expr<__DttExprKind = intro::Zstruct>> IsHoleEnclosingKind for intro::StructCarrier<Of> {}
 
 /// The conversion position: the eliminator on each of the 17 constructors.
 pub mod conv {
@@ -545,7 +582,9 @@ pub mod conv {
     }
 
     /// `Hole` eliminates to its arm.
-    impl<In: Expr<__DttExprKind = intro::Zfn>> HasElim for intro::Hole<In> {
-        type Elim<M: ElimMatcher> = M::Hole<In>;
+    impl<In: Expr<__DttExprKind = intro::Zfn>, Enclosing: Expr<__DttExprKind: IsHoleEnclosingKind>>
+        HasElim for intro::Hole<In, Enclosing>
+    {
+        type Elim<M: ElimMatcher> = M::Hole<In, Enclosing>;
     }
 }

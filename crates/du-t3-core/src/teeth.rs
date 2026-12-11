@@ -70,6 +70,30 @@ impl Expr for SampleMatcher {
     type __DttExprKind = Dtt::ExprKind::Matcher<SampleType, SampleMotive>;
 }
 
+/// Sample `ZfnApp` over `SampleZfn` for `IsHoleEnclosingKind` & `Hole` tests.
+struct SampleZfnApp;
+impl Expr for SampleZfnApp {
+    type __DttExprKind = Dtt::ExprKind::ZfnApp<SampleZfn>;
+}
+
+/// Sample `MatchArm` over `SampleMatcher` for `IsHoleEnclosingKind` tests.
+struct SampleMatchArm;
+impl Expr for SampleMatchArm {
+    type __DttExprKind = Dtt::ExprKind::MatchArm<SampleType, SampleMotive, SampleMatcher>;
+}
+
+/// Sample `Block` inside `SampleZfn` for `IsHoleEnclosingKind` tests.
+struct SampleBlock;
+impl Expr for SampleBlock {
+    type __DttExprKind = Dtt::ExprKind::Block<SampleZfn>;
+}
+
+/// Sample `StructCarrier` over `SampleZstruct` for `IsHoleEnclosingKind` tests.
+struct SampleStructCarrier;
+impl Expr for SampleStructCarrier {
+    type __DttExprKind = Dtt::ExprKind::StructCarrier<SampleZstruct>;
+}
+
 /// Constant motive targeting `SampleType` over `Unit`.
 struct ConstSampleMotive;
 impl Unit::Motive for ConstSampleMotive {
@@ -144,7 +168,10 @@ impl Dtt::ExprKind::elim::Matcher for ExprKindTagMatcher {
     type StructCarrier<Of: Expr<__DttExprKind = Dtt::ExprKind::Zstruct>> = ArmTag<13>;
     type Block<In: Expr<__DttExprKind = Dtt::ExprKind::Zfn>> = ArmTag<14>;
     type InternalType = ArmTag<15>;
-    type Hole<In: Expr<__DttExprKind = Dtt::ExprKind::Zfn>> = ArmTag<16>;
+    type Hole<
+        In: Expr<__DttExprKind = Dtt::ExprKind::Zfn>,
+        Enclosing: Expr<__DttExprKind: Dtt::ExprKind::IsHoleEnclosingKind>,
+    > = ArmTag<16>;
 }
 
 /// Domain carrying both `type Out` and `type Kind` on `AsTrait` (plus `Eval`
@@ -272,6 +299,23 @@ const _: () = {
     {
     }
 
+    /// `IsHoleEnclosingKind` is implemented for all five enclosing carrier kinds.
+    fn hole_enclosing_kinds_check()
+    where
+        Dtt::ExprKind::ZfnApp<SampleZfn>: Dtt::ExprKind::IsHoleEnclosingKind,
+        Dtt::ExprKind::MatchArm<SampleType, SampleMotive, SampleMatcher>:
+            Dtt::ExprKind::IsHoleEnclosingKind,
+        Dtt::ExprKind::Matcher<SampleType, SampleMotive>: Dtt::ExprKind::IsHoleEnclosingKind,
+        Dtt::ExprKind::Block<SampleZfn>: Dtt::ExprKind::IsHoleEnclosingKind,
+        Dtt::ExprKind::StructCarrier<SampleZstruct>: Dtt::ExprKind::IsHoleEnclosingKind,
+        Dtt::ExprKind::Hole<SampleZfn, SampleZfnApp>: Dtt::ExprKind::AsTrait,
+        Dtt::ExprKind::Hole<SampleZfn, SampleMatchArm>: Dtt::ExprKind::AsTrait,
+        Dtt::ExprKind::Hole<SampleZfn, SampleMatcher>: Dtt::ExprKind::AsTrait,
+        Dtt::ExprKind::Hole<SampleZfn, SampleBlock>: Dtt::ExprKind::AsTrait,
+        Dtt::ExprKind::Hole<SampleZfn, SampleStructCarrier>: Dtt::ExprKind::AsTrait,
+    {
+    }
+
     /// Every one of the 17 relational `Dtt::ExprKind` constructors satisfies
     /// `Dtt::ExprKind::AsTrait`, checks against `Dtt::ExprKind::AsType`,
     /// carries `ZenumCtor<Dtt::ExprKind::AsType>`, and eliminates through
@@ -296,7 +340,7 @@ const _: () = {
         Dtt::ExprKind::StructCarrier<SampleZstruct>: Dtt::ExprKind::AsTrait,
         Dtt::ExprKind::Block<SampleZfn>: Dtt::ExprKind::AsTrait,
         Dtt::ExprKind::InternalType: Dtt::ExprKind::AsTrait,
-        Dtt::ExprKind::Hole<SampleZfn>: Dtt::ExprKind::AsTrait,
+        Dtt::ExprKind::Hole<SampleZfn, SampleZfnApp>: Dtt::ExprKind::AsTrait,
         <Dtt::ExprKind::Zenum as Dtt::ExprKind::HasElim>::Elim<ExprKindTagMatcher>:
             IsDefEq<ArmTag<0>>,
         <Dtt::ExprKind::ZenumCtor<SampleType> as Dtt::ExprKind::HasElim>::Elim<ExprKindTagMatcher>:
@@ -333,8 +377,9 @@ const _: () = {
             IsDefEq<ArmTag<14>>,
         <Dtt::ExprKind::InternalType as Dtt::ExprKind::HasElim>::Elim<ExprKindTagMatcher>:
             IsDefEq<ArmTag<15>>,
-        <Dtt::ExprKind::Hole<SampleZfn> as Dtt::ExprKind::HasElim>::Elim<ExprKindTagMatcher>:
-            IsDefEq<ArmTag<16>>,
+        <Dtt::ExprKind::Hole<SampleZfn, SampleZfnApp> as Dtt::ExprKind::HasElim>::Elim<
+            ExprKindTagMatcher,
+        >: IsDefEq<ArmTag<16>>,
     {
     }
 
@@ -395,7 +440,10 @@ mod tests {
         );
         assert_eq!(core::mem::size_of::<Dtt::ExprKind::Block<SampleZfn>>(), 0);
         assert_eq!(core::mem::size_of::<Dtt::ExprKind::InternalType>(), 0);
-        assert_eq!(core::mem::size_of::<Dtt::ExprKind::Hole<SampleZfn>>(), 0);
+        assert_eq!(
+            core::mem::size_of::<Dtt::ExprKind::Hole<SampleZfn, SampleZfnApp>>(),
+            0
+        );
     }
 
     #[test]

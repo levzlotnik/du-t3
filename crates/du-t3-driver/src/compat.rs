@@ -21,7 +21,9 @@ use rustc_middle::ty::{
 use rustc_span::source_map::SourceMap;
 use rustc_span::{Span, Symbol};
 use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt;
-use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
+use rustc_trait_selection::traits::{
+    Obligation, ObligationCause, ObligationCtxt, elaborate,
+};
 
 /// Drop the leading lifetime arguments of a generic-argument list. Every DTT
 /// emitter orders lifetime parameters before type/value parameters, so the
@@ -378,6 +380,108 @@ pub fn check_predicate<'tcx>(
         }
         Err(_overflow) => CheckVerdict::Overflow,
     }
+}
+
+/// Construct a `ty::Clause<'tcx>` from an unquantified `ty::ClauseKind<'tcx>`.
+pub fn mk_clause<'tcx>(tcx: TyCtxt<'tcx>, kind: ty::ClauseKind<'tcx>) -> ty::Clause<'tcx> {
+    tcx.mk_predicate(ty::Binder::dummy(ty::PredicateKind::Clause(kind)))
+        .expect_clause()
+}
+
+/// Construct a `Target: 'r` type-outlives `ty::Clause<'tcx>`.
+pub fn mk_type_outlives_clause<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    target: Ty<'tcx>,
+    region: ty::Region<'tcx>,
+) -> ty::Clause<'tcx> {
+    mk_clause(
+        tcx,
+        ty::ClauseKind::TypeOutlives(ty::OutlivesClause(target, region)),
+    )
+}
+
+/// Whether `predicate` is definitely proven (`must_apply_modulo_regions`) in
+/// `param_env` by rustc's trait solver.
+pub fn predicate_must_hold<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    param_env: ty::ParamEnv<'tcx>,
+    predicate: ty::Predicate<'tcx>,
+) -> bool {
+    let infcx = tcx.infer_ctxt().build(TypingMode::non_body_analysis());
+    let obligation = Obligation::new(tcx, ObligationCause::dummy(), param_env, predicate);
+    matches!(
+        infcx.evaluate_obligation(&obligation),
+        Ok(res) if res.must_apply_modulo_regions()
+    )
+}
+
+/// Transitively elaborate all supertrait / outlives clauses implied by
+/// `clauses`.
+pub fn elaborate_clauses<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    clauses: impl IntoIterator<Item = ty::Clause<'tcx>>,
+) -> Vec<ty::Clause<'tcx>> {
+    elaborate(tcx, clauses).collect()
+}
+
+/// Build a `ParamEnv` containing `clauses` and all of their transitively
+/// elaborated supertrait clauses.
+pub fn elaborated_param_env<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    clauses: impl IntoIterator<Item = ty::Clause<'tcx>>,
+) -> ty::ParamEnv<'tcx> {
+    let all = elaborate_clauses(tcx, clauses);
+    ty::ParamEnv::new(tcx.mk_clauses_from_iter(all.into_iter()))
+}
+
+/// If `trait_ref` matches **exactly one** concrete (non-blanket) `impl` of
+/// `trait_ref.def_id` whose generic parameters all resolve through unification
+/// with `trait_ref`, return that impl's instantiated `explicit_predicates_of`.
+pub fn unique_impl_obligations<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    param_env: ty::ParamEnv<'tcx>,
+    trait_ref: ty::TraitRef<'tcx>,
+) -> Option<Vec<ty::Clause<'tcx>>> {
+    use rustc_middle::ty::TypeVisitableExt;
+
+    let mut matched: Option<Vec<ty::Clause<'tcx>>> = None;
+    for impl_did in tcx.all_impls(trait_ref.def_id) {
+        let raw_tr = impl_trait_ref(tcx, impl_did);
+        if matches!(raw_tr.self_ty().kind(), TyKind::Param(_)) {
+            continue;
+        }
+        let infcx = tcx.infer_ctxt().build(TypingMode::non_body_analysis());
+        let args = infcx.fresh_args_for_item(rustc_span::DUMMY_SP, impl_did);
+        let inst_tr = EarlyBinder::bind(tcx, raw_tr)
+            .instantiate(tcx, args)
+            .skip_normalization();
+        let ocx = ObligationCtxt::new(&infcx);
+        if ocx
+            .eq(&ObligationCause::dummy(), param_env, inst_tr, trait_ref)
+            .is_err()
+        {
+            continue;
+        }
+        let resolved_args = infcx.resolve_vars_if_possible(args);
+        if resolved_args.has_infer_types() {
+            return None;
+        }
+        let mut obligs = Vec::new();
+        for (clause, _) in explicit_predicates_of(tcx, impl_did) {
+            let inst = EarlyBinder::bind(tcx, clause)
+                .instantiate(tcx, resolved_args)
+                .skip_normalization();
+            if inst.has_infer_types() {
+                return None;
+            }
+            obligs.push(inst);
+        }
+        if matched.is_some() {
+            return None;
+        }
+        matched = Some(obligs);
+    }
+    matched
 }
 
 /// Normalize `ty` as far as possible in `param_env` using `ObligationCtxt`

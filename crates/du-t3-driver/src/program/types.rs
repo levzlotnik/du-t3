@@ -367,23 +367,6 @@ pub struct AttachmentDef<'tcx> {
     pub fn_term_ty: Ty<'tcx>,
 }
 
-/// Discovered named typed hole (`?name`) inside a `zfn`.
-#[derive(Clone, Debug)]
-pub struct HoleDef {
-    /// Typed `holes::<name>` module ID.
-    pub id: HoleId,
-    /// The `Hole` struct `DefId` (carries `?name`'s exact span and capture generics).
-    pub hole_struct: DefId,
-    /// Hole identifier (`name` from `?name`).
-    pub name: Symbol,
-    /// Enclosing standalone `zfn` (recovered from `Dtt::ExprKind::Hole<Fn>`).
-    pub owner_fn: ZfnId,
-    /// Exact source span of `?name`.
-    pub span: Span,
-    /// Whether declared in the local crate.
-    pub is_local: bool,
-}
-
 /// One `impl InferType` across the crate graph.
 #[derive(Clone, Debug)]
 pub struct InferImpl<'tcx> {

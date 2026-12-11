@@ -14,7 +14,7 @@ use crate::emit::render::life_names;
 use crate::ir::{BlockSpec, CarrierSpec, ChildMod, LetBinding, Telescope};
 use crate::lower::LowerCtx;
 use crate::lower::body::{LoweredExpr, lower_body};
-use crate::lower::holes::{body_contains_hole, contains_hole, rewrite_holes};
+use crate::lower::holes::{body_contains_hole, carrier_in_path, contains_hole, rewrite_holes};
 use crate::parse::parse_lit_items;
 use crate::syntax::{Body, Let, LifetimeParam, LitItem, StructLit};
 use crate::tokens::{GroupMode, Step, app, first_span, path_ts, rewrite_groups};
@@ -50,6 +50,15 @@ pub(crate) fn lower_block(
 
     let mod_name = ctx.next_block();
     let mut block_ctx = ctx.child(mod_name.clone());
+    let cap_idents: Vec<Ident> = caps.iter().map(|(n, _)| n.clone()).collect();
+    let local_cap_ident = Ident::new("LocalCapture", Span::call_site());
+    block_ctx.hole_enclosing = carrier_in_path(
+        &block_ctx.mod_path,
+        &local_cap_ident,
+        &cap_lifetimes,
+        &cap_idents,
+    );
+    block_ctx.hole_enclosing_obligs = Vec::new();
     let mut let_ambient: Vec<(Ident, TokenStream)> = caps.clone();
     let mut obligs: Vec<Oblig> = Vec::new();
     let mut lets_sub: Vec<Let> = Vec::new();
@@ -153,10 +162,26 @@ pub(crate) fn lower_struct_lit(
         (caps, cap_lifetimes)
     };
 
-    let mut struct_ctx = ctx.child(mod_name.clone());
+    let targs_has_hole = sl.targs.iter().any(contains_hole);
     let mut targs: Vec<TokenStream> = Vec::with_capacity(sl.targs.len());
     for targ in &sl.targs {
-        targs.push(rewrite_holes(targ, &cap_lifetimes, ambient, &mut struct_ctx)?);
+        targs.push(rewrite_holes(targ, lifetimes, ambient, ctx)?);
+    }
+    let mut struct_ctx = ctx.child(mod_name.clone());
+    if !targs_has_hole {
+        let cap_idents: Vec<Ident> = caps.iter().map(|(n, _)| n.clone()).collect();
+        let carrier_ident = Ident::new("Carrier", sl.span);
+        let mut targs_obligs = Vec::new();
+        for targ in &targs {
+            targs_obligs.extend(collect_calls(targ, &caps));
+        }
+        struct_ctx.hole_enclosing = carrier_in_path(
+            &struct_ctx.mod_path,
+            &carrier_ident,
+            &cap_lifetimes,
+            &cap_idents,
+        );
+        struct_ctx.hole_enclosing_obligs = dedup_obligs(targs_obligs);
     }
     let mut rhs_obligs: Vec<Oblig> = Vec::new();
     let mut items: Vec<LitItem> = Vec::new();

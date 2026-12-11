@@ -15,11 +15,16 @@ mod ids;
 mod types;
 
 #[allow(unused_imports)]
+pub use crate::holes::{
+    DirectObligation, HoleBinding, HoleGoal, HoleInfo, HoleSite, HoleSuggestions,
+    IndirectObligation,
+};
+#[allow(unused_imports)]
 pub use expr_kind::{
-    BlockExpr, DomainTypeExpr, ExprKind, HoleExpr, InternalTypeExpr, MatchArmExpr, MatcherExpr,
-    MotiveExpr, PiAdapterExpr, PiAppExpr, PiLambdaExpr, PiTypeExpr, StructCarrierExpr,
-    ZenumCtorExpr, ZenumTypeExpr, ZfnAppExpr, ZfnTermExpr, ZstructDataExpr, ZstructTypeExpr,
-    classify_expr_kind,
+    BlockExpr, DomainTypeExpr, ExprKind, HoleEnclosingExpr, HoleExpr, InternalTypeExpr,
+    MatchArmExpr, MatcherExpr, MotiveExpr, PiAdapterExpr, PiAppExpr, PiLambdaExpr, PiTypeExpr,
+    StructCarrierExpr, ZenumCtorExpr, ZenumTypeExpr, ZfnAppExpr, ZfnTermExpr, ZstructDataExpr,
+    ZstructTypeExpr, classify_expr_kind,
 };
 #[allow(unused_imports)]
 pub use ids::{
@@ -29,8 +34,7 @@ pub use ids::{
 #[allow(unused_imports)]
 pub use types::{
     ArmDef, AttachmentDef, BlockDef, CtorDef, DeclZfnDef, DuplicateArm, ExprEntry, GateImpl,
-    HoleDef, InferImpl, KernelDefs, MatchDef, StructItemDef, StructLitDef, ZenumDef, ZfnDef,
-    ZstructDef,
+    InferImpl, KernelDefs, MatchDef, StructItemDef, StructLitDef, ZenumDef, ZfnDef, ZstructDef,
 };
 
 /// Unified cross-linked DTT program IR collected once in `after_expansion` from
@@ -60,8 +64,8 @@ pub struct Program<'tcx> {
     pub struct_lits: HashMap<StructLitId, StructLitDef<'tcx>>,
     /// All discovered ad-hoc signature attachments (local + upstream).
     pub attachments: HashMap<AttachmentId, AttachmentDef<'tcx>>,
-    /// All discovered named typed holes (`?name`).
-    pub holes: HashMap<HoleId, HoleDef>,
+    /// All discovered named typed holes (`?name`) with deep-embedded `'tcx` analysis.
+    pub holes: HashMap<HoleId, HoleInfo<'tcx>>,
     /// Deterministic local standalone `zfn` order.
     pub local_zfns: Vec<ZfnId>,
     /// Deterministic local `_match_k` order.

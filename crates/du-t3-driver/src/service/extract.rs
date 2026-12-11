@@ -9,7 +9,7 @@ use rustc_span::{Span, Symbol};
 
 use crate::checks;
 use crate::compat;
-use crate::diag::{self, HoleInfo, SpanInfo};
+use crate::diag::{self, HoleInfoView, SpanInfo};
 use crate::pretty;
 use crate::program::{DomainRef, HoleId, MatchDef, Program, ZfnBody, ZfnDef};
 
@@ -70,7 +70,7 @@ fn primary_match<'a, 'tcx>(prog: &'a Program<'tcx>, zfn: &ZfnDef) -> Option<&'a 
 pub(crate) fn build_summary<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
-    hole_infos: &BTreeMap<HoleId, HoleInfo>,
+    hole_infos: &BTreeMap<HoleId, HoleInfoView>,
     crate_name: &str,
 ) -> ProgramSummary {
     let mut zenums: Vec<ZenumSummary> = Vec::new();
@@ -128,7 +128,7 @@ pub(crate) fn build_summary<'tcx>(
     zstructs.sort_by(|a, b| a.name.cmp(&b.name));
     decl_zfns.sort_by(|a, b| a.name.cmp(&b.name));
 
-    let mut crate_holes: BTreeMap<String, HoleInfo> = BTreeMap::new();
+    let mut crate_holes: BTreeMap<String, HoleInfoView> = BTreeMap::new();
     let mut zfns: Vec<ZfnSummary> = Vec::new();
     for &zid in &prog.local_zfns {
         let Some(zfn) = prog.zfns.get(&zid) else {
@@ -147,7 +147,7 @@ pub(crate) fn build_summary<'tcx>(
         attached_sigs.dedup();
         let sig_name = attached_sigs.first().cloned();
 
-        let mut fn_holes: BTreeMap<String, HoleInfo> = BTreeMap::new();
+        let mut fn_holes: BTreeMap<String, HoleInfoView> = BTreeMap::new();
         for &hid in &zfn.holes {
             if let Some(info) = hole_infos.get(&hid) {
                 fn_holes.insert(info.name.clone(), info.clone());
@@ -214,7 +214,7 @@ fn as_trait_type(name: &str, params: &[String], indices: &[String]) -> String {
 pub(crate) fn build_definition_hovers<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
-    hole_infos: &BTreeMap<HoleId, HoleInfo>,
+    hole_infos: &BTreeMap<HoleId, HoleInfoView>,
 ) -> Vec<HoverEntry> {
     let mut out = Vec::new();
     for z in prog.zenums.values().filter(|z| z.is_local) {
@@ -330,8 +330,17 @@ pub(crate) fn build_definition_hovers<'tcx>(
         let Some(span) = info.span.clone() else {
             continue;
         };
-        let expected = (!info.expected.is_empty()).then(|| info.expected.join(" + "));
+        let expected = (!info.goal.direct.is_empty()).then(|| info.goal.direct.join(" + "));
         let mut detail = format!("Owner: `{}`", info.owner);
+        if let Some(site) = &info.site {
+            detail.push_str(&format!("\nSite ({}): `{}`", site.kind, site.enclosing_expr));
+        }
+        if !info.goal.indirect.is_empty() {
+            detail.push_str("\n\nAdditional obligations:\n");
+            for ind in &info.goal.indirect {
+                detail.push_str(&format!("- `{ind}`\n"));
+            }
+        }
         if !info.context.is_empty() {
             detail.push_str("\n\nIn scope:\n");
             for entry in &info.context {
@@ -345,6 +354,15 @@ pub(crate) fn build_definition_hovers<'tcx>(
                     ));
                 }
             }
+        }
+        if !info.suggestions.in_scope.is_empty() {
+            if !detail.ends_with('\n') {
+                detail.push('\n');
+            }
+            detail.push_str(&format!(
+                "\nMatching in scope: {}",
+                info.suggestions.in_scope.join(", ")
+            ));
         }
         out.push(HoverEntry::new(
             span,
@@ -663,7 +681,7 @@ fn hull_span(mut span: SpanInfo, other: SpanInfo) -> SpanInfo {
 pub(crate) fn build_goals<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
-    hole_infos: &BTreeMap<HoleId, HoleInfo>,
+    hole_infos: &BTreeMap<HoleId, HoleInfoView>,
 ) -> Vec<GoalEntry> {
     let mut out = Vec::new();
 

@@ -614,6 +614,31 @@ mod driver {
             if trait_name.as_deref() == Some("HasElim") {
                 return format!("{}::{}", pretty_ty(tcx, alias.self_ty()), assoc);
             }
+
+            if trait_name.as_deref() == Some("ComputeBlock") && assoc.as_str() != "__Return" {
+                return assoc.as_str().to_string();
+            }
+
+            if trait_name.as_deref() == Some("Input")
+                && tcx
+                    .opt_item_name(tcx.parent(trait_id))
+                    .is_some_and(|m| m.as_str().starts_with("_match_"))
+            {
+                let name = assoc.as_str();
+                return if name == "__Self" {
+                    "Self".to_string()
+                } else {
+                    name.to_string()
+                };
+            }
+
+            let trait_ref = ty::TraitRef::new_from_args(tcx, trait_id, alias.args);
+            return format!(
+                "<{} as {}>::{}",
+                pretty_ty(tcx, alias.self_ty()),
+                pretty_trait_ref(tcx, trait_ref),
+                assoc
+            );
         }
         pretty_dtt_string(&ty.to_string())
     }
@@ -624,6 +649,17 @@ mod driver {
             TyKind::Adt(adt, args) => {
                 let did = adt.did();
                 let name = tcx.item_name(did);
+                if name.as_str() == "Hole" {
+                    let hole_mod = tcx.parent(did);
+                    if tcx
+                        .opt_item_name(tcx.parent(hole_mod))
+                        .is_some_and(|n| n.as_str() == "holes")
+                    {
+                        if let Some(hole_name) = tcx.opt_item_name(hole_mod) {
+                            return format!("?{}", hole_name.as_str());
+                        }
+                    }
+                }
                 let full = clean_def_path(tcx, did);
                 let prefix = ctor_prefix(&full).to_string();
                 match name.as_str() {
@@ -669,7 +705,13 @@ mod driver {
                 }
             }
             TyKind::Alias(_, alias) => pretty_alias(tcx, ty, alias),
-            TyKind::Param(p) => p.name.as_str().to_string(),
+            TyKind::Param(p) => {
+                if p.name.as_str() == "__Self" {
+                    "Self".to_string()
+                } else {
+                    p.name.as_str().to_string()
+                }
+            }
             _ => pretty_dtt_string(&ty.to_string()),
         }
     }

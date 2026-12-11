@@ -934,7 +934,7 @@ du_t3::program! {
         .unwrap_or_else(|| panic!("missing hole hover markdown: {hover:#?}"));
     assert_eq!(
         hover_text,
-        "### typed hole ?inner\n\n**Type:** `du_t3::du_t3_std::TNat::AsTrait`\n\nOwner: `Todo`\n\nIn scope:\n- `N: du_t3::du_t3_std::TNat::AsTrait`\n"
+        "### typed hole ?inner\n\n**Type:** `du_t3::du_t3_std::TNat::AsTrait`\n\nOwner: `Todo`\nSite (zfn_body): `du_t3::du_t3_std::TNat::Succ<?inner>`\n\nIn scope:\n- `N: du_t3::du_t3_std::TNat::AsTrait`\n\nMatching in scope: N\n"
     );
 
     send_request(&client, 3, "shutdown", json!(null));

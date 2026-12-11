@@ -673,7 +673,7 @@ async fn mcp_normalize_unresolved_type_reports_error() {
 /// reused `?name` holes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mcp_named_typed_holes_dictionary_exact() {
-    use du_t3_driver::service::{HoleContextEntry, HoleInfo};
+    use du_t3_driver::service::{GoalView, HoleContextEntry, HoleInfoView};
 
     const HOLES_SOURCE: &str = r#"
 du_t3::setup!();
@@ -717,7 +717,14 @@ du_t3::program! {
     let direct_hole = direct_zfn.holes.get("rhs").expect("Direct::rhs hole");
     assert_eq!(direct_hole.name, "rhs");
     assert_eq!(direct_hole.owner, "Direct");
-    assert_eq!(direct_hole.expected, vec!["du_t3::du_t3_std::TNat::AsTrait"]);
+    assert_eq!(
+        direct_hole.goal,
+        GoalView {
+            direct: vec!["du_t3::du_t3_std::TNat::AsTrait".into()],
+            indirect: vec![],
+        }
+    );
+    assert_eq!(direct_hole.suggestions.in_scope, vec!["N"]);
     assert_eq!(
         direct_hole.context,
         vec![HoleContextEntry {
@@ -738,16 +745,25 @@ du_t3::program! {
         ]
     );
     assert_eq!(
-        summary.holes["OtherDirect::rhs"].expected,
-        vec!["du_t3::du_t3_std::TBool::AsTrait"]
+        summary.holes["OtherDirect::rhs"].goal,
+        GoalView {
+            direct: vec!["du_t3::du_t3_std::TBool::AsTrait".into()],
+            indirect: vec![],
+        }
     );
     assert_eq!(
-        summary.holes["PairHole::fst"].expected,
-        vec!["du_t3::TypeCheck<du_t3::du_t3_std::TNat::AsType>"]
+        summary.holes["PairHole::fst"].goal,
+        GoalView {
+            direct: vec!["du_t3::TypeCheck<du_t3::du_t3_std::TNat::AsType>".into()],
+            indirect: vec![],
+        }
     );
     assert_eq!(
-        summary.holes["Step::lhs"].expected,
-        vec!["du_t3::du_t3_std::TNat::AsTrait"]
+        summary.holes["Step::lhs"].goal,
+        GoalView {
+            direct: vec!["du_t3::du_t3_std::TNat::AsTrait".into()],
+            indirect: vec!["(): du_t3::du_t3_std::TNat::Add::CanCall<?lhs, B>".into()],
+        }
     );
     assert_eq!(
         summary.holes["Step::lhs"].context,
@@ -760,12 +776,9 @@ du_t3::program! {
                 name: "P".into(),
                 bounds: vec!["du_t3::du_t3_std::TNat::AsTrait".into()],
             },
-            HoleContextEntry {
-                name: "IH_P".into(),
-                bounds: vec!["du_t3::TypeCheck<Step::_match_0::MatchAsType>".into()],
-            },
         ]
     );
+    assert_eq!(summary.holes["Step::lhs"].suggestions.in_scope, vec!["B", "P"]);
 
     let server = new_server(service);
     let (server_transport, client_transport) = tokio::io::duplex(8 * 1024 * 1024);
@@ -777,7 +790,7 @@ du_t3::program! {
     let client = ().serve(client_transport).await.expect("connect client");
 
     let mcp_holes_val = call_json(&client, "du_t3_holes", json!({})).await;
-    let mcp_holes: std::collections::BTreeMap<String, HoleInfo> =
+    let mcp_holes: std::collections::BTreeMap<String, HoleInfoView> =
         serde_json::from_value(mcp_holes_val).expect("deserialize du_t3_holes");
     assert_eq!(mcp_holes, summary.holes);
 

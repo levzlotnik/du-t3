@@ -79,6 +79,8 @@ mod compat;
 #[cfg(feature = "driver")]
 mod emitter;
 #[cfg(feature = "driver")]
+pub mod holes;
+#[cfg(feature = "driver")]
 pub mod lsp;
 #[cfg(feature = "driver")]
 pub mod mcp;

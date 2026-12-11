@@ -230,7 +230,7 @@ fn dependent_codomain_attachments_multi_sig_and_type_conversion() {
             Dtt::ExprKind::InternalType,
         >();
         assert_defeq::<
-            <Dtt::ExprKind::Hole<Add::AsTerm> as Dtt::Expr>::__DttExprKind,
+            <Dtt::ExprKind::Hole<Add::AsTerm, Add::App<Two, Three>> as Dtt::Expr>::__DttExprKind,
             Dtt::ExprKind::ZenumCtor<Dtt::ExprKind::AsType>,
         >();
     }

@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use crate::diag::DttDiagnostic;
 
 /// Named typed hole metadata and source spans attached to program items.
-pub use crate::diag::{HoleContextEntry, HoleInfo, SpanInfo};
+pub use crate::diag::{
+    GoalView, HoleContextEntry, HoleInfoView, HoleSiteView, SpanInfo, SuggestionsView,
+};
 
 /// One constructor of a `zenum` domain.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -104,7 +106,7 @@ pub struct ZfnSummary {
     pub span: Option<SpanInfo>,
     /// Named typed holes (`?name`) declared inside this function, keyed by `hole_name`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub holes: BTreeMap<String, HoleInfo>,
+    pub holes: BTreeMap<String, HoleInfoView>,
 }
 
 /// The complete DTT program discovered in one crate.
@@ -122,7 +124,7 @@ pub struct ProgramSummary {
     pub zfns: Vec<ZfnSummary>,
     /// All named typed holes across the crate, keyed by `"{fn_name}::{hole_name}"`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub holes: BTreeMap<String, HoleInfo>,
+    pub holes: BTreeMap<String, HoleInfoView>,
 }
 
 /// Alias for [`ProgramSummary`] representing one crate's DTT summary.
@@ -257,5 +259,5 @@ pub struct InspectGoalResult {
     pub diagnostics_at_cursor: Vec<DttDiagnostic>,
     /// Named typed holes declared in the enclosing function, keyed by `hole_name`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub holes: BTreeMap<String, HoleInfo>,
+    pub holes: BTreeMap<String, HoleInfoView>,
 }

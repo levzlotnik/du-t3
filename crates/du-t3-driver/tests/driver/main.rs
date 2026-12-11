@@ -12,6 +12,7 @@ mod cli;
 mod common;
 mod features;
 mod holes;
+mod holes_stress;
 mod in_process;
 mod phase2;
 mod showcases;

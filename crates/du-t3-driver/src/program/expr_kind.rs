@@ -261,6 +261,46 @@ pub struct InternalTypeExpr<'tcx> {
     pub def_id: DefId,
 }
 
+/// Closed union of the five expression kinds that can directly enclose a named
+/// typed hole, mirroring `du_t3_core::Dtt::ExprKind::IsHoleEnclosingKind`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HoleEnclosingExpr<'tcx> {
+    /// Direct body of a `zfn` (`__fn::App<...>`).
+    ZfnApp(ZfnAppExpr<'tcx>),
+    /// Specific match arm carrier (`_match_k::Arm{Ctor}<...>`).
+    MatchArm(MatchArmExpr<'tcx>),
+    /// Match scrutinee (`_match_k::Matcher<...>`).
+    Matcher(MatcherExpr<'tcx>),
+    /// Compute block (`_block_k::LocalCapture<...>`).
+    Block(BlockExpr<'tcx>),
+    /// Inline struct-literal carrier (`_struct_k::Carrier<...>`).
+    StructCarrier(StructCarrierExpr<'tcx>),
+}
+
+impl<'tcx> HoleEnclosingExpr<'tcx> {
+    /// Underlying `Ty<'tcx>` of the enclosing carrier expression.
+    pub fn ty(&self) -> Ty<'tcx> {
+        match self {
+            HoleEnclosingExpr::ZfnApp(e) => e.ty,
+            HoleEnclosingExpr::MatchArm(e) => e.ty,
+            HoleEnclosingExpr::Matcher(e) => e.ty,
+            HoleEnclosingExpr::Block(e) => e.ty,
+            HoleEnclosingExpr::StructCarrier(e) => e.ty,
+        }
+    }
+
+    /// Primary ADT `DefId` of the enclosing carrier expression.
+    pub fn def_id(&self) -> DefId {
+        match self {
+            HoleEnclosingExpr::ZfnApp(e) => e.def_id,
+            HoleEnclosingExpr::MatchArm(e) => e.def_id,
+            HoleEnclosingExpr::Matcher(e) => e.def_id,
+            HoleEnclosingExpr::Block(e) => e.def_id,
+            HoleEnclosingExpr::StructCarrier(e) => e.def_id,
+        }
+    }
+}
+
 /// A named typed hole expression (`<zfn>::holes::<name>::Hole<...>`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HoleExpr<'tcx> {
@@ -272,6 +312,8 @@ pub struct HoleExpr<'tcx> {
     pub name: Symbol,
     /// Enclosing `zfn` term token (`super::super::AsTerm`).
     pub owner: ZfnTermExpr<'tcx>,
+    /// Directly enclosing carrier expression (`IsHoleEnclosingKind`).
+    pub enclosing: Box<HoleEnclosingExpr<'tcx>>,
 }
 
 /// Deep-embedded, statically type-safe mirror of all 17 `Dtt::ExprKind` variants.
@@ -414,6 +456,18 @@ impl<'tcx> ExprKind<'tcx> {
     fn into_matcher(self) -> Option<MatcherExpr<'tcx>> {
         match self {
             ExprKind::Matcher(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    /// Narrow to [`HoleEnclosingExpr`] (`IsHoleEnclosingKind`).
+    fn into_hole_enclosing(self) -> Option<HoleEnclosingExpr<'tcx>> {
+        match self {
+            ExprKind::ZfnApp(e) => Some(HoleEnclosingExpr::ZfnApp(e)),
+            ExprKind::MatchArm(e) => Some(HoleEnclosingExpr::MatchArm(e)),
+            ExprKind::Matcher(e) => Some(HoleEnclosingExpr::Matcher(e)),
+            ExprKind::Block(e) => Some(HoleEnclosingExpr::Block(e)),
+            ExprKind::StructCarrier(e) => Some(HoleEnclosingExpr::StructCarrier(e)),
             _ => None,
         }
     }
@@ -608,12 +662,14 @@ fn decode_tree<'tcx>(
         }))
     } else if kdid == kernel.expr_kind_hole {
         let owner = classify_child(tys.next()?)?.into_zfn_term()?;
+        let enclosing = classify_child(tys.next()?)?.into_hole_enclosing()?;
         let name = hole_name_of(tcx, def_id);
         Some(ExprKind::Hole(HoleExpr {
             ty: self_ty,
             def_id,
             name,
             owner,
+            enclosing: Box::new(enclosing),
         }))
     } else {
         None

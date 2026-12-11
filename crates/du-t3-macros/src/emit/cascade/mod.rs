@@ -292,6 +292,7 @@ fn emit_one_hole(hole: &HoleSpec) -> TokenStream {
     let doc = format!("Named typed hole `?{name}`.");
     let fn_id = traits::abi_ident(names::FN_ALIAS);
     let as_term_id = traits::abi_ident(names::AS_TERM);
+    let enclosing = &hole.enclosing;
     quote_spanned! { span =>
         #[doc = #doc]
         pub mod #name {
@@ -305,7 +306,7 @@ fn emit_one_hole(hole: &HoleSpec) -> TokenStream {
 
             #[doc = "The named typed hole is an expression."]
             #head Dtt::Expr for #hole_app #where_clause {
-                type __DttExprKind = Dtt::ExprKind::Hole<super::super::#as_term_id>;
+                type __DttExprKind = Dtt::ExprKind::Hole<super::super::#as_term_id, #enclosing>;
             }
         }
     }

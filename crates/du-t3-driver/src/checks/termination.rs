@@ -169,6 +169,26 @@ fn collect_param_rels<'tcx>(
     }
 }
 
+/// Whether `ty` mentions any named typed hole (`ExprKind::Hole`) anywhere in
+/// its type tree (used to suppress bogus `NonTermination` errors on incomplete
+/// recursive calls containing `?name`).
+fn ty_mentions_hole<'tcx>(prog: &Program<'tcx>, ty: Ty<'tcx>) -> bool {
+    match ty.kind() {
+        TyKind::Adt(adt, args) => {
+            if matches!(
+                prog.exprs.get(&adt.did()).map(|e| &e.kind),
+                Some(crate::program::ExprKind::Hole(_))
+            ) {
+                return true;
+            }
+            args.types().any(|t| ty_mentions_hole(prog, t))
+        }
+        TyKind::Alias(_, alias) => alias.args.types().any(|t| ty_mentions_hole(prog, t)),
+        TyKind::Tuple(tys) => tys.iter().any(|t| ty_mentions_hole(prog, t)),
+        _ => false,
+    }
+}
+
 /// Extract all outgoing size-change edges from `impl_def_id`'s `where`-clauses
 /// to known local call-graph nodes.
 fn extract_edges<'tcx>(
@@ -242,6 +262,13 @@ fn extract_edges<'tcx>(
             continue;
         };
         if callee_args.len() != callee_cols {
+            continue;
+        }
+        if callee_args
+            .iter()
+            .filter_map(|a| a.as_type())
+            .any(|ty| ty_mentions_hole(prog, ty))
+        {
             continue;
         }
 

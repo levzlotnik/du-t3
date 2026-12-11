@@ -9,9 +9,10 @@ use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_middle::ty::Ty;
 use rustc_span::Symbol;
 
+use crate::holes::HoleInfo;
+
 use super::types::{
-    AttachmentDef, BlockDef, DeclZfnDef, HoleDef, MatchDef, StructLitDef, ZenumDef, ZfnDef,
-    ZstructDef,
+    AttachmentDef, BlockDef, DeclZfnDef, MatchDef, StructLitDef, ZenumDef, ZfnDef, ZstructDef,
 };
 
 /// Module `DefId` of a `zenum` inductive domain.
@@ -280,8 +281,8 @@ pub enum ModuleRef<'a, 'tcx> {
     StructLit(&'a StructLitDef<'tcx>),
     /// An ad-hoc attachment definition.
     Attachment(&'a AttachmentDef<'tcx>),
-    /// A named typed-hole definition.
-    Hole(&'a HoleDef),
+    /// A named typed-hole definition and deep-embedded `'tcx` analysis.
+    Hole(&'a HoleInfo<'tcx>),
 }
 
 /// Borrowed reference to any domain definition (`zenum`, `zstruct`, or `decl zfn`).

@@ -21,7 +21,7 @@ use crate::ir::{
 use crate::lower::LowerCtx;
 use crate::lower::body::{LoweredExpr, lower_body};
 use crate::lower::carrier::rewrite_inline_struct_lits;
-use crate::lower::holes::{body_contains_hole, rewrite_holes};
+use crate::lower::holes::{body_contains_hole, carrier_in_path, rewrite_holes};
 use crate::lower::precond::{extract_ret_spec, input_preds, named_self_map, selfify_param_bounds};
 use crate::syntax::{Body, LifetimeParam, Match};
 use crate::tokens::{
@@ -119,7 +119,18 @@ pub(crate) fn lower_nested_match(
         None => {
             let scrut_lowered =
                 rewrite_inline_struct_lits(&inner.scrut, lifetimes, ambient, ctx)?;
+            let mut matcher_path = ctx.mod_path.clone();
+            matcher_path.push(mod_name.clone());
+            let matcher_ident = Ident::new("Matcher", inner.span);
+            let matcher_cap_idents: Vec<Ident> = ambient.iter().map(|(n, _)| n.clone()).collect();
+            let prev_enc = std::mem::replace(
+                &mut ctx.hole_enclosing,
+                carrier_in_path(&matcher_path, &matcher_ident, lifetimes, &matcher_cap_idents),
+            );
+            let prev_obligs = std::mem::take(&mut ctx.hole_enclosing_obligs);
             let scrut = rewrite_holes(&scrut_lowered.expr, lifetimes, ambient, ctx)?;
+            ctx.hole_enclosing = prev_enc;
+            ctx.hole_enclosing_obligs = prev_obligs;
             let mut obligs = scrut_lowered.obligs;
             obligs.extend(ctx.recursion.instantiate(&scrut));
             obligs.extend(collect_calls(&scrut, ambient));
@@ -400,6 +411,13 @@ fn lower_match_core(
                     let r1 = subst_param(ret_bound, &scrut_str, &ctor_app, Some(&dom_has_elim));
                     subst_idents(&r1, &derived)
                 };
+                let mut arm_arg_idents: Vec<Ident> =
+                    arm_captures.iter().map(|c| c.name.clone()).collect();
+                arm_arg_idents.extend(typed.iter().map(|(n, _)| n.clone()));
+                arm_arg_idents.extend(ih_names.iter().cloned());
+                match_ctx.hole_enclosing =
+                    carrier_in_path(&match_ctx.mod_path, &arm_struct_name, lifetimes, &arm_arg_idents);
+                match_ctx.hole_enclosing_obligs = Vec::new();
                 let lowered = lower_body(other, lifetimes, &arm_ambient, &arm_ret, &mut match_ctx)?;
                 let mut body_obligs = lowered.obligs;
                 for ob in collect_calls(ret_bound, &full_telescope) {

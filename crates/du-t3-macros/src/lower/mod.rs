@@ -133,14 +133,16 @@ impl Recursion {
 }
 
 /// Shared lowering state for one module: minted child-module counters, child
-/// sink, per-`zfn` hole registry, module path from `__fn`, recursion
-/// signature, and same-block domain index table.
+/// sink, per-`zfn` hole registry, module path from `__fn`, current enclosing
+/// hole carrier, recursion signature, and same-block domain index table.
 pub(crate) struct LowerCtx<'a> {
     pub match_counter: usize,
     pub block_counter: usize,
     pub struct_counter: usize,
     pub child_mods: Vec<ChildMod>,
     pub mod_path: Vec<Ident>,
+    pub hole_enclosing: TokenStream,
+    pub hole_enclosing_obligs: Vec<Oblig>,
     holes: Rc<RefCell<Vec<HoleSpec>>>,
     pub recursion: Recursion,
     pub domain_table: &'a DomainIndexTable,
@@ -148,13 +150,20 @@ pub(crate) struct LowerCtx<'a> {
 
 impl<'a> LowerCtx<'a> {
     /// Fresh lowering context for a module.
-    pub fn new(recursion: Recursion, domain_table: &'a DomainIndexTable) -> Self {
+    pub fn new(
+        recursion: Recursion,
+        domain_table: &'a DomainIndexTable,
+        hole_enclosing: TokenStream,
+        hole_enclosing_obligs: Vec<Oblig>,
+    ) -> Self {
         Self {
             match_counter: 0,
             block_counter: 0,
             struct_counter: 0,
             child_mods: Vec::new(),
             mod_path: Vec::new(),
+            hole_enclosing,
+            hole_enclosing_obligs,
             holes: Rc::new(RefCell::new(Vec::new())),
             recursion,
             domain_table,
@@ -174,6 +183,8 @@ impl<'a> LowerCtx<'a> {
             struct_counter: 0,
             child_mods: Vec::new(),
             mod_path,
+            hole_enclosing: self.hole_enclosing.clone(),
+            hole_enclosing_obligs: self.hole_enclosing_obligs.clone(),
             holes: Rc::clone(&self.holes),
             recursion: self.recursion.clone(),
             domain_table: self.domain_table,
@@ -293,7 +304,15 @@ fn lower_standalone_zfn(
     let mut rec_obligs = input_plain_preds.clone();
     rec_obligs.extend(ret.plain_precond_obligs.iter().cloned());
     let recursion = Recursion::new(&f.name, &f.lifetimes, &tel_pairs, dedup_obligs(rec_obligs));
-    let mut ctx = LowerCtx::new(recursion, domain_table);
+    let app_id = Ident::new(crate::convention::names::APP, f.name.span());
+    let tel_idents: Vec<Ident> = tel_pairs.iter().map(|(n, _)| n.clone()).collect();
+    let app_enclosing = holes::carrier_in_path(&[], &app_id, &f.lifetimes, &tel_idents);
+    let mut ctx = LowerCtx::new(
+        recursion,
+        domain_table,
+        app_enclosing,
+        input_plain_preds.clone(),
+    );
 
     let body = lower_top_body(
         &f.body,

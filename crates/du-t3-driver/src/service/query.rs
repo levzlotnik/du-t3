@@ -32,7 +32,7 @@ use super::extract::{
     build_definition_hovers, build_domains, build_goals, build_inlay_hints, build_summary,
 };
 use super::types::{
-    AmbientBinding, CheckEqResult, HoleInfo, HoverInfo, InlayHintInfo, NormalizeResult,
+    AmbientBinding, CheckEqResult, HoleInfoView, HoverInfo, InlayHintInfo, NormalizeResult,
     ProgramSummary,
 };
 
@@ -110,7 +110,7 @@ pub(crate) struct GoalEntry {
     /// Constructors still missing from the nearest match.
     pub(crate) missing_arms: Vec<String>,
     /// Named typed holes in the enclosing function.
-    pub(crate) holes: BTreeMap<String, HoleInfo>,
+    pub(crate) holes: BTreeMap<String, HoleInfoView>,
 }
 
 /// The full result of one analysis pass, cached by the service.
@@ -648,7 +648,11 @@ fn analyze<'tcx>(tcx: TyCtxt<'tcx>, sink: &DiagSink) -> AnalysisOutput {
         };
     };
     crate::emitter::with_incidental_suppressed(|| checks::run_all(tcx, &prog, sink));
-    let hole_infos = checks::collect_hole_infos(tcx, &prog);
+    let hole_infos: BTreeMap<_, HoleInfoView> = prog
+        .local_holes
+        .iter()
+        .filter_map(|&hid| prog.holes.get(&hid).map(|h| (hid, h.to_view(tcx, &prog))))
+        .collect();
     let summary = build_summary(tcx, &prog, &hole_infos, &crate_name);
     let domains = build_domains(tcx, &prog);
     let goals = build_goals(tcx, &prog, &hole_infos);

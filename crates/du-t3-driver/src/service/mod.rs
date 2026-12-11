@@ -18,9 +18,9 @@ use std::sync::{Arc, Mutex};
 
 pub use types::{
     AmbientBinding, CheckCrateResult, CheckEqResult, CrateSummary, CtorSummary, DeclZfnSummary,
-    HoleContextEntry, HoleInfo, HoverInfo, InlayHintInfo, InspectGoalResult, NormalizeResult,
-    ProgramSummary, SpanInfo, StructItemSummary, SuggestArmsResult, ZenumSummary, ZfnSummary,
-    ZstructSummary,
+    GoalView, HoleContextEntry, HoleInfoView, HoleSiteView, HoverInfo, InlayHintInfo,
+    InspectGoalResult, NormalizeResult, ProgramSummary, SpanInfo, StructItemSummary,
+    SuggestArmsResult, SuggestionsView, ZenumSummary, ZfnSummary, ZstructSummary,
 };
 
 pub(crate) use query::same_file;
@@ -98,7 +98,7 @@ impl WorkspaceService {
     }
 
     /// Return all named typed holes (`?name`) in `package`, keyed by `"{fn_name}::{hole_name}"`.
-    pub fn holes(&self, package: Option<&str>) -> Result<BTreeMap<String, HoleInfo>, String> {
+    pub fn holes(&self, package: Option<&str>) -> Result<BTreeMap<String, HoleInfoView>, String> {
         let analysis = self.analysis(package)?;
         Ok(analysis.summary.holes.clone())
     }
