@@ -141,7 +141,7 @@ pub mod Process {
 
 1. **Zero name collisions at any depth**: Every `_match_k`, `_block_k`, and `_struct_k` is scoped strictly to its parent lexical block. Two nested matches can both define `MatchAsType`, `Motive`, `Matcher`, and `Arm*` without global flat name mangling.
 2. **Depth-invariant scope forwarding (`__scope` & `__fn`)**: Every child module starts with `use super::__fn::*; use super::__scope; use super::__fn;`. No matter how deeply nested a `match`, compute block, or struct literal sits, user `use` imports from the top of `Process`, recursive calls to `Process::Call<...>`, and owning-function tags (`Dtt::ExprKind::Block<__fn::AsTerm>`, `Hole<__fn::AsTerm, ...>`) resolve identically without ever counting `super::super::super::...`.
-3. **1-to-1 reflection in `du-t3-driver`**: Because the emitted Rust module tree literally *is* the `zfn`'s lexical tree, `du-t3-driver` reconstructs parent/child relationships (`MatchOwner`, `BlockDef`, `StructLitDef`, `HoleSite`) directly from `rustc`'s module hierarchy and `Dtt::ExprKind` tags. *(Named typed holes are kept flat per function under `Process::holes::<name>` so `?name` paths are unique within `Process`, while their `Dtt::ExprKind::Hole<__fn::AsTerm, Enclosing>` tag points directly to the exact nested `MatchArm`, `Matcher`, `Block`, `StructCarrier`, or `ZfnApp` carrier that encloses them!)*
+3. **1-to-1 reflection in `du-t3-driver`**: Because the emitted Rust module tree literally *is* the `zfn`'s lexical tree, `du-t3-driver` reconstructs parent/child relationships (`MatchOwner`, `BlockDef`, `StructLitDef`, `HoleSite`) directly from `rustc`'s module hierarchy and `Dtt::ExprKind` tags.[^hole-layout]
 
 ---
 
@@ -249,3 +249,5 @@ The kernel provides two canonical zero-dependency domains obeying this exact ABI
 Because Rust trait bounds can easily become accidentally vacuous (e.g., an unsatisfiable supertrait that silently prevents *any* concrete term from matching, or an overly loose blanket that lets ill-typed terms pass), `du-t3-core` maintains compile-time **non-vacuity teeth**:
 - Positive witnesses proving concrete terms inhabit `Unit::AsTrait`, `Void::Absurd<T, V>: TypeCheck<T>`, and `Dtt::ExprKind::*`.
 - Negative `compile_fail` / UI fixtures proving wrong `IsDefEq` witnesses (`nonvacuity_wrong_assert_eq.rs`), rogue `Gate` impls (`rogue_gate_cross_crate.rs`), and private `seal` access (`seal_path_private.rs`) all fail with exact `rustc` error codes.
+
+[^hole-layout]: Named typed holes are kept flat per function under `Process::holes::<name>` so `?name` paths are unique within `Process`, while their `Dtt::ExprKind::Hole<__fn::AsTerm, Enclosing>` tag points directly to the exact nested `MatchArm`, `Matcher`, `Block`, `StructCarrier`, or `ZfnApp` carrier that encloses them.

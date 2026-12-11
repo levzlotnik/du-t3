@@ -134,7 +134,7 @@ An `=> !` arm omits `Eval` and `ArmCheck` on its lowered arm carrier, so any unr
 
 ### 3. Importing Constructors Inside a `zfn`
 
-Use a leading `use Dom::intro::*;` inside a `zfn` body to spell constructors unqualified in both patterns and expressions (note: `use` items go at the top of a `zfn` body before the expression/`match`).
+Use a leading `use Dom::intro::*;` inside a `zfn` body to spell constructors unqualified in both patterns and expressions.[^use-placement]
 
 ---
 
@@ -230,3 +230,5 @@ error: du_t3::program!: `match` on a compound expression requires an explicit sc
 ```
 
 **Fix**: write `match Mode::Safe as Mode::AsTrait { ... }`, or match directly on the bare variable `match M { ... }`.
+
+[^use-placement]: `use` items must appear at the top of a `zfn` body before the expression or `match`.

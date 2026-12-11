@@ -16,13 +16,11 @@ components = ["rustc-dev", "rust-src"]
 - **`du-t3-driver`** compiles its data-model library (`diag.rs`) on stable Rust by default; enabling `--features driver` turns on `rustc_private`, `rmcp`, `lsp-server`, and the `cargo-du-t3` binary (`RUSTC_BOOTSTRAP=1`).
 - **Platform support**: Library crates are platform-independent; `cargo-du-t3` targets **Linux and macOS (Unix)** (using `unix::process::CommandExt::exec` for zero-overhead wrapper passthrough).
 
-Verify your active toolchain and components anytime via:
+Verify your active toolchain and components anytime via:[^linux-linker]
 
 ```bash
 cargo du-t3 doctor
 ```
-
-*(On Linux systems where the default `cc` uses a different glibc than rustup's `librustc_driver.so`, pass `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc` when building `du-t3-driver --features driver`.)*
 
 ---
 
@@ -42,3 +40,5 @@ All other driver modules (`program/`, `holes/`, `checks/`, `emitter.rs`, `servic
 ## 3. `-Znext-solver` Posture
 
 `du-t3` treats Rust's next-generation trait solver (`-Znext-solver`) as a first-class verification target in CI (`.github/workflows/ci.yml`), ensuring emitted ABI traits, elaborated ATBs, and `IsDefEq` witnesses remain forward-compatible as `rustc` migrates to the next solver by default.
+
+[^linux-linker]: On Linux systems where the default `cc` uses a different glibc than rustup's `librustc_driver.so`, pass `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc` when building `du-t3-driver --features driver`.

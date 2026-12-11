@@ -216,14 +216,12 @@ Every showcase crate depends solely on `du-t3`, compiles warning-free with zero 
 
 ## Quickstart
 
-### 1. Add `du-t3` to `Cargo.toml`
+### 1. Add `du-t3` to `Cargo.toml`[^require-driver]
 
 ```toml
 [dependencies]
 du-t3 = "0.1"
 ```
-
-*(Optionally enable `features = ["require-driver"]` so plain `cargo check` reminds contributors to run `cargo du-t3 check`.)*
 
 ### 2. Install & verify `cargo-du-t3` (Linux / macOS)
 
@@ -268,3 +266,5 @@ Full documentation lives in [`docs/`](docs/README.md) (also buildable as a searc
 ## License
 
 Dual-licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT License](LICENSE-MIT), at your option.
+
+[^require-driver]: Optionally enable `features = ["require-driver"]` on `du-t3` so plain `cargo check` fails with a one-line reminder pointing contributors to `cargo du-t3 check`.

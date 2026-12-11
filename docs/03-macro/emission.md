@@ -54,7 +54,7 @@ Emitted by `emit/domain/pi.rs`:
 Emitted by `emit/cascade/{mod,carrier,match_,traits}.rs`:
 
 - `pub struct AsTerm;` (`Dtt::ExprKind::Zfn`).
-- `pub struct App<'a..., Args...>` (`Dtt::ExprKind::ZfnApp<AsTerm>`), implementing `Eval<__DttEvalOut = ...>` (plus conditional `impl Type for App where Self: Eval<__DttEvalOut: Type>` when `RetBound` is `Type`, purely so unevaluated `App` expressions can appear directly inside `TypeCheck<T>` before normalization), along with definition-time return-bound verification.
+- `pub struct App<'a..., Args...>` (`Dtt::ExprKind::ZfnApp<AsTerm>`), implementing `Eval<__DttEvalOut = ...>`,[^app-type-impl] along with definition-time return-bound verification.
 - `pub trait CanCall<'a..., Args...>` (with `type Out: RetBound;`) + `impl CanCall for ()`.
 - `pub type Call<'a..., Args...> = <() as CanCall<'a..., Args...>>::Out;`.
 - Child modules `_match_k`, `_block_k`, `_struct_k`, and `holes::<name>` as required by the body.
@@ -66,3 +66,5 @@ Emitted by `emit/cascade/{mod,carrier,match_,traits}.rs`:
 Emitted by `emit/attach.rs`:
 - Lives inside `pub mod adapters { pub mod pi_<hash> { ... } }` (inside the `decl zfn` module if declared in the same `program!` block, or in an enclosing `adapters` module for cross-crate attachments).
 - Contains `pub struct Adapter<...>` (`Dtt::ExprKind::PiAdapter<Sig::AsType<...>, Fn::AsTerm>`), `impl Sig::Input`, `impl Eval`, `impl Sig::ReturnCheck`, and `impl Sig::Interface for Handle::AsTerm`.
+
+[^app-type-impl]: When `RetBound` is `Type`, `App` also carries a conditional `impl Type for App where Self: Eval<__DttEvalOut: Type>` purely so unevaluated `App` expressions can appear directly inside `TypeCheck<T>` before normalization.

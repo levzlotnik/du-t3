@@ -97,7 +97,7 @@ du_t3::program! {
 }
 ```
 
-**1. Check the crate (`cargo du-t3 check`):**
+**1. Check the crate (`cargo du-t3 check`):**[^hole-naming]
 
 ```text
 error: [dtt] typed hole `?inner` in `Todo` expects `du_t3::du_t3_std::TNat::AsTrait`
@@ -112,8 +112,6 @@ error: [dtt] typed hole `?inner` in `Todo` expects `du_t3::du_t3_std::TNat::AsTr
 
 error: aborting due to 1 previous error
 ```
-
-*(What if you wrote anonymous `?` or a Rust keyword `?type`? `du_t3::program!` rejects both immediately at macro expansion: `anonymous '?' holes are not supported; name the hole as '?name'` and `hole name '?type' is a Rust keyword and cannot be used as a hole name`.)*
 
 **2. Try an ill-typed fill with `--apply` (safely rejected — disk stays untouched!):**
 
@@ -193,3 +191,5 @@ For AI coding agents (Claude Code, OpenCode, Cursor, etc.), `cargo-du-t3 mcp --p
 7. `du_t3_holes` — return the complete `fn::hole` → `HoleInfoView` dictionary
 8. `show_definition` — extract original surface source for any local item or hole
 9. `fill_hole` — speculatively test (and optionally `apply: true`) a hole fill
+
+[^hole-naming]: Writing anonymous `?` or a Rust keyword like `?type` is rejected immediately during `du_t3::program!` macro expansion (`anonymous '?' holes are not supported; name the hole as '?name'` and `hole name '?type' is a Rust keyword and cannot be used as a hole name`).
