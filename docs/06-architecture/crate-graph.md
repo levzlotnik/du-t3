@@ -36,7 +36,7 @@ flowchart TD
 
 | Crate | Path | Published? | Stability | Role |
 |---|---|---|---|---|
-| `du-t3-core` | `crates/du-t3-core` | Yes | 100% stable (`no_std`-compatible) | 6 judgement traits, `Unit`, `Void`, 17-ctor `Dtt::ExprKind`, `prelude`, `teeth.rs` |
+| `du-t3-core` | `crates/du-t3-core` | Yes | 100% stable (`no_std`-compatible) | 6 judgement traits (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`), `Unit`, `Void`, 17-ctor `Dtt::ExprKind`, `prelude`, `teeth.rs` |
 | `du-t3-macros` | `crates/du-t3-macros` | Yes | 100% stable (zero `syn`) | 64-module `program!` proc-macro compiler |
 | `du-t3-builtins` | `crates/du-t3-builtins` | Yes | 100% stable (zero `syn`) | `builtin_nat_lit!`, `builtin_fin_lit!` proc-macros |
 | `du-t3-std` | `crates/du-t3-std` | Yes | 100% stable | `TBool`, `TNat`, `TOrdering`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn` + `lit!` + `Reify` |

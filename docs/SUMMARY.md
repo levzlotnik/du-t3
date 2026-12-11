@@ -18,7 +18,7 @@
 - [Minimal Kernel Philosophy](02-foundations/README.md)
   - [Core Judgement Traits](02-foundations/judgements.md)
   - [Trait-Solver Evaluation & Normalization](02-foundations/evaluation.md)
-  - [Uniform Domain ABI, Sealing & Non-Vacuity](02-foundations/domain-abi.md)
+  - [Uniform Module Convention, Domain ABI & Sealing](02-foundations/domain-abi.md)
   - [Self-Hosted Reflection (`Dtt::ExprKind`)](02-foundations/reflection.md)
   - [Solver Mechanics & `-Znext-solver`](02-foundations/solver-mechanics.md)
 

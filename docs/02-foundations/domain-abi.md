@@ -1,10 +1,153 @@
-# Uniform Domain ABI, Sealing & Non-Vacuity
+# Uniform Module Convention, Domain ABI & Sealing
 
-Every domain in `du-t3` — whether hand-written in `du-t3-core` (`Unit`, `Void`, `Dtt::ExprKind`) or emitted by `du_t3::program!` (`zenum`, `zstruct`, `decl zfn`) — follows the **exact same four-part module layout**: `{formation, intro, elim, conv}`.
+The **"U"** in **`du-t3`** (**Dependent *Uniform* Type Theory in Traits**) is its **uniform module convention**: Rust's module system is not merely organizational sugar — it actively participates in sealing, lexical scoping, computation, and cross-crate reflection. Both `du-t3-macros` (via `convention.rs`) and `du-t3-driver` (via `Program::module(def_id) -> ModuleRef`) speak this exact same module ABI.
 
 ---
 
-## The Four Positions
+## The Nine Uniform Module Conventions
+
+Every DTT domain **and** every computational step mints a Rust module with a fixed, predictable internal contract:
+
+| Module Kind | Minted Module Path | Role in Computation / Type Theory | Key Items Inside the Module |
+|---|---|---|---|
+| **`zenum`** | `pub mod Dom` | Closed inductive type / GADT | `{formation, intro, elim, conv}`, `AsType`, `AsTrait`, `Ctor`s, attached `impl Dom` items |
+| **`zstruct`** | `pub mod Dom` | Dependent record + runtime carrier | `{formation, intro, elim, conv}`, `Interface`, `Data<..., I>`, `AsTrait`, `AsDynTrait`, field aliases |
+| **`decl zfn`** | `pub mod Sig` | First-class dependent Pi type | `{formation, intro, elim, conv}`, 0-generic `Input` & `ReturnCheck`, `Interface`, `Lambda`, `App`/`CanCall`/`Call` |
+| **`zfn`** | `pub mod Fn` (or `Dom::Fn`) | Clause function & lexical root | `AsTerm`, `App`, `CanCall`, `Call`, plus child `_match_k` / `_block_k` / `_struct_k` / `holes` modules |
+| **Match cascade** | `pub mod _match_k` | Lazy branch elimination & capture scope | `MatchAsType`, `Motive`, `Matcher<Caps...>`, `Arm{Ctor}<Caps..., Fields...>`, `ArmCheck`, `__scope`/`__fn` |
+| **Compute block** | `pub mod _block_k` | Sequential `let` bindings & lexical scope | `LocalCapture<Caps...>`, `ComputeBlock` (`type X: Bound = ...;`, `type __Return = ...;`) |
+| **Struct literal** | `pub mod _struct_k` | Anonymous inline `zstruct` witness | `Carrier<Caps...>` implementing `Dom::Interface<Args...>` |
+| **Named typed hole** | `pub mod holes { pub mod <name> }` | Uninhabited hole carrier scoped to its owner `zfn` | `Hole<Caps...>` tagged with `Dtt::ExprKind::Hole<Owner::AsTerm, Enclosing>` |
+| **Pi attachment** | `pub mod adapters { pub mod pi_<hash> }` | Collision-free cross-crate `impl Fn as Sig;` bridge | `Adapter<...>` implementing `Sig::Input`, `Eval`, `Sig::ReturnCheck` + `impl Sig::Interface for Handle::AsTerm` |
+
+```mermaid
+flowchart TD
+    dom["Domain Module: <code>pub mod Dom</code><br/>(<code>zenum</code> / <code>zstruct</code> / <code>decl zfn</code>)<br/><code>{formation, intro, elim, conv}</code> + <code>AsTrait</code>"]
+    zfn["Function Module: <code>pub mod MyFn</code><br/><code>AsTerm</code> · <code>App</code> · <code>CanCall</code> · <code>Call</code>"]
+    m0["<code>pub mod _match_0</code><br/><code>Motive</code> · <code>Matcher</code> · <code>Arm*</code>"]
+    b0["<code>pub mod _block_0</code><br/><code>LocalCapture</code> · <code>ComputeBlock</code>"]
+    s0["<code>pub mod _struct_0</code><br/><code>Carrier</code> (<code>impl Interface</code>)"]
+    h["<code>pub mod holes::&lt;name&gt;</code><br/><code>Hole&lt;Caps...&gt;</code>"]
+    ad["<code>pub mod adapters::pi_&lt;hash&gt;</code><br/><code>Adapter&lt;...&gt;</code> (<code>impl Input + Eval + ReturnCheck</code>)"]
+
+    dom -. "attached via <code>impl Dom</code>" .-> zfn
+    dom -. "attached via <code>impl ... as Sig;</code>" .-> ad
+    zfn --> m0
+    zfn --> b0
+    zfn --> s0
+    zfn --> h
+    m0 -. "nested match" .-> b0
+```
+
+Because each nested expression mints its own module, Rust's visibility rules (`pub(super) mod seal`), path scoping (`__scope`, `__fn`), and nominal struct separation (`Arm*`, `LocalCapture`, `Carrier`, `Hole`, `Adapter`) do the heavy lifting of lexical scoping and sealing natively inside `rustc`.
+
+---
+
+## Recursive Module Nesting Inside `zfn`
+
+A key property of `du_t3::program!` is that **`zfn` emission does not flatten nested expressions into a single module** — it **recursively nests Rust `pub mod`s** (`emit_child_mod` inside `emit/cascade/{mod,match_,carrier}.rs`) so the emitted Rust module tree mirrors the exact syntactic nesting of the `zfn`'s own implementation 1-to-1.
+
+Consider a `zfn` whose body nests a `match`, a `{ let ...; ... }` compute block inside one arm, an inner `match` in that block's tail, and an inline `zstruct` literal inside one of the inner arms:
+
+```rust
+zfn Process<N: TNat::AsTrait, M: Mode::AsTrait>: Config::AsTrait {
+    match N {
+        TNat::Zero => Config::AsTrait { type Tag = M; const MAX_RETRIES: usize = 0; },
+        TNat::Succ<K: TNat::AsTrait> => {
+            let Twice: TNat::AsTrait = TNat::Add::Call<K, K>;
+            match M {
+                Mode::Fast => Config::AsTrait { type Tag = Mode::Fast; const MAX_RETRIES: usize = 1; },
+                Mode::Safe => Config::AsTrait { type Tag = Mode::Safe; const MAX_RETRIES: usize = 3; },
+            }
+        }
+    }
+}
+```
+
+`du-t3-macros` lowers that body into a **recursively nested module hierarchy** matching every lexical scope of `Process`:
+
+```mermaid
+flowchart TD
+    fn["<code>pub mod Process</code><br/><code>AsTerm</code> · <code>App&lt;N, M&gt;</code> · <code>CanCall</code> · <code>Call</code>"]
+    m0["<code>pub mod _match_0</code> (outer <code>match N</code>)<br/><code>Matcher</code> · <code>ArmZero</code> · <code>ArmSucc</code>"]
+    s_zero["<code>pub mod _struct_0</code> (inline literal in <code>Zero</code> arm)<br/><code>Carrier</code> (<code>impl Config::Interface</code>)"]
+    b0["<code>pub mod _block_0</code> (<code>{ let Twice = ...; ... }</code> in <code>Succ</code> arm)<br/><code>LocalCapture&lt;K, M&gt;</code> · <code>ComputeBlock</code>"]
+    m1["<code>pub mod _match_0</code> (inner <code>match M</code> in block tail)<br/><code>Matcher</code> · <code>ArmFast</code> · <code>ArmSafe</code>"]
+    s_fast["<code>pub mod _struct_0</code> (<code>Fast</code> arm literal)<br/><code>Carrier</code>"]
+    s_safe["<code>pub mod _struct_1</code> (<code>Safe</code> arm literal)<br/><code>Carrier</code>"]
+
+    fn --> m0
+    m0 --> s_zero
+    m0 --> b0
+    b0 --> m1
+    m1 --> s_fast
+    m1 --> s_safe
+```
+
+In emitted Rust, each nested module owns only its local carriers and forwards its lexical context cleanly via `__scope` and `__fn`:
+
+```rust
+pub mod Process {
+    use super::*;
+    use super as __scope;
+    use self as __fn;
+
+    pub struct AsTerm;
+    pub struct App<N: TNat::AsTrait, M: Mode::AsTrait>(...);
+
+    /// Outer `match N`
+    pub mod _match_0 {
+        use super::__fn::*;
+        use super::__scope;
+        use super::__fn;
+
+        pub struct MatchAsType;
+        pub struct Motive;
+        pub struct Matcher<M: Mode::AsTrait>(...);
+        pub struct ArmZero<M: Mode::AsTrait>(...);
+        pub struct ArmSucc<M: Mode::AsTrait, K: TNat::AsTrait>(...);
+
+        /// Inline `Config::AsTrait { ... }` inside `ArmZero`
+        pub mod _struct_0 {
+            use super::__fn::*; use super::__scope; use super::__fn;
+            pub struct Carrier<M: Mode::AsTrait>(...);
+        }
+
+        /// `{ let Twice = ...; ... }` inside `ArmSucc`
+        pub mod _block_0 {
+            use super::__fn::*; use super::__scope; use super::__fn;
+            pub struct LocalCapture<M: Mode::AsTrait, K: TNat::AsTrait>(...);
+            pub trait ComputeBlock<M: Mode::AsTrait, K: TNat::AsTrait> {
+                type Twice: TNat::AsTrait;
+                type __Return: Config::AsTrait;
+            }
+
+            /// Inner `match M` in the block's tail
+            pub mod _match_0 {
+                use super::__fn::*; use super::__scope; use super::__fn;
+                pub struct Matcher<...>(...);
+                pub struct ArmFast<...>(...);
+                pub struct ArmSafe<...>(...);
+
+                pub mod _struct_0 { pub struct Carrier<...>(...); }
+                pub mod _struct_1 { pub struct Carrier<...>(...); }
+            }
+        }
+    }
+}
+```
+
+### Why This Recursive Nesting Matters
+
+1. **Zero name collisions at any depth**: Every `_match_k`, `_block_k`, and `_struct_k` is scoped strictly to its parent lexical block. Two nested matches can both define `MatchAsType`, `Motive`, `Matcher`, and `Arm*` without global flat name mangling.
+2. **Depth-invariant scope forwarding (`__scope` & `__fn`)**: Every child module starts with `use super::__fn::*; use super::__scope; use super::__fn;`. No matter how deeply nested a `match`, compute block, or struct literal sits, user `use` imports from the top of `Process`, recursive calls to `Process::Call<...>`, and owning-function tags (`Dtt::ExprKind::Block<__fn::AsTerm>`, `Hole<__fn::AsTerm, ...>`) resolve identically without ever counting `super::super::super::...`.
+3. **1-to-1 reflection in `du-t3-driver`**: Because the emitted Rust module tree literally *is* the `zfn`'s lexical tree, `du-t3-driver` reconstructs parent/child relationships (`MatchOwner`, `BlockDef`, `StructLitDef`, `HoleSite`) directly from `rustc`'s module hierarchy and `Dtt::ExprKind` tags. *(Named typed holes are kept flat per function under `Process::holes::<name>` so `?name` paths are unique within `Process`, while their `Dtt::ExprKind::Hole<__fn::AsTerm, Enclosing>` tag points directly to the exact nested `MatchArm`, `Matcher`, `Block`, `StructCarrier`, or `ZfnApp` carrier that encloses them!)*
+
+---
+
+## The Four Domain Positions (`{formation, intro, elim, conv}`)
+
+Every domain in `du-t3` — whether hand-written in `du-t3-core` (`Unit`, `Void`, `Dtt::ExprKind`) or emitted by `du_t3::program!` (`zenum`, `zstruct`, `decl zfn`) — follows the **exact same four-part module layout**: `{formation, intro, elim, conv}`.
 
 ```mermaid
 flowchart TD
