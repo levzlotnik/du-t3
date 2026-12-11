@@ -18,9 +18,9 @@ use std::sync::{Arc, Mutex};
 
 pub use types::{
     AmbientBinding, CheckCrateResult, CheckEqResult, CrateSummary, CtorSummary, DeclZfnSummary,
-    GoalView, HoleContextEntry, HoleInfoView, HoleSiteView, HoverInfo, InlayHintInfo,
-    InspectGoalResult, NormalizeResult, ProgramSummary, SpanInfo, StructItemSummary,
-    SuggestArmsResult, SuggestionsView, ZenumSummary, ZfnSummary, ZstructSummary,
+    EvalResult, GoalView, HoleContextEntry, HoleInfoView, HoleSiteView, HoverInfo, InlayHintInfo,
+    InspectGoalResult, ProgramSummary, SpanInfo, StructItemSummary, SuggestArmsResult,
+    SuggestionsView, ZenumSummary, ZfnSummary, ZstructSummary,
 };
 
 pub(crate) use query::same_file;
@@ -116,16 +116,16 @@ impl WorkspaceService {
         })
     }
 
-    /// Normalize one type-level expression.
-    pub fn normalize(
+    /// Evaluate one type-level expression to its normal form and inferred type.
+    pub fn eval(
         &self,
         expr: &str,
         imports: &[String],
         package: Option<&str>,
-    ) -> Result<NormalizeResult, String> {
+    ) -> Result<EvalResult, String> {
         let ctx = self.context(package)?;
         let overlays = self.overlays();
-        query::normalize(&ctx, &overlays, expr, imports)
+        query::eval(&ctx, &overlays, expr, imports)
     }
 
     /// Decide definitional equality between two type-level expressions.
@@ -228,12 +228,12 @@ impl WorkspaceService {
             return Ok(Some(entry.info.clone()));
         }
         if let Some(expr) = self.expression_at(file, line, col) {
-            if let Ok(normalized) = self.normalize(&expr, &[], package) {
-                if normalized.ok {
+            if let Ok(evaluated) = self.eval(&expr, &[], package) {
+                if evaluated.ok {
                     return Ok(Some(HoverInfo {
                         title: format!("`{expr}`"),
-                        dtt_type: normalized.inferred_type,
-                        normalized: normalized.normalized,
+                        dtt_type: evaluated.inferred_type,
+                        normalized: evaluated.normalized,
                         detail: None,
                         span: None,
                     }));

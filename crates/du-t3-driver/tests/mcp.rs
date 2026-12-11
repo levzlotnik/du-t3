@@ -234,7 +234,7 @@ async fn call_json(
 const TOOL_NAMES: [&str; 7] = [
     "list_program",
     "check_crate",
-    "normalize",
+    "eval",
     "check_eq",
     "suggest_arms",
     "inspect_goal",
@@ -374,7 +374,7 @@ async fn mcp_in_process_duplex_all_tools() {
     let imports = json!(["use du_t3::std::TNat;"]);
     let normalized = call_json(
         &client,
-        "normalize",
+        "eval",
         json!({
             "expr": "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>",
             "imports": imports,
@@ -553,7 +553,7 @@ async fn mcp_stdio_child_process_e2e() {
 
     let normalized = call_json(
         &client,
-        "normalize",
+        "eval",
         json!({
             "expr": "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>",
             "imports": ["use du_t3::std::TNat;"],
@@ -594,7 +594,7 @@ async fn mcp_concurrent_tool_calls_serialize() {
     let (normalized, equal, checked) = tokio::join!(
         call_json(
             &client,
-            "normalize",
+            "eval",
             json!({
                 "expr": "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>",
                 "imports": imports,
@@ -647,7 +647,7 @@ async fn mcp_concurrent_tool_calls_serialize() {
 /// structured `ok: false` result carrying the captured compiler diagnostic,
 /// never as a success with an `{errors}` placeholder.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn mcp_normalize_unresolved_type_reports_error() {
+async fn mcp_eval_unresolved_type_reports_error() {
     let fixture = McpFixture::new("mcp-unresolved");
     let service = WorkspaceService::new(fixture.project_dir().to_path_buf());
     let server = new_server(service);
@@ -663,7 +663,7 @@ async fn mcp_normalize_unresolved_type_reports_error() {
 
     let normalized = call_json(
         &client,
-        "normalize",
+        "eval",
         json!({ "expr": "NonExistentDomain::Foo" }),
     )
     .await;

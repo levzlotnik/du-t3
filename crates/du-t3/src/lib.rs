@@ -223,9 +223,9 @@ macro_rules! setup {
         #[allow(unexpected_cfgs)]
         #[cfg(not(du_t3_driver))]
         ::core::compile_error!(
-            "du-t3 feature `require-driver` is enabled, but `du-t3-driver` is not active. \
+            "du-t3 feature `require-driver` is enabled, but `cargo-du-t3` is not active. \
              Run via `cargo du-t3 check` / `cargo du-t3 test` or configure \
-             `[build] rustc-workspace-wrapper = \"du-t3-driver\"` in `.cargo/config.toml`."
+             `[build] rustc-workspace-wrapper = \"cargo-du-t3\"` in `.cargo/config.toml`."
         );
     };
 }

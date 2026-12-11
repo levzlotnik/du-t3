@@ -2,6 +2,10 @@
 name = "du-t3-std"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Computation-focused standard library (`TBool`, `TNat`, `TFin`, `TVec`, `TList`, `TFn`, ...) for du-t3"
 
 # The practical, computation-focused standard library of `du-t3`, written
 # entirely in `du_t3_macros::program!` over the kernel of `du-t3-core`. The
@@ -14,9 +18,9 @@ edition.workspace = true
 name = "du_t3_std"
 
 [dependencies]
-du-t3-core = { path = "../du-t3-core" }
-du-t3-macros = { path = "../du-t3-macros" }
-du-t3-builtins = { path = "../du-t3-builtins" }
+du-t3-core = { version = "0.1.0", path = "../du-t3-core" }
+du-t3-macros = { version = "0.1.0", path = "../du-t3-macros" }
+du-t3-builtins = { version = "0.1.0", path = "../du-t3-builtins" }
 
 [dev-dependencies]
 du-t3 = { path = "../du-t3" }

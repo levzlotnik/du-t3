@@ -32,7 +32,7 @@ use super::extract::{
     build_definition_hovers, build_domains, build_goals, build_inlay_hints, build_summary,
 };
 use super::types::{
-    AmbientBinding, CheckEqResult, HoleInfoView, HoverInfo, InlayHintInfo, NormalizeResult,
+    AmbientBinding, CheckEqResult, EvalResult, HoleInfoView, HoverInfo, InlayHintInfo,
     ProgramSummary,
 };
 
@@ -230,8 +230,8 @@ impl Emitter for TextCaptureEmitter {
 enum QueryMode {
     /// Collect the program summary, diagnostics, domain arms, and goals.
     Analyze,
-    /// Normalize one expression.
-    Normalize {
+    /// Evaluate one expression.
+    Eval {
         expr: String,
         imports: Vec<String>,
     },
@@ -248,8 +248,8 @@ enum QueryMode {
 enum QueryOutput {
     /// An analysis pass result.
     Analyze(AnalysisOutput),
-    /// A normalization result.
-    Normalize(NormalizeResult),
+    /// An evaluation result.
+    Eval(EvalResult),
     /// An equality result.
     CheckEq(CheckEqResult),
 }
@@ -321,9 +321,7 @@ fn compute<'tcx>(
 ) -> Option<QueryOutput> {
     match mode {
         QueryMode::Analyze => Some(QueryOutput::Analyze(analyze(tcx, sink))),
-        QueryMode::Normalize { expr, imports } => {
-            Some(QueryOutput::Normalize(normalize_impl(tcx, expr, imports)))
-        }
+        QueryMode::Eval { expr, imports } => Some(QueryOutput::Eval(eval_impl(tcx, expr, imports))),
         QueryMode::CheckEq { lhs, rhs, imports } => Some(QueryOutput::CheckEq(check_eq_impl(
             tcx, lhs, rhs, imports,
         ))),
@@ -398,13 +396,13 @@ pub(crate) fn analyze_crate(
     Ok(result)
 }
 
-/// Normalize `expr` in the target crate's context.
-pub(crate) fn normalize(
+/// Evaluate `expr` in the target crate's context.
+pub(crate) fn eval(
     ctx: &CrateContext,
     overlays: &BTreeMap<PathBuf, String>,
     expr: &str,
     imports: &[String],
-) -> Result<NormalizeResult, String> {
+) -> Result<EvalResult, String> {
     let mut overlays = overlays.clone();
     let probe = format!(
         "\n\n#[doc(hidden)]\n\
@@ -421,7 +419,7 @@ pub(crate) fn normalize(
     let texts = Arc::new(Mutex::new(Vec::new()));
     let output = Arc::new(Mutex::new(None));
     let callbacks = QueryCallbacks {
-        mode: QueryMode::Normalize {
+        mode: QueryMode::Eval {
             expr: expr.to_string(),
             imports: imports.to_vec(),
         },
@@ -436,19 +434,19 @@ pub(crate) fn normalize(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     match slot.take() {
-        Some(QueryOutput::Normalize(mut result)) => {
+        Some(QueryOutput::Eval(mut result)) => {
             if !result.ok {
                 result.error = Some(clean_error(
                     &captured,
                     result
                         .error
                         .as_deref()
-                        .unwrap_or("could not normalize the expression"),
+                        .unwrap_or("could not evaluate the expression"),
                 ));
             }
             Ok(result)
         }
-        _ => Ok(NormalizeResult {
+        _ => Ok(EvalResult {
             ok: false,
             input: expr.to_string(),
             normalized: None,
@@ -675,10 +673,10 @@ fn analyze<'tcx>(tcx: TyCtxt<'tcx>, sink: &DiagSink) -> AnalysisOutput {
     }
 }
 
-/// Compute one `Normalize` pass.
-fn normalize_impl(tcx: TyCtxt<'_>, expr: &str, _imports: &[String]) -> NormalizeResult {
+/// Compute one `Eval` pass.
+fn eval_impl(tcx: TyCtxt<'_>, expr: &str, _imports: &[String]) -> EvalResult {
     let Some(module) = probe_module(tcx) else {
-        return NormalizeResult {
+        return EvalResult {
             ok: false,
             input: expr.to_string(),
             normalized: None,
@@ -687,7 +685,7 @@ fn normalize_impl(tcx: TyCtxt<'_>, expr: &str, _imports: &[String]) -> Normalize
         };
     };
     let Some((alias, _)) = compat::find_child(tcx, module, "__Probe") else {
-        return NormalizeResult {
+        return EvalResult {
             ok: false,
             input: expr.to_string(),
             normalized: None,
@@ -697,7 +695,7 @@ fn normalize_impl(tcx: TyCtxt<'_>, expr: &str, _imports: &[String]) -> Normalize
     };
     let ty = compat::type_of(tcx, alias);
     if tcx.dcx().has_errors().is_some() || ty.references_error() {
-        return NormalizeResult {
+        return EvalResult {
             ok: false,
             input: expr.to_string(),
             normalized: None,
@@ -707,15 +705,15 @@ fn normalize_impl(tcx: TyCtxt<'_>, expr: &str, _imports: &[String]) -> Normalize
     }
     let normalized = compat::normalize_ty(tcx, ParamEnv::empty(), ty);
     if normalized.references_error() {
-        return NormalizeResult {
+        return EvalResult {
             ok: false,
             input: expr.to_string(),
             normalized: None,
             inferred_type: None,
-            error: Some("normalization produced an unresolved DTT type".to_string()),
+            error: Some("evaluation produced an unresolved DTT type".to_string()),
         };
     }
-    NormalizeResult {
+    EvalResult {
         ok: true,
         input: expr.to_string(),
         normalized: Some(pretty::pretty_ty(tcx, normalized)),

@@ -64,7 +64,7 @@ pub(crate) struct Env {
 impl Env {
     pub(crate) fn new() -> Self {
         anchor_deps();
-        let driver = PathBuf::from(env!("CARGO_BIN_EXE_du-t3-driver"));
+        let driver = PathBuf::from(env!("CARGO_BIN_EXE_cargo-du-t3"));
         let exe = std::env::current_exe().expect("current test exe");
         let deps_dir = exe.parent().expect("deps dir").to_path_buf();
         let kernel_rlib = find_artifact(&deps_dir, "libdu_t3-", ".rlib");
@@ -100,6 +100,7 @@ impl Env {
         let src = workspace_root().join("crates/du-t3-std/src/lib.rs");
         let out_file = self.out_dir.join("libdu_t3_std_driver_check.rmeta");
         Command::new(&self.driver)
+            .arg("rustc")
             .arg("--edition=2024")
             .arg("--crate-type=lib")
             .arg("--crate-name=du_t3_std")
@@ -151,7 +152,7 @@ impl Env {
         args
     }
 
-    /// Build the `du-t3-driver` command for `src_file`.
+    /// Build the `cargo-du-t3` wrapper command for `src_file`.
     pub(crate) fn compile_command(
         &self,
         crate_name: &str,
@@ -159,6 +160,7 @@ impl Env {
         with_corpus: bool,
     ) -> Command {
         let mut cmd = Command::new(&self.driver);
+        cmd.arg("rustc");
         cmd.args(self.compile_args(crate_name, src_file, with_corpus));
         cmd
     }
@@ -328,6 +330,10 @@ impl RequireDriverPackage {
 
         let target_dir = root.join("target");
         Self { root, target_dir }
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
     }
 
     pub(crate) fn write_source(&self, source: &str) {

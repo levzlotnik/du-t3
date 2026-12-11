@@ -141,14 +141,14 @@ pub struct CheckCrateResult {
     pub diagnostics: Vec<DttDiagnostic>,
 }
 
-/// The result of normalizing one type-level expression.
+/// The result of evaluating one type-level expression.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct NormalizeResult {
+pub struct EvalResult {
     /// Whether the query ran successfully.
     pub ok: bool,
     /// The input expression text.
     pub input: String,
-    /// The normalized form of the expression, when it reduced.
+    /// The evaluated normal form of the expression, when it reduced.
     pub normalized: Option<String>,
     /// The normalized `InferType::Type` of the expression, when it reduced.
     pub inferred_type: Option<String>,

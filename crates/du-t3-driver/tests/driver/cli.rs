@@ -162,6 +162,7 @@ pub fn ok() {}
     );
 
     let driver_out = Command::new(&env.driver)
+        .arg("rustc")
         .arg("--edition=2024")
         .arg("--crate-type=lib")
         .arg("--crate-name=require_driver_ok")
@@ -307,4 +308,249 @@ du_t3::program! {
         !stderr.contains("E0046"),
         "the driver must preempt E0046:\n{stderr}"
     );
+}
+
+/// End-to-end test for `cargo du-t3 doctor --json` and all direct CLI query
+/// subcommands (`list`, `holes`, `check --json`, `eval`, `check-eq`,
+/// `suggest-arms`, `inspect-goal`).
+#[test]
+fn cargo_du_t3_doctor_and_cli_queries_e2e() {
+    use serde_json::Value;
+
+    const FIXTURE: &str = r#"
+du_t3::setup!();
+use du_t3::std::TNat;
+
+du_t3::program! {
+    zenum Shape {
+        Circle,
+        Square,
+    }
+
+    zfn Double<N: TNat::AsTrait>: TNat::AsTrait {
+        TNat::Add::Call<N, N>
+    }
+
+    zfn Todo<N: TNat::AsTrait>: TNat::AsTrait {
+        TNat::Succ<?inner>
+    }
+}
+"#;
+
+    let pkg = RequireDriverPackage::new("cargo-du-t3-queries", FIXTURE);
+
+    let doc_out = pkg.cargo_du_t3(&["du-t3", "doctor", "--json"]);
+    assert!(
+        doc_out.status.success(),
+        "doctor failed:\n{}",
+        String::from_utf8_lossy(&doc_out.stderr)
+    );
+    let doc_json: Value = serde_json::from_slice(&doc_out.stdout).expect("parse doctor json");
+    assert_eq!(doc_json["ok"], Value::Bool(true));
+    assert_eq!(doc_json["toolchain_match"], Value::Bool(true));
+    assert_eq!(doc_json["has_rustc_driver"], Value::Bool(true));
+    assert_eq!(doc_json["has_rust_src"], Value::Bool(true));
+
+    let list_out = pkg.cargo_du_t3(&["du-t3", "list", "--json"]);
+    assert!(
+        list_out.status.success(),
+        "list failed:\n{}",
+        String::from_utf8_lossy(&list_out.stderr)
+    );
+    let list_json: Value = serde_json::from_slice(&list_out.stdout).expect("parse list json");
+    assert!(list_json["zenums"]
+        .as_array()
+        .expect("zenums")
+        .iter()
+        .any(|z| z["name"].as_str().is_some_and(|n| n.ends_with("Shape"))));
+
+    let holes_out = pkg.cargo_du_t3(&["du-t3", "holes", "--hole", "inner", "--json"]);
+    assert!(
+        holes_out.status.success(),
+        "holes failed:\n{}",
+        String::from_utf8_lossy(&holes_out.stderr)
+    );
+    let holes_json: Value = serde_json::from_slice(&holes_out.stdout).expect("parse holes json");
+    let hole = &holes_json["Todo::inner"];
+    assert_eq!(hole["name"], "inner");
+    assert_eq!(hole["owner"], "Todo");
+    assert_eq!(
+        hole["goal"]["direct"][0],
+        "du_t3::du_t3_std::TNat::AsTrait"
+    );
+
+    let check_out = pkg.cargo_du_t3(&["du-t3", "check", "--json"]);
+    assert!(
+        !check_out.status.success(),
+        "check --json must exit non-zero when a hole is present"
+    );
+    let check_json: Value = serde_json::from_slice(&check_out.stdout).expect("parse check json");
+    assert_eq!(check_json["ok"], Value::Bool(false));
+    assert!(check_json["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .any(|d| d["kind"] == "typed_hole"));
+
+    let eval_out = pkg.cargo_du_t3(&[
+        "du-t3",
+        "eval",
+        "Double::Call<TNat::lit!(3)>",
+        "--json",
+    ]);
+    assert!(
+        eval_out.status.success(),
+        "eval failed:\n{}",
+        String::from_utf8_lossy(&eval_out.stderr)
+    );
+    let eval_json: Value = serde_json::from_slice(&eval_out.stdout).expect("parse eval json");
+    assert_eq!(eval_json["ok"], Value::Bool(true));
+    assert!(eval_json["normalized"]
+        .as_str()
+        .is_some_and(|s| s.ends_with("TNat::lit!(6)")));
+
+    let eq_ok = pkg.cargo_du_t3(&[
+        "du-t3",
+        "check-eq",
+        "Double::Call<TNat::lit!(2)>",
+        "TNat::lit!(4)",
+        "--json",
+    ]);
+    assert!(eq_ok.status.success(), "equal check-eq must exit 0");
+    let eq_ok_json: Value = serde_json::from_slice(&eq_ok.stdout).expect("parse eq_ok json");
+    assert_eq!(eq_ok_json["equal"], Value::Bool(true));
+
+    let eq_no = pkg.cargo_du_t3(&[
+        "du-t3",
+        "check-eq",
+        "Double::Call<TNat::lit!(2)>",
+        "TNat::lit!(5)",
+        "--json",
+    ]);
+    assert!(!eq_no.status.success(), "unequal check-eq must exit 1");
+    let eq_no_json: Value = serde_json::from_slice(&eq_no.stdout).expect("parse eq_no json");
+    assert_eq!(eq_no_json["equal"], Value::Bool(false));
+
+    let arms_out = pkg.cargo_du_t3(&["du-t3", "suggest-arms", "Shape", "--json"]);
+    assert!(
+        arms_out.status.success(),
+        "suggest-arms failed:\n{}",
+        String::from_utf8_lossy(&arms_out.stderr)
+    );
+    let arms_json: Value = serde_json::from_slice(&arms_out.stdout).expect("parse arms json");
+    assert_eq!(arms_json["arms"].as_array().expect("arms").len(), 2);
+
+    let loc = format!("{}:16:10", pkg.root().join("src/lib.rs").display());
+    let goal_out = pkg.cargo_du_t3(&["du-t3", "inspect-goal", &loc, "--json"]);
+    assert!(
+        goal_out.status.success(),
+        "inspect-goal failed:\n{}",
+        String::from_utf8_lossy(&goal_out.stderr)
+    );
+    let goal_json: Value = serde_json::from_slice(&goal_out.stdout).expect("parse goal json");
+    assert_eq!(goal_json["enclosing_fn"], "Todo");
+}
+
+/// End-to-end test for `cargo du-t3 init`:
+/// 1. Bootstrapping an empty directory creates `Cargo.toml`, `src/lib.rs`, and
+///    `rust-toolchain.toml` (without `.mcp.json` or Agent Skill by default) and
+///    passes `cargo du-t3 test`.
+/// 2. Opt-in `--with-mcp --with-skill` adds `.mcp.json` and
+///    `.agents/skills/du-t3/SKILL.md`.
+/// 3. Running `init` inside an existing plain Cargo project adds `du-t3` to
+///    `[dependencies]` and `rust-toolchain.toml` without overwriting `src/lib.rs`.
+#[test]
+fn cargo_du_t3_init_bootstrap_and_existing_project_e2e() {
+    use crate::common::unique_temp_dir;
+
+    let du_t3_path = workspace_root().join("crates/du-t3");
+    let cargo_du_t3 = env!("CARGO_BIN_EXE_cargo-du-t3");
+
+    let new_dir = unique_temp_dir("init-new");
+    let out = Command::new(cargo_du_t3)
+        .args(["du-t3", "init"])
+        .arg(&new_dir)
+        .arg("--du-t3-path")
+        .arg(&du_t3_path)
+        .output()
+        .expect("spawn cargo-du-t3 init new");
+    assert!(
+        out.status.success(),
+        "init new failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(new_dir.join("Cargo.toml").is_file());
+    assert!(new_dir.join("src/lib.rs").is_file());
+    assert!(new_dir.join("rust-toolchain.toml").is_file());
+    assert!(
+        !new_dir.join(".mcp.json").exists(),
+        ".mcp.json must be opt-in (--with-mcp)"
+    );
+    assert!(
+        !new_dir.join(".agents/skills/du-t3/SKILL.md").exists(),
+        "Agent Skill must be opt-in (--with-skill)"
+    );
+
+    let lock = workspace_root().join("Cargo.lock");
+    if lock.is_file() {
+        fs::copy(&lock, new_dir.join("Cargo.lock")).expect("copy lock");
+    }
+    let test_out = Command::new(cargo_du_t3)
+        .args(["du-t3", "test", "--offline"])
+        .current_dir(&new_dir)
+        .env("CARGO_TARGET_DIR", new_dir.join("target"))
+        .env_remove("RUSTC_WORKSPACE_WRAPPER")
+        .output()
+        .expect("run cargo du-t3 test on bootstrapped crate");
+    assert!(
+        test_out.status.success(),
+        "bootstrapped crate must pass `cargo du-t3 test`:\n{}\n{}",
+        String::from_utf8_lossy(&test_out.stdout),
+        String::from_utf8_lossy(&test_out.stderr)
+    );
+
+    let optin_out = Command::new(cargo_du_t3)
+        .args(["du-t3", "init"])
+        .arg(&new_dir)
+        .args(["--with-mcp", "--with-skill"])
+        .output()
+        .expect("spawn cargo-du-t3 init opt-in");
+    assert!(optin_out.status.success());
+    assert!(new_dir.join(".mcp.json").is_file());
+    assert!(new_dir.join(".agents/skills/du-t3/SKILL.md").is_file());
+    let _ = fs::remove_dir_all(&new_dir);
+
+    let existing = unique_temp_dir("init-existing");
+    fs::create_dir_all(existing.join("src")).expect("create src");
+    fs::write(
+        existing.join("Cargo.toml"),
+        "[package]\nname = \"existing_app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n",
+    )
+    .expect("write existing Cargo.toml");
+    fs::write(existing.join("src/lib.rs"), "pub fn untouched() {}\n")
+        .expect("write existing lib.rs");
+
+    let ex_out = Command::new(cargo_du_t3)
+        .args(["du-t3", "init"])
+        .arg(&existing)
+        .arg("--du-t3-path")
+        .arg(&du_t3_path)
+        .output()
+        .expect("spawn cargo-du-t3 init existing");
+    assert!(
+        ex_out.status.success(),
+        "init existing failed:\n{}",
+        String::from_utf8_lossy(&ex_out.stderr)
+    );
+    let updated_toml = fs::read_to_string(existing.join("Cargo.toml")).expect("read Cargo.toml");
+    assert!(
+        updated_toml.contains("du-t3 = {"),
+        "du-t3 dependency must be added to existing Cargo.toml:\n{updated_toml}"
+    );
+    assert!(existing.join("rust-toolchain.toml").is_file());
+    assert_eq!(
+        fs::read_to_string(existing.join("src/lib.rs")).expect("read lib.rs"),
+        "pub fn untouched() {}\n"
+    );
+    let _ = fs::remove_dir_all(&existing);
 }

@@ -2,6 +2,10 @@
 name = "du-t3-builtins"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Builtin Peano literal proc-macros (`builtin_nat_lit!`, `builtin_fin_lit!`) for du-t3"
 
 # Builtin proc-macros for Peano literals (`builtin_nat_lit!`,
 # `builtin_fin_lit!`). Emitted tokens are ordinary paths, so the crate mints

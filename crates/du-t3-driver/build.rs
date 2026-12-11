@@ -22,15 +22,11 @@ fn main() {
                 let sysroot = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 let lib_dir = format!("{sysroot}/lib");
                 println!("cargo:rustc-link-search=native={lib_dir}");
-                println!("cargo:rustc-link-arg-bin=du-t3-driver-impl=-Wl,-rpath,{lib_dir}");
                 println!("cargo:rustc-link-arg-bin=cargo-du-t3=-Wl,-rpath,{lib_dir}");
                 println!("cargo:rustc-link-arg-tests=-Wl,-rpath,{lib_dir}");
                 if let Ok(target) = std::env::var("TARGET") {
                     let target_lib_dir = format!("{sysroot}/lib/rustlib/{target}/lib");
                     println!("cargo:rustc-link-search=native={target_lib_dir}");
-                    println!(
-                        "cargo:rustc-link-arg-bin=du-t3-driver-impl=-Wl,-rpath,{target_lib_dir}"
-                    );
                     println!(
                         "cargo:rustc-link-arg-bin=cargo-du-t3=-Wl,-rpath,{target_lib_dir}"
                     );

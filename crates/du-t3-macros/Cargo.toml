@@ -2,6 +2,10 @@
 name = "du-t3-macros"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Proc-macro compiler (`program!`) for du-t3 (Dependent Uniform Type Theory in Traits)"
 
 # All surface syntax lowers through one entry point: `program!`, re-exported
 # to users by the `du-t3` facade as `du_t3::program!`. Emitted code relies on

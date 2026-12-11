@@ -2,6 +2,10 @@
 name = "du-t3-driver"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories = ["development-tools::cargo-plugins", "compilers", "rust-patterns"]
+description = "Proactive rustc_driver verifier, interactive typed-hole engine, CLI, LSP, and MCP server (`cargo-du-t3`) for du-t3"
 
 [lib]
 name = "du_t3_driver"
@@ -17,17 +21,9 @@ driver = [
 ]
 
 [[bin]]
-name = "du-t3-driver"
-path = "src/bin/du_t3_driver.rs"
-
-[[bin]]
-name = "du-t3-driver-impl"
-path = "src/bin/du_t3_driver_impl.rs"
-required-features = ["driver"]
-
-[[bin]]
 name = "cargo-du-t3"
 path = "src/bin/cargo_du_t3.rs"
+required-features = ["driver"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

@@ -1,7 +1,7 @@
 //! The official `rmcp` Model Context Protocol server for `du-t3`.
 //!
 //! [`DttMcpServer`] wraps a [`WorkspaceService`] and exposes seven tools:
-//! `list_program`, `holes`, `check_crate`, `normalize`, `check_eq`,
+//! `list_program`, `holes`, `check_crate`, `eval`, `check_eq`,
 //! `suggest_arms`, and `inspect_goal`. Every tool invokes the blocking Rust
 //! service on Tokio's blocking pool and returns crisp JSON text; no subprocess
 //! and no temporary JSON files are involved.
@@ -52,10 +52,10 @@ pub struct CheckCrateParams {
     pub package: Option<String>,
 }
 
-/// Parameters of `normalize`.
+/// Parameters of `eval`.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
-pub struct NormalizeParams {
-    /// The type-level expression to normalize.
+pub struct EvalParams {
+    /// The type-level expression to evaluate.
     pub expr: String,
     /// Extra `use` items visible inside the query probe module.
     #[serde(default)]
@@ -168,16 +168,16 @@ impl DttMcpServer {
         join_result(joined)
     }
 
-    /// Normalize a type-level expression to its canonical surface form.
-    #[tool(name = "normalize", description = "Normalize a type-level DTT expression and report both its normal form and its InferType::Type.")]
-    async fn normalize(
+    /// Evaluate a type-level expression to its canonical surface normal form.
+    #[tool(name = "eval", description = "Evaluate a type-level DTT expression and report both its normal form and its InferType::Type.")]
+    async fn eval(
         &self,
-        params: Parameters<NormalizeParams>,
+        params: Parameters<EvalParams>,
     ) -> Result<CallToolResult, String> {
         let service = self.service.clone();
         let params = params.0;
         let joined = tokio::task::spawn_blocking(move || {
-            service.normalize(&params.expr, &params.imports, params.package.as_deref())
+            service.eval(&params.expr, &params.imports, params.package.as_deref())
         })
         .await;
         join_result(joined)

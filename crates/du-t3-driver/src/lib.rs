@@ -75,6 +75,8 @@ mod callbacks;
 #[cfg(feature = "driver")]
 mod checks;
 #[cfg(feature = "driver")]
+pub mod cli;
+#[cfg(feature = "driver")]
 mod compat;
 #[cfg(feature = "driver")]
 mod emitter;

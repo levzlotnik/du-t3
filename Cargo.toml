@@ -5,9 +5,10 @@ members = ["crates/*", "examples/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+keywords = ["dependent-types", "type-level", "gadt", "typestate", "proc-macro"]
+categories = ["rust-patterns", "development-tools", "no-std"]
 
 [workspace.dependencies]
-# Emitter/driver dependencies (used later; declared here so all crates
-# resolve one set of versions):
 proc-macro2 = "1"
 quote = "1"

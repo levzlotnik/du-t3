@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Workspace & Driver Verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        run: rustc -vV && cargo -V
+
+      - name: Kernel-only facade tests (--no-default-features)
+        run: cargo test -p du-t3 --no-default-features
+
+      - name: Workspace tests (default solver)
+        run: cargo clean -p du-t3 && cargo test --workspace
+
+      - name: Workspace tests (-Znext-solver)
+        env:
+          RUSTC_BOOTSTRAP: "1"
+          RUSTFLAGS: "-Znext-solver"
+        run: cargo test --workspace
+
+      - name: Documentation build (zero warnings)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --no-deps --workspace
+
+      - name: Driver, CLI, MCP, and LSP tests (rustc_private)
+        env:
+          RUSTC_BOOTSTRAP: "1"
+        run: cargo test -p du-t3-driver --features driver

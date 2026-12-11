@@ -2,6 +2,10 @@
 name = "du-t3"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Dependent Uniform Type Theory in Traits — type-level computation, indexed GADTs, and zero-overhead dependent records in Rust"
 
 [lib]
 name = "du_t3"
@@ -22,13 +26,13 @@ default = ["std"]
 # with `default-features = false` for a kernel-only dependency.
 std = ["dep:du-t3-std"]
 # Opt in to a hard requirement that the crate is compiled under
-# `du-t3-driver`: `du_t3::setup!()` emits a `compile_error!` unless the
+# `cargo-du-t3`: `du_t3::setup!()` emits a `compile_error!` unless the
 # `du_t3_driver` cfg is active. Not enabled by default, so plain stable
 # `cargo build` is unaffected.
 require-driver = []
 
 [dependencies]
-du-t3-core = { path = "../du-t3-core" }
-du-t3-macros = { path = "../du-t3-macros" }
-du-t3-builtins = { path = "../du-t3-builtins" }
-du-t3-std = { path = "../du-t3-std", optional = true }
+du-t3-core = { version = "0.1.0", path = "../du-t3-core" }
+du-t3-macros = { version = "0.1.0", path = "../du-t3-macros" }
+du-t3-builtins = { version = "0.1.0", path = "../du-t3-builtins" }
+du-t3-std = { version = "0.1.0", path = "../du-t3-std", optional = true }
