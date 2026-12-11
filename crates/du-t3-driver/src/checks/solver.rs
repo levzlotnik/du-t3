@@ -499,11 +499,7 @@ fn check_clause_returns<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
         let Some((_, out_ty, out_span)) = compat::impl_assoc_type(tcx, impl_did, assoc_name) else {
             continue;
         };
-        if matches!(compat::as_projection(out_ty), Some((did, _)) if {
-            let p = tcx.parent(tcx.parent(did));
-            let n = tcx.opt_item_name(p).map(|s| s.as_str().to_string());
-            matches!(n.as_deref(), Some(s) if s.starts_with("_match_") || s.starts_with("_block_") || s.starts_with("_struct_"))
-        }) {
+        if prog.is_child_helper_proj(tcx, out_ty) {
             continue;
         }
 

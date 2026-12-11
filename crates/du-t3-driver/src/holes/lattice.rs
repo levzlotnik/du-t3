@@ -40,10 +40,11 @@ pub(crate) fn is_internal_supertrait(tcx: TyCtxt<'_>, prog: &Program<'_>, tr_did
 /// types and `ComputeBlock` `let`-binding names intact.
 pub(crate) fn normalize_match_input_proj<'tcx>(
     tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
     env: ParamEnv<'tcx>,
     ty: Ty<'tcx>,
 ) -> Ty<'tcx> {
-    if !mentions_match_input_proj(tcx, ty) {
+    if !mentions_match_input_proj(tcx, prog, ty) {
         return ty;
     }
     let norm = compat::normalize_ty(tcx, env, ty);
@@ -51,13 +52,18 @@ pub(crate) fn normalize_match_input_proj<'tcx>(
 }
 
 /// Whether `ty` mentions an internal `_match_k::Input` projection.
-fn mentions_match_input_proj<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
+fn mentions_match_input_proj<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    ty: Ty<'tcx>,
+) -> bool {
     if let Some((assoc_did, _)) = compat::as_projection(ty) {
         let tr = tcx.parent(assoc_did);
-        if tcx.opt_item_name(tr).is_some_and(|n| n.as_str() == "Input")
-            && tcx
-                .opt_item_name(tcx.parent(tr))
-                .is_some_and(|m| m.as_str().starts_with("_match_"))
+        let parent_mod = tcx.parent(tr);
+        if prog
+            .matches
+            .get(&crate::program::MatchId(parent_mod))
+            .is_some_and(|m| m.input_trait == Some(tr))
         {
             return true;
         }
@@ -65,8 +71,10 @@ fn mentions_match_input_proj<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
     match ty.kind() {
         TyKind::Adt(_, args) | TyKind::Alias(_, ty::AliasTy { args, .. }) => args
             .types()
-            .any(|child| mentions_match_input_proj(tcx, child)),
-        TyKind::Tuple(tys) => tys.iter().any(|child| mentions_match_input_proj(tcx, child)),
+            .any(|child| mentions_match_input_proj(tcx, prog, child)),
+        TyKind::Tuple(tys) => tys
+            .iter()
+            .any(|child| mentions_match_input_proj(tcx, prog, child)),
         _ => false,
     }
 }
@@ -113,7 +121,7 @@ pub(crate) fn extract_direct_from_clauses<'tcx>(
                     continue;
                 }
                 if let Some(term_ty) = pp.term.as_type() {
-                    let norm = normalize_match_input_proj(tcx, ambient_env, term_ty);
+                    let norm = normalize_match_input_proj(tcx, prog, ambient_env, term_ty);
                     let proj_trait = tcx.parent(assoc_did);
                     raw_projs.push((proj_trait, assoc_did, assoc_name, norm));
                 }

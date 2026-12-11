@@ -23,6 +23,8 @@ pub(super) fn collect_zenum(
     let as_trait = compat::find_child(tcx, mod_id, "AsTrait")?.0;
     let intro_mod = compat::find_child_mod(tcx, mod_id, "intro")?;
     let elim_mod = compat::find_child_mod(tcx, mod_id, "elim");
+    let matcher_trait = elim_mod.and_then(|em| compat::find_child(tcx, em, "Matcher").map(|(d, _)| d));
+    let motive_trait = elim_mod.and_then(|em| compat::find_child(tcx, em, "Motive").map(|(d, _)| d));
     let gate = compat::find_child(tcx, formation_mod, "Gate").map(|(d, _)| d);
     let sealed = compat::find_child_mod(tcx, formation_mod, "seal")
         .and_then(|s| compat::find_child(tcx, s, "Sealed").map(|(d, _)| d));
@@ -72,6 +74,8 @@ pub(super) fn collect_zenum(
         gate,
         sealed,
         intro_mod,
+        matcher_trait,
+        motive_trait,
         indices,
         ctors,
     })
@@ -88,6 +92,9 @@ pub(super) fn collect_zstruct(
     let formation_mod = tcx.parent(as_type);
     let as_trait = compat::find_child(tcx, mod_id, "AsTrait")?.0;
     let intro_mod = compat::find_child_mod(tcx, mod_id, "intro")?;
+    let elim_mod = compat::find_child_mod(tcx, mod_id, "elim");
+    let matcher_trait = elim_mod.and_then(|em| compat::find_child(tcx, em, "Matcher").map(|(d, _)| d));
+    let motive_trait = elim_mod.and_then(|em| compat::find_child(tcx, em, "Motive").map(|(d, _)| d));
     let gate = compat::find_child(tcx, formation_mod, "Gate").map(|(d, _)| d);
     let sealed = compat::find_child_mod(tcx, formation_mod, "seal")
         .and_then(|s| compat::find_child(tcx, s, "Sealed").map(|(d, _)| d));
@@ -114,6 +121,8 @@ pub(super) fn collect_zstruct(
         gate,
         sealed,
         intro_mod,
+        matcher_trait,
+        motive_trait,
         iface,
         data,
         data_infer_impl,
@@ -131,6 +140,9 @@ pub(super) fn collect_decl_zfn(
     let formation_mod = tcx.parent(as_type);
     let as_trait = compat::find_child(tcx, mod_id, "AsTrait")?.0;
     let intro_mod = compat::find_child_mod(tcx, mod_id, "intro")?;
+    let elim_mod = compat::find_child_mod(tcx, mod_id, "elim");
+    let matcher_trait = elim_mod.and_then(|em| compat::find_child(tcx, em, "Matcher").map(|(d, _)| d));
+    let motive_trait = elim_mod.and_then(|em| compat::find_child(tcx, em, "Motive").map(|(d, _)| d));
     let gate = compat::find_child(tcx, formation_mod, "Gate").map(|(d, _)| d);
     let sealed = compat::find_child_mod(tcx, formation_mod, "seal")
         .and_then(|s| compat::find_child(tcx, s, "Sealed").map(|(d, _)| d));
@@ -156,6 +168,8 @@ pub(super) fn collect_decl_zfn(
         gate,
         sealed,
         intro_mod,
+        matcher_trait,
+        motive_trait,
         iface,
         lambda,
         input_trait,

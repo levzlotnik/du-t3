@@ -30,6 +30,8 @@ pub fn run_all<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
 
     if tcx.dcx().has_errors().is_none() {
         solver::check(tcx, prog, sink);
+    }
+    if tcx.dcx().has_errors().is_none() {
         def_eq::check(tcx, prog, sink);
     }
 }

@@ -423,3 +423,100 @@ pub type PInternalType = Add::_match_0::MatchAsType;
         ]
     );
 }
+
+/// M4 + M5: Phase 2B `checks/def_eq.rs` checks inherent associated functions
+/// (`QPath::TypeRelative`), trait associated functions with `generics.parent`,
+/// complex HIR type shapes (`[u8; 4]`, `fn(usize) -> &'static str`, prims),
+/// and inferred `_` / const-generic / default type parameters, while gating
+/// `def_eq::check` after `solver::check` so root DTT mismatches do not cascade.
+#[test]
+fn phase2b_def_eq_broadened_hir_and_assoc_calls() {
+    use du_t3_driver::diag::DiagKind;
+
+    let env = Env::new();
+
+    let calls_src = r#"
+du_t3::setup!();
+use du_t3::std::TNat;
+
+pub struct Checker<T>(core::marker::PhantomData<T>);
+impl<T> Checker<T> {
+    pub fn check_eq<L: IsDefEq<R>, R: Eval>() {}
+}
+
+pub trait TraitCheck<F> {
+    fn verify<L: IsDefEq<R>, R: Eval>() {}
+}
+impl<F> TraitCheck<F> for [u8; 4] {}
+
+pub fn check_extras<Ignored, const N: usize, L: IsDefEq<R>, R: Eval, _Def = ()>() {}
+
+pub fn trigger_all() {
+    Checker::<u32>::check_eq::<TNat::Add::Call<TNat::lit!(1), TNat::lit!(1)>, TNat::lit!(3)>();
+    <[u8; 4] as TraitCheck<fn(usize) -> &'static str>>::verify::<
+        TNat::Add::Call<TNat::lit!(2), TNat::lit!(2)>,
+        TNat::lit!(5),
+    >();
+    check_extras::<_, 7, TNat::Add::Call<TNat::lit!(1), TNat::lit!(2)>, TNat::lit!(4)>();
+}
+"#;
+    let calls_file = env.out_dir.join("proc_def_eq_m4.rs");
+    fs::write(&calls_file, calls_src).expect("write broadened def_eq fixture");
+    let calls_args = env.compile_args("proc_def_eq_m4", &calls_file, false);
+    let (ok, diags) = du_t3_driver::run_collecting(&calls_args);
+    assert!(!ok, "mismatched def_eq calls must fail");
+    let mismatches: Vec<(Option<&str>, Option<&str>)> = diags
+        .iter()
+        .filter(|d| d.kind == DiagKind::AssertEqMismatch)
+        .map(|d| (d.expected.as_deref(), d.found.as_deref()))
+        .collect();
+    assert_eq!(
+        mismatches,
+        vec![
+            (
+                Some("du_t3::du_t3_std::TNat::lit!(3)"),
+                Some("du_t3::du_t3_std::TNat::lit!(2)"),
+            ),
+            (
+                Some("du_t3::du_t3_std::TNat::lit!(5)"),
+                Some("du_t3::du_t3_std::TNat::lit!(4)"),
+            ),
+            (
+                Some("du_t3::du_t3_std::TNat::lit!(4)"),
+                Some("du_t3::du_t3_std::TNat::lit!(3)"),
+            ),
+        ],
+        "expected exact 3 Phase 2B AssertEqMismatch diagnostics, got: {diags:#?}"
+    );
+    assert_eq!(
+        diags.len(),
+        3,
+        "Phase 2B must preempt Phase 3 rustc cascade on all 3 calls: {diags:#?}"
+    );
+
+    let gated_src = r#"
+du_t3::setup!();
+use du_t3::std::{TBool, TNat};
+
+du_t3::program! {
+    zfn BadRet<N: TNat::AsTrait>: TBool::AsTrait {
+        N
+    }
+}
+
+pub fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+
+pub fn check() {
+    assert_defeq::<TNat::lit!(1), TNat::lit!(2)>();
+}
+"#;
+    let gated_file = env.out_dir.join("proc_def_eq_gated.rs");
+    fs::write(&gated_file, gated_src).expect("write gated solver/def_eq fixture");
+    let gated_args = env.compile_args("proc_def_eq_gated", &gated_file, false);
+    let (ok, diags) = du_t3_driver::run_collecting(&gated_args);
+    assert!(!ok);
+    assert!(
+        diags.iter().all(|d| d.kind == DiagKind::ReturnTypeMismatch),
+        "M5: def_eq::check must not run after solver::check reports errors: {diags:#?}"
+    );
+}

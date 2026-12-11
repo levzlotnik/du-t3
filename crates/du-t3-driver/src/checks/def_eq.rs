@@ -1,17 +1,20 @@
 //! Phase 2B — Real `tcx`-level `IsDefEq` definitional-equality check.
 //!
-//! Inspects local `where`-clauses and local `fn` bodies (via HIR +
-//! [`compat::lower_hir_ty`], without triggering body `typeck` diagnostics or
-//! rustc `.long-type-*.txt` disk dumps) for concrete `L: IsDefEq<R>`
-//! obligations, normalizes both sides directly through
-//! `du_t3_core::Eval::__DttEvalOut` in `tcx`, compares the resulting `Ty<'tcx>`
-//! values, and emits a structured [`DiagKind::AssertEqMismatch`] carrying the
-//! exact untruncated `pretty_ty(tcx, norm)` `expected` and `found` terms.
+//! Inspects local `fn` / `const` bodies (via HIR + [`compat::lower_hir_ty`],
+//! without triggering body `typeck` diagnostics or rustc `.long-type-*.txt`
+//! disk dumps) for concrete `L: IsDefEq<R>` call-site obligations on free
+//! functions, trait associated functions, and inherent associated functions;
+//! normalizes both sides directly through `du_t3_core::Eval::__DttEvalOut` in
+//! `tcx`, compares the resulting `Ty<'tcx>` values, and emits a structured
+//! [`DiagKind::AssertEqMismatch`] carrying the exact untruncated
+//! `pretty_ty(tcx, norm)` `expected` and `found` terms.
 
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::{self, Visitor};
-use rustc_middle::ty::{self, GenericArg, ParamEnv, Ty, TyCtxt, TyKind, TypeVisitableExt};
+use rustc_middle::ty::{
+    self, GenericArg, GenericArgsRef, ParamEnv, Ty, TyCtxt, TyKind, TypeVisitableExt,
+};
 use rustc_span::Span;
 
 use crate::compat;
@@ -19,48 +22,15 @@ use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
 use crate::pretty;
 use crate::program::Program;
 
-/// Check concrete `IsDefEq` obligations across local item `where`-clauses and
-/// local function bodies.
+/// Check concrete `IsDefEq` call-site obligations across all local HIR bodies.
 pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
-    for item_id in tcx.hir_crate_items(()).free_items() {
-        let local_did = item_id.owner_id.def_id;
-        let def_id = local_did.to_def_id();
-        if prog.modules.contains_key(&def_id) {
-            continue;
-        }
-        check_item_predicates(tcx, prog, def_id, sink);
-    }
-
     for body_owner in tcx.hir_body_owners() {
         check_body_calls(tcx, prog, body_owner, sink);
     }
 }
 
-/// Check concrete `L: IsDefEq<R>` predicates written directly on a local item.
-fn check_item_predicates<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    prog: &Program<'tcx>,
-    def_id: DefId,
-    sink: &DiagSink,
-) {
-    let env = compat::explicit_param_env(tcx, def_id);
-    for (clause, span) in compat::explicit_predicates_of(tcx, def_id) {
-        let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() else {
-            continue;
-        };
-        if tp.def_id() != prog.kernel.is_def_eq {
-            continue;
-        }
-        let lhs = tp.self_ty();
-        let Some(rhs) = tp.trait_ref.args.types().nth(1) else {
-            continue;
-        };
-        check_def_eq_pair(tcx, prog, env, lhs, rhs, span, sink);
-    }
-}
-
-/// Walk one local HIR body looking for calls to generic functions carrying
-/// `L: IsDefEq<R>` bounds (such as `assert_defeq::<L, R>()`).
+/// Walk one local HIR body looking for calls to generic functions or associated
+/// functions carrying `L: IsDefEq<R>` bounds (such as `assert_defeq::<L, R>()`).
 fn check_body_calls<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -78,7 +48,8 @@ fn check_body_calls<'tcx>(
     visitor.visit_body(body);
 }
 
-/// HIR visitor discovering generic function calls bounded by `IsDefEq`.
+/// HIR visitor discovering generic function and associated-function calls
+/// bounded by `IsDefEq`.
 struct DefEqCallVisitor<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     prog: &'a Program<'tcx>,
@@ -87,16 +58,10 @@ struct DefEqCallVisitor<'a, 'tcx> {
 }
 
 impl<'a, 'tcx> DefEqCallVisitor<'a, 'tcx> {
-    /// Inspect a resolved function path expression (e.g. `assert_defeq::<L, R>`)
-    /// and verify any concrete `IsDefEq` obligations on the callee.
-    fn check_callee_path(&mut self, expr: &'tcx rustc_hir::Expr<'tcx>, call_span: Span) {
-        let rustc_hir::ExprKind::Path(rustc_hir::QPath::Resolved(None, path)) = expr.kind else {
-            return;
-        };
-        let Res::Def(DefKind::Fn | DefKind::AssocFn, callee_did) = path.res else {
-            return;
-        };
-        let is_def_eq_preds: Vec<ty::Clause<'tcx>> = compat::predicates_of(self.tcx, callee_did)
+    /// Collect all `L: IsDefEq<R>` predicates declared on `callee_did` (including
+    /// any inherited from its enclosing trait or inherent `impl`).
+    fn is_def_eq_predicates(&self, callee_did: DefId) -> Vec<ty::Clause<'tcx>> {
+        compat::predicates_of(self.tcx, callee_did)
             .into_iter()
             .filter_map(|(clause, _)| {
                 let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() else {
@@ -104,47 +69,18 @@ impl<'a, 'tcx> DefEqCallVisitor<'a, 'tcx> {
                 };
                 (tp.def_id() == self.prog.kernel.is_def_eq).then_some(clause)
             })
-            .collect();
-        if is_def_eq_preds.is_empty() {
-            return;
-        }
+            .collect()
+    }
 
-        let Some(last_seg) = path.segments.last() else {
-            return;
-        };
-        let Some(hir_args) = last_seg.args else {
-            return;
-        };
-        let generics = self.tcx.generics_of(callee_did);
-        if generics.parent.is_some() {
-            return;
-        }
-
-        let mut lowered_args: Vec<GenericArg<'tcx>> = Vec::with_capacity(generics.own_params.len());
-        let mut hir_iter = hir_args.args.iter();
-        for param in &generics.own_params {
-            match param.kind {
-                ty::GenericParamDefKind::Lifetime => {
-                    lowered_args.push(GenericArg::from(self.tcx.lifetimes.re_erased));
-                    if let Some(rustc_hir::GenericArg::Lifetime(_)) = hir_iter.clone().next() {
-                        let _ = hir_iter.next();
-                    }
-                }
-                ty::GenericParamDefKind::Type { .. } => {
-                    let Some(rustc_hir::GenericArg::Type(hir_ty)) = hir_iter.next() else {
-                        return;
-                    };
-                    let Some(ty) = compat::lower_hir_ty(self.tcx, hir_ty.as_unambig_ty()) else {
-                        return;
-                    };
-                    lowered_args.push(GenericArg::from(ty));
-                }
-                ty::GenericParamDefKind::Const { .. } => return,
-            }
-        }
-
-        let args_ref = self.tcx.mk_args(&lowered_args);
-        for clause in is_def_eq_preds {
+    /// Instantiate every `IsDefEq` predicate on `callee_did` with `args_ref`
+    /// and check every resulting concrete `(lhs, rhs)` pair.
+    fn verify_callee_predicates(
+        &self,
+        preds: &[ty::Clause<'tcx>],
+        args_ref: GenericArgsRef<'tcx>,
+        call_span: Span,
+    ) {
+        for &clause in preds {
             let inst = compat::instantiate_clause(self.tcx, clause, args_ref);
             let ty::ClauseKind::Trait(tp) = inst.kind().skip_binder() else {
                 continue;
@@ -153,7 +89,146 @@ impl<'a, 'tcx> DefEqCallVisitor<'a, 'tcx> {
             let Some(rhs) = tp.trait_ref.args.types().nth(1) else {
                 continue;
             };
-            check_def_eq_pair(self.tcx, self.prog, self.env, lhs, rhs, call_span, self.sink);
+            check_def_eq_pair(
+                self.tcx,
+                self.prog,
+                self.env,
+                lhs,
+                rhs,
+                call_span,
+                self.sink,
+            );
+        }
+    }
+
+    /// Inspect a call target expression (`assert_defeq::<L, R>`,
+    /// `<T as Trait<...>>::assoc::<...>`, `Checker::<...>::assoc::<...>`)
+    /// and verify any concrete `IsDefEq` obligations on the callee.
+    fn check_callee(&mut self, expr: &'tcx rustc_hir::Expr<'tcx>, call_span: Span) {
+        let rustc_hir::ExprKind::Path(qpath) = expr.kind else {
+            return;
+        };
+        match qpath {
+            rustc_hir::QPath::Resolved(qself, path) => {
+                let Res::Def(DefKind::Fn | DefKind::AssocFn, callee_did) = path.res else {
+                    return;
+                };
+                let preds = self.is_def_eq_predicates(callee_did);
+                if preds.is_empty() {
+                    return;
+                }
+                let Some(args_ref) = self.lower_resolved_args(callee_did, qself, path) else {
+                    return;
+                };
+                self.verify_callee_predicates(&preds, args_ref, call_span);
+            }
+            rustc_hir::QPath::TypeRelative(qself, seg) => {
+                self.check_type_relative_callee(qself, seg, call_span);
+            }
+        }
+    }
+
+    /// Lower the generic arguments of a `QPath::Resolved` free function or
+    /// trait/inherent associated function call.
+    fn lower_resolved_args(
+        &self,
+        callee_did: DefId,
+        qself: Option<&'tcx rustc_hir::Ty<'tcx>>,
+        path: &'tcx rustc_hir::Path<'tcx>,
+    ) -> Option<GenericArgsRef<'tcx>> {
+        let generics = self.tcx.generics_of(callee_did);
+        let last_hir_args = path.segments.last().and_then(|s| s.args);
+        let mut lowered: Vec<GenericArg<'tcx>> = Vec::with_capacity(generics.count());
+
+        if let Some(parent_did) = generics.parent {
+            let parent_gens = self.tcx.generics_of(parent_did);
+            if parent_gens.parent.is_some() {
+                return None;
+            }
+            match self.tcx.def_kind(parent_did) {
+                DefKind::Trait => {
+                    let self_param = &parent_gens.own_params[0];
+                    let self_ty = qself
+                        .and_then(|ty| compat::lower_hir_ty(self.tcx, ty))
+                        .unwrap_or_else(|| {
+                            Ty::new_param(self.tcx, self_param.index, self_param.name)
+                        });
+                    lowered.push(GenericArg::from(self_ty));
+                    let parent_seg_args = path
+                        .segments
+                        .len()
+                        .checked_sub(2)
+                        .and_then(|idx| path.segments.get(idx))
+                        .and_then(|s| s.args);
+                    compat::append_hir_args(
+                        self.tcx,
+                        &parent_gens.own_params[1..],
+                        parent_seg_args,
+                        true,
+                        &mut lowered,
+                    )?;
+                }
+                DefKind::Impl { of_trait: false } => {
+                    let recv_ty = qself.and_then(|ty| compat::lower_hir_ty(self.tcx, ty))?;
+                    let parent_args =
+                        compat::unify_inherent_impl_args(self.tcx, self.env, parent_did, recv_ty)?;
+                    lowered.extend(parent_args);
+                }
+                _ => return None,
+            }
+        }
+
+        compat::append_hir_args(
+            self.tcx,
+            &generics.own_params,
+            last_hir_args,
+            true,
+            &mut lowered,
+        )?;
+        Some(self.tcx.mk_args(&lowered))
+    }
+
+    /// Resolve inherent associated-function calls written as
+    /// `Type::<Args...>::assoc_fn::<FnArgs...>()` (`QPath::TypeRelative`)
+    /// without invoking body `typeck`.
+    fn check_type_relative_callee(
+        &self,
+        qself: &'tcx rustc_hir::Ty<'tcx>,
+        seg: &'tcx rustc_hir::PathSegment<'tcx>,
+        call_span: Span,
+    ) {
+        let Some(recv_ty) = compat::lower_hir_ty(self.tcx, qself) else {
+            return;
+        };
+        let TyKind::Adt(adt, _) = recv_ty.kind() else {
+            return;
+        };
+        for &impl_did in self.tcx.inherent_impls(adt.did()) {
+            let Some((_, callee_did, _)) = compat::assoc_items(self.tcx, impl_did)
+                .into_iter()
+                .find(|(name, _, kind)| {
+                    *name == seg.ident.name && matches!(kind, ty::AssocKind::Fn { .. })
+                })
+            else {
+                continue;
+            };
+            let preds = self.is_def_eq_predicates(callee_did);
+            if preds.is_empty() {
+                continue;
+            }
+            let Some(mut lowered) =
+                compat::unify_inherent_impl_args(self.tcx, self.env, impl_did, recv_ty)
+            else {
+                continue;
+            };
+            let generics = self.tcx.generics_of(callee_did);
+            if compat::append_hir_args(self.tcx, &generics.own_params, seg.args, true, &mut lowered)
+                .is_none()
+            {
+                continue;
+            }
+            self.verify_callee_predicates(&preds, self.tcx.mk_args(&lowered), call_span);
+            break;
         }
     }
 }
@@ -161,7 +236,7 @@ impl<'a, 'tcx> DefEqCallVisitor<'a, 'tcx> {
 impl<'a, 'tcx> Visitor<'tcx> for DefEqCallVisitor<'a, 'tcx> {
     fn visit_expr(&mut self, expr: &'tcx rustc_hir::Expr<'tcx>) {
         if let rustc_hir::ExprKind::Call(callee, _) = expr.kind {
-            self.check_callee_path(callee, expr.span);
+            self.check_callee(callee, expr.span);
         }
         intravisit::walk_expr(self, expr);
     }

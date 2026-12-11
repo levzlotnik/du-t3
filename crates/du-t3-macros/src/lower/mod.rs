@@ -192,10 +192,16 @@ impl<'a> LowerCtx<'a> {
     }
 
     /// Register one named hole `?name` in the enclosing `zfn`'s hole registry,
-    /// rejecting duplicates inside the same function.
+    /// rejecting duplicates inside the same function (normalizing raw `r#`
+    /// identifiers so `?x` and `?r#x` cannot collide).
     pub fn push_hole(&self, spec: HoleSpec) -> Result<(), Error> {
         let mut holes = self.holes.borrow_mut();
-        if holes.iter().any(|h| h.name == spec.name) {
+        let spec_raw = spec.name.to_string();
+        let spec_key = spec_raw.strip_prefix("r#").unwrap_or(&spec_raw);
+        if holes.iter().any(|h| {
+            let existing = h.name.to_string();
+            existing.strip_prefix("r#").unwrap_or(&existing) == spec_key
+        }) {
             return Err(Error::new(
                 spec.span,
                 format!(

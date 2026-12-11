@@ -447,3 +447,99 @@ fn holes_heavy_stress_phase2_zero_cascade() {
         "expected strictly TypedHole diagnostics: {diags:#?}"
     );
 }
+
+/// M7: `contains_hole` ignores Rust's `?` try-operator inside runtime `fn`
+/// bodies of nested inline struct literals (so capture minimization drops
+/// unused ambient params) while still descending into nested inline struct
+/// literals' `type` fields so holes inside them keep the full ambient scope.
+#[test]
+fn holes_m7_capture_minimization_vs_nested_runtime_try() {
+    let src = r#"
+du_t3::setup!();
+use du_t3::std::TNat;
+
+du_t3::program! {
+    zenum Mode { Fast, Safe }
+
+    zstruct Leaf {
+        type Tag: Mode::AsTrait;
+        fn try_it(x: Option<usize>) -> Option<usize>;
+    }
+
+    zstruct Outer {
+        type Child: Leaf::AsTrait;
+    }
+
+    /// No DTT hole anywhere — only Rust's `?` inside a nested inline struct `fn`.
+    /// Capture minimization must drop `Unused` from `_struct_0::Carrier`.
+    zfn NoHoleWithTry<Unused: TNat::AsTrait, M: Mode::AsTrait>: Outer::AsTrait {
+        Outer::AsTrait {
+            type Child = Leaf::AsTrait {
+                type Tag = M;
+                fn try_it(x: Option<usize>) -> Option<usize> {
+                    let v = x?;
+                    Some(v)
+                }
+            };
+        }
+    }
+
+    /// Hole inside a nested inline struct literal's `type` field — outer
+    /// `_struct_0` MUST retain `Unused` so `?nested_hole` sees it in context.
+    zfn NestedHolePreservesScope<Unused: TNat::AsTrait, M: Mode::AsTrait>: Outer::AsTrait {
+        Outer::AsTrait {
+            type Child = Leaf::AsTrait {
+                type Tag = ?nested_hole;
+                fn try_it(x: Option<usize>) -> Option<usize> {
+                    let v = x?;
+                    Some(v)
+                }
+            };
+        }
+    }
+}
+"#;
+
+    let env = Env::new();
+    let file = env.out_dir.join("proc_holes_m7.rs");
+    fs::write(&file, src).expect("write m7 fixture");
+    let args = env.compile_args("proc_holes_m7", &file, false);
+
+    let (no_hole_caps, hole_ctx_names): (Vec<String>, Vec<String>) =
+        du_t3_driver::run_with_program(&args, |tcx, prog| {
+            let no_hole_zfn = prog
+                .local_zfns
+                .iter()
+                .copied()
+                .find(|zid| tcx.item_name(zid.0).as_str() == "NoHoleWithTry")
+                .expect("NoHoleWithTry");
+            let sl_id = *prog.zfns[&no_hole_zfn]
+                .struct_lits
+                .first()
+                .expect("NoHoleWithTry struct lit");
+            let sl = &prog.struct_lits[&sl_id];
+            let caps: Vec<String> = sl
+                .carrier_args
+                .iter()
+                .filter_map(|a| a.as_type())
+                .map(|t| t.to_string())
+                .collect();
+
+            let hid = *prog.local_holes.first().expect("nested_hole");
+            let view = prog.holes[&hid].to_view(tcx, prog);
+            let ctx_names: Vec<String> = view.context.into_iter().map(|c| c.name).collect();
+            (caps, ctx_names)
+        })
+        .expect("run_with_program returned None");
+
+    assert_eq!(
+        no_hole_caps,
+        vec!["M"],
+        "runtime `?` inside nested `fn` body must not disable capture minimization"
+    );
+    assert_eq!(
+        hole_ctx_names,
+        vec!["Unused", "M"],
+        "hole inside nested inline struct literal `type` field must preserve outer ambient scope"
+    );
+}

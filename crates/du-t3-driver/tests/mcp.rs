@@ -280,6 +280,26 @@ async fn mcp_in_process_duplex_all_tools() {
             .any(|zenum| zenum["name"].as_str().is_some_and(|name| name.ends_with("Shape"))),
         "local zenum missing from {program:#?}"
     );
+    assert!(
+        !zenums
+            .iter()
+            .any(|zenum| zenum["name"].as_str().is_some_and(|name| name.ends_with("ExprKind"))),
+        "kernel meta-domain `Dtt::ExprKind` must be excluded from list_program: {program:#?}"
+    );
+    let expr_kind_arms = client
+        .call_tool(CallToolRequestParams::new("suggest_arms").with_arguments(
+            json!({ "domain": "ExprKind" })
+                .as_object()
+                .cloned()
+                .unwrap(),
+        ))
+        .await
+        .expect("call suggest_arms on ExprKind");
+    assert_eq!(
+        expr_kind_arms.is_error,
+        Some(true),
+        "kernel meta-domain `ExprKind` must be excluded from suggest_arms: {expr_kind_arms:#?}"
+    );
     let zstructs = program["zstructs"].as_array().expect("zstruct list");
     assert!(
         zstructs.iter().any(|zstruct| {

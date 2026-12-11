@@ -44,6 +44,8 @@ struct ServiceInner {
     contexts: Mutex<HashMap<String, CrateContext>>,
     /// Serializes context resolution (which may run `cargo check`).
     context_lock: Mutex<()>,
+    /// Serializes crate analysis misses so concurrent callers share cached work.
+    analysis_lock: Mutex<()>,
     /// Cached analyses keyed by `(package key, source fingerprint)`.
     analyses: Mutex<HashMap<(String, u64), Arc<query::AnalysisOutput>>>,
 }
@@ -58,6 +60,7 @@ impl WorkspaceService {
                 overlays: Mutex::new(BTreeMap::new()),
                 contexts: Mutex::new(HashMap::new()),
                 context_lock: Mutex::new(()),
+                analysis_lock: Mutex::new(()),
                 analyses: Mutex::new(HashMap::new()),
             }),
         }
@@ -285,7 +288,7 @@ impl WorkspaceService {
     }
 
     /// Read the active text of `file` (overlay first, then disk).
-    fn source_text(&self, file: &str) -> Option<String> {
+    pub(crate) fn source_text(&self, file: &str) -> Option<String> {
         let path = self.resolve_overlay_path(Path::new(file));
         let overlays = self.overlays();
         if let Some(text) = overlays.get(&path) {
@@ -358,10 +361,15 @@ impl WorkspaceService {
         if let Some(analysis) = self.cached_analysis(&key) {
             return Ok(analysis);
         }
-        let output = Arc::new(query::analyze_crate(&ctx, &overlays)?);
+        let _guard = self
+            .inner
+            .analysis_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(analysis) = self.cached_analysis(&key) {
             return Ok(analysis);
         }
+        let output = Arc::new(query::analyze_crate(&ctx, &overlays)?);
         let mut analyses = self
             .inner
             .analyses

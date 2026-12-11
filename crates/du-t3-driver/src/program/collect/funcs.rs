@@ -10,11 +10,12 @@ use rustc_middle::ty::{self, Ty, TyCtxt, TyKind};
 use rustc_span::Symbol;
 
 use crate::compat;
+use crate::program::expr_kind::ExprKind;
 use crate::program::ids::{
     BlockId, DomainId, MatchId, MatchOwner, MatchScrut, StructLitId, ZfnBody, ZfnId, ZstructId,
 };
 use crate::program::types::{
-    ArmDef, BlockDef, DuplicateArm, KernelDefs, MatchDef, StructLitDef, ZfnDef,
+    ArmDef, BlockDef, DuplicateArm, ExprEntry, KernelDefs, MatchDef, StructLitDef, ZfnDef,
 };
 
 /// Collect one standalone `zfn` module (local or upstream).
@@ -99,6 +100,8 @@ pub(super) fn collect_zfn(
 pub(super) fn detect_top_match<'tcx>(
     tcx: TyCtxt<'tcx>,
     kernel: &KernelDefs,
+    exprs: &HashMap<DefId, ExprEntry<'tcx>>,
+    matcher_structs: &HashSet<DefId>,
     zfn: &ZfnDef,
     known_matches: &HashMap<MatchId, MatchDef<'tcx>>,
 ) -> Option<MatchId> {
@@ -114,7 +117,7 @@ pub(super) fn detect_top_match<'tcx>(
     if assoc_did != kernel.eval_out_assoc {
         return None;
     }
-    let (match_mod, _) = extract_elim_matcher(tcx, inner_ty)?;
+    let (match_mod, _) = extract_elim_matcher(tcx, exprs, matcher_structs, inner_ty)?;
     let mid = MatchId(match_mod);
     if tcx.parent(match_mod) == zfn.id.0 && known_matches.contains_key(&mid) {
         Some(mid)
@@ -127,6 +130,8 @@ pub(super) fn detect_top_match<'tcx>(
 /// `<Scrut as Dom::HasElim<...>>::Elim<_match_k::Matcher<...>>`.
 pub(super) fn extract_elim_matcher<'tcx>(
     tcx: TyCtxt<'tcx>,
+    exprs: &HashMap<DefId, ExprEntry<'tcx>>,
+    matcher_structs: &HashSet<DefId>,
     ty: Ty<'tcx>,
 ) -> Option<(DefId, Ty<'tcx>)> {
     let TyKind::Alias(_, alias) = ty.kind() else {
@@ -142,13 +147,19 @@ pub(super) fn extract_elim_matcher<'tcx>(
     let TyKind::Adt(matcher_adt, _) = matcher_ty.kind() else {
         return None;
     };
-    if tcx.item_name(matcher_adt.did()).as_str() != "Matcher" {
+    let matcher_did = matcher_adt.did();
+    let is_matcher = matches!(
+        exprs.get(&matcher_did).map(|e| &e.kind),
+        Some(ExprKind::Matcher(_))
+    ) || matcher_structs.contains(&matcher_did);
+    if !is_matcher {
         return None;
     }
-    Some((tcx.parent(matcher_adt.did()), alias.self_ty()))
+    Some((tcx.parent(matcher_did), alias.self_ty()))
 }
 
-/// Collect one local `_match_k` capture module directly from `tcx`.
+/// Collect one local `_match_k` capture module directly from `tcx`, matching
+/// impls by typed `DefId` rather than synthetic struct/trait name strings.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect_match<'tcx>(
     tcx: TyCtxt<'tcx>,
@@ -158,14 +169,16 @@ pub(super) fn collect_match<'tcx>(
     root_fn: ZfnId,
     owner: MatchOwner,
     scrut_dom: DomainId,
+    dom_matcher_trait: Option<DefId>,
+    dom_motive_trait: Option<DefId>,
 ) -> Option<MatchDef<'tcx>> {
     let mod_id = id.0;
     let local_mod = mod_id.as_local()?;
     let name = tcx.item_name(mod_id);
     let span = tcx.def_span(mod_id);
 
-    let mut input_trait = compat::find_child(tcx, mod_id, "Input").map(|(d, _)| d);
-    let mut arm_check_trait = compat::find_child(tcx, mod_id, "ArmCheck").map(|(d, _)| d);
+    let input_trait = compat::find_child(tcx, mod_id, "Input").map(|(d, _)| d);
+    let arm_check_trait = compat::find_child(tcx, mod_id, "ArmCheck").map(|(d, _)| d);
     let mut matcher_impl = None;
     let mut motive_impl = None;
     let mut arm_input_impls: HashMap<DefId, Vec<LocalDefId>> = HashMap::new();
@@ -179,53 +192,30 @@ pub(super) fn collect_match<'tcx>(
         }
         let trait_ref = compat::impl_trait_ref(tcx, impl_local.to_def_id());
         let tr_did = trait_ref.def_id;
-        let tr_name = tcx.item_name(tr_did);
         let TyKind::Adt(self_adt, _) = trait_ref.self_ty().kind() else {
             continue;
         };
         let self_did = self_adt.did();
         let self_parent = tcx.parent(self_did);
-        let self_name = tcx.item_name(self_did);
 
-        if tr_did == kernel.eval_trait
-            && self_parent == mod_id
-            && self_name.as_str().starts_with("Arm")
-        {
+        if Some(tr_did) == dom_matcher_trait && self_did == matcher_struct {
+            matcher_impl = Some(impl_local);
+        } else if Some(tr_did) == dom_motive_trait && self_parent == mod_id {
+            motive_impl = Some(impl_local);
+        } else if tr_did == kernel.eval_trait && self_parent == mod_id {
             arm_eval_impls
                 .entry(self_did)
                 .or_default()
                 .push(impl_local);
-            continue;
-        }
-        if tr_did == kernel.infer_type
-            && self_parent == mod_id
-            && self_name.as_str().starts_with("Arm")
-        {
+        } else if tr_did == kernel.infer_type && self_parent == mod_id {
             arm_infer_impls.insert(self_did, impl_local.to_def_id());
-            continue;
-        }
-
-        match tr_name.as_str() {
-            "Input" if self_parent == mod_id => {
-                input_trait = Some(tr_did);
-                if self_name.as_str().starts_with("Arm") {
-                    arm_input_impls
-                        .entry(self_did)
-                        .or_default()
-                        .push(impl_local);
-                }
-            }
-            "ArmCheck" if self_parent == mod_id && self_name.as_str().starts_with("Arm") => {
-                arm_check_trait = Some(tr_did);
-                arm_check_impls.entry(self_did).or_insert(impl_local);
-            }
-            "Motive" if self_parent == mod_id && self_name.as_str() == "Motive" => {
-                motive_impl = Some(impl_local);
-            }
-            "Matcher" if self_did == matcher_struct => {
-                matcher_impl = Some(impl_local);
-            }
-            _ => {}
+        } else if Some(tr_did) == input_trait && self_parent == mod_id {
+            arm_input_impls
+                .entry(self_did)
+                .or_default()
+                .push(impl_local);
+        } else if Some(tr_did) == arm_check_trait && self_parent == mod_id {
+            arm_check_impls.entry(self_did).or_insert(impl_local);
         }
     }
 

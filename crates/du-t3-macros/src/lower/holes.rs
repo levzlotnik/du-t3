@@ -1,28 +1,118 @@
 //! Named typed hole (`?name`) detection and lowering into
 //! `__fn::holes::<name>::Hole<Caps...>`.
 
-use proc_macro2::{Ident, Spacing, Span, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Ident, Spacing, Span, TokenStream, TokenTree};
 use quote::quote_spanned;
 
-use crate::analyze::{collect_calls, dedup_obligs};
+use crate::analyze::{collect_calls, dedup_obligs, recognize_inline_struct_lit};
 use crate::convention::names;
 use crate::diagnostics::Error;
 use crate::emit::render::life_names;
 use crate::ir::{HoleSpec, Telescope};
 use crate::lower::LowerCtx;
+use crate::parse::parse_lit_items;
 use crate::syntax::{Body, LifetimeParam, LitItem};
-use crate::tokens::{GroupMode, Probe, Step, app, find_groups, rewrite_groups};
+use crate::tokens::{GroupMode, Step, app, rewrite_groups};
 
-/// Whether `ts` contains any `?` token (named or anonymous hole).
+/// Whether `ts` contains any `?` hole in a DTT expression position,
+/// descending into nested inline struct literals' type arguments and `type`
+/// field RHSs while skipping runtime `const`/`fn` bodies where `?` may be
+/// Rust's try operator.
 pub(crate) fn contains_hole(ts: &TokenStream) -> bool {
-    find_groups(ts, GroupMode::All, &mut |toks, i| {
-        if matches!(&toks[i], TokenTree::Punct(p) if p.as_char() == '?') {
-            Probe::Found(())
-        } else {
-            Probe::Next
+    let toks: Vec<TokenTree> = ts.clone().into_iter().collect();
+    let mut i = 0;
+    while i < toks.len() {
+        if let Some(rec) = recognize_inline_struct_lit(&toks, i) {
+            if rec.targs.iter().any(contains_hole) {
+                return true;
+            }
+            if let Ok(items) = parse_lit_items(rec.items) {
+                if items
+                    .iter()
+                    .any(|item| matches!(item, LitItem::Type { rhs, .. } if contains_hole(rhs)))
+                {
+                    return true;
+                }
+            }
+            i = rec.end;
+            continue;
         }
-    })
-    .is_some()
+        match &toks[i] {
+            TokenTree::Punct(p) if p.as_char() == '?' => return true,
+            TokenTree::Group(g) if g.delimiter() != Delimiter::Brace => {
+                if contains_hole(&g.stream()) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Rust 2024 strict/reserved keywords and non-identifier tokens that cannot
+/// appear as an unescaped module name `pub mod <name>` for a typed hole.
+fn is_invalid_hole_ident(name: &Ident) -> bool {
+    let raw = name.to_string();
+    if let Some(stripped) = raw.strip_prefix("r#") {
+        return matches!(stripped, "self" | "Self" | "super" | "crate" | "_");
+    }
+    matches!(
+        raw.as_str(),
+        "_" | "abstract"
+            | "as"
+            | "async"
+            | "await"
+            | "become"
+            | "box"
+            | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "do"
+            | "dyn"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "final"
+            | "fn"
+            | "for"
+            | "gen"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "macro"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "override"
+            | "priv"
+            | "pub"
+            | "ref"
+            | "return"
+            | "self"
+            | "Self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "try"
+            | "type"
+            | "typeof"
+            | "unsafe"
+            | "unsized"
+            | "use"
+            | "virtual"
+            | "where"
+            | "while"
+            | "yield"
+    )
 }
 
 /// Whether a `Body` contains any `?` hole in any DTT expression position
@@ -100,6 +190,15 @@ pub(crate) fn rewrite_holes(
             return Some(Step::verbatim(1, vec![toks[i].clone()]));
         };
         let hole_span = join_spans(q.span(), name.span());
+        if is_invalid_hole_ident(&name) {
+            failure = Some(Error::new(
+                hole_span,
+                format!(
+                    "du_t3::program!: hole name `?{name}` is a Rust keyword and cannot be used as a hole name"
+                ),
+            ));
+            return Some(Step::verbatim(2, toks[i..i + 2].to_vec()));
+        }
         match register_hole(&name, hole_span, lifetimes, ambient, ctx) {
             Ok(hole_ty) => Some(Step::verbatim(2, hole_ty.into_iter().collect())),
             Err(e) => {

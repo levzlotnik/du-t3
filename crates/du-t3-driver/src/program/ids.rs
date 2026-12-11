@@ -320,6 +320,24 @@ impl<'a> DomainRef<'a> {
         }
     }
 
+    /// Domain `elim::Matcher` trait `DefId`, if any.
+    pub fn matcher_trait(&self) -> Option<DefId> {
+        match self {
+            DomainRef::Zenum(z) => z.matcher_trait,
+            DomainRef::Zstruct(s) => s.matcher_trait,
+            DomainRef::DeclZfn(d) => d.matcher_trait,
+        }
+    }
+
+    /// Domain `elim::Motive` trait `DefId`, if any.
+    pub fn motive_trait(&self) -> Option<DefId> {
+        match self {
+            DomainRef::Zenum(z) => z.motive_trait,
+            DomainRef::Zstruct(s) => s.motive_trait,
+            DomainRef::DeclZfn(d) => d.motive_trait,
+        }
+    }
+
     /// Domain `AsTrait` trait `DefId`.
     pub fn as_trait(&self) -> DefId {
         match self {

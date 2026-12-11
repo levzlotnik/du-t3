@@ -5,7 +5,7 @@
 mod domains;
 mod funcs;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rustc_hir::def::DefKind;
 use rustc_hir::def_id::{DefId, LocalDefId};
@@ -58,11 +58,7 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
         };
         let self_did = self_adt.did();
         let parent_mod = tcx.parent(self_did);
-        if self_did.is_local()
-            && tcx
-                .opt_item_name(parent_mod)
-                .is_some_and(|n| n.as_str().starts_with("_match_"))
-        {
+        if self_did.is_local() && compat::find_child(tcx, parent_mod, "ArmCheck").is_some() {
             deferred_match_exprs.push((self_did, impl_id, self_ty));
             continue;
         }
@@ -110,6 +106,8 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
     let mut as_trait_to_domain: HashMap<DefId, DomainId> = HashMap::new();
     let mut gate_to_domain: HashMap<DefId, DomainId> = HashMap::new();
     let mut iface_to_domain: HashMap<DefId, DomainId> = HashMap::new();
+    let mut matcher_trait_to_domain: HashMap<DefId, DomainId> = HashMap::new();
+    let mut motive_trait_to_domain: HashMap<DefId, DomainId> = HashMap::new();
     let mut ctor_to_zenum: HashMap<DefId, (ZenumId, usize)> = HashMap::new();
 
     for entry in exprs.values() {
@@ -128,6 +126,12 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
                     }
                     if let Some(s) = z.sealed {
                         gate_to_domain.insert(s, dom_id);
+                    }
+                    if let Some(mt) = z.matcher_trait {
+                        matcher_trait_to_domain.insert(mt, dom_id);
+                    }
+                    if let Some(mv) = z.motive_trait {
+                        motive_trait_to_domain.insert(mv, dom_id);
                     }
                     for (idx, c) in z.ctors.iter().enumerate() {
                         ctor_to_zenum.insert(c.def_id, (z.id, idx));
@@ -151,6 +155,12 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
                     if let Some(se) = s.sealed {
                         gate_to_domain.insert(se, dom_id);
                     }
+                    if let Some(mt) = s.matcher_trait {
+                        matcher_trait_to_domain.insert(mt, dom_id);
+                    }
+                    if let Some(mv) = s.motive_trait {
+                        motive_trait_to_domain.insert(mv, dom_id);
+                    }
                     iface_to_domain.insert(s.iface, dom_id);
                     zstructs.insert(s.id, s);
                 }
@@ -169,6 +179,12 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
                     }
                     if let Some(se) = d.sealed {
                         gate_to_domain.insert(se, dom_id);
+                    }
+                    if let Some(mt) = d.matcher_trait {
+                        matcher_trait_to_domain.insert(mt, dom_id);
+                    }
+                    if let Some(mv) = d.motive_trait {
+                        motive_trait_to_domain.insert(mv, dom_id);
                     }
                     iface_to_domain.insert(d.iface, dom_id);
                     decl_zfns.insert(d.id, d);
@@ -201,26 +217,33 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
     }
 
     let mut matcher_candidates: Vec<(MatchId, DefId, DomainId)> = Vec::new();
+    let mut matcher_structs: HashSet<DefId> = HashSet::new();
     let mut struct_lit_candidates: Vec<(StructLitId, ZstructId)> = Vec::new();
 
-    let mut match_mod_ill_formed: HashMap<DefId, Option<DomainId>> = HashMap::new();
+    let mut match_mod_ill_formed: HashMap<DefId, Option<(DomainId, DefId)>> = HashMap::new();
     for &(self_did, _, _) in &deferred_match_exprs {
         let match_mod = tcx.parent(self_did);
         if match_mod_ill_formed.contains_key(&match_mod) {
             continue;
         }
-        let dom_if_missing_atb =
-            detect_missing_atb_match_dom(tcx, match_mod, &zenums);
+        let dom_if_missing_atb = detect_missing_atb_match_dom(
+            tcx,
+            match_mod,
+            &zenums,
+            &matcher_trait_to_domain,
+            &motive_trait_to_domain,
+        );
         match_mod_ill_formed.insert(match_mod, dom_if_missing_atb);
     }
 
     let mut deferred_well_formed: Vec<(DefId, DefId, Ty<'tcx>, Ty<'tcx>)> = Vec::new();
     for (self_did, impl_id, self_ty) in deferred_match_exprs {
         let match_mod = tcx.parent(self_did);
-        if let Some(Some(dom_id)) = match_mod_ill_formed.get(&match_mod) {
-            if tcx.item_name(self_did).as_str() == "Matcher" {
+        if let Some(Some((dom_id, matcher_did))) = match_mod_ill_formed.get(&match_mod) {
+            if self_did == *matcher_did {
                 let mid = MatchId(match_mod);
                 modules.insert(match_mod, ModuleId::Match(mid));
+                matcher_structs.insert(self_did);
                 matcher_candidates.push((mid, self_did, *dom_id));
             }
             continue;
@@ -276,11 +299,13 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
                 struct_lit_candidates.push((sid, sc.of.mod_id));
             }
             ExprKind::Matcher(m)
-                if m.def_id.is_local() && tcx.item_name(m.def_id).as_str() == "Matcher" =>
+                if m.def_id.is_local()
+                    && enclosing_zfn(tcx, tcx.parent(m.def_id), &zfns).is_some() =>
             {
                 let match_mod = tcx.parent(m.def_id);
                 let mid = MatchId(match_mod);
                 modules.insert(match_mod, ModuleId::Match(mid));
+                matcher_structs.insert(m.def_id);
                 matcher_candidates.push((mid, m.def_id, m.dom().domain_id()));
             }
             ExprKind::Hole(h) => {
@@ -360,16 +385,40 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
             continue;
         };
         let owner = match_owner_of(tcx, mid.0, &modules, root_fn);
-        if let Some(m) =
-            funcs::collect_match(tcx, &kernel, mid, matcher_struct, root_fn, owner, scrut_dom)
-        {
+        let (dom_matcher_trait, dom_motive_trait) = match scrut_dom {
+            DomainId::Zenum(id) => zenums
+                .get(&id)
+                .map(|z| (z.matcher_trait, z.motive_trait))
+                .unwrap_or((None, None)),
+            DomainId::Zstruct(id) => zstructs
+                .get(&id)
+                .map(|s| (s.matcher_trait, s.motive_trait))
+                .unwrap_or((None, None)),
+            DomainId::DeclZfn(id) => decl_zfns
+                .get(&id)
+                .map(|d| (d.matcher_trait, d.motive_trait))
+                .unwrap_or((None, None)),
+        };
+        if let Some(m) = funcs::collect_match(
+            tcx,
+            &kernel,
+            mid,
+            matcher_struct,
+            root_fn,
+            owner,
+            scrut_dom,
+            dom_matcher_trait,
+            dom_motive_trait,
+        ) {
             matches.insert(mid, m);
         }
     }
 
     let mut top_match_pairs: Vec<(ZfnId, MatchId)> = Vec::new();
     for zfn in zfns.values() {
-        if let Some(mid) = funcs::detect_top_match(tcx, &kernel, zfn, &matches) {
+        if let Some(mid) =
+            funcs::detect_top_match(tcx, &kernel, &exprs, &matcher_structs, zfn, &matches)
+        {
             top_match_pairs.push((zfn.id, mid));
         }
     }
@@ -443,7 +492,15 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
         }
     }
 
-    populate_expr_scrutinees(tcx, &zfns, &mut matches, &blocks, &struct_lits);
+    populate_expr_scrutinees(
+        tcx,
+        &exprs,
+        &matcher_structs,
+        &zfns,
+        &mut matches,
+        &blocks,
+        &struct_lits,
+    );
 
     let mut holes_by_name: BTreeMap<String, Vec<HoleId>> = BTreeMap::new();
     for &hid in &local_holes {
@@ -529,14 +586,17 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
 /// binding all required ATB indices (in which case its `Motive`/`Matcher`
 /// `__DttExprKind` omits index args on `Dom::AsType` and calling `type_of` on
 /// `__DttExprKind` would trigger an incidental `E0107` before Phase 2A runs).
-/// Returns `Some(DomainId)` when an ATB index is missing, `None` otherwise.
+/// Returns `Some((DomainId, matcher_struct_def_id))` when an ATB index is
+/// missing, `None` otherwise.
 fn detect_missing_atb_match_dom(
     tcx: TyCtxt<'_>,
     match_mod: DefId,
     zenums: &HashMap<ZenumId, ZenumDef>,
-) -> Option<DomainId> {
+    matcher_trait_to_domain: &HashMap<DefId, DomainId>,
+    motive_trait_to_domain: &HashMap<DefId, DomainId>,
+) -> Option<(DomainId, DefId)> {
     let local_mod = match_mod.as_local()?;
-    let mut matcher_dom: Option<ZenumId> = None;
+    let mut matcher_info: Option<(ZenumId, DefId)> = None;
     let mut motive_atbs: Vec<rustc_span::Symbol> = Vec::new();
 
     for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
@@ -544,14 +604,11 @@ fn detect_missing_atb_match_dom(
             continue;
         }
         let trait_ref = compat::impl_trait_ref(tcx, impl_local.to_def_id());
-        let tr_name = tcx.item_name(trait_ref.def_id);
-        if tr_name.as_str() == "Matcher" {
-            let dom_mod = tcx.parent(tcx.parent(trait_ref.def_id));
-            let zid = ZenumId(dom_mod);
-            if zenums.contains_key(&zid) {
-                matcher_dom = Some(zid);
+        if let Some(&DomainId::Zenum(zid)) = matcher_trait_to_domain.get(&trait_ref.def_id) {
+            if let TyKind::Adt(self_adt, _) = trait_ref.self_ty().kind() {
+                matcher_info = Some((zid, self_adt.did()));
             }
-        } else if tr_name.as_str() == "Motive" {
+        } else if motive_trait_to_domain.contains_key(&trait_ref.def_id) {
             for (name, _, kind) in compat::assoc_items(tcx, impl_local.to_def_id()) {
                 if matches!(kind, ty::AssocKind::Type { .. }) && name.as_str() != "At" {
                     motive_atbs.push(name);
@@ -560,13 +617,13 @@ fn detect_missing_atb_match_dom(
         }
     }
 
-    let zid = matcher_dom?;
+    let (zid, matcher_did) = matcher_info?;
     let z = zenums.get(&zid)?;
     if z.indices.is_empty() {
         return None;
     }
     if z.indices.iter().any(|idx| !motive_atbs.contains(idx)) {
-        Some(DomainId::Zenum(zid))
+        Some((DomainId::Zenum(zid), matcher_did))
     } else {
         None
     }
@@ -620,6 +677,8 @@ fn match_owner_of(
 /// `<Scrut as HasElim>::Elim<_match_k::Matcher<...>>`.
 fn populate_expr_scrutinees<'tcx>(
     tcx: TyCtxt<'tcx>,
+    exprs: &HashMap<DefId, ExprEntry<'tcx>>,
+    matcher_structs: &HashSet<DefId>,
     zfns: &HashMap<ZfnId, ZfnDef>,
     matches: &mut HashMap<MatchId, MatchDef<'tcx>>,
     blocks: &HashMap<BlockId, BlockDef<'tcx>>,
@@ -662,7 +721,8 @@ fn populate_expr_scrutinees<'tcx>(
                 let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() else {
                     continue;
                 };
-                if let Some((match_mod, scrut_ty)) = funcs::extract_elim_matcher(tcx, tp.self_ty())
+                if let Some((match_mod, scrut_ty)) =
+                    funcs::extract_elim_matcher(tcx, exprs, matcher_structs, tp.self_ty())
                 {
                     found.entry(MatchId(match_mod)).or_insert(scrut_ty);
                 }
@@ -717,6 +777,7 @@ fn discover_kernel(tcx: TyCtxt<'_>) -> Option<KernelDefs> {
         type_trait,
         infer_type,
         type_check,
+        expr_kind_mod,
         expr_kind_zenum: compat::find_child(tcx, ek_intro, "Zenum")?.0,
         expr_kind_zenum_ctor: compat::find_child(tcx, ek_intro, "ZenumCtor")?.0,
         expr_kind_zstruct: compat::find_child(tcx, ek_intro, "Zstruct")?.0,

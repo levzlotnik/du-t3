@@ -183,12 +183,44 @@ pub fn find_child_mod(tcx: TyCtxt<'_>, mod_id: DefId, name: &str) -> Option<DefI
 /// Lower a closed surface HIR type node directly into a `ty::Ty<'tcx>`
 /// without invoking body `typeck` (so ill-typed obligations never emit
 /// incidental rustc diagnostics or `.long-type-*.txt` dumps before Phase 2
-/// checks run). Returns `None` for unsupported or polymorphic HIR type forms.
+/// checks run). Returns `None` for unsupported HIR type forms.
 pub fn lower_hir_ty<'tcx>(
     tcx: TyCtxt<'tcx>,
     hir_ty: &'tcx rustc_hir::Ty<'tcx>,
 ) -> Option<Ty<'tcx>> {
     match hir_ty.kind {
+        rustc_hir::TyKind::Never => Some(tcx.types.never),
+        rustc_hir::TyKind::Slice(elem) => Some(Ty::new_slice(tcx, lower_hir_ty(tcx, elem)?)),
+        rustc_hir::TyKind::Array(elem, len_arg) => {
+            let elem_ty = lower_hir_ty(tcx, elem)?;
+            let len = lower_hir_array_len(tcx, len_arg)?;
+            Some(Ty::new_array(tcx, elem_ty, len))
+        }
+        rustc_hir::TyKind::Ptr(mut_ty) => {
+            Some(Ty::new_ptr(tcx, lower_hir_ty(tcx, mut_ty.ty)?, mut_ty.mutbl))
+        }
+        rustc_hir::TyKind::Ref(_, mut_ty) => Some(Ty::new_ref(
+            tcx,
+            tcx.lifetimes.re_erased,
+            lower_hir_ty(tcx, mut_ty.ty)?,
+            mut_ty.mutbl,
+        )),
+        rustc_hir::TyKind::FnPtr(fn_ptr) => {
+            let mut inputs = Vec::with_capacity(fn_ptr.decl.inputs.len());
+            for input in fn_ptr.decl.inputs {
+                inputs.push(lower_hir_ty(tcx, input)?);
+            }
+            let output = match fn_ptr.decl.output {
+                rustc_hir::FnRetTy::DefaultReturn(_) => tcx.types.unit,
+                rustc_hir::FnRetTy::Return(ret_ty) => lower_hir_ty(tcx, ret_ty)?,
+            };
+            let kind = ty::FnSigKind::default()
+                .set_safety(fn_ptr.safety)
+                .set_abi(fn_ptr.abi)
+                .set_c_variadic(fn_ptr.decl.c_variadic());
+            let sig = tcx.mk_fn_sig(inputs, output, kind);
+            Some(Ty::new_fn_ptr(tcx, ty::Binder::dummy(sig)))
+        }
         rustc_hir::TyKind::Tup(elems) => {
             let mut lowered = Vec::with_capacity(elems.len());
             for elem in elems {
@@ -197,6 +229,13 @@ pub fn lower_hir_ty<'tcx>(
             Some(Ty::new_tup(tcx, &lowered))
         }
         rustc_hir::TyKind::Path(rustc_hir::QPath::Resolved(qself, path)) => match path.res {
+            Res::PrimTy(prim) => Some(lower_prim_ty(tcx, prim)),
+            Res::Def(DefKind::TyParam, param_did) => {
+                let owner = tcx.parent(param_did);
+                let gens = tcx.generics_of(owner);
+                let idx = gens.param_def_id_to_index(tcx, param_did)?;
+                Some(Ty::new_param(tcx, idx, tcx.item_name(param_did)))
+            }
             Res::Def(DefKind::Struct | DefKind::Enum | DefKind::Union, did) => {
                 let seg_args = path.segments.last().and_then(|s| s.args);
                 let args = lower_hir_generic_args(tcx, did, seg_args)?;
@@ -224,11 +263,18 @@ pub fn lower_hir_ty<'tcx>(
                     tcx,
                     &trait_gens.own_params[1..],
                     trait_hir_args,
+                    false,
                     &mut all_args,
                 )?;
                 let assoc_gens = tcx.generics_of(assoc_did);
                 let assoc_hir_args = assoc_seg.and_then(|s| s.args);
-                append_hir_args(tcx, &assoc_gens.own_params, assoc_hir_args, &mut all_args)?;
+                append_hir_args(
+                    tcx,
+                    &assoc_gens.own_params,
+                    assoc_hir_args,
+                    false,
+                    &mut all_args,
+                )?;
                 Some(Ty::new_projection_from_args(
                     tcx,
                     IsRigid::No,
@@ -238,6 +284,55 @@ pub fn lower_hir_ty<'tcx>(
             }
             _ => None,
         },
+        _ => None,
+    }
+}
+
+/// Lower a HIR primitive type into its `Ty<'tcx>`.
+fn lower_prim_ty<'tcx>(tcx: TyCtxt<'tcx>, prim: rustc_hir::PrimTy) -> Ty<'tcx> {
+    match prim {
+        rustc_hir::PrimTy::Int(i) => match i {
+            rustc_ast::IntTy::Isize => tcx.types.isize,
+            rustc_ast::IntTy::I8 => tcx.types.i8,
+            rustc_ast::IntTy::I16 => tcx.types.i16,
+            rustc_ast::IntTy::I32 => tcx.types.i32,
+            rustc_ast::IntTy::I64 => tcx.types.i64,
+            rustc_ast::IntTy::I128 => tcx.types.i128,
+        },
+        rustc_hir::PrimTy::Uint(u) => match u {
+            rustc_ast::UintTy::Usize => tcx.types.usize,
+            rustc_ast::UintTy::U8 => tcx.types.u8,
+            rustc_ast::UintTy::U16 => tcx.types.u16,
+            rustc_ast::UintTy::U32 => tcx.types.u32,
+            rustc_ast::UintTy::U64 => tcx.types.u64,
+            rustc_ast::UintTy::U128 => tcx.types.u128,
+        },
+        rustc_hir::PrimTy::Float(f) => match f {
+            rustc_ast::FloatTy::F16 => tcx.types.f16,
+            rustc_ast::FloatTy::F32 => tcx.types.f32,
+            rustc_ast::FloatTy::F64 => tcx.types.f64,
+            rustc_ast::FloatTy::F128 => tcx.types.f128,
+        },
+        rustc_hir::PrimTy::Str => tcx.types.str_,
+        rustc_hir::PrimTy::Bool => tcx.types.bool,
+        rustc_hir::PrimTy::Char => tcx.types.char,
+    }
+}
+
+/// Extract a literal integer array length from a HIR `ConstArg`, if present.
+fn lower_hir_array_len<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    len_arg: &'tcx rustc_hir::ConstArg<'tcx>,
+) -> Option<u64> {
+    let rustc_hir::ConstArgKind::Anon(anon) = len_arg.kind else {
+        return None;
+    };
+    let expr = tcx.hir_body(anon.body).value;
+    let rustc_hir::ExprKind::Lit(lit) = expr.kind else {
+        return None;
+    };
+    match lit.node {
+        rustc_ast::LitKind::Int(val, _) => u64::try_from(val.get()).ok(),
         _ => None,
     }
 }
@@ -253,37 +348,137 @@ fn lower_hir_generic_args<'tcx>(
         return None;
     }
     let mut out = Vec::with_capacity(gens.own_params.len());
-    append_hir_args(tcx, &gens.own_params, hir_args, &mut out)?;
+    append_hir_args(tcx, &gens.own_params, hir_args, false, &mut out)?;
     Some(tcx.mk_args(&out))
 }
 
 /// Append lowered HIR generic arguments for `params` into `out`.
-fn append_hir_args<'tcx>(
+///
+/// When `allow_inferred` is `true` (used at call sites in Phase 2B `def_eq`),
+/// omitted arguments, `_` placeholders, and const-generic parameters lower to
+/// symbolic parameter placeholders (`Ty::new_param` / `Const::new_param`) so
+/// concrete obligations that do not depend on them are still verified.
+pub fn append_hir_args<'tcx>(
     tcx: TyCtxt<'tcx>,
     params: &[ty::GenericParamDef],
     hir_args: Option<&'tcx rustc_hir::GenericArgs<'tcx>>,
+    allow_inferred: bool,
     out: &mut Vec<GenericArg<'tcx>>,
 ) -> Option<()> {
     let raw = hir_args.map(|a| a.args).unwrap_or(&[]);
-    let mut iter = raw.iter();
+    let mut iter = raw.iter().peekable();
     for param in params {
         match param.kind {
             ty::GenericParamDefKind::Lifetime => {
                 out.push(GenericArg::from(tcx.lifetimes.re_erased));
-                if matches!(iter.clone().next(), Some(rustc_hir::GenericArg::Lifetime(_))) {
+                if matches!(iter.peek(), Some(rustc_hir::GenericArg::Lifetime(_))) {
                     let _ = iter.next();
                 }
             }
-            ty::GenericParamDefKind::Type { .. } => {
-                let Some(rustc_hir::GenericArg::Type(hir_ty)) = iter.next() else {
+            ty::GenericParamDefKind::Type { has_default, .. } => match iter.next() {
+                Some(rustc_hir::GenericArg::Type(hir_ty)) => {
+                    let unambig = hir_ty.as_unambig_ty();
+                    if matches!(unambig.kind, rustc_hir::TyKind::Infer(_)) {
+                        if allow_inferred {
+                            out.push(GenericArg::from(Ty::new_param(
+                                tcx,
+                                param.index,
+                                param.name,
+                            )));
+                        } else {
+                            return None;
+                        }
+                    } else if let Some(ty) = lower_hir_ty(tcx, unambig) {
+                        out.push(GenericArg::from(ty));
+                    } else if allow_inferred {
+                        out.push(GenericArg::from(Ty::new_param(tcx, param.index, param.name)));
+                    } else {
+                        return None;
+                    }
+                }
+                Some(rustc_hir::GenericArg::Infer(_)) if allow_inferred => {
+                    out.push(GenericArg::from(Ty::new_param(tcx, param.index, param.name)));
+                }
+                None if has_default => {
+                    let prefix = tcx.mk_args(out);
+                    let default_ty = tcx
+                        .type_of(param.def_id)
+                        .instantiate(tcx, prefix)
+                        .skip_normalization();
+                    out.push(GenericArg::from(default_ty));
+                }
+                None if allow_inferred => {
+                    out.push(GenericArg::from(Ty::new_param(tcx, param.index, param.name)));
+                }
+                _ => return None,
+            },
+            ty::GenericParamDefKind::Const { .. } => {
+                if matches!(
+                    iter.peek(),
+                    Some(rustc_hir::GenericArg::Const(_) | rustc_hir::GenericArg::Infer(_))
+                ) {
+                    let _ = iter.next();
+                }
+                if allow_inferred {
+                    out.push(GenericArg::from(ty::Const::new_param(
+                        tcx,
+                        ty::ParamConst::new(param.index, param.name),
+                    )));
+                } else {
                     return None;
-                };
-                out.push(GenericArg::from(lower_hir_ty(tcx, hir_ty.as_unambig_ty())?));
+                }
             }
-            ty::GenericParamDefKind::Const { .. } => return None,
         }
     }
     Some(())
+}
+
+/// Unify an inherent `impl`'s `Self` type against a concrete receiver type
+/// `recv_ty`, returning the `impl`'s generic arguments (falling back to
+/// symbolic parameter placeholders for any unconstrained impl parameter).
+pub fn unify_inherent_impl_args<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    env: ty::ParamEnv<'tcx>,
+    impl_did: DefId,
+    recv_ty: Ty<'tcx>,
+) -> Option<Vec<GenericArg<'tcx>>> {
+    let raw_self = type_of(tcx, impl_did);
+    let infcx = tcx.infer_ctxt().build(TypingMode::non_body_analysis());
+    let fresh = infcx.fresh_args_for_item(rustc_span::DUMMY_SP, impl_did);
+    let inst_self = EarlyBinder::bind(tcx, raw_self)
+        .instantiate(tcx, fresh)
+        .skip_normalization();
+    let ocx = ObligationCtxt::new(&infcx);
+    ocx.eq(&ObligationCause::dummy(), env, inst_self, recv_ty)
+        .ok()?;
+    let resolved = infcx.resolve_vars_if_possible(fresh);
+    let gens = tcx.generics_of(impl_did);
+    let mut out = Vec::with_capacity(gens.own_params.len());
+    for (param, arg) in gens.own_params.iter().zip(resolved.iter()) {
+        match arg.kind() {
+            ty::GenericArgKind::Lifetime(_) => {
+                out.push(GenericArg::from(tcx.lifetimes.re_erased));
+            }
+            ty::GenericArgKind::Type(t) => {
+                if matches!(t.kind(), TyKind::Infer(_)) {
+                    out.push(GenericArg::from(Ty::new_param(tcx, param.index, param.name)));
+                } else {
+                    out.push(GenericArg::from(t));
+                }
+            }
+            ty::GenericArgKind::Const(c) => {
+                if matches!(c.kind(), ty::ConstKind::Infer(_)) {
+                    out.push(GenericArg::from(ty::Const::new_param(
+                        tcx,
+                        ty::ParamConst::new(param.index, param.name),
+                    )));
+                } else {
+                    out.push(GenericArg::from(c));
+                }
+            }
+        }
+    }
+    Some(out)
 }
 
 /// Normalize `<ty as du_t3_core::Eval>::__DttEvalOut` in `param_env`, returning

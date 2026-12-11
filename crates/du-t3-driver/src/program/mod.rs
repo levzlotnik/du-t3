@@ -150,6 +150,25 @@ impl<'tcx> Program<'tcx> {
         classify_expr_kind(tcx, &self.kernel, param_env, ty)
     }
 
+    /// Whether `def_id` is the kernel's self-hosted `du_t3_core::Dtt::ExprKind`
+    /// meta-domain module (excluded from user-facing domain listings).
+    pub fn is_kernel_meta_domain(&self, def_id: DefId) -> bool {
+        def_id == self.kernel.expr_kind_mod
+    }
+
+    /// Whether `ty` is an associated-type projection on a trait defined inside
+    /// a lowered helper module (`_match_k`, `_block_k`, or `_struct_k`).
+    pub fn is_child_helper_proj(&self, tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
+        let Some((did, _)) = crate::compat::as_projection(ty) else {
+            return false;
+        };
+        let parent_mod = tcx.parent(tcx.parent(did));
+        matches!(
+            self.modules.get(&parent_mod),
+            Some(ModuleId::Match(_) | ModuleId::Block(_) | ModuleId::StructLit(_))
+        )
+    }
+
     /// Resolve a trait `DefId` (or `TypeCheck<Dom::AsType<...>>`) to its
     /// owning DTT [`DomainId`].
     pub fn domain_of_bound(&self, clause: ty::Clause<'tcx>) -> Option<DomainId> {

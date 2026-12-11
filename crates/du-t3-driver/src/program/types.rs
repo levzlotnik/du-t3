@@ -36,6 +36,8 @@ pub struct KernelDefs {
     pub infer_type: DefId,
     /// `du_t3_core::TypeCheck`.
     pub type_check: DefId,
+    /// `du_t3_core::Dtt::ExprKind` meta-domain module `DefId`.
+    pub expr_kind_mod: DefId,
     /// `Dtt::ExprKind::Zenum`.
     pub expr_kind_zenum: DefId,
     /// `Dtt::ExprKind::ZenumCtor`.
@@ -122,6 +124,10 @@ pub struct ZenumDef {
     pub sealed: Option<DefId>,
     /// `intro` submodule.
     pub intro_mod: DefId,
+    /// `elim::Matcher` trait `DefId` (if the domain defines an eliminator).
+    pub matcher_trait: Option<DefId>,
+    /// `elim::Motive` trait `DefId` (if the domain defines an eliminator).
+    pub motive_trait: Option<DefId>,
     /// Declared ATB index names from `HasElim` (empty for non-indexed `zenum`s).
     pub indices: Vec<Symbol>,
     /// Constructors in declaration order.
@@ -160,6 +166,10 @@ pub struct ZstructDef {
     pub sealed: Option<DefId>,
     /// `intro` submodule.
     pub intro_mod: DefId,
+    /// `elim::Matcher` trait `DefId`.
+    pub matcher_trait: Option<DefId>,
+    /// `elim::Motive` trait `DefId`.
+    pub motive_trait: Option<DefId>,
     /// `intro::Interface`.
     pub iface: DefId,
     /// `intro::Data`.
@@ -189,6 +199,10 @@ pub struct DeclZfnDef {
     pub sealed: Option<DefId>,
     /// `intro` submodule.
     pub intro_mod: DefId,
+    /// `elim::Matcher` trait `DefId`.
+    pub matcher_trait: Option<DefId>,
+    /// `elim::Motive` trait `DefId`.
+    pub motive_trait: Option<DefId>,
     /// `intro::Interface`.
     pub iface: DefId,
     /// `intro::Lambda`.

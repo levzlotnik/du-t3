@@ -1,10 +1,10 @@
 //! The official `rmcp` Model Context Protocol server for `du-t3`.
 //!
-//! [`DttMcpServer`] wraps a [`WorkspaceService`] and exposes six tools:
-//! `list_program`, `check_crate`, `normalize`, `check_eq`, `suggest_arms`, and
-//! `inspect_goal`. Every tool invokes the blocking Rust service on Tokio's
-//! blocking pool and returns crisp JSON text; no subprocess and no temporary
-//! JSON files are involved.
+//! [`DttMcpServer`] wraps a [`WorkspaceService`] and exposes seven tools:
+//! `list_program`, `holes`, `check_crate`, `normalize`, `check_eq`,
+//! `suggest_arms`, and `inspect_goal`. Every tool invokes the blocking Rust
+//! service on Tokio's blocking pool and returns crisp JSON text; no subprocess
+//! and no temporary JSON files are involved.
 
 use std::path::PathBuf;
 

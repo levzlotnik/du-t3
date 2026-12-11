@@ -67,6 +67,8 @@ pub(crate) struct CrateContext {
     pub(crate) lock_stamp: Option<FileStamp>,
     /// Direct dependency artifacts that must be passed via `--extern`.
     pub(crate) dep_artifacts: BTreeMap<String, PathBuf>,
+    /// File stamps of direct dependency artifacts at resolution time.
+    pub(crate) dep_stamps: BTreeMap<String, Option<FileStamp>>,
     /// Exact rustc argument vector (without the program name).
     pub(crate) rustc_args: Vec<String>,
 }
@@ -83,7 +85,16 @@ impl CrateContext {
         if lock != self.lock_stamp {
             return false;
         }
-        self.dep_artifacts.values().all(|path| path.is_file())
+        self.dep_artifacts.iter().all(|(name, path)| {
+            path.is_file()
+                && self
+                    .dep_stamps
+                    .get(name)
+                    .copied()
+                    .flatten()
+                    .zip(FileStamp::read(path))
+                    .is_some_and(|(recorded, current)| recorded == current)
+        })
     }
 
     /// Read the current workspace-root `Cargo.lock` stamp.
@@ -103,6 +114,12 @@ impl CrateContext {
         self.lock_stamp
             .map(|s| s.hash_into(&mut hasher))
             .unwrap_or_default();
+        for (name, stamp) in &self.dep_stamps {
+            name.hash(&mut hasher);
+            if let Some(s) = stamp {
+                s.hash_into(&mut hasher);
+            }
+        }
 
         let crate_src = self
             .manifest_path
@@ -297,6 +314,11 @@ pub(crate) fn resolve(project_dir: &Path, package: Option<&str>) -> Result<Crate
     }
     rustc_args.push(package_info.target.src_path.display().to_string());
 
+    let dep_stamps = dep_artifacts
+        .iter()
+        .map(|(name, path)| (name.clone(), FileStamp::read(path)))
+        .collect();
+
     Ok(CrateContext {
         project_dir,
         crate_name: package_info.target.name,
@@ -306,6 +328,7 @@ pub(crate) fn resolve(project_dir: &Path, package: Option<&str>) -> Result<Crate
         lock_stamp: FileStamp::read(&lock_path),
         lock_path,
         dep_artifacts,
+        dep_stamps,
         rustc_args,
     })
 }

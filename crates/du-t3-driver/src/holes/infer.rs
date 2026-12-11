@@ -102,7 +102,7 @@ pub(crate) fn infer_hole_goal<'tcx>(
         if steps > 96 {
             break;
         }
-        let clause = normalize_clause_match_inputs(tcx, ambient_env, clause);
+        let clause = normalize_clause_match_inputs(tcx, prog, ambient_env, clause);
         if !clause_mentions_adt(clause, hole_struct) {
             continue;
         }
@@ -479,26 +479,28 @@ fn is_same_domain_ctor_check<'tcx>(
 /// Normalize `_match_k::Input` projections inside a clause.
 fn normalize_clause_match_inputs<'tcx>(
     tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
     env: ParamEnv<'tcx>,
     clause: ty::Clause<'tcx>,
 ) -> ty::Clause<'tcx> {
-    let mut folder = MatchInputNormFolder { tcx, env };
+    let mut folder = MatchInputNormFolder { tcx, prog, env };
     clause.fold_with(&mut folder)
 }
 
 /// Folder applying [`lattice::normalize_match_input_proj`] to every type.
-struct MatchInputNormFolder<'tcx> {
+struct MatchInputNormFolder<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
+    prog: &'a Program<'tcx>,
     env: ParamEnv<'tcx>,
 }
 
-impl<'tcx> TypeFolder<TyCtxt<'tcx>> for MatchInputNormFolder<'tcx> {
+impl<'a, 'tcx> TypeFolder<TyCtxt<'tcx>> for MatchInputNormFolder<'a, 'tcx> {
     fn cx(&self) -> TyCtxt<'tcx> {
         self.tcx
     }
 
     fn fold_ty(&mut self, ty: Ty<'tcx>) -> Ty<'tcx> {
-        let norm = lattice::normalize_match_input_proj(self.tcx, self.env, ty);
+        let norm = lattice::normalize_match_input_proj(self.tcx, self.prog, self.env, ty);
         if norm != ty {
             norm
         } else {

@@ -78,6 +78,9 @@ pub(crate) fn build_summary<'tcx>(
     let mut decl_zfns: Vec<DeclZfnSummary> = Vec::new();
 
     for z in prog.zenums.values() {
+        if prog.is_kernel_meta_domain(z.id.0) {
+            continue;
+        }
         let name = compat::clean_def_path(tcx, z.id.0);
         let ctors = z
             .ctors
@@ -472,11 +475,7 @@ pub(crate) fn build_inlay_hints<'tcx>(
         let Some((_, out_ty, out_span)) = compat::impl_assoc_type(tcx, impl_did, assoc_name) else {
             continue;
         };
-        if matches!(compat::as_projection(out_ty), Some((did, _)) if {
-            let p = tcx.parent(tcx.parent(did));
-            let n = tcx.opt_item_name(p).map(|s| s.as_str().to_string());
-            matches!(n.as_deref(), Some(s) if s.starts_with("_match_") || s.starts_with("_block_") || s.starts_with("_struct_"))
-        }) {
+        if prog.is_child_helper_proj(tcx, out_ty) {
             continue;
         }
         let Some(span) = span_of(tcx, out_span) else {
@@ -550,6 +549,9 @@ pub(crate) fn build_domains<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Ve
     for domain in prog.all_domains() {
         match domain {
             DomainRef::Zenum(z) => {
+                if prog.is_kernel_meta_domain(z.id.0) {
+                    continue;
+                }
                 let name = compat::clean_def_path(tcx, z.id.0);
                 let indices: Vec<String> = z.indices.iter().map(|s| s.to_string()).collect();
                 let arms: Vec<String> = z

@@ -284,6 +284,7 @@ fn publish_diagnostics(
     path: &Path,
 ) {
     let path_string = path.to_string_lossy();
+    let source = service.source_text(&path_string);
     let diagnostics = match service.check_crate(None) {
         Ok(result) => result
             .diagnostics
@@ -293,7 +294,7 @@ fn publish_diagnostics(
                     .as_ref()
                     .is_some_and(|span| same_file(&span.file, &path_string))
             })
-            .map(|diag| to_lsp_diagnostic(uri, diag))
+            .map(|diag| to_lsp_diagnostic(uri, diag, source.as_deref()))
             .collect(),
         Err(message) => vec![Diagnostic {
             range: Range::default(),
@@ -318,8 +319,12 @@ fn publish_empty(conn: &Connection, uri: &Uri) {
 }
 
 /// Convert one structured diagnostic into its LSP form.
-fn to_lsp_diagnostic(uri: &Uri, diag: &DttDiagnostic) -> Diagnostic {
-    let range = diag.span.as_ref().map(span_to_range).unwrap_or_default();
+fn to_lsp_diagnostic(uri: &Uri, diag: &DttDiagnostic, source: Option<&str>) -> Diagnostic {
+    let range = diag
+        .span
+        .as_ref()
+        .map(|span| span_to_range(span, source))
+        .unwrap_or_default();
     let mut message = diag.message.clone();
     if let Some(help) = &diag.help {
         message.push_str("\n\n");
@@ -393,13 +398,9 @@ fn hover_response(
         return Ok(None);
     };
     let path_string = path.display().to_string();
-    let Some(info) = service.hover(
-        &path_string,
-        position.line as usize + 1,
-        position.character as usize + 1,
-        None,
-    )?
-    else {
+    let source = service.source_text(&path_string);
+    let col = utf16_to_char_col(source.as_deref(), position.line, position.character);
+    let Some(info) = service.hover(&path_string, position.line as usize + 1, col, None)? else {
         return Ok(None);
     };
     Ok(Some(Hover {
@@ -407,7 +408,10 @@ fn hover_response(
             kind: MarkupKind::Markdown,
             value: hover_markdown(&info),
         }),
-        range: info.span.as_ref().map(span_to_range),
+        range: info
+            .span
+            .as_ref()
+            .map(|span| span_to_range(span, source.as_deref())),
     }))
 }
 
@@ -437,21 +441,25 @@ fn inlay_hint_response(
         return Ok(Vec::new());
     };
     let path_string = path.display().to_string();
+    let source = service.source_text(&path_string);
     let hints = service.inlay_hints(
         &path_string,
         params.range.start.line as usize + 1,
         params.range.end.line as usize + 1,
         None,
     )?;
-    Ok(hints.iter().map(to_lsp_inlay_hint).collect())
+    Ok(hints
+        .iter()
+        .map(|hint| to_lsp_inlay_hint(hint, source.as_deref()))
+        .collect())
 }
 
 /// Convert one service inlay hint into its LSP form.
-fn to_lsp_inlay_hint(hint: &crate::service::InlayHintInfo) -> InlayHint {
+fn to_lsp_inlay_hint(hint: &crate::service::InlayHintInfo, source: Option<&str>) -> InlayHint {
     InlayHint {
         position: Position::new(
             hint.line.saturating_sub(1) as u32,
-            hint.col.saturating_sub(1) as u32,
+            char_col_to_utf16(source, hint.line, hint.col),
         ),
         label: InlayHintLabel::String(hint.label.clone()),
         kind: Some(if hint.kind == "parameter" {
@@ -477,6 +485,7 @@ fn code_action_response(
     };
     let result = service.check_crate(None)?;
     let path_string = path.to_string_lossy();
+    let source = service.source_text(&path_string);
     let mut actions = Vec::new();
     for diagnostic in &result.diagnostics {
         let Some(span) = &diagnostic.span else {
@@ -485,14 +494,15 @@ fn code_action_response(
         if !same_file(&span.file, &path_string) {
             continue;
         }
-        let diagnostic_range = span_to_range(span);
+        let diagnostic_range = span_to_range(span, source.as_deref());
         if !ranges_overlap(diagnostic_range, params.range) {
             continue;
         }
         let Some(suggestion) = &diagnostic.suggestion else {
             continue;
         };
-        let (edit_range, new_text) = quickfix_edit(diagnostic.kind, span, suggestion);
+        let (edit_range, new_text) =
+            quickfix_edit(diagnostic.kind, span, suggestion, source.as_deref());
         let mut changes = HashMap::new();
         changes.insert(
             params.text_document.uri.clone(),
@@ -517,13 +527,24 @@ fn code_action_response(
 }
 
 /// Compute a clean, paste-ready edit for a diagnostic suggestion.
-fn quickfix_edit(kind: DiagKind, span: &SpanInfo, suggestion: &Suggestion) -> (Range, String) {
+fn quickfix_edit(
+    kind: DiagKind,
+    span: &SpanInfo,
+    suggestion: &Suggestion,
+    source: Option<&str>,
+) -> (Range, String) {
     let replacement = suggestion.replacement.trim_end().to_string();
     match kind {
         DiagKind::MissingMatchArm | DiagKind::MissingAtb | DiagKind::IncompleteStructLiteral => {
+            let end_line = span.end_line.max(span.line);
+            let end_col = if end_line == span.line {
+                span.end_col.max(span.col)
+            } else {
+                span.end_col.max(1)
+            };
             let position = Position::new(
-                span.end_line.max(span.line).saturating_sub(1) as u32,
-                span.end_col.max(span.col).saturating_sub(1) as u32,
+                end_line.saturating_sub(1) as u32,
+                char_col_to_utf16(source, end_line, end_col),
             );
             let indented = replacement
                 .lines()
@@ -535,7 +556,7 @@ fn quickfix_edit(kind: DiagKind, span: &SpanInfo, suggestion: &Suggestion) -> (R
                 format!("\n{indented}"),
             )
         }
-        _ => (span_to_range(span), replacement),
+        _ => (span_to_range(span, source), replacement),
     }
 }
 
@@ -548,16 +569,54 @@ fn ranges_overlap(a: Range, b: Range) -> bool {
     a_start <= b_end && b_start <= a_end
 }
 
-/// Convert a 1-based [`SpanInfo`] into a 0-based LSP range.
-fn span_to_range(span: &SpanInfo) -> Range {
+/// Convert a 1-based Unicode scalar (`char`) column into a 0-based LSP UTF-16
+/// code-unit offset on `line_1` (falling back to `col_1 - 1` if `source` is
+/// unavailable).
+fn char_col_to_utf16(source: Option<&str>, line_1: usize, col_1: usize) -> u32 {
+    let char_idx = col_1.saturating_sub(1);
+    let Some(line) = source.and_then(|src| src.lines().nth(line_1.saturating_sub(1))) else {
+        return char_idx as u32;
+    };
+    line.chars()
+        .take(char_idx)
+        .map(|ch| ch.len_utf16() as u32)
+        .sum()
+}
+
+/// Convert a 0-based LSP UTF-16 code-unit offset on `line_0` into a 1-based
+/// Unicode scalar (`char`) column.
+fn utf16_to_char_col(source: Option<&str>, line_0: u32, utf16_col: u32) -> usize {
+    let Some(line) = source.and_then(|src| src.lines().nth(line_0 as usize)) else {
+        return utf16_col as usize + 1;
+    };
+    let mut units = 0u32;
+    let mut chars = 0usize;
+    for ch in line.chars() {
+        if units >= utf16_col {
+            break;
+        }
+        units += ch.len_utf16() as u32;
+        chars += 1;
+    }
+    chars + 1
+}
+
+/// Convert a 1-based [`SpanInfo`] into a 0-based UTF-16 LSP range.
+fn span_to_range(span: &SpanInfo, source: Option<&str>) -> Range {
+    let end_line = span.end_line.max(span.line);
+    let end_col = if end_line == span.line {
+        span.end_col.max(span.col)
+    } else {
+        span.end_col.max(1)
+    };
     Range::new(
         Position::new(
             span.line.saturating_sub(1) as u32,
-            span.col.saturating_sub(1) as u32,
+            char_col_to_utf16(source, span.line, span.col),
         ),
         Position::new(
-            span.end_line.max(span.line).saturating_sub(1) as u32,
-            span.end_col.max(span.col).saturating_sub(1) as u32,
+            end_line.saturating_sub(1) as u32,
+            char_col_to_utf16(source, end_line, end_col),
         ),
     )
 }
@@ -619,5 +678,24 @@ fn hex_digit(byte: u8) -> Option<u8> {
         b'a'..=b'f' => Some(byte - b'a' + 10),
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{char_col_to_utf16, utf16_to_char_col};
+
+    #[test]
+    fn utf16_and_char_columns_roundtrip_with_non_bmp() {
+        let src = "// 𝕏 math\nlet 𝕏 = ?hole;\n";
+        assert_eq!(char_col_to_utf16(Some(src), 2, 1), 0);
+        assert_eq!(char_col_to_utf16(Some(src), 2, 5), 4);
+        assert_eq!(char_col_to_utf16(Some(src), 2, 6), 6);
+        assert_eq!(char_col_to_utf16(Some(src), 2, 9), 9);
+
+        assert_eq!(utf16_to_char_col(Some(src), 1, 0), 1);
+        assert_eq!(utf16_to_char_col(Some(src), 1, 4), 5);
+        assert_eq!(utf16_to_char_col(Some(src), 1, 6), 6);
+        assert_eq!(utf16_to_char_col(Some(src), 1, 9), 9);
     }
 }
