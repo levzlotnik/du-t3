@@ -83,8 +83,13 @@ pub struct ZfnSummary {
     pub name: String,
     /// `"zfn"` for a standalone clause-function.
     pub kind: String,
-    /// Reserved signature name (unused since ad-hoc attachments replaced `zfn as Sig`).
+    /// First attached `decl zfn` signature name, if this function has an
+    /// ad-hoc signature attachment.
     pub sig_name: Option<String>,
+    /// All `decl zfn` signature names this function is attached to via
+    /// `impl ... Zfn<...> as Sig<...>(...);`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attached_sigs: Vec<String>,
     /// Declared parameters.
     pub params: Vec<String>,
     /// The declared return bound, when one is recoverable.

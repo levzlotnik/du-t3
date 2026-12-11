@@ -315,7 +315,7 @@ pub(crate) fn lower_top_body(
                 user_obligs,
                 ctx,
             )?;
-            let meta = crate::emit::meta::top_zfn_meta(None, is_param, &atb_names);
+            let meta = crate::emit::meta::top_zfn_meta(is_param, &atb_names);
             return Ok((
                 CascadeBody::Match {
                     span: m.span,
@@ -333,7 +333,7 @@ pub(crate) fn lower_top_body(
     let lowered = body::lower_body(b, lifetimes, tel_pairs, raw_ret, ctx)?;
     let mut obligs = lowered.obligs;
     obligs.extend(ret_spec.plain_precond_obligs.iter().cloned());
-    let meta = crate::emit::meta::top_zfn_meta(None, None, &[]);
+    let meta = crate::emit::meta::top_zfn_meta(None, &[]);
     Ok((
         CascadeBody::Direct {
             span: body_span(b, fn_span),

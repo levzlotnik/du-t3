@@ -6,7 +6,7 @@
 //! The crate pairs a *type-level* instruction grammar with a live stack VM:
 //!
 //! * [`Instr`] is an ATB-indexed `zenum` whose two indices are the operand
-//!   stack depth before (`Before`) and after (`After`) each instruction. `Nop`,
+//!   stack depth before (`In`) and after (`Out`) each instruction. `Nop`,
 //!   `Push`, `Pop`, `Dup`, `Swap`, `Add`, and `Mul` fix those depths, and
 //!   `Seq<A, B>` composes only when `B` enters exactly where `A` exits.
 //! * `Instr::OpCount` counts the primitive instructions of a program and
@@ -90,33 +90,33 @@ pub enum Op {
 }
 
 du_t3::program! {
-    /// Bytecode instructions indexed by the operand stack depth before (`Before`)
-    /// and after (`After`) execution.
+    /// Bytecode instructions indexed by the operand stack depth before (`In`)
+    /// and after (`Out`) execution.
     ///
     /// `Seq<A, B>` only forms when `B` enters at `A`'s exit depth, so every
     /// composed program carries its own stack contract in its type.
-    zenum Instr: <Before: TNat::AsTrait, After: TNat::AsTrait> -> Type {
-        Nop<D: TNat::AsTrait> => Instr::AsTrait<Before = D, After = D>,
-        Push<D: TNat::AsTrait> => Instr::AsTrait<Before = D, After = TNat::Succ<D>>,
-        Pop<D: TNat::AsTrait> => Instr::AsTrait<Before = TNat::Succ<D>, After = D>,
+    zenum Instr: <In: TNat::AsTrait, Out: TNat::AsTrait> -> Type {
+        Nop<D: TNat::AsTrait> => Instr::AsTrait<In = D, Out = D>,
+        Push<D: TNat::AsTrait> => Instr::AsTrait<In = D, Out = TNat::Succ<D>>,
+        Pop<D: TNat::AsTrait> => Instr::AsTrait<In = TNat::Succ<D>, Out = D>,
         Dup<D: TNat::AsTrait> => Instr::AsTrait<
-            Before = TNat::Succ<D>,
-            After = TNat::Succ<TNat::Succ<D>>,
+            In = TNat::Succ<D>,
+            Out = TNat::Succ<TNat::Succ<D>>,
         >,
         Swap<D: TNat::AsTrait> => Instr::AsTrait<
-            Before = TNat::Succ<TNat::Succ<D>>,
-            After = TNat::Succ<TNat::Succ<D>>,
+            In = TNat::Succ<TNat::Succ<D>>,
+            Out = TNat::Succ<TNat::Succ<D>>,
         >,
         Add<D: TNat::AsTrait> => Instr::AsTrait<
-            Before = TNat::Succ<TNat::Succ<D>>,
-            After = TNat::Succ<D>,
+            In = TNat::Succ<TNat::Succ<D>>,
+            Out = TNat::Succ<D>,
         >,
         Mul<D: TNat::AsTrait> => Instr::AsTrait<
-            Before = TNat::Succ<TNat::Succ<D>>,
-            After = TNat::Succ<D>,
+            In = TNat::Succ<TNat::Succ<D>>,
+            Out = TNat::Succ<D>,
         >,
-        Seq<A: Instr::AsTrait, B: Instr::AsTrait<Before = A::After>> =>
-            Instr::AsTrait<Before = A::Before, After = B::After>,
+        Seq<A: Instr::AsTrait, B: Instr::AsTrait<In = A::Out>> =>
+            Instr::AsTrait<In = A::In, Out = B::Out>,
     }
 
     impl Instr {
@@ -124,8 +124,8 @@ du_t3::program! {
         zfn OpCount<Self>: TNat::AsTrait {
             use Instr::intro::*;
             match Self as Instr::AsTrait<
-                Before: TNat::AsTrait = Self::Before,
-                After: TNat::AsTrait = Self::After,
+                In: TNat::AsTrait = Self::In,
+                Out: TNat::AsTrait = Self::Out,
             > {
                 Nop<D: TNat::AsTrait> => TNat::Zero,
                 Push<D: TNat::AsTrait> => TNat::lit!(1),
@@ -134,14 +134,14 @@ du_t3::program! {
                 Swap<D: TNat::AsTrait> => TNat::lit!(1),
                 Add<D: TNat::AsTrait> => TNat::lit!(1),
                 Mul<D: TNat::AsTrait> => TNat::lit!(1),
-                Seq<A: Instr::AsTrait, B: Instr::AsTrait<Before = A::After>> =>
+                Seq<A: Instr::AsTrait, B: Instr::AsTrait<In = A::Out>> =>
                     TNat::Add::Call<OpCount::Call<A>, OpCount::Call<B>>,
             }
         }
 
         /// Whether the receiver leaves the stack at its entry depth.
         zfn IsBalanced<Self>: TBool::AsTrait {
-            TNat::EqNat::Call<Self::Before, Self::After>
+            TNat::EqNat::Call<Self::In, Self::Out>
         }
     }
 
@@ -274,7 +274,7 @@ impl Chunk<Instr::Nop<TNat::Zero>> {
 
 impl<Code: Instr::AsTrait> Chunk<Code> {
     /// Appends `next`, which must enter at this chunk's exit depth.
-    pub fn then<B: Instr::AsTrait<Before = Code::After>>(
+    pub fn then<B: Instr::AsTrait<In = Code::Out>>(
         self,
         next: Chunk<B>,
     ) -> Chunk<Instr::Seq<Code, B>> {
@@ -305,7 +305,7 @@ impl<Code: Instr::AsTrait> Chunk<Code> {
     }
 }
 
-impl<Code: Instr::AsTrait<Before = TNat::Zero, After = TNat::lit!(1)>> Chunk<Code> {
+impl<Code: Instr::AsTrait<In = TNat::Zero, Out = TNat::lit!(1)>> Chunk<Code> {
     /// Executes a closed program and returns its single result.
     ///
     /// The type indices prove that the program starts from the empty stack and
@@ -327,13 +327,13 @@ impl<Code: Instr::AsTrait<Before = TNat::Zero, After = TNat::lit!(1)>> Chunk<Cod
 
 impl<Code: Instr::AsTrait> Chunk<Code>
 where
-    Code::Before: TNat::Reify,
-    Code::After: TNat::Reify,
+    Code::In: TNat::Reify,
+    Code::Out: TNat::Reify,
 {
     /// Executes the chunk from `init`, checking the runtime stack against the
     /// compile-time input and output depths.
     pub fn eval_from(&self, init: &[i64]) -> Result<Vec<i64>, String> {
-        let expected = TNat::to_usize::<Code::Before>();
+        let expected = TNat::to_usize::<Code::In>();
         if init.len() != expected {
             return Err(format!(
                 "expected {expected} initial stack values, but got {}",
@@ -341,7 +341,7 @@ where
             ));
         }
         let stack = run_ops(self.ops(), init.to_vec())?;
-        let produced = TNat::to_usize::<Code::After>();
+        let produced = TNat::to_usize::<Code::Out>();
         if stack.len() != produced {
             return Err(format!(
                 "expected {produced} result stack values, but got {}",

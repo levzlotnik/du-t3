@@ -18,7 +18,7 @@
 //!   `TVec::lit![T; ...]`.
 //! - `<() as Fn::CanCall<...>>::Out` projections become `Fn::Call<...>`
 //!   (uniform for both `zfn` and `decl zfn`).
-//! - `<Fn::App<...> as ...::Eval>::Out` projections become `Fn::Call<...>`.
+//! - `<Fn::App<...> as ...::Eval>::__DttEvalOut` projections become `Fn::Call<...>`.
 //! - `<V as Dom::HasElim<...>>::Idx` projections become `V::Idx`.
 
 const ABI_SEGMENTS: [&str; 4] = ["::intro::", "::formation::", "::elim::", "::conv::"];
@@ -237,7 +237,7 @@ fn assoc_ident_len(after: &[char]) -> Option<usize> {
     Some(end)
 }
 
-/// Rewrite `CanCall` / `Domain` `::Out` projections and
+/// Rewrite `CanCall::Out`, `Eval::__DttEvalOut`, and
 /// `<V as Dom::HasElim<...>>::Idx` projections into their surface forms,
 /// recursively.
 fn rewrite_projections(chars: &[char]) -> String {
@@ -281,6 +281,10 @@ fn rewrite_one_projection(inner: &[char], after: &[char]) -> Option<(String, usi
             let args = rewrite_projections(args);
             return Some((render_call(&base, &args), assoc_len));
         }
+        return None;
+    }
+
+    if assoc == "__DttEvalOut" {
         let trait_s: String = trait_str.iter().collect();
         if trait_s == "Eval" || trait_s.ends_with("::Eval") {
             let self_chars: Vec<char> = self_str.trim().chars().collect();
@@ -592,7 +596,7 @@ mod driver {
                 };
             }
 
-            if assoc.as_str() == "Out" && trait_name.as_deref() == Some("Eval") {
+            if assoc.as_str() == "__DttEvalOut" && trait_name.as_deref() == Some("Eval") {
                 let self_ty = alias.self_ty();
                 if let TyKind::Adt(self_adt, self_args) = self_ty.kind() {
                     if tcx.item_name(self_adt.did()).as_str() == "App" {
@@ -770,13 +774,13 @@ mod tests {
     fn rewrites_eval_app_projections_to_calls() {
         assert_eq!(
             pretty_dtt_string(
-                "<du_t3_corpus::Double::App<N> as du_t3::Eval>::Out"
+                "<du_t3_corpus::Double::App<N> as du_t3::Eval>::__DttEvalOut"
             ),
             "du_t3_corpus::Double::Call<N>"
         );
         assert_eq!(
             pretty_dtt_string(
-                "<du_t3_corpus::Nat::Add::App<N, M> as Eval>::Out"
+                "<du_t3_corpus::Nat::Add::App<N, M> as Eval>::__DttEvalOut"
             ),
             "du_t3_corpus::Nat::Add::Call<N, M>"
         );
@@ -786,7 +790,7 @@ mod tests {
     fn rewrites_signature_app_projections_to_call() {
         assert_eq!(
             pretty_dtt_string(
-                "<du_t3_corpus::ListBinOp::App<T, F, L1, L2> as du_t3::Eval>::Out"
+                "<du_t3_corpus::ListBinOp::App<T, F, L1, L2> as du_t3::Eval>::__DttEvalOut"
             ),
             "du_t3_corpus::ListBinOp::Call<T, F, L1, L2>"
         );
@@ -810,7 +814,7 @@ mod tests {
         );
         assert_eq!(
             pretty_dtt_string(
-                "<du_t3_corpus::Nullary::App as du_t3::Eval>::Out"
+                "<du_t3_corpus::Nullary::App as du_t3::Eval>::__DttEvalOut"
             ),
             "du_t3_corpus::Nullary::Call"
         );

@@ -10,9 +10,9 @@ use crate::syntax::LifetimeParam;
 /// imports its ambient scope and forwards `__scope` / `__fn`.
 #[derive(Clone)]
 pub enum ScopeNesting {
-    /// A top-level `zfn` or `zfn as Sig` module inside the user's module.
+    /// A top-level `zfn` module inside the user's module.
     TopLevel,
-    /// An associated `zfn` or `zfn as Sig` inside `impl Dom { ... }`.
+    /// An associated `zfn` inside `impl Dom { ... }`.
     InDomain {
         /// The enclosing domain module name.
         dom: Ident,

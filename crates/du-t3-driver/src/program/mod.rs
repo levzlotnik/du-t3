@@ -10,12 +10,15 @@ use rustc_hir::def_id::DefId;
 use rustc_middle::ty::{self, TyCtxt, TyKind};
 
 mod collect;
+mod expr_kind;
 mod types;
 
 #[allow(unused_imports)]
+pub use expr_kind::{ExprKind, classify_expr_kind, decode_expr_kind};
+#[allow(unused_imports)]
 pub use types::{
-    ArmDef, ComputeBlockDef, CtorDef, DeclZfnDef, Domain, DuplicateArm, GateImpl, InferImpl,
-    KernelDefs, StructItemDef, StructLitDef, ZenumDef, ZfnDef, ZfnKind, ZstructDef,
+    ArmDef, AttachmentDef, ComputeBlockDef, CtorDef, DeclZfnDef, Domain, DuplicateArm, GateImpl,
+    InferImpl, KernelDefs, StructItemDef, StructLitDef, ZenumDef, ZfnDef, ZfnKind, ZstructDef,
 };
 
 /// Unified cross-linked DTT program IR collected once in `after_expansion`.
@@ -43,6 +46,8 @@ pub struct Program<'tcx> {
     pub infer_type_impls: Vec<InferImpl<'tcx>>,
     /// All local impls of any DTT domain's `Gate` or `seal::Sealed`.
     pub local_gate_impls: Vec<GateImpl<'tcx>>,
+    /// All discovered ad-hoc signature attachments (local + upstream).
+    pub attachments: Vec<AttachmentDef<'tcx>>,
 }
 
 impl<'tcx> Program<'tcx> {

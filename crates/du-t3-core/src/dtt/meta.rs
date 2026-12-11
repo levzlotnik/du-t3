@@ -19,10 +19,10 @@ pub mod formation {
     pub struct AsType;
 
     impl Expr for AsType {
-        type Kind = ExprKind::Zstruct;
+        type __DttExprKind = ExprKind::Zstruct;
     }
     impl Eval for AsType {
-        type Out = Self;
+        type __DttEvalOut = Self;
     }
     /// `Meta::AsType` is a type.
     impl Type for AsType {}
@@ -52,12 +52,12 @@ pub mod intro {
 
     /// The carrier is an expression.
     impl<I: Interface> Expr for Data<I> {
-        type Kind = ExprKind::ZstructData;
+        type __DttExprKind = ExprKind::ZstructData<AsType>;
     }
 
     /// The carrier is already in normal form.
     impl<I: Interface> Eval for Data<I> {
-        type Out = Self;
+        type __DttEvalOut = Self;
     }
 
     /// The carrier infers `Meta::AsType`.

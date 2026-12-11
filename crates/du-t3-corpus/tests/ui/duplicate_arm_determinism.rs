@@ -1,5 +1,5 @@
 //! Determinism violation: duplicate `Zero` arms produce conflicting
-//! `ImplCompute` / `Domain` impls rejected by coherence (`E0119`).
+//! `Dtt::Eval` / `ArmCheck` impls rejected by coherence (`E0119`).
 //! EXPECT_ERROR: E0119
 
 du_t3::setup!();

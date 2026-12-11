@@ -7,7 +7,7 @@
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
 
-use crate::analyze::dedup_obligs;
+use crate::analyze::{dedup_obligs, subst_idents};
 use crate::convention::names;
 use crate::emit::cascade::emit_child_mod;
 use crate::emit::cascade::traits::{abi_ident, scope_imports};
@@ -35,7 +35,9 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
     let input_id = abi_ident(names::INPUT);
     let input_ref = app(quote! { #input_id }, &life_args);
     let expr_id = abi_ident(names::EXPR);
+    let expr_kind_id = abi_ident(names::EXPR_KIND_ASSOC);
     let eval_id = abi_ident(names::EVAL);
+    let eval_out_id = abi_ident(names::EVAL_OUT_ASSOC);
     let arm_check_id = abi_ident(names::ARM_CHECK);
     let arm_check_ref = app(quote! { #arm_check_id }, &life_args);
     let match_as_type_id = abi_ident(names::MATCH_AS_TYPE);
@@ -60,6 +62,25 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
             type Result: #ret_self;
         }
     };
+
+    let dom_path = &spec.dom_path;
+    let idx_params: Vec<(Ident, Ident, TokenStream)> = spec
+        .dom_indices
+        .iter()
+        .map(|idx| {
+            let collides = spec.captures.iter().any(|c| c.name == idx.name);
+            let gen_name = if collides {
+                format_ident!("__Idx_{}", idx.name)
+            } else {
+                idx.name.clone()
+            };
+            (idx.name.clone(), gen_name, idx.bound.clone().unwrap_or_default())
+        })
+        .collect();
+    let idx_placeholders: Vec<TokenStream> = idx_params
+        .iter()
+        .map(|_| quote! { #match_as_type_id })
+        .collect();
 
     let mut arm_items = TokenStream::new();
     let mut matcher_arms = TokenStream::new();
@@ -108,12 +129,45 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
                     pub struct #arm_struct<#struct_decl>(::core::marker::PhantomData<fn() -> #tuple>);
                 }
             };
+            let mut omitted_subs: Vec<(String, TokenStream)> = Vec::new();
+            let mut arm_cap_names: Vec<TokenStream> = life_args.clone();
+            for c in &spec.captures {
+                if arm.arm_captures.iter().any(|ac| ac.name == c.name) {
+                    let n = &c.name;
+                    arm_cap_names.push(quote! { #n });
+                } else {
+                    omitted_subs.push((c.name.to_string(), quote! { #match_as_type_id }));
+                    arm_cap_names.push(quote! { #match_as_type_id });
+                }
+            }
+            let mut arm_dom_args: Vec<TokenStream> = spec
+                .dom_params
+                .iter()
+                .map(|p| {
+                    if omitted_subs.is_empty() {
+                        p.clone()
+                    } else {
+                        subst_idents(p, &omitted_subs)
+                    }
+                })
+                .collect();
+            arm_dom_args.extend(idx_placeholders.iter().cloned());
+            let arm_dom_as_type = app(quote! { #dom_path::AsType }, &arm_dom_args);
+            let mut arm_motive_args = arm_cap_names.clone();
+            arm_motive_args.extend(idx_placeholders.iter().cloned());
+            let arm_motive_app = app(quote! { Motive }, &arm_motive_args);
+            let arm_matcher_app = app(quote! { Matcher }, &arm_cap_names);
+
             arm_items.extend(quote_spanned! { arm.span =>
                 #[doc = "The arm carrier record."]
                 #struct_def
 
                 #struct_head Dtt::#expr_id for #arm_app {
-                    type Kind = Dtt::ExprKind::MatchArm;
+                    type #expr_kind_id = Dtt::ExprKind::MatchArm<
+                        #arm_dom_as_type,
+                        #arm_motive_app,
+                        #arm_matcher_app,
+                    >;
                 }
 
                 #struct_head InferType for #arm_app {
@@ -166,7 +220,7 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
             let mut compute_obligs = input_obligs;
             compute_obligs.extend(obligs.iter().cloned());
             let compute_where = where_ts(&dedup_obligs(compute_obligs));
-            let eval_out = quote_spanned! { *rhs_span => type Out = #expr; };
+            let eval_out = quote_spanned! { *rhs_span => type #eval_out_id = #expr; };
             let check_res = quote_spanned! { *rhs_span => type Result = #expr; };
 
             arm_items.extend(quote_spanned! { arm.span =>
@@ -194,6 +248,7 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
     let cap_impl_decl = decls_with_lifetimes(lifetimes, &cap_pairs);
     let cap_impl_head = impl_head(&cap_impl_decl);
     let cap_struct_decl = decls_with_lifetimes(lifetimes, &cap_unbounded);
+    let cap_struct_head = impl_head(&cap_struct_decl);
     let mut cap_names: Vec<TokenStream> = life_args.clone();
     cap_names.extend(spec.captures.iter().map(|c| {
         let n = &c.name;
@@ -201,25 +256,12 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
     }));
     let matcher_app = app(quote! { Matcher }, &cap_names);
 
-    let idx_params: Vec<(Ident, Ident, TokenStream)> = spec
-        .dom_indices
-        .iter()
-        .map(|idx| {
-            let collides = spec.captures.iter().any(|c| c.name == idx.name);
-            let gen_name = if collides {
-                format_ident!("__Idx_{}", idx.name)
-            } else {
-                idx.name.clone()
-            };
-            (idx.name.clone(), gen_name, idx.bound.clone().unwrap_or_default())
-        })
-        .collect();
-
     let mut motive_struct_pairs = cap_unbounded.clone();
     for (_, gen_name, _) in &idx_params {
         motive_struct_pairs.push((gen_name.clone(), TokenStream::new()));
     }
     let motive_struct_decl = decls_with_lifetimes(lifetimes, &motive_struct_pairs);
+    let motive_struct_head = impl_head(&motive_struct_decl);
     let mut motive_impl_pairs = cap_pairs;
     for (_, gen_name, bound) in &idx_params {
         motive_impl_pairs.push((gen_name.clone(), bound.clone()));
@@ -229,6 +271,17 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
     let mut motive_names: Vec<TokenStream> = cap_names.clone();
     motive_names.extend(idx_params.iter().map(|(_, g, _)| quote! { #g }));
     let motive_app = app(quote! { Motive }, &motive_names);
+
+    let mut motive_dom_args = spec.dom_params.clone();
+    motive_dom_args.extend(idx_params.iter().map(|(_, g, _)| quote! { #g }));
+    let motive_dom_as_type = app(quote! { #dom_path::AsType }, &motive_dom_args);
+
+    let mut matcher_dom_args = spec.dom_params.clone();
+    matcher_dom_args.extend(idx_placeholders.iter().cloned());
+    let matcher_dom_as_type = app(quote! { #dom_path::AsType }, &matcher_dom_args);
+    let mut matcher_motive_args = cap_names.clone();
+    matcher_motive_args.extend(idx_placeholders.iter().cloned());
+    let matcher_motive_app = app(quote! { Motive }, &matcher_motive_args);
 
     let motive_struct_def = if motive_names.is_empty() {
         quote! { pub struct Motive; }
@@ -248,7 +301,6 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
         quote! { pub struct Matcher<#cap_struct_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
     };
 
-    let dom_path = &spec.dom_path;
     let dom_motive = app(quote! { #dom_path::Motive }, &spec.dom_params);
     let dom_matcher = app(quote! { #dom_path::Matcher }, &spec.dom_params);
     let dom_has_elim_base = app(quote! { #dom_path::HasElim }, &spec.dom_params);
@@ -315,10 +367,10 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
             pub struct #match_as_type_id;
 
             impl Dtt::#expr_id for #match_as_type_id {
-                type Kind = Dtt::ExprKind::MatchArm;
+                type #expr_kind_id = Dtt::ExprKind::InternalType;
             }
             impl Dtt::#eval_id for #match_as_type_id {
-                type Out = Self;
+                type #eval_out_id = Self;
             }
             impl Type for #match_as_type_id {}
 
@@ -327,6 +379,10 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
             #[doc = "The constant match motive."]
             #motive_struct_def
 
+            #motive_struct_head Dtt::#expr_id for #motive_app {
+                type #expr_kind_id = Dtt::ExprKind::Motive<#motive_dom_as_type>;
+            }
+
             #motive_impl_head #dom_motive for #motive_app {
                 #(#motive_idx_items)*
                 type At<#at_binder: #has_elim_at_self_idx> = #match_as_type_id;
@@ -334,6 +390,10 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
 
             #[doc = "The exhaustive match-arms record."]
             #matcher_struct_def
+
+            #cap_struct_head Dtt::#expr_id for #matcher_app {
+                type #expr_kind_id = Dtt::ExprKind::Matcher<#matcher_dom_as_type, #matcher_motive_app>;
+            }
 
             #cap_impl_head #dom_matcher for #matcher_app {
                 #matcher_motive_item

@@ -54,25 +54,26 @@ mod teeth;
 /// `Dtt::ExprKind`.
 pub trait Expr {
     /// The syntactic expression kind (queryable before `Eval`).
-    type Kind: Dtt::ExprKind::AsTrait;
+    type __DttExprKind: Dtt::ExprKind::AsTrait;
 }
 
-/// Evaluation: reduces an `Expr` to its weak-head normal form `Out`.
-/// Kept acyclic (no `: Expr` bound on `Out`, so functions returning ordinary
-/// Rust types like `u32` or `T: Clone` normalize cleanly too).
+/// Evaluation: reduces an `Expr` to its weak-head normal form `__DttEvalOut`.
+/// Kept acyclic (no `: Expr` bound on `__DttEvalOut`, so functions returning
+/// ordinary Rust types like `u32` or `T: Clone` normalize cleanly too).
 pub trait Eval: Expr {
     /// The weak-head normal form of `Self`.
-    type Out;
+    type __DttEvalOut;
 }
 
 /// Definitional equality: `Self: IsDefEq<Rhs>` holds iff both sides normalize
-/// under `Eval` to the same type, and exposes `<Self as Eval>::Out == <Rhs as Eval>::Out`
-/// as an elaborated supertrait equality.
-pub trait IsDefEq<Rhs: Eval>: Eval<Out = <Rhs as Eval>::Out> {}
+/// under `Eval` to the same type, and exposes
+/// `<Self as Eval>::__DttEvalOut == <Rhs as Eval>::__DttEvalOut` as an
+/// elaborated supertrait equality.
+pub trait IsDefEq<Rhs: Eval>: Eval<__DttEvalOut = <Rhs as Eval>::__DttEvalOut> {}
 
 /// The blanket witness: two evaluable expressions with equal normal forms are
 /// definitionally equal.
-impl<L: Eval, R: Eval<Out = L::Out>> IsDefEq<R> for L {}
+impl<L: Eval, R: Eval<__DttEvalOut = L::__DttEvalOut>> IsDefEq<R> for L {}
 
 /// The sort of types: every type is normalizable under `Eval`. Open: any crate
 /// may form types.

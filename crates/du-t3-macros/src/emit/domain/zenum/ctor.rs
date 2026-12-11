@@ -58,12 +58,12 @@ pub fn emit_intro_ctor(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
 
         #[doc = "The constructor is an expression."]
         #head Dtt::Expr for #applied {
-            type Kind = Dtt::ExprKind::ZenumCtor;
+            type __DttExprKind = Dtt::ExprKind::ZenumCtor<#infer_target>;
         }
 
         #[doc = "The constructor is already in normal form."]
         #head Dtt::Eval for #applied {
-            type Out = Self;
+            type __DttEvalOut = Self;
         }
 
         #[doc = #infer_doc]

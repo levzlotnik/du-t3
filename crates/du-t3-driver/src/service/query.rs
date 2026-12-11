@@ -587,8 +587,8 @@ fn probe_module(tcx: TyCtxt<'_>) -> Option<DefId> {
 }
 
 /// Build `<term as InferType>::Type` and normalize it in `param_env`, falling
-/// back to `<<term as InferType>::Type as Eval>::Out` when `InferType::Type`
-/// stays an un-normalized projection.
+/// back to `<<term as InferType>::Type as Eval>::__DttEvalOut` when
+/// `InferType::Type` stays an un-normalized projection.
 pub(crate) fn inferred_type_in<'tcx>(
     tcx: TyCtxt<'tcx>,
     param_env: ParamEnv<'tcx>,
@@ -607,7 +607,7 @@ pub(crate) fn inferred_type_in<'tcx>(
         return Some(pretty::pretty_ty(tcx, normalized));
     }
     if let Some((eval_trait, _)) = compat::find_child(tcx, kernel.as_def_id(), "Eval") {
-        if let Some((out_assoc, _)) = compat::find_child(tcx, eval_trait, "Out") {
+        if let Some((out_assoc, _)) = compat::find_child(tcx, eval_trait, "__DttEvalOut") {
             let eval_proj = compat::new_projection(tcx, out_assoc, normalized);
             let eval_norm = compat::normalize_ty(tcx, param_env, eval_proj);
             if !eval_norm.references_error()

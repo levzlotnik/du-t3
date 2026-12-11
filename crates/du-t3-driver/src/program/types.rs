@@ -15,8 +15,12 @@ pub struct KernelDefs {
     pub kernel_crate: CrateNum,
     /// `du_t3_core::Expr` (re-exported as `du_t3::Expr`).
     pub expr_trait: DefId,
+    /// `du_t3_core::Expr::__DttExprKind`.
+    pub expr_kind_assoc: DefId,
     /// `du_t3_core::Eval` (re-exported as `du_t3::Eval`).
     pub eval_trait: DefId,
+    /// `du_t3_core::Eval::__DttEvalOut`.
+    pub eval_out_assoc: DefId,
     /// `du_t3_core::IsDefEq` (re-exported as `du_t3::IsDefEq`).
     pub is_def_eq: DefId,
     /// `du_t3_core::Type` (re-exported as `du_t3::Type`).
@@ -49,14 +53,26 @@ pub struct KernelDefs {
     pub expr_kind_pi: DefId,
     /// `Dtt::ExprKind::PiLambda`.
     pub expr_kind_pi_lambda: DefId,
-    /// `Dtt::ExprKind::PiApp`.
-    pub expr_kind_pi_app: DefId,
     /// `Dtt::ExprKind::Zfn`.
     pub expr_kind_zfn: DefId,
     /// `Dtt::ExprKind::ZfnApp`.
     pub expr_kind_zfn_app: DefId,
+    /// `Dtt::ExprKind::PiApp`.
+    pub expr_kind_pi_app: DefId,
+    /// `Dtt::ExprKind::PiAdapter`.
+    pub expr_kind_pi_adapter: DefId,
+    /// `Dtt::ExprKind::Motive`.
+    pub expr_kind_motive: DefId,
+    /// `Dtt::ExprKind::Matcher`.
+    pub expr_kind_matcher: DefId,
     /// `Dtt::ExprKind::MatchArm`.
     pub expr_kind_match_arm: DefId,
+    /// `Dtt::ExprKind::StructCarrier`.
+    pub expr_kind_struct_carrier: DefId,
+    /// `Dtt::ExprKind::Block`.
+    pub expr_kind_block: DefId,
+    /// `Dtt::ExprKind::InternalType`.
+    pub expr_kind_internal_type: DefId,
     /// `Dtt::ExprKind::Hole`.
     pub expr_kind_hole: DefId,
 }
@@ -407,4 +423,28 @@ pub struct GateImpl<'tcx> {
     pub self_ty: Ty<'tcx>,
     /// Span of the impl.
     pub span: Span,
+}
+
+/// One discovered ad-hoc signature attachment (`impl ... [Handle =] Zfn<...> as Sig<...>(...)`),
+/// recovered from `Dtt::ExprKind::PiAdapter<Sig::AsType<...>, Target>`.
+#[derive(Clone, Debug)]
+pub struct AttachmentDef<'tcx> {
+    /// Target `decl zfn` signature module `DefId`.
+    pub sig_def: DefId,
+    /// Target `zfn` module `DefId` (for `Zfn::AsTerm`) or named handle struct `DefId`.
+    pub fn_def: DefId,
+    /// Whether `fn_def` is a named attachment handle struct rather than a `zfn` module.
+    pub is_named_handle: bool,
+    /// The `adapters::pi_<hash>::Adapter` struct `DefId`.
+    pub adapter_def: DefId,
+    /// The corresponding `impl Sig::Interface for Target` `DefId`, if found.
+    pub iface_impl: Option<DefId>,
+    /// Whether declared in the local crate.
+    pub is_local: bool,
+    /// Surface span of the attachment.
+    pub span: Span,
+    /// The `Sig::AsType<...>` type argument carried by `PiAdapter`.
+    pub sig_ty: Ty<'tcx>,
+    /// The `Target` (`Zfn::AsTerm` or named handle) type argument carried by `PiAdapter`.
+    pub fn_term_ty: Ty<'tcx>,
 }

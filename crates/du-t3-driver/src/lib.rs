@@ -80,7 +80,7 @@ pub mod lsp;
 #[cfg(feature = "driver")]
 pub mod mcp;
 #[cfg(feature = "driver")]
-mod program;
+pub mod program;
 #[cfg(feature = "driver")]
 pub mod service;
 
@@ -193,6 +193,83 @@ pub fn run_collecting(args: &[String]) -> (bool, Vec<diag::DttDiagnostic>) {
         Err(_) => false,
     };
     (succeeded, sink.snapshot())
+}
+
+/// Run `f` inside an in-process `rustc_driver` pass (serialized under
+/// `COMPILER_LOCK` on a 16 MB worker thread) with the collected [`program::Program`].
+#[cfg(feature = "driver")]
+#[doc(hidden)]
+pub fn run_with_program<R, F>(args: &[String], f: F) -> Option<R>
+where
+    R: Send + 'static,
+    F: for<'tcx> FnOnce(rustc_middle::ty::TyCtxt<'tcx>, &program::Program<'tcx>) -> R
+        + Send
+        + 'static,
+{
+    struct InspectCallbacks<R, F> {
+        f: Option<F>,
+        result: std::sync::Arc<std::sync::Mutex<Option<R>>>,
+    }
+    impl<R: Send + 'static, F> rustc_driver::Callbacks for InspectCallbacks<R, F>
+    where
+        F: for<'tcx> FnOnce(rustc_middle::ty::TyCtxt<'tcx>, &program::Program<'tcx>) -> R
+            + Send
+            + 'static,
+    {
+        fn after_expansion<'tcx>(
+            &mut self,
+            _compiler: &rustc_interface::interface::Compiler,
+            tcx: rustc_middle::ty::TyCtxt<'tcx>,
+        ) -> rustc_driver::Compilation {
+            if let Some(prog) = program::Program::collect(tcx) {
+                if let Some(f) = self.f.take() {
+                    let out = f(tcx, &prog);
+                    let mut slot = self
+                        .result
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    *slot = Some(out);
+                }
+            }
+            rustc_driver::Compilation::Stop
+        }
+    }
+
+    let _compiler = lock_compiler();
+    let mut rustc_args = Vec::with_capacity(args.len() + 3);
+    rustc_args.push("du-t3-driver".to_string());
+    rustc_args.extend_from_slice(args);
+    let has_sysroot = rustc_args
+        .iter()
+        .any(|a| a == "--sysroot" || a.starts_with("--sysroot="));
+    if !has_sysroot {
+        if let Some(sysroot) = detect_sysroot() {
+            rustc_args.push("--sysroot".to_string());
+            rustc_args.push(sysroot);
+        }
+    }
+
+    let result = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let worker_result = result.clone();
+    let worker = std::thread::Builder::new()
+        .name("du-t3-inspect".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            let mut cb = InspectCallbacks {
+                f: Some(f),
+                result: worker_result,
+            };
+            let _ = rustc_driver::catch_fatal_errors(|| {
+                rustc_driver::run_compiler(&rustc_args, &mut cb);
+            });
+        });
+    if let Ok(handle) = worker {
+        let _ = handle.join();
+    }
+    let mut slot = result
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    slot.take()
 }
 
 /// Pass straight through to plain `rustc_driver` (no DTT callbacks) — used for

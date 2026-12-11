@@ -118,14 +118,24 @@ pub(crate) fn build_summary<'tcx>(
         let Some(zfn) = prog.functions.get(&fn_id) else {
             continue;
         };
-        let (kind, sig_name) = match &zfn.kind {
-            ZfnKind::Standalone => ("zfn".to_string(), None),
+        let kind = match &zfn.kind {
+            ZfnKind::Standalone => "zfn".to_string(),
             ZfnKind::NestedMatch { .. } => continue,
         };
+        let mut attached_sigs: Vec<String> = prog
+            .attachments
+            .iter()
+            .filter(|a| !a.is_named_handle && a.fn_def == zfn.mod_id)
+            .map(|a| compat::clean_def_path(tcx, a.sig_def))
+            .collect();
+        attached_sigs.sort();
+        attached_sigs.dedup();
+        let sig_name = attached_sigs.first().cloned();
         zfns.push(ZfnSummary {
             name: compat::clean_def_path(tcx, zfn.mod_id),
             kind,
             sig_name,
+            attached_sigs,
             params: zfn
                 .call_alias
                 .map(|alias| param_names(tcx, alias))

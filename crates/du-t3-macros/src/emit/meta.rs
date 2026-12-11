@@ -19,36 +19,28 @@ pub fn meta_const(span: Span, meta: &str) -> TokenStream {
 }
 
 /// Emit the uniform `Dtt::Meta::Interface` + `Dtt::IsDtt<Dtt::MetaKind::Zfn>`
-/// registration on `InputArgs<...>` for both standalone `zfn` and `zfn as Sig`
-/// (zero `Body` struct).
+/// registration on `App<...>` for a standalone `zfn`.
 pub fn zfn_marker(
     span: Span,
     decl: &TokenStream,
-    input_args_app: &TokenStream,
+    app_ref: &TokenStream,
     where_clause: &TokenStream,
 ) -> TokenStream {
     let head = impl_head_spanned(decl, span);
     quote_spanned! { span =>
-        #[doc = "The input bundle carries its DTT meta-kind."]
-        #head Dtt::Meta::Interface for #input_args_app #where_clause {
+        #[doc = "The application carries its DTT meta-kind."]
+        #head Dtt::Meta::Interface for #app_ref #where_clause {
             type Kind = Dtt::MetaKind::Zfn;
         }
 
-        #[doc = "The input bundle registers with the uniform DTT discovery trait."]
-        #head Dtt::IsDtt<Dtt::MetaKind::Zfn> for #input_args_app #where_clause {}
+        #[doc = "The application registers with the uniform DTT discovery trait."]
+        #head Dtt::IsDtt<Dtt::MetaKind::Zfn> for #app_ref #where_clause {}
     }
 }
 
-/// Format the `__DTT_META` string for a top-level `zfn` or `zfn as Sig`.
-pub fn top_zfn_meta(
-    sig_name: Option<&str>,
-    scrut_slot: Option<usize>,
-    atb_names: &[String],
-) -> String {
-    let mut s = match sig_name {
-        Some(p) => format!("kind=zfn_as;sig={p}"),
-        None => "kind=zfn".to_string(),
-    };
+/// Format the `__DTT_META` string for a top-level `zfn`.
+pub fn top_zfn_meta(scrut_slot: Option<usize>, atb_names: &[String]) -> String {
+    let mut s = "kind=zfn".to_string();
     if let Some(slot) = scrut_slot {
         s.push_str(&format!(";scrut_slot={slot}"));
     }

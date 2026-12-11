@@ -22,8 +22,9 @@ fn pairs(params: &[TypeParam]) -> Vec<(Ident, TokenStream)> {
         .collect()
 }
 
-/// Emit one `decl zfn` signature module from its lowered `PiSigSpec`.
-pub fn emit_pi(spec: &PiSigSpec) -> TokenStream {
+/// Emit one `decl zfn` signature module from its lowered `PiSigSpec`,
+/// optionally embedding same-block attachment adapters (`adapters`).
+pub fn emit_pi(spec: &PiSigSpec, adapters: &TokenStream) -> TokenStream {
     let dom = &spec.name;
     let dom_str = dom.to_string();
     let span = spec.span;
@@ -112,11 +113,11 @@ pub fn emit_pi(spec: &PiSigSpec) -> TokenStream {
     let return_check_decl = if rc_extra.is_empty() {
         quote! {
             #[doc = "Strictly 0-generic definition-time return-type check trait."]
-            pub trait #return_check_id #life_generics : #input_ref + Dtt::Eval<Out: #ret_self> {}
+            pub trait #return_check_id #life_generics : #input_ref + Dtt::Eval<__DttEvalOut: #ret_self> {}
         }
     } else {
         rc_extra.push(Oblig {
-            pred: quote! { Self::Out: #ret_self },
+            pred: quote! { Self::__DttEvalOut: #ret_self },
         });
         let rc_where = where_ts(&dedup_obligs(rc_extra));
         quote! {
@@ -136,7 +137,7 @@ pub fn emit_pi(spec: &PiSigSpec) -> TokenStream {
     let mut apply_as_type_eval_out: Vec<TokenStream> = life_args.clone();
     apply_as_type_eval_out.extend(spec.type_params.iter().map(|p| {
         let n = &p.name;
-        quote! { <#n as Dtt::Eval>::Out }
+        quote! { <#n as Dtt::Eval>::__DttEvalOut }
     }));
     let apply_as_type_eval_app = app(quote! { #apply_as_type_id }, &apply_as_type_eval_out);
     let apply_as_type_struct = if all_targs.is_empty() {
@@ -197,12 +198,12 @@ pub fn emit_pi(spec: &PiSigSpec) -> TokenStream {
 
             #[doc = "The lambda is an expression."]
             #lam_head Dtt::Expr for #lam_app {
-                type Kind = Dtt::ExprKind::PiLambda;
+                type __DttExprKind = Dtt::ExprKind::PiLambda<#as_type>;
             }
 
             #[doc = "The lambda is already in normal form."]
             #lam_head Dtt::Eval for #lam_app {
-                type Out = Self;
+                type __DttEvalOut = Self;
             }
 
             #[doc = "The lambda infers the signature type."]
@@ -331,14 +332,14 @@ pub fn emit_pi(spec: &PiSigSpec) -> TokenStream {
     let mut app_eval_preds = spec.input_plain_preds.clone();
     app_eval_preds.extend(spec.ret.plain_precond_obligs.iter().cloned());
     app_eval_preds.push(Oblig {
-        pred: quote! { #f_elim: Dtt::Eval<Out: #raw_ret> },
+        pred: quote! { #f_elim: Dtt::Eval<__DttEvalOut: #raw_ret> },
     });
     let app_eval_where = where_ts(&dedup_obligs(app_eval_preds));
 
     let type_impl = if spec.ret.returns_type {
         let mut type_preds = spec.input_plain_preds.clone();
         type_preds.push(Oblig {
-            pred: quote! { Self: Dtt::Eval<Out: Type> },
+            pred: quote! { Self: Dtt::Eval<__DttEvalOut: Type> },
         });
         let type_where = where_ts(&dedup_obligs(type_preds));
         quote! {
@@ -367,7 +368,7 @@ pub fn emit_pi(spec: &PiSigSpec) -> TokenStream {
     let mut impl_cc_preds = spec.input_plain_preds.clone();
     impl_cc_preds.extend(spec.ret.plain_precond_obligs.iter().cloned());
     impl_cc_preds.push(Oblig {
-        pred: quote! { #app_ref: Dtt::Eval<Out: #raw_ret> },
+        pred: quote! { #app_ref: Dtt::Eval<__DttEvalOut: #raw_ret> },
     });
     let impl_cc_where = where_ts(&dedup_obligs(impl_cc_preds));
 
@@ -402,10 +403,10 @@ pub fn emit_pi(spec: &PiSigSpec) -> TokenStream {
             #apply_as_type_struct
 
             #apply_as_type_struct_head Dtt::Expr for #apply_as_type_app {
-                type Kind = Dtt::ExprKind::PiApp;
+                type __DttExprKind = Dtt::ExprKind::InternalType;
             }
             #targ_head Dtt::Eval for #apply_as_type_app {
-                type Out = #apply_as_type_eval_app;
+                type __DttEvalOut = #apply_as_type_eval_app;
             }
             #targ_head Type for #apply_as_type_app {}
 
@@ -424,12 +425,22 @@ pub fn emit_pi(spec: &PiSigSpec) -> TokenStream {
             #[doc = "Constant motive for eliminator-driven application."]
             #apply_motive_struct
 
+            #[doc = "The application motive is an expression."]
+            #targ_head Dtt::Expr for #apply_motive_app {
+                type __DttExprKind = Dtt::ExprKind::Motive<#as_type>;
+            }
+
             #targ_head #motive for #apply_motive_app {
                 type At<__P: #has_elim> = #apply_as_type_app;
             }
 
             #[doc = "Eliminator-driven application matcher."]
             #apply_matcher_struct
+
+            #[doc = "The application matcher is an expression."]
+            #all_head Dtt::Expr for #apply_matcher_app #apply_b4_where {
+                type __DttExprKind = Dtt::ExprKind::Matcher<#as_type, #apply_motive_app>;
+            }
 
             #all_head #matcher for #apply_matcher_app #apply_b4_where {
                 type Motive = #apply_motive_app;
@@ -441,12 +452,12 @@ pub fn emit_pi(spec: &PiSigSpec) -> TokenStream {
 
             #[doc = "The application is an expression."]
             #call_head Dtt::Expr for #app_ref #plain_where {
-                type Kind = Dtt::ExprKind::PiApp;
+                type __DttExprKind = Dtt::ExprKind::PiApp<#as_type>;
             }
 
             #[doc = "Evaluates the higher-order application through `HasElim::Elim<ApplyMatcher>`."]
             #call_head Dtt::Eval for #app_ref #app_eval_where {
-                type Out = <#f_elim as Dtt::Eval>::Out;
+                type __DttEvalOut = <#f_elim as Dtt::Eval>::__DttEvalOut;
             }
 
             #type_impl
@@ -459,11 +470,13 @@ pub fn emit_pi(spec: &PiSigSpec) -> TokenStream {
 
             #[doc = "Discharges `CanCall` by evaluating `App`."]
             #call_head #can_call_ref for () #impl_cc_where {
-                type Out = <#app_ref as Dtt::Eval>::Out;
+                type Out = <#app_ref as Dtt::Eval>::__DttEvalOut;
             }
 
             #[doc = "The uniform higher-order call alias."]
             pub type Call #call_generics #call_alias_where = <() as #can_call_ref>::Out;
+
+            #adapters
         }
     }
 }

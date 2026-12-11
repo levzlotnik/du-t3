@@ -73,21 +73,21 @@ fn type_level_stack_algebra() {
 
 #[test]
 fn atb_index_projections() {
-    assert_defeq::<<Product as Instr::HasElim>::Before, Zero>();
-    assert_defeq::<<Product as Instr::HasElim>::After, One>();
-    assert_defeq::<<Reorder as Instr::HasElim>::Before, Zero>();
-    assert_defeq::<<Reorder as Instr::HasElim>::After, One>();
-    assert_defeq::<<AddInputs as Instr::HasElim>::Before, Two>();
-    assert_defeq::<<AddInputs as Instr::HasElim>::After, One>();
+    assert_defeq::<<Product as Instr::HasElim>::In, Zero>();
+    assert_defeq::<<Product as Instr::HasElim>::Out, One>();
+    assert_defeq::<<Reorder as Instr::HasElim>::In, Zero>();
+    assert_defeq::<<Reorder as Instr::HasElim>::Out, One>();
+    assert_defeq::<<AddInputs as Instr::HasElim>::In, Two>();
+    assert_defeq::<<AddInputs as Instr::HasElim>::Out, One>();
 
-    assert_defeq::<<Instr::Push<Two> as Instr::HasElim>::Before, Two>();
-    assert_defeq::<<Instr::Push<Two> as Instr::HasElim>::After, Three>();
-    assert_defeq::<<Instr::Pop<Two> as Instr::HasElim>::Before, Three>();
-    assert_defeq::<<Instr::Pop<Two> as Instr::HasElim>::After, Two>();
-    assert_defeq::<<Instr::Swap<Zero> as Instr::HasElim>::Before, Two>();
-    assert_defeq::<<Instr::Swap<Zero> as Instr::HasElim>::After, Two>();
-    assert_defeq::<<Instr::Nop<Two> as Instr::HasElim>::Before, Two>();
-    assert_defeq::<<Instr::Nop<Two> as Instr::HasElim>::After, Two>();
+    assert_defeq::<<Instr::Push<Two> as Instr::HasElim>::In, Two>();
+    assert_defeq::<<Instr::Push<Two> as Instr::HasElim>::Out, Three>();
+    assert_defeq::<<Instr::Pop<Two> as Instr::HasElim>::In, Three>();
+    assert_defeq::<<Instr::Pop<Two> as Instr::HasElim>::Out, Two>();
+    assert_defeq::<<Instr::Swap<Zero> as Instr::HasElim>::In, Two>();
+    assert_defeq::<<Instr::Swap<Zero> as Instr::HasElim>::Out, Two>();
+    assert_defeq::<<Instr::Nop<Two> as Instr::HasElim>::In, Two>();
+    assert_defeq::<<Instr::Nop<Two> as Instr::HasElim>::Out, Two>();
 }
 
 #[test]

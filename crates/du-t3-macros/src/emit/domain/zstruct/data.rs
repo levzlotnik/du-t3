@@ -89,12 +89,12 @@ pub fn emit_intro_mod(c: &DataConfig<'_>) -> TokenStream {
 
             #[doc = "The carrier is an expression."]
             #data_head Dtt::Expr for #data_app #user_where {
-                type Kind = Dtt::ExprKind::ZstructData;
+                type __DttExprKind = Dtt::ExprKind::ZstructData<#as_type>;
             }
 
             #[doc = "The carrier is already in normal form."]
             #data_head Dtt::Eval for #data_app #user_where {
-                type Out = Self;
+                type __DttEvalOut = Self;
             }
 
             #[doc = "The carrier of a substitution infers the domain type."]

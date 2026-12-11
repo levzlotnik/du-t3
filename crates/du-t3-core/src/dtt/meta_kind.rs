@@ -20,10 +20,10 @@ pub mod formation {
     pub struct AsType;
 
     impl Expr for AsType {
-        type Kind = ExprKind::Zenum;
+        type __DttExprKind = ExprKind::Zenum;
     }
     impl Eval for AsType {
-        type Out = Self;
+        type __DttEvalOut = Self;
     }
     /// `MetaKind::AsType` is a type.
     impl Type for AsType {}
@@ -41,10 +41,10 @@ pub mod intro {
     impl seal::Sealed for Zenum {}
     impl Gate for Zenum {}
     impl Expr for Zenum {
-        type Kind = ExprKind::ZenumCtor;
+        type __DttExprKind = ExprKind::ZenumCtor<AsType>;
     }
     impl Eval for Zenum {
-        type Out = Self;
+        type __DttEvalOut = Self;
     }
     impl InferType for Zenum {
         type Type = AsType;
@@ -55,10 +55,10 @@ pub mod intro {
     impl seal::Sealed for Zstruct {}
     impl Gate for Zstruct {}
     impl Expr for Zstruct {
-        type Kind = ExprKind::ZenumCtor;
+        type __DttExprKind = ExprKind::ZenumCtor<AsType>;
     }
     impl Eval for Zstruct {
-        type Out = Self;
+        type __DttEvalOut = Self;
     }
     impl InferType for Zstruct {
         type Type = AsType;
@@ -69,10 +69,10 @@ pub mod intro {
     impl seal::Sealed for DeclZfn {}
     impl Gate for DeclZfn {}
     impl Expr for DeclZfn {
-        type Kind = ExprKind::ZenumCtor;
+        type __DttExprKind = ExprKind::ZenumCtor<AsType>;
     }
     impl Eval for DeclZfn {
-        type Out = Self;
+        type __DttEvalOut = Self;
     }
     impl InferType for DeclZfn {
         type Type = AsType;
@@ -83,10 +83,10 @@ pub mod intro {
     impl seal::Sealed for Zfn {}
     impl Gate for Zfn {}
     impl Expr for Zfn {
-        type Kind = ExprKind::ZenumCtor;
+        type __DttExprKind = ExprKind::ZenumCtor<AsType>;
     }
     impl Eval for Zfn {
-        type Out = Self;
+        type __DttEvalOut = Self;
     }
     impl InferType for Zfn {
         type Type = AsType;

@@ -33,7 +33,7 @@ pub struct ImplBlock {
 pub enum ImplItem {
     /// A module-attached `[pub] macro_rules! name { ... }`.
     Macro(MacroDef),
-    /// An associated clause-function (`zfn` / `zfn as Sig`).
+    /// An associated clause-function (`zfn`).
     Zfn(Zfn),
     /// An ordinary Rust item, passed through verbatim into `pub mod Dom`.
     Rust(RustItem),

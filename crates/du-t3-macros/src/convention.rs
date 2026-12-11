@@ -7,12 +7,20 @@
 pub mod names {
     /// Kernel syntax trait.
     pub const EXPR: &str = "Expr";
+    /// Kernel syntax kind associated type on `Expr`.
+    pub const EXPR_KIND_ASSOC: &str = "__DttExprKind";
     /// Kernel evaluation trait.
     pub const EVAL: &str = "Eval";
+    /// Kernel evaluation output associated type on `Eval`.
+    pub const EVAL_OUT_ASSOC: &str = "__DttEvalOut";
     /// Kernel type sort bound.
     pub const TYPE: &str = "Type";
     /// Kernel checking judgement.
     pub const TYPE_CHECK: &str = "TypeCheck";
+    /// Attachment adapters container module (`pub mod adapters`).
+    pub const ADAPTERS_MOD: &str = "adapters";
+    /// Attachment adapter struct name (`pub struct Adapter`).
+    pub const ADAPTER_STRUCT: &str = "Adapter";
 
     /// Construct discovery marker kind for `zstruct` (`Dtt::IsDtt<...>`).
     pub const KIND_ZSTRUCT: &str = "Zstruct";

@@ -16,7 +16,7 @@ use crate::tokens::app;
 /// intact), `Type`, and the `Dtt::Meta::Interface` / `Dtt::IsDtt`
 /// registrations on `AsType`.
 ///
-/// `struct AsType` keeps its type parameters unbounded so `AsType<T::Out, ...>`
+/// `struct AsType` keeps its type parameters unbounded so `AsType<T::__DttEvalOut, ...>`
 /// stays acyclic under `Eval`; the surface bounds and `where_clause` ride on
 /// `Eval`, `Type`, and the `Dtt` impls.
 #[allow(clippy::too_many_arguments)]
@@ -43,7 +43,7 @@ pub fn emit_formation_mod(
         all_dtt_pairs.push((n.clone(), b.clone()));
         all_names.push(quote! { #n });
         if is_type_bound(b) {
-            eval_out_args.push(quote! { <#n as Dtt::Eval>::Out });
+            eval_out_args.push(quote! { <#n as Dtt::Eval>::__DttEvalOut });
         } else {
             eval_out_args.push(quote! { #n });
         }
@@ -55,7 +55,7 @@ pub fn emit_formation_mod(
         all_names.push(quote! { #n });
         if split_scrut_type(b).is_some() {
             all_eval_pairs.push((n.clone(), quote! { Dtt::Eval }));
-            eval_out_args.push(quote! { <#n as Dtt::Eval>::Out });
+            eval_out_args.push(quote! { <#n as Dtt::Eval>::__DttEvalOut });
         } else {
             all_eval_pairs.push((n.clone(), b.clone()));
             eval_out_args.push(quote! { #n });
@@ -99,12 +99,12 @@ pub fn emit_formation_mod(
     let as_type_impl = quote_spanned! { dom_span =>
         #[doc = "The former is an expression."]
         #struct_head Dtt::Expr for #as_type {
-            type Kind = Dtt::ExprKind::#expr_kind_ident;
+            type __DttExprKind = Dtt::ExprKind::#expr_kind_ident;
         }
 
         #[doc = "The former normalizes its type and indexed arguments."]
         #eval_head Dtt::Eval for #as_type #where_clause {
-            type Out = #as_type_eval_out;
+            type __DttEvalOut = #as_type_eval_out;
         }
 
         #[doc = "The former is a type."]

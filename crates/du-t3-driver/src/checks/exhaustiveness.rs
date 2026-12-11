@@ -94,10 +94,12 @@ pub(crate) fn match_source<'a, 'tcx>(
         }
         return Some((zfn, &zfn.arms));
     }
-    for &child in &zfn.child_matches {
-        if let Some(child_fn) = prog.functions.get(&child) {
-            if !child_fn.arms.is_empty() {
-                return Some((child_fn, &child_fn.arms));
+    if zfn.own_scrut_slot.is_some() {
+        for &child in &zfn.child_matches {
+            if let Some(child_fn) = prog.functions.get(&child) {
+                if !child_fn.arms.is_empty() && child_fn.own_scrut_slot == zfn.own_scrut_slot {
+                    return Some((child_fn, &child_fn.arms));
+                }
             }
         }
     }

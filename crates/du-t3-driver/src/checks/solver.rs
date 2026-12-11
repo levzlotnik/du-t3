@@ -30,11 +30,11 @@ fn display_fn_name<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, zfn: &ZfnDef<'
 
 /// Infer the DTT `AsType` of `rhs` in `param_env` by normalizing
 /// `<rhs as du_t3::InferType>::Type`, falling back to
-/// `<<rhs as du_t3::InferType>::Type as du_t3::Eval>::Out` when `rhs` carries
-/// `TypeCheck<T>` (which constrains `InferType::Type: IsDefEq<T>`, equating
-/// `Eval::Out` rather than `InferType::Type` itself). Never triggers recursive
-/// `CanCall` overflow because `CanCall::Out` carries `AsTrait` →
-/// `TypeCheck<AsType>` in `param_env`.
+/// `<<rhs as du_t3::InferType>::Type as du_t3::Eval>::__DttEvalOut` when `rhs`
+/// carries `TypeCheck<T>` (which constrains `InferType::Type: IsDefEq<T>`,
+/// equating `Eval::__DttEvalOut` rather than `InferType::Type` itself). Never
+/// triggers recursive `CanCall` overflow because `CanCall::Out` carries
+/// `AsTrait` → `TypeCheck<AsType>` in `param_env`.
 fn infer_dtt_type<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -50,11 +50,7 @@ fn infer_dtt_type<'tcx>(
     if norm != proj && compat::as_projection(norm).is_none() {
         return Some(norm);
     }
-    let eval_out = compat::assoc_items(tcx, prog.kernel.eval_trait)
-        .into_iter()
-        .find(|(n, _, _)| n.as_str() == "Out")?
-        .1;
-    let eval_proj = compat::new_projection(tcx, eval_out, norm);
+    let eval_proj = compat::new_projection(tcx, prog.kernel.eval_out_assoc, norm);
     let eval_norm = compat::normalize_ty(tcx, param_env, eval_proj);
     if eval_norm == eval_proj || compat::as_projection(eval_norm).is_some() {
         None

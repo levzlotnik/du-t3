@@ -4,6 +4,7 @@
 use proc_macro2::{Ident, TokenStream};
 use quote::{quote, quote_spanned};
 
+use crate::analyze::{collect_calls, dedup_obligs};
 use crate::convention::names;
 use crate::emit::cascade::emit_child_mod;
 use crate::emit::cascade::traits::scope_imports;
@@ -108,6 +109,11 @@ pub(crate) fn emit_block(spec: &BlockSpec) -> TokenStream {
             #[doc = "The local capture record."]
             #local_capture_decl
 
+            #[doc = "The local capture record is a `Block` expression."]
+            #head Dtt::Expr for #caps_applied {
+                type __DttExprKind = Dtt::ExprKind::Block;
+            }
+
             #[doc = "The record is a substitution for the captures."]
             #head #capture_ref for #caps_applied {}
 
@@ -156,6 +162,12 @@ pub(crate) fn emit_carrier(spec: &CarrierSpec) -> TokenStream {
     let head = impl_head(&decl);
     let dom = &spec.dom_path;
     let iface = app(quote! { #dom::Interface }, &spec.targs);
+    let dom_as_type = app(quote! { #dom::AsType }, &spec.targs);
+    let mut targs_obligs = Vec::new();
+    for targ in &spec.targs {
+        targs_obligs.extend(collect_calls(targ, &caps_pairs));
+    }
+    let targs_where = where_ts(&dedup_obligs(targs_obligs));
     let where_clause = where_ts(&spec.obligs);
     let items: Vec<TokenStream> = spec
         .items
@@ -187,6 +199,11 @@ pub(crate) fn emit_carrier(spec: &CarrierSpec) -> TokenStream {
 
             #[doc = "The carrier of the literal's items."]
             #carrier_decl
+
+            #[doc = "The carrier is a `StructCarrier` expression."]
+            #head Dtt::Expr for #carrier #targs_where {
+                type __DttExprKind = Dtt::ExprKind::StructCarrier<#dom_as_type>;
+            }
 
             #[doc = "The literal's items; callee obligations ride the where-clauses."]
             #head #iface for #carrier #where_clause {

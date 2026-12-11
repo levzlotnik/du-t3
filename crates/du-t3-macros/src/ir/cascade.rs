@@ -24,7 +24,7 @@ pub struct Precond {
 /// The return specification of a `zfn`, `decl zfn`, or `_match_k` module.
 #[derive(Clone)]
 pub struct RetSpec {
-    /// Raw surface return bound (for `App::Eval`, `ArmCheck`, and `Eval<Out: ...>`).
+    /// Raw surface return bound (for `App::Eval`, `ArmCheck`, and `Eval<__DttEvalOut: ...>`).
     pub raw_bound: TokenStream,
     /// Return bound in `Self::` form (for 0-generic `ReturnCheck` / `ArmCheck`).
     pub self_bound: TokenStream,
@@ -38,7 +38,7 @@ pub struct RetSpec {
     /// `(): Callee::CanCall<RawArgs...>` obligations in plain form.
     pub plain_precond_obligs: Vec<Oblig>,
     /// Whether the return bound is literally the kernel sort `Type`
-    /// (enables `impl Type for App<Args...> where Self: Eval<Out: Type>`).
+    /// (enables `impl Type for App<Args...> where Self: Eval<__DttEvalOut: Type>`).
     pub returns_type: bool,
 }
 

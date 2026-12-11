@@ -27,8 +27,9 @@ pub(crate) fn emit_child_mod(child: &ChildMod) -> TokenStream {
     }
 }
 
-/// Emit one standalone `zfn` module from `CascadeSpec`.
-pub fn emit_zfn(spec: &CascadeSpec) -> TokenStream {
+/// Emit one standalone `zfn` module from `CascadeSpec`, optionally embedding
+/// same-block attachment adapters (`adapters`).
+pub fn emit_zfn(spec: &CascadeSpec, adapters: &TokenStream) -> TokenStream {
     let attrs = &spec.attrs;
     let name = &spec.name;
     let span = spec.span;
@@ -94,7 +95,7 @@ pub fn emit_zfn(spec: &CascadeSpec) -> TokenStream {
             let ev = quote_spanned! { *bspan =>
                 #[doc = "Evaluates this application expression to its direct body."]
                 #bhead Dtt::Eval for #app_ref #body_where {
-                    type Out = #expr;
+                    type __DttEvalOut = #expr;
                 }
             };
             let rc = quote_spanned! { *bspan =>
@@ -125,14 +126,14 @@ pub fn emit_zfn(spec: &CascadeSpec) -> TokenStream {
             all_preds.extend(spec.ret.plain_precond_obligs.iter().cloned());
             all_preds.extend(obligs.iter().cloned());
             all_preds.push(Oblig {
-                pred: quote! { #elim: Dtt::Eval<Out: #raw_ret> },
+                pred: quote! { #elim: Dtt::Eval<__DttEvalOut: #raw_ret> },
             });
             let body_where = where_ts(&dedup_obligs(all_preds));
             let mhead = impl_head_spanned(&decl, *mspan);
             let ev = quote_spanned! { *mspan =>
                 #[doc = "Evaluates this application expression through its match capture."]
                 #mhead Dtt::Eval for #app_ref #body_where {
-                    type Out = <#elim as Dtt::Eval>::Out;
+                    type __DttEvalOut = <#elim as Dtt::Eval>::__DttEvalOut;
                 }
             };
             let mm = match_::emit_match_capture(match_mod);
@@ -143,7 +144,7 @@ pub fn emit_zfn(spec: &CascadeSpec) -> TokenStream {
     let type_impl = if spec.ret.returns_type {
         let mut type_preds = spec.input_plain_preds.clone();
         type_preds.push(Oblig {
-            pred: quote! { Self: Dtt::Eval<Out: Type> },
+            pred: quote! { Self: Dtt::Eval<__DttEvalOut: Type> },
         });
         let type_where = where_ts(&dedup_obligs(type_preds));
         quote! {
@@ -172,7 +173,7 @@ pub fn emit_zfn(spec: &CascadeSpec) -> TokenStream {
     let mut impl_cc_preds = spec.input_plain_preds.clone();
     impl_cc_preds.extend(spec.ret.plain_precond_obligs.iter().cloned());
     impl_cc_preds.push(Oblig {
-        pred: quote! { #app_ref: Dtt::Eval<Out: #raw_ret> },
+        pred: quote! { #app_ref: Dtt::Eval<__DttEvalOut: #raw_ret> },
     });
     let impl_cc_where = where_ts(&dedup_obligs(impl_cc_preds));
 
@@ -202,7 +203,7 @@ pub fn emit_zfn(spec: &CascadeSpec) -> TokenStream {
 
             #[doc = "The function term token is an expression."]
             impl Dtt::Expr for #as_term_id {
-                type Kind = Dtt::ExprKind::Zfn;
+                type __DttExprKind = Dtt::ExprKind::Zfn;
             }
 
             #[doc = "The unevaluated application expression."]
@@ -212,7 +213,7 @@ pub fn emit_zfn(spec: &CascadeSpec) -> TokenStream {
 
             #[doc = "The application is an expression."]
             #head Dtt::Expr for #app_ref #plain_where {
-                type Kind = Dtt::ExprKind::ZfnApp;
+                type __DttExprKind = Dtt::ExprKind::ZfnApp<#as_term_id>;
             }
 
             #eval_impl
@@ -229,7 +230,7 @@ pub fn emit_zfn(spec: &CascadeSpec) -> TokenStream {
 
             #[doc = "Discharges `CanCall` by evaluating `App`."]
             #head #can_call_ref for () #impl_cc_where {
-                type Out = <#app_ref as Dtt::Eval>::Out;
+                type Out = <#app_ref as Dtt::Eval>::__DttEvalOut;
             }
 
             #[doc = "The public call alias."]
@@ -238,6 +239,8 @@ pub fn emit_zfn(spec: &CascadeSpec) -> TokenStream {
             #top_match_mod
 
             #(#child_mods)*
+
+            #adapters
         }
     }
 }

@@ -76,11 +76,14 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
     match code.as_str() {
         "E0271" | "E0277" if text.contains("IsDefEq") => {
             let (expected, found) = parse_def_eq(&text);
+            let summary = match (&expected, &found) {
+                (Some(exp), Some(fnd)) => format!("expected `{exp}`, found `{fnd}`"),
+                _ => extract_def_eq_summary(&text),
+            };
             Some(Classified {
                 kind: DiagKind::AssertEqMismatch,
                 note: format!(
-                    "[dtt] definitional equality failed: the normalized LHS and RHS are not equal\n      {}",
-                    extract_def_eq_summary(&text)
+                    "[dtt] definitional equality failed: the normalized LHS and RHS are not equal\n      {summary}"
                 ),
                 expected,
                 found,
@@ -112,7 +115,9 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
             if text.contains("CanCall")
                 || text.contains("AsTrait")
                 || text.contains("ReturnCheck")
-                || text.contains("ArmCheck") =>
+                || text.contains("ArmCheck")
+                || text.contains("__DttEvalOut")
+                || text.contains("Eval") =>
         {
             Some(Classified {
                 kind: DiagKind::CallMismatch,
@@ -125,6 +130,13 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
         "E0271" if text.contains("CanCall") => Some(Classified {
             kind: DiagKind::CallMismatch,
             note: "[dtt] DTT call result mismatch: the `CanCall::Out` result does not match the required domain"
+                .to_string(),
+            expected: None,
+            found: None,
+        }),
+        "E0271" if text.contains("__DttEvalOut") || text.contains("Eval") => Some(Classified {
+            kind: DiagKind::CallMismatch,
+            note: "[dtt] DTT normalization mismatch: the `Eval::__DttEvalOut` result does not match the expected type"
                 .to_string(),
             expected: None,
             found: None,
@@ -199,17 +211,93 @@ fn backtick_after<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     Some(inner[..end].trim())
 }
 
+/// Extract untruncated `(expected, found)` types from rustc's `.long-type-*.txt`
+/// file when rustc truncated the inline diagnostic note.
+fn parse_long_type_file(text: &str) -> Option<(String, String)> {
+    let marker = "the full name for the type has been written to '";
+    let start = text.find(marker)? + marker.len();
+    let end = text[start..].find('\'')?;
+    let path = &text[start..start + end];
+    let content = std::fs::read_to_string(path).ok()?;
+    let lines: Vec<&str> = content
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    for (idx, line) in lines.iter().enumerate() {
+        if let Some(rhs) = def_eq_rhs(line) {
+            if let Some(lhs_raw) = lines[..idx]
+                .iter()
+                .rev()
+                .find(|prev| !prev.contains("==") && !prev.contains("IsDefEq<"))
+            {
+                return Some((rhs, pretty::pretty_dtt_string(lhs_raw)));
+            }
+        }
+    }
+    for line in &lines {
+        if let Some((lhs_part, rhs_part)) = line.split_once("==") {
+            let exp_raw = lhs_part
+                .trim()
+                .strip_prefix('<')
+                .and_then(|s| s.split_once(" as "))
+                .map(|(ty, _)| ty.trim())
+                .unwrap_or_else(|| lhs_part.trim());
+            let found_raw = rhs_part.trim();
+            if !exp_raw.is_empty() && !found_raw.is_empty() {
+                return Some((
+                    pretty::pretty_dtt_string(exp_raw),
+                    pretty::pretty_dtt_string(found_raw),
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// Whether a rendered type fragment was truncated by rustc's short-type printer.
+fn is_truncated(s: &str) -> bool {
+    s.contains("...") || s.contains(", _") || s.contains("<_") || s.contains("_>")
+}
+
 /// Parse the `expected` (RHS) and `found` (LHS) terms of an `IsDefEq` failure.
 ///
-/// Prefers rustc's full `required for `LHS` to implement `IsDefEq<RHS>`` or
-/// `... is not implemented for ...` lines, then `expected `...`, found `...``
-/// / `the trait bound `LHS: IsDefEq<RHS>`` lines.
+/// Prefers the untruncated `.long-type-*.txt` dump when rustc shortened the
+/// inline diagnostic, then untruncated `expected` / `found` or `required for`
+/// lines, falling back to inline lines if all candidates were truncated.
 fn parse_def_eq(text: &str) -> (Option<String>, Option<String>) {
+    if let Some((expected, found)) = parse_long_type_file(text) {
+        return (Some(expected), Some(found));
+    }
+
+    let mut fallback: Option<(String, String)> = None;
+
+    for line in text.lines() {
+        if line.contains("expected ") && line.contains("found ") {
+            if let (Some(exp_raw), Some(found_raw)) =
+                (backtick_after(line, "expected "), backtick_after(line, "found "))
+            {
+                let pair = (
+                    pretty::pretty_dtt_string(exp_raw),
+                    pretty::pretty_dtt_string(found_raw),
+                );
+                if !is_truncated(&pair.0) && !is_truncated(&pair.1) {
+                    return (Some(pair.0), Some(pair.1));
+                }
+                fallback.get_or_insert(pair);
+            }
+        }
+    }
+
     for line in text.lines() {
         if line.contains("IsDefEq<") && line.contains("required for `") {
             if let (Some(rhs), Some(lhs_raw)) = (def_eq_rhs(line), backtick_after(line, "required for "))
             {
-                return (Some(rhs), Some(pretty::pretty_dtt_string(lhs_raw)));
+                let pair = (rhs, pretty::pretty_dtt_string(lhs_raw));
+                if !is_truncated(&pair.0) && !is_truncated(&pair.1) {
+                    return (Some(pair.0), Some(pair.1));
+                }
+                fallback.get_or_insert(pair);
             }
         }
     }
@@ -224,20 +312,11 @@ fn parse_def_eq(text: &str) -> (Option<String>, Option<String>) {
         let Some(lhs_raw) = backtick_after(line, "is not implemented for ") else {
             continue;
         };
-        return (Some(rhs), Some(pretty::pretty_dtt_string(lhs_raw)));
-    }
-
-    for line in text.lines() {
-        if line.contains("expected ") && line.contains("found ") {
-            if let (Some(exp_raw), Some(found_raw)) =
-                (backtick_after(line, "expected "), backtick_after(line, "found "))
-            {
-                return (
-                    Some(pretty::pretty_dtt_string(exp_raw)),
-                    Some(pretty::pretty_dtt_string(found_raw)),
-                );
-            }
+        let pair = (rhs, pretty::pretty_dtt_string(lhs_raw));
+        if !is_truncated(&pair.0) && !is_truncated(&pair.1) {
+            return (Some(pair.0), Some(pair.1));
         }
+        fallback.get_or_insert(pair);
     }
 
     for line in text.lines() {
@@ -255,9 +334,17 @@ fn parse_def_eq(text: &str) -> (Option<String>, Option<String>) {
             continue;
         };
         let lhs = pretty::pretty_dtt_string(line[lhs_start..lhs_start + colon].trim());
-        return (Some(rhs), Some(lhs));
+        let pair = (rhs, lhs);
+        if !is_truncated(&pair.0) && !is_truncated(&pair.1) {
+            return (Some(pair.0), Some(pair.1));
+        }
+        fallback.get_or_insert(pair);
     }
-    (None, None)
+
+    match fallback {
+        Some((exp, fnd)) => (Some(exp), Some(fnd)),
+        None => (None, None),
+    }
 }
 
 impl Emitter for DttEmitter {
@@ -315,7 +402,7 @@ mod tests {
 
     #[test]
     fn parses_full_is_def_eq_required_for_line() {
-        let text = "type mismatch resolving `<Cons<AsType, Zero, _> as Eval>::Out == Cons<AsType, Zero, _>`\n\
+        let text = "type mismatch resolving `<Cons<AsType, Zero, _> as Eval>::__DttEvalOut == Cons<AsType, Zero, _>`\n\
                     required for `Cons<AsType, Zero, _>` to implement `du_t3::IsDefEq<du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Zero, du_t3_corpus::List::Nil<du_t3_corpus::Nat::AsType>>>`\n";
         let (expected, found) = parse_def_eq(text);
         assert_eq!(

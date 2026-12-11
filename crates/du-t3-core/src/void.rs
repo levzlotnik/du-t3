@@ -20,12 +20,12 @@ pub mod formation {
 
     /// The void type former is an expression.
     impl Expr for AsType {
-        type Kind = Dtt::ExprKind::Zenum;
+        type __DttExprKind = Dtt::ExprKind::Zenum;
     }
 
     /// The void type former is already in normal form.
     impl Eval for AsType {
-        type Out = Self;
+        type __DttEvalOut = Self;
     }
 
     /// The void type is a type.
@@ -100,6 +100,11 @@ pub mod conv {}
 /// The ex falso motive: any target type `T` at every void point.
 pub struct AbsurdMotive<T: Type>(::core::marker::PhantomData<fn() -> T>);
 
+/// `AbsurdMotive<T>` is a `Motive` expression over `Void::AsType`.
+impl<T: Type> Expr for AbsurdMotive<T> {
+    type __DttExprKind = Dtt::ExprKind::Motive<AsType>;
+}
+
 /// `AbsurdMotive<T>` maps every void point to `T`.
 impl<T: Type> elim::Motive for AbsurdMotive<T> {
     type At<P: elim::HasElim> = T;
@@ -107,6 +112,11 @@ impl<T: Type> elim::Motive for AbsurdMotive<T> {
 
 /// The ex falso matcher: pairs `AbsurdMotive<T>` into `Void::Matcher`.
 pub struct AbsurdMatcher<T: Type>(::core::marker::PhantomData<fn() -> T>);
+
+/// `AbsurdMatcher<T>` is a `Matcher` expression over `Void::AsType` and `AbsurdMotive<T>`.
+impl<T: Type> Expr for AbsurdMatcher<T> {
+    type __DttExprKind = Dtt::ExprKind::Matcher<AsType, AbsurdMotive<T>>;
+}
 
 /// `AbsurdMatcher<T>` satisfies `Void::Matcher` vacuously (zero arms).
 impl<T: Type> elim::Matcher for AbsurdMatcher<T> {

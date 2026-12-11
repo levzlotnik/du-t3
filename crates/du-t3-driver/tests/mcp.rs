@@ -306,8 +306,14 @@ async fn mcp_in_process_duplex_all_tools() {
         zfns.iter().any(|zfn| {
             zfn["name"].as_str().is_some_and(|name| name.ends_with("StepImpl"))
                 && zfn["kind"] == "zfn"
+                && zfn["sig_name"]
+                    .as_str()
+                    .is_some_and(|sig| sig.ends_with("Step"))
+                && zfn["attached_sigs"]
+                    .as_array()
+                    .is_some_and(|sigs| sigs.iter().any(|s| s.as_str().is_some_and(|v| v.ends_with("Step"))))
         }),
-        "StepImpl missing from {program:#?}"
+        "StepImpl missing or missing attached Step signature in {program:#?}"
     );
 
     let clean = call_json(&client, "check_crate", json!({})).await;

@@ -1,0 +1,371 @@
+//! In-process `rustc_driver` tests: structured diagnostic collection,
+//! `pretty_ty` folding, M9 single-diagnostic exhaustiveness, and H4/M4
+//! `classify_expr_kind` + attachment discovery.
+
+use std::fs;
+
+use du_t3_driver::diag::{DiagKind, DttDiagnostic, Severity};
+
+use crate::common::{Env, workspace_root};
+use crate::snapshots::{FN1_APPLY_FIXTURE, LITERAL_FOLD_FIXTURE, SCT_MUTUAL_CYCLE_FIXTURE};
+
+/// In-process structured diagnostics: repeated worker-thread `rustc_driver`
+/// runs, full-field `serde` round-tripping, and end-to-end `pretty_ty` folding
+/// (including exact `TFn::Call<...>` surface argument order).
+#[test]
+fn in_process_diagnostics_and_pretty_printer() {
+    let env = Env::new();
+    let ui_dir = workspace_root().join("crates/du-t3-corpus/tests/ui");
+
+    let args = env.compile_args(
+        "proc_missing_arm_vec",
+        &ui_dir.join("missing_arm_vec.rs"),
+        true,
+    );
+    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    assert!(!ok, "missing_arm_vec should fail in-process");
+    let missing = diags
+        .iter()
+        .find(|diag| diag.kind == DiagKind::MissingMatchArm)
+        .unwrap_or_else(|| panic!("missing MissingMatchArm diagnostic: {diags:?}"));
+    assert_eq!(missing.severity, Severity::Error);
+    let span = missing
+        .span
+        .as_ref()
+        .unwrap_or_else(|| panic!("missing arm diagnostic has no span: {missing:?}"));
+    assert!(
+        span.file.ends_with("missing_arm_vec.rs"),
+        "unexpected span file: {span:?}"
+    );
+    assert!(span.line > 0 && span.col > 0, "unexpected span: {span:?}");
+    let suggestion = missing
+        .suggestion
+        .as_ref()
+        .unwrap_or_else(|| panic!("missing arm diagnostic has no suggestion: {missing:?}"));
+    assert!(
+        suggestion.replacement.contains("VNil"),
+        "missing-arm suggestion should be paste-ready: {suggestion:?}"
+    );
+    assert!(
+        missing
+            .help
+            .as_deref()
+            .is_some_and(|help| help.contains("VNil")),
+        "missing arm diagnostic should carry help: {missing:?}"
+    );
+    assert!(
+        missing.notes.iter().any(|note| note == "`VNil`"),
+        "missing arm diagnostic should carry its missing-name note: {missing:?}"
+    );
+
+    let json = serde_json::to_string(&diags).expect("serialize structured diagnostics");
+    let round_trip: Vec<DttDiagnostic> =
+        serde_json::from_str(&json).expect("deserialize structured diagnostics");
+    assert_eq!(round_trip, diags, "diagnostics must round-trip through JSON");
+    assert!(
+        !json.contains("\"span\":null"),
+        "absent spans must be omitted from the wire form: {json}"
+    );
+
+    let args = env.compile_args(
+        "proc_bad_let_recursive",
+        &ui_dir.join("bad_let_bound_recursive_preemption.rs"),
+        true,
+    );
+    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    assert!(!ok, "bad_let_bound should fail in-process");
+    let bad_let = diags
+        .iter()
+        .find(|diag| diag.kind == DiagKind::LetBoundMismatch)
+        .unwrap_or_else(|| panic!("missing LetBoundMismatch diagnostic: {diags:?}"));
+    assert!(
+        bad_let
+            .expected
+            .as_deref()
+            .is_some_and(|expected| expected.contains("Mode::AsTrait")),
+        "unexpected expected term: {bad_let:?}"
+    );
+    assert!(
+        bad_let
+            .found
+            .as_deref()
+            .is_some_and(|found| found.contains("Nat::AsType")),
+        "unexpected found term: {bad_let:?}"
+    );
+    assert!(
+        bad_let.message.contains("Double::Call<N>"),
+        "the message must render the callee in surface syntax: {bad_let:?}"
+    );
+    let json = serde_json::to_string(&diags).expect("serialize expected/found diagnostics");
+    let round_trip: Vec<DttDiagnostic> =
+        serde_json::from_str(&json).expect("deserialize expected/found diagnostics");
+    assert_eq!(
+        round_trip, diags,
+        "diagnostics with expected/found must round-trip through JSON"
+    );
+
+    let file = env.out_dir.join("proc_sct_mutual_cycle.rs");
+    fs::write(&file, SCT_MUTUAL_CYCLE_FIXTURE).expect("write SCT fixture");
+    let args = env.compile_args("proc_sct_mutual_cycle", &file, true);
+    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    assert!(!ok, "SCT mutual cycle should fail in-process");
+    let cycle = diags
+        .iter()
+        .find(|diag| diag.kind == DiagKind::NonTermination)
+        .unwrap_or_else(|| panic!("missing NonTermination diagnostic: {diags:?}"));
+    assert!(
+        cycle
+            .notes
+            .iter()
+            .any(|note| note == "cycle: Ping -> Pong -> Ping"),
+        "unexpected SCT cycle notes: {cycle:?}"
+    );
+
+    let args = env.compile_args(
+        "proc_nonvacuity_wrong_assert_eq",
+        &ui_dir.join("nonvacuity_wrong_assert_eq.rs"),
+        true,
+    );
+    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    assert!(!ok, "nonvacuity fixture should fail in-process");
+    let assert_eq = diags
+        .iter()
+        .find(|diag| diag.kind == DiagKind::AssertEqMismatch)
+        .unwrap_or_else(|| panic!("missing AssertEqMismatch diagnostic: {diags:?}"));
+    let expected = assert_eq
+        .expected
+        .as_deref()
+        .unwrap_or_else(|| panic!("AssertEq diagnostic lacks expected: {assert_eq:?}"));
+    let found = assert_eq
+        .found
+        .as_deref()
+        .unwrap_or_else(|| panic!("AssertEq diagnostic lacks found: {assert_eq:?}"));
+    for term in [expected, found] {
+        assert!(
+            !term.contains("::intro::") && !term.contains("::formation::"),
+            "pretty term still contains ABI segments: {term}"
+        );
+    }
+    assert!(
+        expected.contains("Nat::lit!(")
+            && found.contains("Nat::lit!(4)")
+            && !expected.contains(", _")
+            && !found.contains(", _")
+            && expected != found,
+        "expected distinct untruncated folded list terms in IsDefEq diagnostic: expected={expected}, found={found}"
+    );
+
+    let file = env.out_dir.join("proc_literal_fold.rs");
+    fs::write(&file, LITERAL_FOLD_FIXTURE).expect("write literal-fold fixture");
+    let args = env.compile_args("proc_literal_fold", &file, false);
+    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    assert!(!ok, "literal-fold fixture should fail in-process");
+    let expected_terms: Vec<&str> = diags
+        .iter()
+        .filter_map(|diag| diag.expected.as_deref())
+        .collect();
+    for needle in [
+        "TNat::lit!(3)",
+        "TList::lit![",
+        "TVec::lit![",
+        "TFin::lit!(1 below 3)",
+    ] {
+        assert!(
+            expected_terms.iter().any(|term| term.contains(needle)),
+            "pretty_ty did not fold `{needle}` end-to-end: {expected_terms:?}"
+        );
+    }
+
+    let file = env.out_dir.join("proc_fn1_apply.rs");
+    fs::write(&file, FN1_APPLY_FIXTURE).expect("write Fn1 apply fixture");
+    let args = env.compile_args("proc_fn1_apply", &file, true);
+    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    assert!(!ok, "Fn1 apply fixture should fail in-process");
+    assert!(
+        diags.iter().any(|diag| {
+            diag.message
+                .contains("TFn::Call<T, U, F, Head>")
+        }),
+        "pretty_ty must render `TFn::Call<T, U, F, Head>` in exact surface order: {diags:?}"
+    );
+}
+
+/// M9: a body-level expression match missing a constructor arm emits exactly
+/// one `MissingMatchArm` diagnostic (never duplicated between the owning `zfn`
+/// and its `_match_0` child module).
+#[test]
+fn body_expr_match_single_exhaustiveness_diagnostic() {
+    let env = Env::new();
+    let src = r#"
+du_t3::setup!();
+use du_t3_corpus::*;
+
+du_t3::program! {
+    zfn MissingExprArm<N: Nat::AsTrait>: Nat::AsTrait {
+        match Double::Call<N> as Nat::AsTrait {
+            Nat::Zero => Nat::Zero,
+        }
+    }
+}
+"#;
+    let file = env.out_dir.join("proc_m9_expr_match.rs");
+    fs::write(&file, src).expect("write M9 fixture");
+    let args = env.compile_args("proc_m9_expr_match", &file, true);
+    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    assert!(!ok, "missing arm on body expression match must fail");
+    let missing_arms: Vec<&DttDiagnostic> = diags
+        .iter()
+        .filter(|d| d.kind == DiagKind::MissingMatchArm)
+        .collect();
+    assert_eq!(
+        missing_arms.len(),
+        1,
+        "expected exactly 1 MissingMatchArm diagnostic, got {}: {diags:?}",
+        missing_arms.len()
+    );
+    assert!(
+        missing_arms[0].message.contains("Succ"),
+        "expected missing `Succ` arm: {:?}",
+        missing_arms[0]
+    );
+}
+
+/// H4 + M4: `classify_expr_kind` decodes all relational `Dtt::ExprKind`
+/// variants via `tcx`, and `Program::collect` discovers ad-hoc attachments
+/// (both direct `Zfn::AsTerm` and named handles) across all `adapters`
+/// placement locations.
+#[test]
+fn expr_kind_query_and_attachment_discovery() {
+    use du_t3_driver::program::{ExprKind, classify_expr_kind};
+    use rustc_hir::def_id::LOCAL_CRATE;
+    use rustc_middle::ty::ParamEnv;
+
+    let env = Env::new();
+    let src = r#"
+du_t3::setup!();
+use du_t3_corpus::*;
+
+du_t3::program! {
+    decl zfn LocalSig<N: Nat::AsTrait>: Nat::AsTrait;
+
+    zfn LocalFn<N: Nat::AsTrait>: Nat::AsTrait {
+        Nat::Succ<N>
+    }
+
+    impl<N: Nat::AsTrait> LocalFn<N> as LocalSig(N);
+    impl<N: Nat::AsTrait> LocalFn<N> as NatOp(N);
+    impl<N: Nat::AsTrait> PlusOne = Add<Nat::Succ<Nat::Zero>, N> as NatOp(N);
+}
+
+pub type PZenum = Nat::AsType;
+pub type PZenumCtor = Nat::Zero;
+pub type PZstruct = Pair::AsType<Nat::AsType, Nat::AsType>;
+pub type PZstructData = MakeConfig::Call<Mode::Fast>;
+pub type PPi = LocalSig::AsType;
+pub type PPiLambda = LocalSig::Lambda<LocalFn::AsTerm>;
+pub type PZfn = LocalFn::AsTerm;
+pub type PZfnApp = LocalFn::App<Nat::Zero>;
+pub type PPiApp = LocalSig::App<LocalSig::Lambda<LocalFn::AsTerm>, Nat::Zero>;
+pub type PPiAdapter = <LocalFn::AsTerm as LocalSig::Interface>::Apply<Nat::Zero>;
+pub type PMotive = Add::_match_0::Motive<Nat::Zero>;
+pub type PMatcher = Add::_match_0::Matcher<Nat::Zero>;
+pub type PMatchArm = Add::_match_0::ArmZero<Nat::Zero>;
+pub type PStructCarrier = MakeConfig::_match_0::_struct_0::Carrier;
+pub type PBlock = AddThenDouble::_block_0::LocalCapture<Nat::Zero, Nat::Zero>;
+pub type PInternalType = Add::_match_0::MatchAsType;
+"#;
+    let file = env.out_dir.join("proc_h4_m4_expr_kind.rs");
+    fs::write(&file, src).expect("write H4/M4 fixture");
+    let args = env.compile_args("proc_h4_m4_expr_kind", &file, true);
+
+    let report = du_t3_driver::run_with_program(&args, |tcx, prog| {
+        let root_mod = LOCAL_CRATE.as_def_id();
+        let lookup = |name: &str| {
+            for item_id in tcx.hir_crate_items(()).free_items() {
+                let item = tcx.hir_item(item_id);
+                if item
+                    .kind
+                    .ident()
+                    .is_some_and(|id| id.name.as_str() == name)
+                {
+                    let did = item_id.owner_id.to_def_id();
+                    let ty = tcx.type_of(did).instantiate_identity().skip_normalization();
+                    return classify_expr_kind(tcx, prog, ParamEnv::empty(), ty);
+                }
+            }
+            panic!("missing probe alias `{name}` in crate `{root_mod:?}`");
+        };
+
+        assert!(matches!(lookup("PZenum"), Some(ExprKind::Zenum)));
+        assert!(matches!(lookup("PZenumCtor"), Some(ExprKind::ZenumCtor { .. })));
+        assert!(matches!(lookup("PZstruct"), Some(ExprKind::Zstruct)));
+        assert!(matches!(lookup("PZstructData"), Some(ExprKind::ZstructData { .. })));
+        assert!(matches!(lookup("PPi"), Some(ExprKind::Pi)));
+        assert!(matches!(lookup("PPiLambda"), Some(ExprKind::PiLambda { .. })));
+        assert!(matches!(lookup("PZfn"), Some(ExprKind::Zfn)));
+        assert!(matches!(lookup("PZfnApp"), Some(ExprKind::ZfnApp { .. })));
+        assert!(matches!(lookup("PPiApp"), Some(ExprKind::PiApp { .. })));
+        assert!(matches!(lookup("PPiAdapter"), Some(ExprKind::PiAdapter { .. })));
+        assert!(matches!(lookup("PMotive"), Some(ExprKind::Motive { .. })));
+        assert!(matches!(lookup("PMatcher"), Some(ExprKind::Matcher { .. })));
+        assert!(matches!(lookup("PMatchArm"), Some(ExprKind::MatchArm { .. })));
+        assert!(matches!(
+            lookup("PStructCarrier"),
+            Some(ExprKind::StructCarrier { .. })
+        ));
+        assert!(matches!(lookup("PBlock"), Some(ExprKind::Block)));
+        assert!(matches!(
+            lookup("PInternalType"),
+            Some(ExprKind::InternalType)
+        ));
+
+        let local_attachments: Vec<(String, String, bool, bool)> = prog
+            .attachments
+            .iter()
+            .filter(|a| a.is_local)
+            .map(|a| {
+                (
+                    tcx.def_path_str(a.sig_def),
+                    tcx.def_path_str(a.fn_def),
+                    a.is_named_handle,
+                    a.iface_impl.is_some(),
+                )
+            })
+            .collect();
+        local_attachments
+    })
+    .expect("run_with_program returned None");
+
+    assert_eq!(
+        report.len(),
+        3,
+        "expected 3 local attachments (Sig-placed, Zfn-placed, root-placed), got {report:?}"
+    );
+    assert!(
+        report
+            .iter()
+            .any(|(sig, fn_p, named, has_iface)| sig.ends_with("LocalSig")
+                && fn_p.ends_with("LocalFn")
+                && !*named
+                && *has_iface),
+        "missing LocalFn as LocalSig attachment: {report:?}"
+    );
+    assert!(
+        report
+            .iter()
+            .any(|(sig, fn_p, named, has_iface)| sig.ends_with("NatOp")
+                && fn_p.ends_with("LocalFn")
+                && !*named
+                && *has_iface),
+        "missing LocalFn as NatOp attachment: {report:?}"
+    );
+    assert!(
+        report
+            .iter()
+            .any(|(sig, fn_p, named, has_iface)| sig.ends_with("NatOp")
+                && fn_p.ends_with("PlusOne")
+                && *named
+                && *has_iface),
+        "missing named PlusOne as NatOp attachment: {report:?}"
+    );
+}

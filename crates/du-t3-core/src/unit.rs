@@ -20,12 +20,12 @@ pub mod formation {
 
     /// The unit type former is an expression.
     impl Expr for AsType {
-        type Kind = Dtt::ExprKind::Zenum;
+        type __DttExprKind = Dtt::ExprKind::Zenum;
     }
 
     /// The unit type former is already in normal form.
     impl Eval for AsType {
-        type Out = Self;
+        type __DttEvalOut = Self;
     }
 
     /// The unit type is a type.
@@ -61,12 +61,12 @@ pub mod intro {
 
     /// `Tt` is an expression.
     impl Expr for Tt {
-        type Kind = Dtt::ExprKind::ZenumCtor;
+        type __DttExprKind = Dtt::ExprKind::ZenumCtor<AsType>;
     }
 
     /// `Tt` is already in normal form.
     impl Eval for Tt {
-        type Out = Self;
+        type __DttEvalOut = Self;
     }
 
     /// `Tt` infers the unit type.
