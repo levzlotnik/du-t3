@@ -5,17 +5,16 @@ mod carrier;
 mod match_;
 mod traits;
 
-use proc_macro2::TokenStream;
+use proc_macro2::{Ident, TokenStream};
 use quote::{quote, quote_spanned};
 
 use crate::analyze::{Oblig, dedup_obligs};
 use crate::convention::names;
-use crate::emit::meta::{meta_const, zfn_marker};
 use crate::emit::render::{
     angle, decls_with_lifetimes, impl_head, impl_head_spanned, life_names, life_phantoms,
     module_allow, phantom_tuple, where_ts,
 };
-use crate::ir::{CascadeBody, CascadeSpec, ChildMod};
+use crate::ir::{CascadeBody, CascadeSpec, ChildMod, HoleSpec};
 use crate::tokens::app;
 
 /// Emit one child helper module (`_match_k`, `_block_k`, or `_struct_k`).
@@ -36,7 +35,6 @@ pub fn emit_zfn(spec: &CascadeSpec, adapters: &TokenStream) -> TokenStream {
     let lint = module_allow();
     let scope_imports = traits::scope_imports(&spec.nesting, name);
     let use_items: Vec<TokenStream> = spec.uses.iter().map(|u| quote! { use #u; }).collect();
-    let meta = meta_const(span, &spec.meta);
 
     let lifetimes = &spec.telescope.lifetimes;
     let pairs = spec.telescope.as_pairs();
@@ -72,7 +70,6 @@ pub fn emit_zfn(spec: &CascadeSpec, adapters: &TokenStream) -> TokenStream {
         quote! { pub struct #app_id #generics (::core::marker::PhantomData<fn() -> #tuple>) #plain_where; }
     };
 
-    let marker = zfn_marker(span, &decl, &app_ref, &plain_where);
     let raw_ret = &spec.ret.raw_bound;
     let call_ret = &spec.ret.call_bound;
 
@@ -184,6 +181,7 @@ pub fn emit_zfn(spec: &CascadeSpec, adapters: &TokenStream) -> TokenStream {
     let call_where = where_ts(&dedup_obligs(call_preds));
 
     let child_mods: Vec<TokenStream> = spec.child_mods.iter().map(emit_child_mod).collect();
+    let holes_mod = emit_holes_mod(&spec.holes);
     let module_doc = format!(
         "The {name} clause-function: lowered into the Expr/Eval + CanCall ABI."
     );
@@ -196,8 +194,6 @@ pub fn emit_zfn(spec: &CascadeSpec, adapters: &TokenStream) -> TokenStream {
             #scope_imports
             #(#use_items)*
 
-            #meta
-
             #[doc = "Zero-generic term token for attaching this function to `decl zfn` signatures."]
             pub struct #as_term_id;
 
@@ -208,8 +204,6 @@ pub fn emit_zfn(spec: &CascadeSpec, adapters: &TokenStream) -> TokenStream {
 
             #[doc = "The unevaluated application expression."]
             #app_decl
-
-            #marker
 
             #[doc = "The application is an expression."]
             #head Dtt::Expr for #app_ref #plain_where {
@@ -240,7 +234,79 @@ pub fn emit_zfn(spec: &CascadeSpec, adapters: &TokenStream) -> TokenStream {
 
             #(#child_mods)*
 
+            #holes_mod
+
             #adapters
+        }
+    }
+}
+
+/// Emit `pub mod holes { ... }` when a `zfn` contains one or more `?name` holes.
+fn emit_holes_mod(holes: &[HoleSpec]) -> TokenStream {
+    if holes.is_empty() {
+        return TokenStream::new();
+    }
+    let holes_id = traits::abi_ident(names::HOLES_MOD);
+    let lint = module_allow();
+    let hole_mods: Vec<TokenStream> = holes.iter().map(emit_one_hole).collect();
+    quote! {
+        #[doc = "Named typed holes declared in this function."]
+        #[doc(hidden)]
+        #lint
+        pub mod #holes_id {
+            #(#hole_mods)*
+        }
+    }
+}
+
+/// Emit one `pub mod <name> { pub struct Hole<...>(...); impl Dtt::Expr ... }`
+/// hole carrier inside `pub mod holes`.
+fn emit_one_hole(hole: &HoleSpec) -> TokenStream {
+    let name = &hole.name;
+    let span = hole.span;
+    let hole_id = Ident::new(names::HOLE_STRUCT, span);
+    let lifetimes = &hole.captures.lifetimes;
+    let pairs = hole.captures.as_pairs();
+    let decl = decls_with_lifetimes(lifetimes, &pairs);
+    let head = impl_head_spanned(&decl, span);
+    let mut cap_names: Vec<TokenStream> = life_names(lifetimes);
+    cap_names.extend(hole.captures.params.iter().map(|p| {
+        let n = &p.name;
+        quote! { #n }
+    }));
+    let hole_app = app(quote! { #hole_id }, &cap_names);
+    let where_clause = where_ts(&hole.obligs);
+    let struct_def = if cap_names.is_empty() {
+        quote_spanned! { span => pub struct #hole_id #where_clause; }
+    } else {
+        let mut phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
+        phantoms.extend(hole.captures.params.iter().map(|p| {
+            let n = &p.name;
+            quote! { #n }
+        }));
+        let tuple = phantom_tuple(&phantoms);
+        quote_spanned! { span =>
+            pub struct #hole_id<#decl>(::core::marker::PhantomData<fn() -> #tuple>) #where_clause;
+        }
+    };
+    let doc = format!("Named typed hole `?{name}`.");
+    let fn_id = traits::abi_ident(names::FN_ALIAS);
+    let as_term_id = traits::abi_ident(names::AS_TERM);
+    quote_spanned! { span =>
+        #[doc = #doc]
+        pub mod #name {
+            #[allow(unused_imports)]
+            use super::super::*;
+            #[allow(unused_imports)]
+            use super::super as #fn_id;
+
+            #[doc = #doc]
+            #struct_def
+
+            #[doc = "The named typed hole is an expression."]
+            #head Dtt::Expr for #hole_app #where_clause {
+                type __DttExprKind = Dtt::ExprKind::Hole<super::super::#as_term_id>;
+            }
         }
     }
 }

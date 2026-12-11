@@ -22,15 +22,17 @@ pub mod names {
     /// Attachment adapter struct name (`pub struct Adapter`).
     pub const ADAPTER_STRUCT: &str = "Adapter";
 
-    /// Construct discovery marker kind for `zstruct` (`Dtt::IsDtt<...>`).
-    pub const KIND_ZSTRUCT: &str = "Zstruct";
-    /// Construct discovery marker kind for `decl zfn`.
-    pub const KIND_DECL_ZFN: &str = "DeclZfn";
-    /// Construct discovery marker kind for `zenum`.
-    pub const KIND_ZENUM: &str = "Zenum";
+    /// Expression kind tag for `zstruct` type formers (`Dtt::ExprKind::Zstruct`).
+    pub const EXPR_KIND_ZSTRUCT: &str = "Zstruct";
+    /// Expression kind tag for `decl zfn` Pi type formers (`Dtt::ExprKind::Pi`).
+    pub const EXPR_KIND_PI: &str = "Pi";
+    /// Expression kind tag for `zenum` type formers (`Dtt::ExprKind::Zenum`).
+    pub const EXPR_KIND_ZENUM: &str = "Zenum";
 
-    /// Hidden local metadata const emitted on lowered helper modules.
-    pub const DTT_META: &str = "__DTT_META";
+    /// Named typed holes container module (`pub mod holes`).
+    pub const HOLES_MOD: &str = "holes";
+    /// Named typed hole carrier struct (`pub struct Hole<...>`).
+    pub const HOLE_STRUCT: &str = "Hole";
 
     /// Public-to-name, sealed-to-implement gate trait.
     pub const GATE: &str = "Gate";

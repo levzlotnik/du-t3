@@ -219,7 +219,7 @@ fn dependent_codomain_attachments_multi_sig_and_type_conversion() {
         >();
         assert_defeq::<
             <AddThenDouble::_block_0::LocalCapture<Two, Three> as Dtt::Expr>::__DttExprKind,
-            Dtt::ExprKind::Block,
+            Dtt::ExprKind::Block<AddThenDouble::AsTerm>,
         >();
         assert_defeq::<
             <Add::_match_0::MatchAsType as Dtt::Expr>::__DttExprKind,
@@ -230,7 +230,7 @@ fn dependent_codomain_attachments_multi_sig_and_type_conversion() {
             Dtt::ExprKind::InternalType,
         >();
         assert_defeq::<
-            <Dtt::ExprKind::Hole as Dtt::Expr>::__DttExprKind,
+            <Dtt::ExprKind::Hole<Add::AsTerm> as Dtt::Expr>::__DttExprKind,
             Dtt::ExprKind::ZenumCtor<Dtt::ExprKind::AsType>,
         >();
     }

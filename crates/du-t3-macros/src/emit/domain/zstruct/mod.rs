@@ -73,7 +73,7 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
         &dom_str,
         dom.span(),
         "data carriers",
-        abi::KIND_ZSTRUCT,
+        abi::EXPR_KIND_ZSTRUCT,
         lifetimes,
         &params,
         &[],
@@ -110,8 +110,8 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
 
     let as_trait_items: Vec<TokenStream> = s.items.iter().map(items::struct_item_decl).collect();
     let as_trait_decl = quote_spanned! { dom.span() =>
-        #[doc = "The point judgement: gate, checking judgement, eliminator, normal-form evaluation, DTT term marker, and the items together."]
-        pub trait AsTrait #generics : formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::Eval + Dtt::IsDttTerm<Dtt::MetaKind::Zstruct> #user_where {
+        #[doc = "The point judgement: gate, checking judgement, eliminator, normal-form evaluation, and the items together."]
+        pub trait AsTrait #generics : formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::Eval #user_where {
             #(#as_trait_items)*
         }
     };

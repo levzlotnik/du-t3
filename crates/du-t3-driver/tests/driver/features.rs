@@ -209,9 +209,9 @@ du_t3::program! {
 }
 
 /// Associated `zfn`s lowered inside `impl Dom { ... }` are discovered and
-/// verified exactly like top-level ones: their `App` expression registers
-/// with `Dtt::IsDtt<Zfn>` wherever its module is nested, so Phase 2A/2B see
-/// the `Eval` arms, `_match_k::Matcher` impls, and recursive self-calls
+/// verified exactly like top-level ones: their `AsTerm` and `App` expressions
+/// register with `Dtt::Expr` wherever their module is nested, so Phase 2A/2B
+/// see the `Eval` arms, `_match_k::Matcher` impls, and recursive self-calls
 /// of `Dom::Name` under the receiver sugar `Self`.
 #[test]
 fn associated_zfns_in_impl_blocks_under_driver() {

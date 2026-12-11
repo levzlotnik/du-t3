@@ -84,9 +84,6 @@ pub fn emit_intro_mod(c: &DataConfig<'_>) -> TokenStream {
             #[doc = "The carrier passes the gate."]
             #data_head Gate for #data_app #user_where {}
 
-            #[doc = "The carrier is a canonical Zstruct term."]
-            #data_head Dtt::IsDttTerm<Dtt::MetaKind::Zstruct> for #data_app #user_where {}
-
             #[doc = "The carrier is an expression."]
             #data_head Dtt::Expr for #data_app #user_where {
                 type __DttExprKind = Dtt::ExprKind::ZstructData<#as_type>;

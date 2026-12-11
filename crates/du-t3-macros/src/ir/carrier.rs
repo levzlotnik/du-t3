@@ -27,8 +27,6 @@ pub struct BlockSpec {
     pub mod_name: Ident,
     /// Anchoring span.
     pub span: Span,
-    /// `__DTT_META` string.
-    pub meta: String,
     /// Captured ambient lifetimes and variables.
     pub captures: Telescope,
     /// The `let` bindings, in declaration order.
@@ -51,8 +49,6 @@ pub struct CarrierSpec {
     pub mod_name: Ident,
     /// Span of the struct literal.
     pub span: Span,
-    /// `__DTT_META` string.
-    pub meta: String,
     /// Record domain path (`Pair`, `Config`, `TPair`, ...).
     pub dom_path: TokenStream,
     /// Human-readable domain path string (for doc comments).

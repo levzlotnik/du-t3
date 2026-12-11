@@ -1,62 +1,33 @@
-//! Phase 1 collection: discover the kernel `DefId`s and walk every
-//! `du_t3_core::Dtt::IsDtt` registration to build [`super::Program`].
+//! Phase 1 unified collection: ONE pass over `tcx.all_impls(du_t3_core::Expr)`
+//! decodes every `Expr` into its deep-embedded [`ExprKind`] tree and populates
+//! every typed entity table and relational index of [`super::Program`].
 
-#![allow(dead_code)]
-
-mod attachments;
 mod domains;
 mod funcs;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rustc_hir::def::DefKind;
-use rustc_hir::def_id::DefId;
-use rustc_middle::ty::{TyCtxt, TyKind};
+use rustc_hir::def_id::{DefId, LocalDefId};
+use rustc_middle::ty::{self, Ty, TyCtxt, TyKind};
 
 use crate::compat;
 
 use super::Program;
-use super::types::{Domain, GateImpl, InferImpl, KernelDefs, ZfnDef};
+use super::expr_kind::{ExprKind, RawExprMap, decode_raw_expr};
+use super::ids::{
+    AttachmentId, BlockId, DeclZfnId, DomainId, HoleId, MatchId, MatchOwner, MatchScrut, ModuleId,
+    StructLitId, ZenumId, ZfnBody, ZfnId, ZfnTarget, ZstructId,
+};
+use super::types::{
+    AttachmentDef, BlockDef, DeclZfnDef, ExprEntry, GateImpl, HoleDef, InferImpl, KernelDefs,
+    MatchDef, StructLitDef, ZenumDef, ZfnDef, ZstructDef,
+};
 
-/// Parsed key-value fields from `pub const __DTT_META: &str = "k1=v1;k2=v2"`.
-#[derive(Default, Debug)]
-pub(super) struct MetaMap {
-    pairs: Vec<(String, String)>,
-}
-
-impl MetaMap {
-    /// Parse a semicolon-delimited `key=value` metadata string.
-    pub(super) fn parse(raw: &str) -> Self {
-        let mut pairs = Vec::new();
-        for part in raw.split(';') {
-            if let Some((k, v)) = part.split_once('=') {
-                pairs.push((k.trim().to_string(), v.trim().to_string()));
-            }
-        }
-        Self { pairs }
-    }
-
-    /// Look up `key` in the parsed metadata pairs.
-    pub(super) fn get(&self, key: &str) -> Option<&str> {
-        self.pairs
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
-    }
-}
-
-/// Eagerly build the entire DTT program from `tcx`.
+/// Eagerly collect the entire DTT program in one unified pass over
+/// `tcx.all_impls(du_t3_core::Expr)`.
 pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Program<'tcx>> {
     let kernel = discover_kernel(tcx)?;
-
-    let mut domains: HashMap<DefId, Domain> = HashMap::new();
-    let mut as_type_to_domain: HashMap<DefId, DefId> = HashMap::new();
-    let mut as_trait_to_domain: HashMap<DefId, DefId> = HashMap::new();
-    let mut gate_to_domain: HashMap<DefId, DefId> = HashMap::new();
-    let mut iface_to_domain: HashMap<DefId, DefId> = HashMap::new();
-    let mut ctor_to_domain: HashMap<DefId, (DefId, usize)> = HashMap::new();
-
-    let mut top_zfn_mods: Vec<DefId> = Vec::new();
 
     let mut infer_type_impls = Vec::new();
     let mut ctor_infer_map: HashMap<DefId, DefId> = HashMap::new();
@@ -75,91 +46,421 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
         });
     }
 
-    for impl_id in tcx.all_impls(kernel.is_dtt) {
+    let mut raw_exprs: RawExprMap<'tcx> = HashMap::new();
+    let mut deferred_match_exprs: Vec<(DefId, DefId, Ty<'tcx>)> = Vec::new();
+    for impl_id in tcx.all_impls(kernel.expr_trait) {
         let trait_ref = compat::impl_trait_ref(tcx, impl_id);
         let self_ty = trait_ref.self_ty();
-        let Some(kind_ty) = trait_ref.args.types().nth(1) else {
-            continue;
-        };
-        let TyKind::Adt(kind_adt, _) = kind_ty.kind() else {
-            continue;
-        };
         let TyKind::Adt(self_adt, _) = self_ty.kind() else {
             continue;
         };
-        let kind_did = kind_adt.did();
         let self_did = self_adt.did();
+        let parent_mod = tcx.parent(self_did);
+        if self_did.is_local()
+            && tcx
+                .opt_item_name(parent_mod)
+                .is_some_and(|n| n.as_str().starts_with("_match_"))
+        {
+            deferred_match_exprs.push((self_did, impl_id, self_ty));
+            continue;
+        }
+        let Some((_, kind_ty, _)) = compat::impl_assoc_type(tcx, impl_id, "__DttExprKind") else {
+            continue;
+        };
+        raw_exprs
+            .entry(self_did)
+            .or_insert((impl_id, self_ty, kind_ty));
+    }
 
-        if kind_did == kernel.kind_zenum {
-            if let Some(z) = domains::collect_zenum(tcx, &kernel, self_did, &ctor_infer_map) {
-                let mod_id = z.mod_id;
-                as_type_to_domain.insert(z.as_type, mod_id);
-                as_trait_to_domain.insert(z.as_trait, mod_id);
-                if let Some(g) = z.gate {
-                    gate_to_domain.insert(g, mod_id);
+    let mut exprs: HashMap<DefId, ExprEntry<'tcx>> = HashMap::with_capacity(raw_exprs.len());
+    let mut exprs_by_mod: HashMap<DefId, Vec<DefId>> = HashMap::new();
+    for (&def_id, &(impl_def_id, self_ty, kind_ty)) in &raw_exprs {
+        let Some(kind) = decode_raw_expr(tcx, &kernel, &raw_exprs, impl_def_id, self_ty, kind_ty)
+        else {
+            continue;
+        };
+        let mod_id = tcx.parent(def_id);
+        exprs_by_mod.entry(mod_id).or_default().push(def_id);
+        exprs.insert(
+            def_id,
+            ExprEntry {
+                def_id,
+                impl_def_id,
+                mod_id,
+                span: tcx.def_span(def_id),
+                kind,
+            },
+        );
+    }
+
+    let mut modules: HashMap<DefId, ModuleId> = HashMap::new();
+    let mut zenums: HashMap<ZenumId, ZenumDef> = HashMap::new();
+    let mut zstructs: HashMap<ZstructId, ZstructDef> = HashMap::new();
+    let mut decl_zfns: HashMap<DeclZfnId, DeclZfnDef> = HashMap::new();
+    let mut zfns: HashMap<ZfnId, ZfnDef> = HashMap::new();
+    let mut matches: HashMap<MatchId, MatchDef<'tcx>> = HashMap::new();
+    let mut blocks: HashMap<BlockId, BlockDef<'tcx>> = HashMap::new();
+    let mut struct_lits: HashMap<StructLitId, StructLitDef<'tcx>> = HashMap::new();
+    let mut attachments: HashMap<AttachmentId, AttachmentDef<'tcx>> = HashMap::new();
+    let mut holes: HashMap<HoleId, HoleDef> = HashMap::new();
+
+    let mut as_type_to_domain: HashMap<DefId, DomainId> = HashMap::new();
+    let mut as_trait_to_domain: HashMap<DefId, DomainId> = HashMap::new();
+    let mut gate_to_domain: HashMap<DefId, DomainId> = HashMap::new();
+    let mut iface_to_domain: HashMap<DefId, DomainId> = HashMap::new();
+    let mut ctor_to_zenum: HashMap<DefId, (ZenumId, usize)> = HashMap::new();
+
+    for entry in exprs.values() {
+        match &entry.kind {
+            ExprKind::Zenum(e) => {
+                if zenums.contains_key(&e.mod_id) {
+                    continue;
                 }
-                if let Some(s) = z.sealed {
-                    gate_to_domain.insert(s, mod_id);
+                if let Some(z) = domains::collect_zenum(tcx, e.mod_id, e.def_id, &ctor_infer_map) {
+                    let dom_id = DomainId::Zenum(z.id);
+                    modules.insert(z.id.0, ModuleId::Zenum(z.id));
+                    as_type_to_domain.insert(z.as_type, dom_id);
+                    as_trait_to_domain.insert(z.as_trait, dom_id);
+                    if let Some(g) = z.gate {
+                        gate_to_domain.insert(g, dom_id);
+                    }
+                    if let Some(s) = z.sealed {
+                        gate_to_domain.insert(s, dom_id);
+                    }
+                    for (idx, c) in z.ctors.iter().enumerate() {
+                        ctor_to_zenum.insert(c.def_id, (z.id, idx));
+                    }
+                    zenums.insert(z.id, z);
                 }
-                for (idx, c) in z.ctors.iter().enumerate() {
-                    ctor_to_domain.insert(c.def_id, (mod_id, idx));
-                }
-                domains.insert(mod_id, Domain::Zenum(z));
             }
-        } else if kind_did == kernel.kind_zstruct {
-            if let Some(s) = domains::collect_zstruct(tcx, self_did, &ctor_infer_map) {
-                let mod_id = s.mod_id;
-                as_type_to_domain.insert(s.as_type, mod_id);
-                as_trait_to_domain.insert(s.as_trait, mod_id);
-                if let Some(g) = s.gate {
-                    gate_to_domain.insert(g, mod_id);
+            ExprKind::Zstruct(e) => {
+                if zstructs.contains_key(&e.mod_id) {
+                    continue;
                 }
-                if let Some(se) = s.sealed {
-                    gate_to_domain.insert(se, mod_id);
+                if let Some(s) = domains::collect_zstruct(tcx, e.mod_id, e.def_id, &ctor_infer_map)
+                {
+                    let dom_id = DomainId::Zstruct(s.id);
+                    modules.insert(s.id.0, ModuleId::Zstruct(s.id));
+                    as_type_to_domain.insert(s.as_type, dom_id);
+                    as_trait_to_domain.insert(s.as_trait, dom_id);
+                    if let Some(g) = s.gate {
+                        gate_to_domain.insert(g, dom_id);
+                    }
+                    if let Some(se) = s.sealed {
+                        gate_to_domain.insert(se, dom_id);
+                    }
+                    iface_to_domain.insert(s.iface, dom_id);
+                    zstructs.insert(s.id, s);
                 }
-                iface_to_domain.insert(s.iface, mod_id);
-                ctor_to_domain.insert(s.data, (mod_id, 0));
-                domains.insert(mod_id, Domain::Zstruct(s));
             }
-        } else if kind_did == kernel.kind_decl_zfn {
-            if let Some(d) = domains::collect_decl_zfn(tcx, self_did) {
-                let mod_id = d.mod_id;
-                as_type_to_domain.insert(d.as_type, mod_id);
-                as_trait_to_domain.insert(d.as_trait, mod_id);
-                if let Some(g) = d.gate {
-                    gate_to_domain.insert(g, mod_id);
+            ExprKind::Pi(e) => {
+                if decl_zfns.contains_key(&e.mod_id) {
+                    continue;
                 }
-                if let Some(se) = d.sealed {
-                    gate_to_domain.insert(se, mod_id);
+                if let Some(d) = domains::collect_decl_zfn(tcx, e.mod_id, e.def_id) {
+                    let dom_id = DomainId::DeclZfn(d.id);
+                    modules.insert(d.id.0, ModuleId::DeclZfn(d.id));
+                    as_type_to_domain.insert(d.as_type, dom_id);
+                    as_trait_to_domain.insert(d.as_trait, dom_id);
+                    if let Some(g) = d.gate {
+                        gate_to_domain.insert(g, dom_id);
+                    }
+                    if let Some(se) = d.sealed {
+                        gate_to_domain.insert(se, dom_id);
+                    }
+                    iface_to_domain.insert(d.iface, dom_id);
+                    decl_zfns.insert(d.id, d);
                 }
-                iface_to_domain.insert(d.iface, mod_id);
-                domains.insert(mod_id, Domain::DeclZfn(d));
             }
-        } else if kind_did == kernel.kind_zfn {
-            let fn_mod = tcx.parent(self_did);
-            if tcx.def_kind(fn_mod) == DefKind::Mod {
-                top_zfn_mods.push(fn_mod);
+            ExprKind::Zfn(e) => {
+                if let ZfnTarget::Standalone(zfn_id) = e.target {
+                    if zfns.contains_key(&zfn_id) {
+                        continue;
+                    }
+                    let zfn = funcs::collect_zfn(tcx, &kernel, zfn_id, e.def_id);
+                    modules.insert(zfn_id.0, ModuleId::Zfn(zfn_id));
+                    zfns.insert(zfn_id, zfn);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut iface_impls_by_pair: HashMap<(DeclZfnId, DefId), DefId> = HashMap::new();
+    for sig in decl_zfns.values() {
+        for impl_id in tcx.all_impls(sig.iface) {
+            let tr = compat::impl_trait_ref(tcx, impl_id);
+            if let TyKind::Adt(target_adt, _) = tr.self_ty().kind() {
+                iface_impls_by_pair
+                    .entry((sig.id, target_adt.did()))
+                    .or_insert(impl_id);
             }
         }
     }
 
-    let mut functions: HashMap<DefId, ZfnDef<'tcx>> = HashMap::new();
-    let mut local_fn_order: Vec<DefId> = Vec::new();
+    let mut matcher_candidates: Vec<(MatchId, DefId, DomainId)> = Vec::new();
+    let mut struct_lit_candidates: Vec<(StructLitId, ZstructId)> = Vec::new();
 
-    top_zfn_mods.sort_by_key(|did| (did.is_local(), tcx.def_span(*did).lo()));
-    top_zfn_mods.dedup();
+    let mut match_mod_ill_formed: HashMap<DefId, Option<DomainId>> = HashMap::new();
+    for &(self_did, _, _) in &deferred_match_exprs {
+        let match_mod = tcx.parent(self_did);
+        if match_mod_ill_formed.contains_key(&match_mod) {
+            continue;
+        }
+        let dom_if_missing_atb =
+            detect_missing_atb_match_dom(tcx, match_mod, &zenums);
+        match_mod_ill_formed.insert(match_mod, dom_if_missing_atb);
+    }
 
-    for fn_mod in top_zfn_mods {
-        funcs::collect_zfn_tree(
-            tcx,
-            &kernel,
-            fn_mod,
-            None,
-            fn_mod,
-            &iface_to_domain,
-            &mut functions,
-            &mut local_fn_order,
+    let mut deferred_well_formed: Vec<(DefId, DefId, Ty<'tcx>, Ty<'tcx>)> = Vec::new();
+    for (self_did, impl_id, self_ty) in deferred_match_exprs {
+        let match_mod = tcx.parent(self_did);
+        if let Some(Some(dom_id)) = match_mod_ill_formed.get(&match_mod) {
+            if tcx.item_name(self_did).as_str() == "Matcher" {
+                let mid = MatchId(match_mod);
+                modules.insert(match_mod, ModuleId::Match(mid));
+                matcher_candidates.push((mid, self_did, *dom_id));
+            }
+            continue;
+        }
+        let Some((_, kind_ty, _)) = compat::impl_assoc_type(tcx, impl_id, "__DttExprKind") else {
+            continue;
+        };
+        raw_exprs
+            .entry(self_did)
+            .or_insert((impl_id, self_ty, kind_ty));
+        deferred_well_formed.push((self_did, impl_id, self_ty, kind_ty));
+    }
+
+    for (def_id, impl_def_id, self_ty, kind_ty) in deferred_well_formed {
+        let Some(kind) = decode_raw_expr(tcx, &kernel, &raw_exprs, impl_def_id, self_ty, kind_ty)
+        else {
+            continue;
+        };
+        let mod_id = tcx.parent(def_id);
+        exprs_by_mod.entry(mod_id).or_default().push(def_id);
+        exprs.insert(
+            def_id,
+            ExprEntry {
+                def_id,
+                impl_def_id,
+                mod_id,
+                span: tcx.def_span(def_id),
+                kind,
+            },
         );
+    }
+
+    for entry in exprs.values() {
+        match &entry.kind {
+            ExprKind::Block(b) if b.def_id.is_local() => {
+                let Some(owner_fn) = b.owner.target.as_zfn() else {
+                    continue;
+                };
+                let block_mod = tcx.parent(b.def_id);
+                let bid = BlockId(block_mod);
+                if blocks.contains_key(&bid) {
+                    continue;
+                }
+                if let Some(blk) = funcs::collect_block(tcx, bid, owner_fn) {
+                    modules.insert(block_mod, ModuleId::Block(bid));
+                    blocks.insert(bid, blk);
+                }
+            }
+            ExprKind::StructCarrier(sc) if sc.def_id.is_local() => {
+                let sl_mod = tcx.parent(sc.def_id);
+                let sid = StructLitId(sl_mod);
+                modules.insert(sl_mod, ModuleId::StructLit(sid));
+                struct_lit_candidates.push((sid, sc.of.mod_id));
+            }
+            ExprKind::Matcher(m)
+                if m.def_id.is_local() && tcx.item_name(m.def_id).as_str() == "Matcher" =>
+            {
+                let match_mod = tcx.parent(m.def_id);
+                let mid = MatchId(match_mod);
+                modules.insert(match_mod, ModuleId::Match(mid));
+                matcher_candidates.push((mid, m.def_id, m.dom().domain_id()));
+            }
+            ExprKind::Hole(h) => {
+                let Some(owner_fn) = h.owner.target.as_zfn() else {
+                    continue;
+                };
+                let hole_mod = tcx.parent(h.def_id);
+                let hid = HoleId(hole_mod);
+                if holes.contains_key(&hid) {
+                    continue;
+                }
+                modules.insert(hole_mod, ModuleId::Hole(hid));
+                holes.insert(
+                    hid,
+                    HoleDef {
+                        id: hid,
+                        hole_struct: h.def_id,
+                        name: h.name,
+                        owner_fn,
+                        span: tcx.def_span(h.def_id),
+                        is_local: h.def_id.is_local(),
+                    },
+                );
+            }
+            ExprKind::PiAdapter(pa) => {
+                let pi_mod = tcx.parent(pa.def_id);
+                let aid = AttachmentId(pi_mod);
+                if attachments.contains_key(&aid) {
+                    continue;
+                }
+                let iface_impl = iface_impls_by_pair
+                    .get(&(pa.sig.mod_id, pa.fn_term.def_id))
+                    .copied();
+                modules.insert(pi_mod, ModuleId::Attachment(aid));
+                attachments.insert(
+                    aid,
+                    AttachmentDef {
+                        id: aid,
+                        sig_id: pa.sig.mod_id,
+                        target: pa.fn_term.target,
+                        adapter_def: pa.def_id,
+                        iface_impl,
+                        is_local: entry.impl_def_id.is_local(),
+                        span: tcx.def_span(entry.impl_def_id),
+                        sig_ty: pa.sig.ty,
+                        fn_term_ty: pa.fn_term.ty,
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+
+    for (sid, target_dom) in struct_lit_candidates {
+        if struct_lits.contains_key(&sid) {
+            continue;
+        }
+        let Some(owner_fn) = enclosing_zfn(tcx, sid.0, &zfns) else {
+            continue;
+        };
+        if let Some(sl) = funcs::collect_struct_lit(tcx, &kernel, sid, owner_fn, target_dom) {
+            struct_lits.insert(sid, sl);
+        }
+    }
+
+    for (mid, matcher_struct, scrut_dom) in matcher_candidates {
+        if matches.contains_key(&mid) {
+            continue;
+        }
+        let Some(root_fn) = enclosing_zfn(tcx, mid.0, &zfns) else {
+            continue;
+        };
+        let owner = match_owner_of(tcx, mid.0, &modules, root_fn);
+        if let Some(m) =
+            funcs::collect_match(tcx, &kernel, mid, matcher_struct, root_fn, owner, scrut_dom)
+        {
+            matches.insert(mid, m);
+        }
+    }
+
+    let mut top_match_pairs: Vec<(ZfnId, MatchId)> = Vec::new();
+    for zfn in zfns.values() {
+        if let Some(mid) = funcs::detect_top_match(tcx, &kernel, zfn, &matches) {
+            top_match_pairs.push((zfn.id, mid));
+        }
+    }
+    for (zfn_id, mid) in top_match_pairs {
+        if let Some(zfn) = zfns.get_mut(&zfn_id) {
+            let eval_impl = match zfn.body {
+                ZfnBody::Direct { eval_impl, .. } | ZfnBody::Match { eval_impl, .. } => eval_impl,
+            };
+            zfn.body = ZfnBody::Match {
+                eval_impl,
+                match_id: mid,
+            };
+        }
+        if let Some(m) = matches.get_mut(&mid) {
+            m.is_top_match = true;
+        }
+    }
+
+    let mut local_zfns: Vec<ZfnId> = zfns
+        .values()
+        .filter(|z| z.is_local)
+        .map(|z| z.id)
+        .collect();
+    local_zfns.sort_by_key(|id| def_sort_key(tcx, id.0));
+
+    let mut local_matches: Vec<MatchId> = matches
+        .values()
+        .filter(|m| m.is_local)
+        .map(|m| m.id)
+        .collect();
+    local_matches.sort_by_key(|id| def_sort_key(tcx, id.0));
+
+    let mut local_blocks: Vec<BlockId> = blocks.keys().copied().collect();
+    local_blocks.sort_by_key(|id| def_sort_key(tcx, id.0));
+
+    let mut local_struct_lits: Vec<StructLitId> = struct_lits.keys().copied().collect();
+    local_struct_lits.sort_by_key(|id| def_sort_key(tcx, id.0));
+
+    let mut local_holes: Vec<HoleId> = holes
+        .values()
+        .filter(|h| h.is_local)
+        .map(|h| h.id)
+        .collect();
+    local_holes.sort_by_key(|id| {
+        let h = &holes[id];
+        (h.span.lo(), h.hole_struct.krate.as_u32(), h.hole_struct.index.as_u32())
+    });
+
+    for &mid in &local_matches {
+        let root = matches[&mid].root_fn;
+        if let Some(zfn) = zfns.get_mut(&root) {
+            zfn.matches.push(mid);
+        }
+    }
+    for &bid in &local_blocks {
+        let root = blocks[&bid].owner_fn;
+        if let Some(zfn) = zfns.get_mut(&root) {
+            zfn.blocks.push(bid);
+        }
+    }
+    for &sid in &local_struct_lits {
+        let root = struct_lits[&sid].owner_fn;
+        if let Some(zfn) = zfns.get_mut(&root) {
+            zfn.struct_lits.push(sid);
+        }
+    }
+    for &hid in &local_holes {
+        let root = holes[&hid].owner_fn;
+        if let Some(zfn) = zfns.get_mut(&root) {
+            zfn.holes.push(hid);
+        }
+    }
+
+    populate_expr_scrutinees(tcx, &zfns, &mut matches, &blocks, &struct_lits);
+
+    let mut holes_by_name: BTreeMap<String, Vec<HoleId>> = BTreeMap::new();
+    for &hid in &local_holes {
+        let name = holes[&hid].name.as_str().to_string();
+        holes_by_name.entry(name).or_default().push(hid);
+    }
+
+    let mut att_ids: Vec<AttachmentId> = attachments.keys().copied().collect();
+    att_ids.sort_by_key(|id| {
+        let a = &attachments[id];
+        (
+            a.is_local,
+            a.span.lo(),
+            a.adapter_def.krate.as_u32(),
+            a.adapter_def.index.as_u32(),
+        )
+    });
+    let mut attachments_by_sig: HashMap<DeclZfnId, Vec<AttachmentId>> = HashMap::new();
+    let mut attachments_by_zfn: HashMap<ZfnId, Vec<AttachmentId>> = HashMap::new();
+    for aid in att_ids {
+        let a = &attachments[&aid];
+        attachments_by_sig.entry(a.sig_id).or_default().push(aid);
+        if let ZfnTarget::Standalone(zid) = a.target {
+            attachments_by_zfn.entry(zid).or_default().push(aid);
+        }
     }
 
     let mut local_gate_impls = Vec::new();
@@ -182,28 +483,196 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
         }
     }
 
-    let attachments =
-        attachments::collect_attachments(tcx, &kernel, &domains, &as_type_to_domain);
-
     Some(Program {
         kernel,
-        domains,
+        exprs,
+        exprs_by_mod,
+        modules,
+        zenums,
+        zstructs,
+        decl_zfns,
+        zfns,
+        matches,
+        blocks,
+        struct_lits,
+        attachments,
+        holes,
+        local_zfns,
+        local_matches,
+        local_blocks,
+        local_struct_lits,
+        local_holes,
+        holes_by_name,
+        attachments_by_sig,
+        attachments_by_zfn,
         as_type_to_domain,
         as_trait_to_domain,
         gate_to_domain,
         iface_to_domain,
-        ctor_to_domain,
-        functions,
-        local_fn_order,
+        ctor_to_zenum,
         infer_type_impls,
         local_gate_impls,
-        attachments,
     })
 }
 
-/// Locate the kernel crate and all fixed kernel/meta `DefId`s. The kernel
-/// lives in `du_t3_core`; the `du_t3` facade re-exports every kernel item, so
-/// it serves as a fallback for compilations that link only the facade.
+/// Check if a local `_match_k` module is matching an indexed `zenum` without
+/// binding all required ATB indices (in which case its `Motive`/`Matcher`
+/// `__DttExprKind` omits index args on `Dom::AsType` and calling `type_of` on
+/// `__DttExprKind` would trigger an incidental `E0107` before Phase 2A runs).
+/// Returns `Some(DomainId)` when an ATB index is missing, `None` otherwise.
+fn detect_missing_atb_match_dom(
+    tcx: TyCtxt<'_>,
+    match_mod: DefId,
+    zenums: &HashMap<ZenumId, ZenumDef>,
+) -> Option<DomainId> {
+    let local_mod = match_mod.as_local()?;
+    let mut matcher_dom: Option<ZenumId> = None;
+    let mut motive_atbs: Vec<rustc_span::Symbol> = Vec::new();
+
+    for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
+        if !tcx.impl_is_of_trait(impl_local) {
+            continue;
+        }
+        let trait_ref = compat::impl_trait_ref(tcx, impl_local.to_def_id());
+        let tr_name = tcx.item_name(trait_ref.def_id);
+        if tr_name.as_str() == "Matcher" {
+            let dom_mod = tcx.parent(tcx.parent(trait_ref.def_id));
+            let zid = ZenumId(dom_mod);
+            if zenums.contains_key(&zid) {
+                matcher_dom = Some(zid);
+            }
+        } else if tr_name.as_str() == "Motive" {
+            for (name, _, kind) in compat::assoc_items(tcx, impl_local.to_def_id()) {
+                if matches!(kind, ty::AssocKind::Type { .. }) && name.as_str() != "At" {
+                    motive_atbs.push(name);
+                }
+            }
+        }
+    }
+
+    let zid = matcher_dom?;
+    let z = zenums.get(&zid)?;
+    if z.indices.is_empty() {
+        return None;
+    }
+    if z.indices.iter().any(|idx| !motive_atbs.contains(idx)) {
+        Some(DomainId::Zenum(zid))
+    } else {
+        None
+    }
+}
+
+/// Deterministic sort key for local DTT modules.
+fn def_sort_key(tcx: TyCtxt<'_>, def_id: DefId) -> (rustc_span::BytePos, u32, u32) {
+    (
+        tcx.def_span(def_id).lo(),
+        def_id.krate.as_u32(),
+        def_id.index.as_u32(),
+    )
+}
+
+/// Walk `tcx.parent` upward from a nested helper module to its enclosing
+/// standalone [`ZfnId`].
+fn enclosing_zfn(
+    tcx: TyCtxt<'_>,
+    mut cur: DefId,
+    zfns: &HashMap<ZfnId, ZfnDef>,
+) -> Option<ZfnId> {
+    loop {
+        let parent = tcx.opt_parent(cur)?;
+        let candidate = ZfnId(parent);
+        if zfns.contains_key(&candidate) {
+            return Some(candidate);
+        }
+        cur = parent;
+    }
+}
+
+/// Resolve the immediate [`MatchOwner`] of a `_match_k` module.
+fn match_owner_of(
+    tcx: TyCtxt<'_>,
+    match_mod: DefId,
+    modules: &HashMap<DefId, ModuleId>,
+    root_fn: ZfnId,
+) -> MatchOwner {
+    let parent = tcx.parent(match_mod);
+    match modules.get(&parent).copied() {
+        Some(ModuleId::Zfn(id)) => MatchOwner::Zfn(id),
+        Some(ModuleId::Match(id)) => MatchOwner::Match(id),
+        Some(ModuleId::Block(id)) => MatchOwner::Block(id),
+        Some(ModuleId::StructLit(id)) => MatchOwner::StructLit(id),
+        _ => MatchOwner::Zfn(root_fn),
+    }
+}
+
+/// Populate `MatchScrut::Expr { scrut_ty }` for expression-scrutinee matches by
+/// scanning the enclosing `zfn` tree's impl `where`-clauses for
+/// `<Scrut as HasElim>::Elim<_match_k::Matcher<...>>`.
+fn populate_expr_scrutinees<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    zfns: &HashMap<ZfnId, ZfnDef>,
+    matches: &mut HashMap<MatchId, MatchDef<'tcx>>,
+    blocks: &HashMap<BlockId, BlockDef<'tcx>>,
+    struct_lits: &HashMap<StructLitId, StructLitDef<'tcx>>,
+) {
+    let mut found: HashMap<MatchId, Ty<'tcx>> = HashMap::new();
+    for zfn in zfns.values() {
+        if !zfn.is_local {
+            continue;
+        }
+        let mut impls: Vec<LocalDefId> = Vec::new();
+        match zfn.body {
+            ZfnBody::Direct { eval_impl, .. } | ZfnBody::Match { eval_impl, .. } => {
+                if let Some(im) = eval_impl {
+                    impls.push(im);
+                }
+            }
+        }
+        for &mid in &zfn.matches {
+            if let Some(m) = matches.get(&mid) {
+                for arm in &m.arms {
+                    if let Some(im) = arm.eval_impl {
+                        impls.push(im);
+                    }
+                }
+            }
+        }
+        for &bid in &zfn.blocks {
+            if let Some(b) = blocks.get(&bid) {
+                impls.push(b.impl_def_id);
+            }
+        }
+        for &sid in &zfn.struct_lits {
+            if let Some(s) = struct_lits.get(&sid) {
+                impls.push(s.impl_def_id);
+            }
+        }
+        for impl_local in impls {
+            for (clause, _) in compat::explicit_predicates_of(tcx, impl_local.to_def_id()) {
+                let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() else {
+                    continue;
+                };
+                if let Some((match_mod, scrut_ty)) = funcs::extract_elim_matcher(tcx, tp.self_ty())
+                {
+                    found.entry(MatchId(match_mod)).or_insert(scrut_ty);
+                }
+            }
+        }
+    }
+    for (mid, scrut_ty) in found {
+        if let Some(m) = matches.get_mut(&mid) {
+            if let MatchScrut::Expr {
+                scrut_ty: slot_ty, ..
+            } = &mut m.scrut
+            {
+                *slot_ty = Some(scrut_ty);
+            }
+        }
+    }
+}
+
+/// Locate the kernel crate (`du_t3_core`, or `du_t3` fallback) and all fixed
+/// judgement and `Dtt::ExprKind` `DefId`s.
 fn discover_kernel(tcx: TyCtxt<'_>) -> Option<KernelDefs> {
     let kernel_crate =
         compat::find_crate(tcx, "du_t3_core").or_else(|| compat::find_crate(tcx, "du_t3"))?;
@@ -224,36 +693,9 @@ fn discover_kernel(tcx: TyCtxt<'_>) -> Option<KernelDefs> {
     let infer_type = compat::find_child(tcx, root, "InferType")?.0;
     let type_check = compat::find_child(tcx, root, "TypeCheck")?.0;
 
-    let meta_mod = compat::find_child_mod(tcx, root, "Dtt")?;
-    let is_dtt = compat::find_child(tcx, meta_mod, "IsDtt")?.0;
-    let is_dtt_term = compat::find_child(tcx, meta_mod, "IsDttTerm")?.0;
-
-    let meta_kind_mod = compat::find_child_mod(tcx, meta_mod, "MetaKind")?;
-    let mk_intro = compat::find_child_mod(tcx, meta_kind_mod, "intro")?;
-    let kind_zenum = compat::find_child(tcx, mk_intro, "Zenum")?.0;
-    let kind_zstruct = compat::find_child(tcx, mk_intro, "Zstruct")?.0;
-    let kind_decl_zfn = compat::find_child(tcx, mk_intro, "DeclZfn")?.0;
-    let kind_zfn = compat::find_child(tcx, mk_intro, "Zfn")?.0;
-
-    let expr_kind_mod = compat::find_child_mod(tcx, meta_mod, "ExprKind")?;
+    let dtt_mod = compat::find_child_mod(tcx, root, "Dtt")?;
+    let expr_kind_mod = compat::find_child_mod(tcx, dtt_mod, "ExprKind")?;
     let ek_intro = compat::find_child_mod(tcx, expr_kind_mod, "intro")?;
-    let expr_kind_zenum = compat::find_child(tcx, ek_intro, "Zenum")?.0;
-    let expr_kind_zenum_ctor = compat::find_child(tcx, ek_intro, "ZenumCtor")?.0;
-    let expr_kind_zstruct = compat::find_child(tcx, ek_intro, "Zstruct")?.0;
-    let expr_kind_zstruct_data = compat::find_child(tcx, ek_intro, "ZstructData")?.0;
-    let expr_kind_pi = compat::find_child(tcx, ek_intro, "Pi")?.0;
-    let expr_kind_pi_lambda = compat::find_child(tcx, ek_intro, "PiLambda")?.0;
-    let expr_kind_zfn = compat::find_child(tcx, ek_intro, "Zfn")?.0;
-    let expr_kind_zfn_app = compat::find_child(tcx, ek_intro, "ZfnApp")?.0;
-    let expr_kind_pi_app = compat::find_child(tcx, ek_intro, "PiApp")?.0;
-    let expr_kind_pi_adapter = compat::find_child(tcx, ek_intro, "PiAdapter")?.0;
-    let expr_kind_motive = compat::find_child(tcx, ek_intro, "Motive")?.0;
-    let expr_kind_matcher = compat::find_child(tcx, ek_intro, "Matcher")?.0;
-    let expr_kind_match_arm = compat::find_child(tcx, ek_intro, "MatchArm")?.0;
-    let expr_kind_struct_carrier = compat::find_child(tcx, ek_intro, "StructCarrier")?.0;
-    let expr_kind_block = compat::find_child(tcx, ek_intro, "Block")?.0;
-    let expr_kind_internal_type = compat::find_child(tcx, ek_intro, "InternalType")?.0;
-    let expr_kind_hole = compat::find_child(tcx, ek_intro, "Hole")?.0;
 
     Some(KernelDefs {
         kernel_crate,
@@ -265,28 +707,22 @@ fn discover_kernel(tcx: TyCtxt<'_>) -> Option<KernelDefs> {
         type_trait,
         infer_type,
         type_check,
-        is_dtt,
-        is_dtt_term,
-        kind_zenum,
-        kind_zstruct,
-        kind_decl_zfn,
-        kind_zfn,
-        expr_kind_zenum,
-        expr_kind_zenum_ctor,
-        expr_kind_zstruct,
-        expr_kind_zstruct_data,
-        expr_kind_pi,
-        expr_kind_pi_lambda,
-        expr_kind_zfn,
-        expr_kind_zfn_app,
-        expr_kind_pi_app,
-        expr_kind_pi_adapter,
-        expr_kind_motive,
-        expr_kind_matcher,
-        expr_kind_match_arm,
-        expr_kind_struct_carrier,
-        expr_kind_block,
-        expr_kind_internal_type,
-        expr_kind_hole,
+        expr_kind_zenum: compat::find_child(tcx, ek_intro, "Zenum")?.0,
+        expr_kind_zenum_ctor: compat::find_child(tcx, ek_intro, "ZenumCtor")?.0,
+        expr_kind_zstruct: compat::find_child(tcx, ek_intro, "Zstruct")?.0,
+        expr_kind_zstruct_data: compat::find_child(tcx, ek_intro, "ZstructData")?.0,
+        expr_kind_pi: compat::find_child(tcx, ek_intro, "Pi")?.0,
+        expr_kind_pi_lambda: compat::find_child(tcx, ek_intro, "PiLambda")?.0,
+        expr_kind_zfn: compat::find_child(tcx, ek_intro, "Zfn")?.0,
+        expr_kind_zfn_app: compat::find_child(tcx, ek_intro, "ZfnApp")?.0,
+        expr_kind_pi_app: compat::find_child(tcx, ek_intro, "PiApp")?.0,
+        expr_kind_pi_adapter: compat::find_child(tcx, ek_intro, "PiAdapter")?.0,
+        expr_kind_motive: compat::find_child(tcx, ek_intro, "Motive")?.0,
+        expr_kind_matcher: compat::find_child(tcx, ek_intro, "Matcher")?.0,
+        expr_kind_match_arm: compat::find_child(tcx, ek_intro, "MatchArm")?.0,
+        expr_kind_struct_carrier: compat::find_child(tcx, ek_intro, "StructCarrier")?.0,
+        expr_kind_block: compat::find_child(tcx, ek_intro, "Block")?.0,
+        expr_kind_internal_type: compat::find_child(tcx, ek_intro, "InternalType")?.0,
+        expr_kind_hole: compat::find_child(tcx, ek_intro, "Hole")?.0,
     })
 }

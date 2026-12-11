@@ -14,7 +14,6 @@ use crate::analyze::{
 };
 use crate::convention::names;
 use crate::diagnostics::Error;
-use crate::emit::meta::{expr_match_meta, nested_match_meta};
 use crate::emit::render::life_names;
 use crate::ir::{
     ArmBody, ArmSpec, ChildMod, MatchCaptureSpec, ScrutAtbCheck, Telescope, TypeParam,
@@ -22,6 +21,7 @@ use crate::ir::{
 use crate::lower::LowerCtx;
 use crate::lower::body::{LoweredExpr, lower_body};
 use crate::lower::carrier::rewrite_inline_struct_lits;
+use crate::lower::holes::{body_contains_hole, rewrite_holes};
 use crate::lower::precond::{extract_ret_spec, input_preds, named_self_map, selfify_param_bounds};
 use crate::syntax::{Body, LifetimeParam, Match};
 use crate::tokens::{
@@ -50,25 +50,13 @@ pub(crate) fn lower_top_match(
     enclosing_sig_obligs: &[Oblig],
     user_obligs: &[Oblig],
     ctx: &mut LowerCtx<'_>,
-) -> Result<(MatchCaptureSpec, MatchDelegation, Vec<String>), Error> {
+) -> Result<(MatchCaptureSpec, MatchDelegation), Error> {
     let (_, mod_name) = ctx.next_match();
     let resolved = resolve_scrut(m, tel_pairs)?;
-    let atb_names: Vec<String> = resolved
-        .parsed
-        .atbs
-        .iter()
-        .map(|a| a.name.to_string())
-        .collect();
     let scrut_id = single_ident(&m.scrut).expect("checked param match");
-    let slot = tel_pairs
-        .iter()
-        .position(|(n, _)| *n == scrut_id)
-        .expect("checked param match");
-    let meta = nested_match_meta(&scrut_id.to_string(), slot, &atb_names);
 
-    let (spec, delegation) = lower_match_core(
+    lower_match_core(
         mod_name,
-        meta,
         m,
         &resolved.parsed,
         lifetimes,
@@ -82,8 +70,7 @@ pub(crate) fn lower_top_match(
         enclosing_sig_obligs,
         user_obligs,
         ctx,
-    )?;
-    Ok((spec, delegation, atb_names))
+    )
 }
 
 /// Lower a nested variable `match` or an expression-scrutinee `match` into a
@@ -100,55 +87,54 @@ pub(crate) fn lower_nested_match(
     let resolved = resolve_scrut(inner, ambient)?;
     let scrut_ty = &resolved.ty;
     let st = &resolved.parsed;
-    let atb_names: Vec<String> = st.atbs.iter().map(|a| a.name.to_string()).collect();
+    let has_hole = body_contains_hole(&Body::Match(inner.clone()));
 
     let ambient_ident =
         single_ident(&inner.scrut).filter(|id| ambient.iter().any(|(n, _)| n == id));
 
-    let (full_telescope, scrut_param, scrut_expr, scrut_obligs, is_var, meta) = match ambient_ident
-    {
+    let (full_telescope, scrut_param, scrut_expr, scrut_obligs, is_var) = match ambient_ident {
         Some(scrut_id) => {
-            let mut scan = scan_match(inner, scrut_ty);
-            scan.extend(ret_bound.clone());
-            scan.extend(quote! { #scrut_id });
-            let telescope = capture_closure(&scan, ambient);
-            let scrut_slot = telescope
-                .iter()
-                .position(|(n, _)| n == &scrut_id)
-                .ok_or_else(|| {
-                    Error::new(
-                        inner.span,
-                        "du_t3::program!: match scrutinee identifier not in scope",
-                    )
-                })?;
-            let meta = nested_match_meta(&scrut_id.to_string(), scrut_slot, &atb_names);
+            let telescope = if has_hole {
+                ambient.to_vec()
+            } else {
+                let mut scan = scan_match(inner, scrut_ty);
+                scan.extend(ret_bound.clone());
+                scan.extend(quote! { #scrut_id });
+                capture_closure(&scan, ambient)
+            };
+            if !telescope.iter().any(|(n, _)| n == &scrut_id) {
+                return Err(Error::new(
+                    inner.span,
+                    "du_t3::program!: match scrutinee identifier not in scope",
+                ));
+            }
             (
                 telescope,
                 scrut_id.clone(),
                 quote! { #scrut_id },
                 Vec::new(),
                 true,
-                meta,
             )
         }
         None => {
             let scrut_lowered =
                 rewrite_inline_struct_lits(&inner.scrut, lifetimes, ambient, ctx)?;
-            let scrut = scrut_lowered.expr;
+            let scrut = rewrite_holes(&scrut_lowered.expr, lifetimes, ambient, ctx)?;
             let mut obligs = scrut_lowered.obligs;
             obligs.extend(ctx.recursion.instantiate(&scrut));
             obligs.extend(collect_calls(&scrut, ambient));
 
-            let mut scan = scan_match_arms_and_ty(inner, scrut_ty);
-            scan.extend(ret_bound.clone());
-            let mut telescope = capture_closure(&scan, ambient);
+            let mut telescope = if has_hole {
+                ambient.to_vec()
+            } else {
+                let mut scan = scan_match_arms_and_ty(inner, scrut_ty);
+                scan.extend(ret_bound.clone());
+                capture_closure(&scan, ambient)
+            };
             let scrut_param = Ident::new("__Scrut", inner.span);
-            let scrut_slot = telescope.len();
             let stripped_ty = strip_scrut_atb_bounds(st);
             telescope.push((scrut_param.clone(), stripped_ty));
-            let scrut_str = scrut.to_string().replace(['\n', ';'], " ");
-            let meta = expr_match_meta(&scrut_str, scrut_slot, &atb_names);
-            (telescope, scrut_param, scrut, obligs, false, meta)
+            (telescope, scrut_param, scrut, obligs, false)
         }
     };
 
@@ -160,7 +146,6 @@ pub(crate) fn lower_nested_match(
     }
     let (spec, delegation) = lower_match_core(
         mod_name.clone(),
-        meta,
         inner,
         st,
         lifetimes,
@@ -207,7 +192,6 @@ pub(crate) fn lower_nested_match(
 #[allow(clippy::too_many_arguments)]
 fn lower_match_core(
     mod_name: Ident,
-    meta: String,
     m: &Match,
     st: &ScrutType,
     lifetimes: &[LifetimeParam],
@@ -298,7 +282,13 @@ fn lower_match_core(
         .unwrap_or_default();
 
     let dom_short_name = st.dom.last().map(|i| i.to_string()).unwrap_or_default();
-    let mut match_ctx = ctx.child();
+    let mut match_ctx = ctx.child(mod_name.clone());
+    let match_as_type_path = {
+        let fn_id = Ident::new(names::FN_ALIAS, m.span);
+        let mat_id = Ident::new(names::MATCH_AS_TYPE, m.span);
+        let segs = &match_ctx.mod_path;
+        quote! { #fn_id::#(#segs::)*#mat_id }
+    };
     let mut seen_ctors: Vec<String> = Vec::new();
     let mut arms: Vec<ArmSpec> = Vec::with_capacity(m.arms.len());
 
@@ -379,6 +369,9 @@ fn lower_match_core(
             }
         }
         arm_ambient.extend(typed.iter().cloned());
+        for ih in &ih_names {
+            arm_ambient.push((ih.clone(), quote! { TypeCheck<#match_as_type_path> }));
+        }
 
         for ob in user_obligs {
             let p1 = subst_param(&ob.pred, &scrut_str, &ctor_app, Some(&dom_has_elim));
@@ -447,7 +440,6 @@ fn lower_match_core(
     let spec = MatchCaptureSpec {
         mod_name,
         span: m.span,
-        meta,
         dom_path,
         dom_params,
         dom_indices,

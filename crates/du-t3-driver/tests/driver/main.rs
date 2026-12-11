@@ -11,6 +11,7 @@ extern crate rustc_middle;
 mod cli;
 mod common;
 mod features;
+mod holes;
 mod in_process;
 mod phase2;
 mod showcases;

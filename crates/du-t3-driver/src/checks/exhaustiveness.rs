@@ -1,5 +1,7 @@
 //! Phase 2A, Check 1 — Match exhaustiveness & duplicate arms.
 //!
+//! Iterates [`Program::local_matches`] directly so every `_match_k` (top-level,
+//! body-level expression match, or nested match) is checked exactly once.
 //! Preempts rustc's `E0046` on `_match_k::Matcher` and `E0119` on conflicting
 //! `Arm{Ctor}` computations with surface-framed diagnostics and paste-ready arm
 //! skeletons.
@@ -11,21 +13,7 @@ use rustc_span::Symbol;
 
 use crate::compat;
 use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
-use crate::program::{ArmDef, CtorDef, Domain, Program, ZfnDef, ZfnKind};
-
-/// Display name of the user-facing function owning `zfn` (unwrapping `_match_k`
-/// to its enclosing top-level function name).
-fn display_fn_name<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, zfn: &ZfnDef<'tcx>) -> String {
-    let mut cur = zfn;
-    while let ZfnKind::NestedMatch { parent, .. } = cur.kind {
-        if let Some(p) = prog.functions.get(&parent) {
-            cur = p;
-        } else {
-            break;
-        }
-    }
-    compat::clean_def_path(tcx, cur.mod_id)
-}
+use crate::program::{CtorDef, DomainRef, Program};
 
 /// Format a paste-ready arm skeleton for a missing `zenum` constructor.
 pub(crate) fn ctor_skeleton(tcx: TyCtxt<'_>, ctor: &CtorDef) -> String {
@@ -77,60 +65,28 @@ pub(crate) fn ctor_skeleton(tcx: TyCtxt<'_>, ctor: &CtorDef) -> String {
     format!("{}<{}> => ...", ctor.name, parts.join(", "))
 }
 
-/// The `_match_k` node whose arms exhaustiveness should be checked for `zfn`,
-/// paired with the module whose span the diagnostic anchors on.
-pub(crate) fn match_source<'a, 'tcx>(
-    prog: &'a Program<'tcx>,
-    zfn: &'a ZfnDef<'tcx>,
-) -> Option<(&'a ZfnDef<'tcx>, &'a [ArmDef<'tcx>])> {
-    if !zfn.arms.is_empty() {
-        if let Some(owner) = zfn.match_owner.and_then(|id| prog.functions.get(&id)) {
-            if matches!(owner.kind, ZfnKind::Standalone)
-                && zfn.own_scrut_slot.is_some()
-                && owner.own_scrut_slot == zfn.own_scrut_slot
-            {
-                return None;
-            }
-        }
-        return Some((zfn, &zfn.arms));
-    }
-    if zfn.own_scrut_slot.is_some() {
-        for &child in &zfn.child_matches {
-            if let Some(child_fn) = prog.functions.get(&child) {
-                if !child_fn.arms.is_empty() && child_fn.own_scrut_slot == zfn.own_scrut_slot {
-                    return Some((child_fn, &child_fn.arms));
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Check exhaustiveness and duplicate arms across all local matching functions.
+/// Check exhaustiveness and duplicate arms across all local `_match_k` modules.
 pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
-    for &fn_id in &prog.local_fn_order {
-        let Some(zfn) = prog.functions.get(&fn_id) else {
+    for &match_id in &prog.local_matches {
+        let Some(m) = prog.matches.get(&match_id) else {
             continue;
         };
-        let Some((source, arms)) = match_source(prog, zfn) else {
-            continue;
-        };
-        let (Some(_slot), Some(scrut_dom_id)) = (source.own_scrut_slot, source.scrut_dom) else {
-            continue;
-        };
-        let Some(dom) = prog.domains.get(&scrut_dom_id) else {
+        let Some(dom) = prog.domain(m.scrut_dom) else {
             continue;
         };
 
-        let fn_name = display_fn_name(tcx, prog, source);
+        let fn_name = compat::clean_def_path(tcx, m.root_fn.0);
         let dom_name = compat::clean_def_path(tcx, dom.mod_id());
-        let diag_span = if zfn.own_scrut_slot.is_some() && zfn.arms.is_empty() {
-            zfn.span
+        let diag_span = if m.is_top_match {
+            prog.zfns
+                .get(&m.root_fn)
+                .map(|z| z.span)
+                .unwrap_or(m.span)
         } else {
-            source.span
+            m.span
         };
 
-        for dup in &source.duplicate_arms {
+        for dup in &m.duplicate_arms {
             let ctor_name = dup.name;
             let message = format!("[dtt] duplicate match arm for `{ctor_name}` in `{fn_name}`");
             let deterministic =
@@ -147,15 +103,15 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
             );
         }
 
-        let seen: HashSet<Symbol> = arms.iter().map(|arm| arm.name).collect();
+        let seen: HashSet<Symbol> = m.arms.iter().map(|arm| arm.name).collect();
 
         match dom {
-            Domain::Zenum(z) => {
+            DomainRef::Zenum(z) => {
                 if !z.indices.is_empty() {
                     let missing_indices: Vec<&Symbol> = z
                         .indices
                         .iter()
-                        .filter(|idx| !source.match_atbs.contains(idx))
+                        .filter(|idx| !m.match_atbs.contains(idx))
                         .collect();
                     let missing_atbs: Vec<String> =
                         missing_indices.iter().map(|idx| format!("`{idx}`")).collect();
@@ -222,7 +178,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                     );
                 }
             }
-            Domain::Zstruct(_) => {
+            DomainRef::Zstruct(_) => {
                 if !seen.contains(&Symbol::intern("Data")) {
                     let message = format!(
                         "[dtt] non-exhaustive match on `{dom_name}` in `{fn_name}`: missing `Data`"
@@ -241,7 +197,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                     );
                 }
             }
-            Domain::DeclZfn(_) => {}
+            DomainRef::DeclZfn(_) => {}
         }
     }
 }

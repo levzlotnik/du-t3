@@ -1,67 +1,154 @@
-//! Phase 1 — Eager collection of the crate's DTT world (`TyCtxt<'tcx>` →
-//! `Program<'tcx>`) using the self-hosted `du_t3_core::Dtt::IsDtt` discovery
-//! trait (re-exported as `du_t3::Dtt::IsDtt`).
+//! Phase 1 — Unified eager collection of the crate's DTT world (`TyCtxt<'tcx>`
+//! → `Program<'tcx>`) in a single pass over `tcx.all_impls(du_t3_core::Expr)`
+//! producing deep-embedded [`ExprKind`] trees and statically typed module IDs.
 
 #![allow(dead_code)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rustc_hir::def_id::DefId;
-use rustc_middle::ty::{self, TyCtxt, TyKind};
+use rustc_middle::ty::{self, Ty, TyCtxt, TyKind};
 
 mod collect;
 mod expr_kind;
+mod ids;
 mod types;
 
 #[allow(unused_imports)]
-pub use expr_kind::{ExprKind, classify_expr_kind, decode_expr_kind};
+pub use expr_kind::{
+    BlockExpr, DomainTypeExpr, ExprKind, HoleExpr, InternalTypeExpr, MatchArmExpr, MatcherExpr,
+    MotiveExpr, PiAdapterExpr, PiAppExpr, PiLambdaExpr, PiTypeExpr, StructCarrierExpr,
+    ZenumCtorExpr, ZenumTypeExpr, ZfnAppExpr, ZfnTermExpr, ZstructDataExpr, ZstructTypeExpr,
+    classify_expr_kind,
+};
+#[allow(unused_imports)]
+pub use ids::{
+    AttachmentId, BlockId, DeclZfnId, DomainId, DomainRef, HoleId, MatchId, MatchOwner, MatchScrut,
+    ModuleId, ModuleRef, StructLitId, ZenumId, ZfnBody, ZfnId, ZfnTarget, ZstructId,
+};
 #[allow(unused_imports)]
 pub use types::{
-    ArmDef, AttachmentDef, ComputeBlockDef, CtorDef, DeclZfnDef, Domain, DuplicateArm, GateImpl,
-    InferImpl, KernelDefs, StructItemDef, StructLitDef, ZenumDef, ZfnDef, ZfnKind, ZstructDef,
+    ArmDef, AttachmentDef, BlockDef, CtorDef, DeclZfnDef, DuplicateArm, ExprEntry, GateImpl,
+    HoleDef, InferImpl, KernelDefs, MatchDef, StructItemDef, StructLitDef, ZenumDef, ZfnDef,
+    ZstructDef,
 };
 
-/// Unified cross-linked DTT program IR collected once in `after_expansion`.
+/// Unified cross-linked DTT program IR collected once in `after_expansion` from
+/// a single pass over `tcx.all_impls(Dtt::Expr)`.
 pub struct Program<'tcx> {
-    /// Kernel `DefId`s.
+    /// Kernel `DefId`s (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`, and the 17 `ExprKind` tags).
     pub kernel: KernelDefs,
-    /// All discovered DTT domains (local + upstream), keyed by domain module `DefId`.
-    pub domains: HashMap<DefId, Domain>,
-    /// Reverse index: `AsType` struct `DefId` → domain module `DefId`.
-    pub as_type_to_domain: HashMap<DefId, DefId>,
-    /// Reverse index: `AsTrait` trait `DefId` → domain module `DefId`.
-    pub as_trait_to_domain: HashMap<DefId, DefId>,
-    /// Reverse index: `formation::Gate` or `seal::Sealed` trait `DefId` → domain module `DefId`.
-    pub gate_to_domain: HashMap<DefId, DefId>,
-    /// Reverse index: `zstruct`/`decl zfn` `Interface` trait `DefId` → domain module `DefId`.
-    pub iface_to_domain: HashMap<DefId, DefId>,
-    /// Reverse index: constructor struct `DefId` → `(domain_mod_id, ctor_index)`.
-    pub ctor_to_domain: HashMap<DefId, (DefId, usize)>,
-    /// All discovered functions (local + upstream top-level `zfn` +
-    /// local `_match_k`), keyed by function module `DefId`.
-    pub functions: HashMap<DefId, ZfnDef<'tcx>>,
-    /// Deterministic order of local function module `DefId`s for diagnostics.
-    pub local_fn_order: Vec<DefId>,
+    /// All classified `impl Dtt::Expr` entries keyed by `Self` ADT `DefId`.
+    pub exprs: HashMap<DefId, ExprEntry<'tcx>>,
+    /// Classified `Self` ADT `DefId`s grouped by immediate enclosing module `DefId`.
+    pub exprs_by_mod: HashMap<DefId, Vec<DefId>>,
+    /// Uniform typed module index: any DTT module `DefId` → [`ModuleId`].
+    pub modules: HashMap<DefId, ModuleId>,
+    /// All discovered `zenum` domains (local + upstream).
+    pub zenums: HashMap<ZenumId, ZenumDef>,
+    /// All discovered `zstruct` domains (local + upstream).
+    pub zstructs: HashMap<ZstructId, ZstructDef>,
+    /// All discovered `decl zfn` Pi signatures (local + upstream).
+    pub decl_zfns: HashMap<DeclZfnId, DeclZfnDef>,
+    /// All discovered standalone `zfn` clause-functions (local + upstream).
+    pub zfns: HashMap<ZfnId, ZfnDef>,
+    /// All discovered local `_match_k` capture modules.
+    pub matches: HashMap<MatchId, MatchDef<'tcx>>,
+    /// All discovered local `_block_k` compute-block modules.
+    pub blocks: HashMap<BlockId, BlockDef<'tcx>>,
+    /// All discovered local `_struct_k` struct-literal carrier modules.
+    pub struct_lits: HashMap<StructLitId, StructLitDef<'tcx>>,
+    /// All discovered ad-hoc signature attachments (local + upstream).
+    pub attachments: HashMap<AttachmentId, AttachmentDef<'tcx>>,
+    /// All discovered named typed holes (`?name`).
+    pub holes: HashMap<HoleId, HoleDef>,
+    /// Deterministic local standalone `zfn` order.
+    pub local_zfns: Vec<ZfnId>,
+    /// Deterministic local `_match_k` order.
+    pub local_matches: Vec<MatchId>,
+    /// Deterministic local `_block_k` order.
+    pub local_blocks: Vec<BlockId>,
+    /// Deterministic local `_struct_k` order.
+    pub local_struct_lits: Vec<StructLitId>,
+    /// Deterministic local `?name` hole order.
+    pub local_holes: Vec<HoleId>,
+    /// Named holes grouped by surface hole name (`name` → holes across functions).
+    pub holes_by_name: BTreeMap<String, Vec<HoleId>>,
+    /// Attachments grouped by target `decl zfn` signature.
+    pub attachments_by_sig: HashMap<DeclZfnId, Vec<AttachmentId>>,
+    /// Attachments grouped by target standalone `zfn`.
+    pub attachments_by_zfn: HashMap<ZfnId, Vec<AttachmentId>>,
+    /// Reverse index: `AsType` struct `DefId` → [`DomainId`].
+    pub as_type_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `AsTrait` trait `DefId` → [`DomainId`].
+    pub as_trait_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `formation::Gate` or `seal::Sealed` trait `DefId` → [`DomainId`].
+    pub gate_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `zstruct` / `decl zfn` `Interface` trait `DefId` → [`DomainId`].
+    pub iface_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `zenum` constructor struct `DefId` → `(ZenumId, ctor_index)`.
+    pub ctor_to_zenum: HashMap<DefId, (ZenumId, usize)>,
     /// All `impl InferType` across local + upstream crates.
     pub infer_type_impls: Vec<InferImpl<'tcx>>,
     /// All local impls of any DTT domain's `Gate` or `seal::Sealed`.
     pub local_gate_impls: Vec<GateImpl<'tcx>>,
-    /// All discovered ad-hoc signature attachments (local + upstream).
-    pub attachments: Vec<AttachmentDef<'tcx>>,
 }
 
 impl<'tcx> Program<'tcx> {
     /// Eagerly collect the entire DTT program from `tcx`. Returns `None` if
     /// the kernel crate (`du_t3_core`, or the `du_t3` facade re-exporting it)
-    /// is not linked (or is the kernel itself before `Dtt` meta-traits apply
-    /// to user items).
+    /// is not linked.
     pub fn collect(tcx: TyCtxt<'tcx>) -> Option<Self> {
         collect::collect_program(tcx)
     }
 
+    /// Look up any DTT module by its `DefId`, returning a typed [`ModuleRef`].
+    pub fn module(&self, def_id: DefId) -> Option<ModuleRef<'_, 'tcx>> {
+        match *self.modules.get(&def_id)? {
+            ModuleId::Zenum(id) => self.zenums.get(&id).map(ModuleRef::Zenum),
+            ModuleId::Zstruct(id) => self.zstructs.get(&id).map(ModuleRef::Zstruct),
+            ModuleId::DeclZfn(id) => self.decl_zfns.get(&id).map(ModuleRef::DeclZfn),
+            ModuleId::Zfn(id) => self.zfns.get(&id).map(ModuleRef::Zfn),
+            ModuleId::Match(id) => self.matches.get(&id).map(ModuleRef::Match),
+            ModuleId::Block(id) => self.blocks.get(&id).map(ModuleRef::Block),
+            ModuleId::StructLit(id) => self.struct_lits.get(&id).map(ModuleRef::StructLit),
+            ModuleId::Attachment(id) => self.attachments.get(&id).map(ModuleRef::Attachment),
+            ModuleId::Hole(id) => self.holes.get(&id).map(ModuleRef::Hole),
+        }
+    }
+
+    /// Look up any domain (`zenum`, `zstruct`, or `decl zfn`) by its [`DomainId`].
+    pub fn domain(&self, id: DomainId) -> Option<DomainRef<'_>> {
+        match id {
+            DomainId::Zenum(id) => self.zenums.get(&id).map(DomainRef::Zenum),
+            DomainId::Zstruct(id) => self.zstructs.get(&id).map(DomainRef::Zstruct),
+            DomainId::DeclZfn(id) => self.decl_zfns.get(&id).map(DomainRef::DeclZfn),
+        }
+    }
+
+    /// Iterate over all discovered domains (`zenum`, `zstruct`, `decl zfn`).
+    pub fn all_domains(&self) -> impl Iterator<Item = DomainRef<'_>> {
+        self.zenums
+            .values()
+            .map(DomainRef::Zenum)
+            .chain(self.zstructs.values().map(DomainRef::Zstruct))
+            .chain(self.decl_zfns.values().map(DomainRef::DeclZfn))
+    }
+
+    /// Classify an arbitrary `Ty<'tcx>` in `param_env` into its deep-embedded
+    /// [`ExprKind`] tree.
+    pub fn classify_expr(
+        &self,
+        tcx: TyCtxt<'tcx>,
+        param_env: ty::ParamEnv<'tcx>,
+        ty: Ty<'tcx>,
+    ) -> Option<ExprKind<'tcx>> {
+        classify_expr_kind(tcx, &self.kernel, param_env, ty)
+    }
+
     /// Resolve a trait `DefId` (or `TypeCheck<Dom::AsType<...>>`) to its
-    /// owning DTT `Domain` module `DefId`.
-    pub fn domain_of_bound(&self, clause: ty::Clause<'tcx>) -> Option<DefId> {
+    /// owning DTT [`DomainId`].
+    pub fn domain_of_bound(&self, clause: ty::Clause<'tcx>) -> Option<DomainId> {
         let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() else {
             return None;
         };

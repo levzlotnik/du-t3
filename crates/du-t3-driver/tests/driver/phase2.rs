@@ -296,9 +296,10 @@ fn phase3_emitter_enriches_userspace_errors() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success());
     assert!(
-        stderr.contains("error[E0271]")
-            && stderr.contains("[dtt] definitional equality failed"),
-        "unexpected stderr:\n{stderr}"
+        stderr.contains("[dtt] definitional equality failed")
+            && !stderr.contains("error[E0271]")
+            && !stderr.contains(".long-type-"),
+        "expected Phase 2 IsDefEq preemption without E0271 or .long-type-:\n{stderr}"
     );
 
     let out = env.compile("drv_seal_priv", &ui_dir.join("seal_path_private.rs"), true);

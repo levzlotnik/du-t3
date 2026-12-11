@@ -30,14 +30,6 @@ pub mod formation {
 
     /// The unit type is a type.
     impl Type for AsType {}
-
-    /// `Unit` registers as a `zenum` in the `Dtt` meta-domain.
-    impl Dtt::Meta::Interface for AsType {
-        type Kind = Dtt::MetaKind::Zenum;
-    }
-
-    /// `Unit` carries the uniform `IsDtt` marker for `Zenum`.
-    impl Dtt::IsDtt<Dtt::MetaKind::Zenum> for AsType {}
 }
 
 pub use formation::AsType;
@@ -55,9 +47,6 @@ pub mod intro {
 
     /// `Tt` passes the gate.
     impl Gate for Tt {}
-
-    /// `Tt` is a canonical `Zenum` term.
-    impl Dtt::IsDttTerm<Dtt::MetaKind::Zenum> for Tt {}
 
     /// `Tt` is an expression.
     impl Expr for Tt {
@@ -108,27 +97,12 @@ pub mod elim {
 
 pub use elim::{HasElim, Matcher, Motive};
 
-/// The point judgement: gate, checking judgement, eliminator, evaluation,
-/// and `Dtt` term marker together.
-pub trait AsTrait:
-    formation::Gate
-    + TypeCheck<AsType>
-    + HasElim
-    + Eval
-    + Dtt::IsDttTerm<Dtt::MetaKind::Zenum>
-{
-}
+/// The point judgement: gate, checking judgement, eliminator, and evaluation
+/// together.
+pub trait AsTrait: formation::Gate + TypeCheck<AsType> + HasElim + Eval {}
 
 /// The blanket witness of the point judgement.
-impl<
-    Term: formation::Gate
-        + TypeCheck<AsType>
-        + HasElim
-        + Eval
-        + Dtt::IsDttTerm<Dtt::MetaKind::Zenum>,
-> AsTrait for Term
-{
-}
+impl<Term: formation::Gate + TypeCheck<AsType> + HasElim + Eval> AsTrait for Term {}
 
 /// The conversion position: the eliminator on the constructor.
 pub mod conv {

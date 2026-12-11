@@ -140,19 +140,15 @@ fn in_process_diagnostics_and_pretty_printer() {
         .found
         .as_deref()
         .unwrap_or_else(|| panic!("AssertEq diagnostic lacks found: {assert_eq:?}"));
-    for term in [expected, found] {
-        assert!(
-            !term.contains("::intro::") && !term.contains("::formation::"),
-            "pretty term still contains ABI segments: {term}"
-        );
-    }
-    assert!(
-        expected.contains("Nat::lit!(")
-            && found.contains("Nat::lit!(4)")
-            && !expected.contains(", _")
-            && !found.contains(", _")
-            && expected != found,
-        "expected distinct untruncated folded list terms in IsDefEq diagnostic: expected={expected}, found={found}"
+    assert_eq!(
+        expected,
+        "du_t3_corpus::List::lit![du_t3_corpus::Nat::AsType; du_t3_corpus::Nat::Zero, du_t3_corpus::Nat::lit!(1), du_t3_corpus::Nat::lit!(2)]",
+        "unexpected expected term in Phase 2 IsDefEq diagnostic"
+    );
+    assert_eq!(
+        found,
+        "du_t3_corpus::List::lit![du_t3_corpus::Nat::AsType; du_t3_corpus::Nat::Zero, du_t3_corpus::Nat::lit!(2), du_t3_corpus::Nat::lit!(4)]",
+        "unexpected found term in Phase 2 IsDefEq diagnostic"
     );
 
     let file = env.out_dir.join("proc_literal_fold.rs");
@@ -236,7 +232,7 @@ du_t3::program! {
 /// placement locations.
 #[test]
 fn expr_kind_query_and_attachment_discovery() {
-    use du_t3_driver::program::{ExprKind, classify_expr_kind};
+    use du_t3_driver::program::{DomainTypeExpr, ExprKind, ModuleRef, ZfnTarget, classify_expr_kind};
     use rustc_hir::def_id::LOCAL_CRATE;
     use rustc_middle::ty::ParamEnv;
 
@@ -290,82 +286,140 @@ pub type PInternalType = Add::_match_0::MatchAsType;
                 {
                     let did = item_id.owner_id.to_def_id();
                     let ty = tcx.type_of(did).instantiate_identity().skip_normalization();
-                    return classify_expr_kind(tcx, prog, ParamEnv::empty(), ty);
+                    return classify_expr_kind(tcx, &prog.kernel, ParamEnv::empty(), ty);
                 }
             }
             panic!("missing probe alias `{name}` in crate `{root_mod:?}`");
         };
 
-        assert!(matches!(lookup("PZenum"), Some(ExprKind::Zenum)));
-        assert!(matches!(lookup("PZenumCtor"), Some(ExprKind::ZenumCtor { .. })));
-        assert!(matches!(lookup("PZstruct"), Some(ExprKind::Zstruct)));
-        assert!(matches!(lookup("PZstructData"), Some(ExprKind::ZstructData { .. })));
-        assert!(matches!(lookup("PPi"), Some(ExprKind::Pi)));
-        assert!(matches!(lookup("PPiLambda"), Some(ExprKind::PiLambda { .. })));
-        assert!(matches!(lookup("PZfn"), Some(ExprKind::Zfn)));
-        assert!(matches!(lookup("PZfnApp"), Some(ExprKind::ZfnApp { .. })));
-        assert!(matches!(lookup("PPiApp"), Some(ExprKind::PiApp { .. })));
-        assert!(matches!(lookup("PPiAdapter"), Some(ExprKind::PiAdapter { .. })));
-        assert!(matches!(lookup("PMotive"), Some(ExprKind::Motive { .. })));
-        assert!(matches!(lookup("PMatcher"), Some(ExprKind::Matcher { .. })));
-        assert!(matches!(lookup("PMatchArm"), Some(ExprKind::MatchArm { .. })));
+        let ExprKind::Zenum(nat_zenum) = lookup("PZenum").expect("PZenum") else {
+            panic!("expected Zenum");
+        };
+        assert_eq!(tcx.def_path_str(nat_zenum.mod_id.0), "du_t3_corpus::Nat");
         assert!(matches!(
-            lookup("PStructCarrier"),
-            Some(ExprKind::StructCarrier { .. })
-        ));
-        assert!(matches!(lookup("PBlock"), Some(ExprKind::Block)));
-        assert!(matches!(
-            lookup("PInternalType"),
-            Some(ExprKind::InternalType)
+            prog.module(nat_zenum.mod_id.0),
+            Some(ModuleRef::Zenum(z)) if z.id == nat_zenum.mod_id
         ));
 
-        let local_attachments: Vec<(String, String, bool, bool)> = prog
+        let ExprKind::ZenumCtor(zero_ctor) = lookup("PZenumCtor").expect("PZenumCtor") else {
+            panic!("expected ZenumCtor");
+        };
+        assert_eq!(zero_ctor.of.mod_id, nat_zenum.mod_id);
+
+        let ExprKind::Zstruct(pair_zstruct) = lookup("PZstruct").expect("PZstruct") else {
+            panic!("expected Zstruct");
+        };
+        assert_eq!(tcx.def_path_str(pair_zstruct.mod_id.0), "du_t3_corpus::Pair");
+
+        let ExprKind::ZstructData(cfg_data) = lookup("PZstructData").expect("PZstructData") else {
+            panic!("expected ZstructData");
+        };
+        assert_eq!(tcx.def_path_str(cfg_data.of.mod_id.0), "du_t3_corpus::Config");
+
+        let ExprKind::Pi(sig_pi) = lookup("PPi").expect("PPi") else {
+            panic!("expected Pi");
+        };
+        assert_eq!(tcx.def_path_str(sig_pi.mod_id.0), "LocalSig");
+
+        let ExprKind::PiLambda(sig_lam) = lookup("PPiLambda").expect("PPiLambda") else {
+            panic!("expected PiLambda");
+        };
+        assert_eq!(sig_lam.of.mod_id, sig_pi.mod_id);
+
+        let ExprKind::Zfn(fn_term) = lookup("PZfn").expect("PZfn") else {
+            panic!("expected Zfn");
+        };
+        let ZfnTarget::Standalone(local_fn_id) = fn_term.target else {
+            panic!("expected Standalone ZfnTarget");
+        };
+        assert_eq!(tcx.def_path_str(local_fn_id.0), "LocalFn");
+
+        let ExprKind::ZfnApp(fn_app) = lookup("PZfnApp").expect("PZfnApp") else {
+            panic!("expected ZfnApp");
+        };
+        assert_eq!(fn_app.fn_term.target, ZfnTarget::Standalone(local_fn_id));
+
+        let ExprKind::PiApp(pi_app) = lookup("PPiApp").expect("PPiApp") else {
+            panic!("expected PiApp");
+        };
+        assert_eq!(pi_app.sig.mod_id, sig_pi.mod_id);
+
+        let ExprKind::PiAdapter(pi_adapter) = lookup("PPiAdapter").expect("PPiAdapter") else {
+            panic!("expected PiAdapter");
+        };
+        assert_eq!(pi_adapter.sig.mod_id, sig_pi.mod_id);
+        assert_eq!(pi_adapter.fn_term.target, ZfnTarget::Standalone(local_fn_id));
+
+        let ExprKind::Motive(motive) = lookup("PMotive").expect("PMotive") else {
+            panic!("expected Motive");
+        };
+        assert!(matches!(motive.dom, DomainTypeExpr::Zenum(ref z) if z.mod_id == nat_zenum.mod_id));
+
+        let ExprKind::Matcher(matcher) = lookup("PMatcher").expect("PMatcher") else {
+            panic!("expected Matcher");
+        };
+        assert_eq!(matcher.motive.def_id, motive.def_id);
+        assert_eq!(matcher.dom().domain_id(), motive.dom.domain_id());
+
+        let ExprKind::MatchArm(arm) = lookup("PMatchArm").expect("PMatchArm") else {
+            panic!("expected MatchArm");
+        };
+        assert_eq!(arm.matcher.def_id, matcher.def_id);
+        assert_eq!(arm.motive().def_id, motive.def_id);
+        assert_eq!(arm.dom().domain_id(), motive.dom.domain_id());
+
+        let ExprKind::StructCarrier(carrier) = lookup("PStructCarrier").expect("PStructCarrier") else {
+            panic!("expected StructCarrier");
+        };
+        assert_eq!(tcx.def_path_str(carrier.of.mod_id.0), "du_t3_corpus::Config");
+
+        let ExprKind::Block(block) = lookup("PBlock").expect("PBlock") else {
+            panic!("expected Block");
+        };
+        let ZfnTarget::Standalone(add_double_id) = block.owner.target else {
+            panic!("expected Standalone owner on Block");
+        };
+        assert_eq!(tcx.def_path_str(add_double_id.0), "du_t3_corpus::AddThenDouble");
+
+        let ExprKind::InternalType(internal) = lookup("PInternalType").expect("PInternalType") else {
+            panic!("expected InternalType");
+        };
+        assert_eq!(tcx.item_name(internal.def_id).as_str(), "MatchAsType");
+
+        let mut local_attachments: Vec<(String, String, bool, bool)> = prog
             .attachments
-            .iter()
+            .values()
             .filter(|a| a.is_local)
             .map(|a| {
                 (
-                    tcx.def_path_str(a.sig_def),
-                    tcx.def_path_str(a.fn_def),
-                    a.is_named_handle,
+                    tcx.def_path_str(a.sig_id.0),
+                    tcx.def_path_str(a.target.def_id()),
+                    matches!(a.target, ZfnTarget::NamedHandle(_)),
                     a.iface_impl.is_some(),
                 )
             })
             .collect();
+        local_attachments.sort();
         local_attachments
     })
     .expect("run_with_program returned None");
 
     assert_eq!(
-        report.len(),
-        3,
-        "expected 3 local attachments (Sig-placed, Zfn-placed, root-placed), got {report:?}"
-    );
-    assert!(
-        report
-            .iter()
-            .any(|(sig, fn_p, named, has_iface)| sig.ends_with("LocalSig")
-                && fn_p.ends_with("LocalFn")
-                && !*named
-                && *has_iface),
-        "missing LocalFn as LocalSig attachment: {report:?}"
-    );
-    assert!(
-        report
-            .iter()
-            .any(|(sig, fn_p, named, has_iface)| sig.ends_with("NatOp")
-                && fn_p.ends_with("LocalFn")
-                && !*named
-                && *has_iface),
-        "missing LocalFn as NatOp attachment: {report:?}"
-    );
-    assert!(
-        report
-            .iter()
-            .any(|(sig, fn_p, named, has_iface)| sig.ends_with("NatOp")
-                && fn_p.ends_with("PlusOne")
-                && *named
-                && *has_iface),
-        "missing named PlusOne as NatOp attachment: {report:?}"
+        report,
+        vec![
+            ("LocalSig".to_string(), "LocalFn".to_string(), false, true),
+            (
+                "du_t3_corpus::NatOp".to_string(),
+                "LocalFn".to_string(),
+                false,
+                true,
+            ),
+            (
+                "du_t3_corpus::NatOp".to_string(),
+                "PlusOne".to_string(),
+                true,
+                true,
+            ),
+        ]
     );
 }

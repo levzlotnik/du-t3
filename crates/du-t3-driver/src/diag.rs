@@ -67,6 +67,35 @@ pub enum DiagKind {
     InferTypeMismatch,
     /// The trait solver overflowed while reducing a DTT term.
     SolverOverflow,
+    /// An unfinished named typed hole (`?name`) inside a `zfn`.
+    TypedHole,
+}
+
+/// One local binding in scope at a named typed hole (`?name`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
+pub struct HoleContextEntry {
+    /// Variable or lifetime name (`N`, `P`, `IH_P`, `'a`, ...).
+    pub name: String,
+    /// Rendered trait or lifetime bounds in clean DTT syntax.
+    pub bounds: Vec<String>,
+}
+
+/// Complete structured metadata for one named typed hole (`?name`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
+pub struct HoleInfo {
+    /// Hole identifier (`name` from `?name`).
+    pub name: String,
+    /// Enclosing top-level `zfn` path (e.g. `Add` or `Nat::Add`).
+    pub owner: String,
+    /// Exact source span of `?name`, when available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub span: Option<SpanInfo>,
+    /// Expected trait obligations at the hole site.
+    pub expected: Vec<String>,
+    /// Local bindings in scope at the hole site, in declaration order.
+    pub context: Vec<HoleContextEntry>,
 }
 
 /// A 1-based source span (both start and end positions are 1-based).

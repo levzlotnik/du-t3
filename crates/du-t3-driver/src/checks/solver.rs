@@ -7,34 +7,18 @@
 //! - Check 8: `zstruct` literal field RHSs (`type Field = Rhs;`)
 //! - Check 9: `zfn` arm / direct-body return RHSs (`type _Ret = Rhs;`)
 
-use rustc_hir::def_id::DefId;
+use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_middle::ty::{self, GenericArgsRef, Ty, TyCtxt, TyKind};
 
 use crate::compat::{self, CheckVerdict};
 use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
 use crate::pretty;
-use crate::program::{Domain, Program, ZfnDef, ZfnKind};
-
-/// Display name of the enclosing user-facing function.
-fn display_fn_name<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, zfn: &ZfnDef<'tcx>) -> String {
-    let mut cur = zfn;
-    while let ZfnKind::NestedMatch { parent, .. } = cur.kind {
-        if let Some(p) = prog.functions.get(&parent) {
-            cur = p;
-        } else {
-            break;
-        }
-    }
-    compat::clean_def_path(tcx, cur.mod_id)
-}
+use crate::program::{MatchScrut, Program, ZfnBody, ZfnId};
 
 /// Infer the DTT `AsType` of `rhs` in `param_env` by normalizing
 /// `<rhs as du_t3::InferType>::Type`, falling back to
 /// `<<rhs as du_t3::InferType>::Type as du_t3::Eval>::__DttEvalOut` when `rhs`
-/// carries `TypeCheck<T>` (which constrains `InferType::Type: IsDefEq<T>`,
-/// equating `Eval::__DttEvalOut` rather than `InferType::Type` itself). Never
-/// triggers recursive `CanCall` overflow because `CanCall::Out` carries
-/// `AsTrait` → `TypeCheck<AsType>` in `param_env`.
+/// carries `TypeCheck<T>`.
 fn infer_dtt_type<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -70,7 +54,7 @@ fn expected_as_type<'tcx>(
         return bound_tr.args.types().nth(1);
     }
     if let Some(&dom_id) = prog.as_trait_to_domain.get(&bound_tr.def_id) {
-        let dom = prog.domains.get(&dom_id)?;
+        let dom = prog.domain(dom_id)?;
         let expected_arity = tcx.generics_of(dom.as_type()).own_params.len();
         if bound_tr.args.len().saturating_sub(1) != expected_arity {
             return None;
@@ -100,8 +84,6 @@ enum BoundCheck {
     TraitUnsatisfied { expected_bound: String },
 }
 
-/// Check whether `rhs` satisfies trait bound `bound_tr` (where `bound_tr.self_ty()`
-/// will be replaced by `rhs`) in `param_env`.
 /// Whether `ty` still mentions a projection or alias anywhere inside it.
 fn ty_has_alias<'tcx>(ty: Ty<'tcx>) -> bool {
     if compat::as_projection(ty).is_some() {
@@ -116,6 +98,7 @@ fn ty_has_alias<'tcx>(ty: Ty<'tcx>) -> bool {
     }
 }
 
+/// Check whether `rhs` satisfies trait bound `bound_tr` in `param_env`.
 fn check_rhs_against_bound<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -173,9 +156,7 @@ fn check_rhs_against_bound<'tcx>(
     }
 }
 
-/// Whether `ty` contains a projection of `assoc_def_id` anywhere inside it
-/// (e.g. an elaborated `AsTrait` supertrait `TypeCheck<AsType<T, Self::N>>`
-/// referencing the associated type `Out` currently being checked).
+/// Whether `ty` contains a projection of `assoc_def_id` anywhere inside it.
 fn ty_mentions_assoc<'tcx>(ty: Ty<'tcx>, assoc_def_id: DefId) -> bool {
     if let Some((did, self_ty)) = compat::as_projection(ty) {
         if did == assoc_def_id {
@@ -195,9 +176,8 @@ fn ty_mentions_assoc<'tcx>(ty: Ty<'tcx>, assoc_def_id: DefId) -> bool {
 }
 
 /// Extract trait bounds declared on an associated type `assoc_def_id` on a
-/// trait, instantiated with `trait_args` (substituting `Self` and trait type
-/// params).
-fn assoc_type_bounds<'tcx>(
+/// trait, instantiated with `trait_args`.
+pub(crate) fn assoc_type_bounds<'tcx>(
     tcx: TyCtxt<'tcx>,
     assoc_def_id: DefId,
     trait_args: GenericArgsRef<'tcx>,
@@ -237,76 +217,73 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
 
 /// Check 6 — `ComputeBlock` `let` bindings (preempts `E0275` on recursive RHSs).
 fn check_compute_blocks<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
-    for &fn_id in &prog.local_fn_order {
-        let Some(zfn) = prog.functions.get(&fn_id) else {
+    for &bid in &prog.local_blocks {
+        let Some(blk) = prog.blocks.get(&bid) else {
             continue;
         };
-        let fn_name = display_fn_name(tcx, prog, zfn);
+        let fn_name = compat::clean_def_path(tcx, blk.owner_fn.0);
+        let impl_did = blk.impl_def_id.to_def_id();
+        let env = compat::explicit_param_env(tcx, impl_did);
+        let impl_tr = compat::impl_trait_ref(tcx, impl_did);
+        let full_env = || compat::param_env(tcx, impl_did);
 
-        for blk in &zfn.blocks {
-            let impl_did = blk.impl_def_id.to_def_id();
-            let env = compat::explicit_param_env(tcx, impl_did);
-            let impl_tr = compat::impl_trait_ref(tcx, impl_did);
-            let full_env = || compat::param_env(tcx, impl_did);
+        for &let_name in &blk.let_names {
+            let Some((_, trait_assoc_did, _)) = compat::assoc_items(tcx, blk.compute_trait)
+                .into_iter()
+                .find(|(n, _, _)| *n == let_name)
+            else {
+                continue;
+            };
+            let Some((_, rhs_ty, rhs_span)) =
+                compat::impl_assoc_type(tcx, impl_did, let_name.as_str())
+            else {
+                continue;
+            };
 
-            for &let_name in &blk.let_names {
-                let Some((_, trait_assoc_did, _)) = compat::assoc_items(tcx, blk.compute_trait)
-                    .into_iter()
-                    .find(|(n, _, _)| *n == let_name)
-                else {
+            let bounds = assoc_type_bounds(tcx, trait_assoc_did, impl_tr.args);
+            for b in bounds {
+                if expected_as_type(tcx, prog, b).is_none() {
                     continue;
-                };
-                let Some((_, rhs_ty, rhs_span)) =
-                    compat::impl_assoc_type(tcx, impl_did, let_name.as_str())
-                else {
-                    continue;
-                };
-
-                let bounds = assoc_type_bounds(tcx, trait_assoc_did, impl_tr.args);
-                for b in bounds {
-                    if expected_as_type(tcx, prog, b).is_none() {
-                        continue;
+                }
+                let first = check_rhs_against_bound(tcx, prog, env, rhs_ty, b);
+                let result = match first {
+                    BoundCheck::TraitUnsatisfied { .. } => {
+                        check_rhs_against_bound(tcx, prog, full_env(), rhs_ty, b)
                     }
-                    let first = check_rhs_against_bound(tcx, prog, env, rhs_ty, b);
-                    let result = match first {
-                        BoundCheck::TraitUnsatisfied { .. } => {
-                            check_rhs_against_bound(tcx, prog, full_env(), rhs_ty, b)
-                        }
-                        other => other,
-                    };
-                    match result {
-                        BoundCheck::Ok => {}
-                        BoundCheck::DttTypeMismatch {
-                            expected_bound,
-                            found_type,
-                        } => {
-                            let rhs_str = compat::format_dtt_ty(tcx, rhs_ty);
-                            let message = format!(
-                                "[dtt] let binding `{let_name}` in `{fn_name}` expects `{expected_bound}`, but `{rhs_str}` has type `{found_type}`"
-                            );
-                            tcx.dcx().struct_span_err(rhs_span, message.clone()).emit();
-                            sink.push(
-                                DttDiagnostic::error(DiagKind::LetBoundMismatch, message)
-                                    .with_span(diag::span_info(tcx.sess.source_map(), rhs_span))
-                                    .with_expected(expected_bound)
-                                    .with_found(found_type),
-                            );
-                            break;
-                        }
-                        BoundCheck::TraitUnsatisfied { expected_bound } => {
-                            let rhs_str = compat::format_dtt_ty(tcx, rhs_ty);
-                            let message = format!(
-                                "[dtt] let binding `{let_name}` in `{fn_name}` expects `{expected_bound}`, which `{rhs_str}` does not satisfy"
-                            );
-                            tcx.dcx().struct_span_err(rhs_span, message.clone()).emit();
-                            sink.push(
-                                DttDiagnostic::error(DiagKind::LetBoundMismatch, message)
-                                    .with_span(diag::span_info(tcx.sess.source_map(), rhs_span))
-                                    .with_expected(expected_bound)
-                                    .with_found(rhs_str),
-                            );
-                            break;
-                        }
+                    other => other,
+                };
+                match result {
+                    BoundCheck::Ok => {}
+                    BoundCheck::DttTypeMismatch {
+                        expected_bound,
+                        found_type,
+                    } => {
+                        let rhs_str = compat::format_dtt_ty(tcx, rhs_ty);
+                        let message = format!(
+                            "[dtt] let binding `{let_name}` in `{fn_name}` expects `{expected_bound}`, but `{rhs_str}` has type `{found_type}`"
+                        );
+                        tcx.dcx().struct_span_err(rhs_span, message.clone()).emit();
+                        sink.push(
+                            DttDiagnostic::error(DiagKind::LetBoundMismatch, message)
+                                .with_span(diag::span_info(tcx.sess.source_map(), rhs_span))
+                                .with_expected(expected_bound)
+                                .with_found(found_type),
+                        );
+                        break;
+                    }
+                    BoundCheck::TraitUnsatisfied { expected_bound } => {
+                        let rhs_str = compat::format_dtt_ty(tcx, rhs_ty);
+                        let message = format!(
+                            "[dtt] let binding `{let_name}` in `{fn_name}` expects `{expected_bound}`, which `{rhs_str}` does not satisfy"
+                        );
+                        tcx.dcx().struct_span_err(rhs_span, message.clone()).emit();
+                        sink.push(
+                            DttDiagnostic::error(DiagKind::LetBoundMismatch, message)
+                                .with_span(diag::span_info(tcx.sess.source_map(), rhs_span))
+                                .with_expected(expected_bound)
+                                .with_found(rhs_str),
+                        );
+                        break;
                     }
                 }
             }
@@ -314,79 +291,64 @@ fn check_compute_blocks<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
     }
 }
 
-/// Whether `node` belongs to the function tree rooted at `root`.
-fn in_tree<'tcx>(prog: &Program<'tcx>, mut node: DefId, root: DefId) -> bool {
-    loop {
-        if node == root {
-            return true;
-        }
-        let Some(zfn) = prog.functions.get(&node) else {
-            return false;
-        };
-        match zfn.kind {
-            ZfnKind::NestedMatch { parent, .. } => node = parent,
-            _ => return false,
-        }
-    }
-}
-
-/// Every impl that can carry a delegation obligation to a child match of
-/// `root`: body evaluations, arm evaluations, blocks, and literals.
-fn tree_impls<'tcx>(prog: &Program<'tcx>, root: DefId) -> Vec<rustc_hir::def_id::LocalDefId> {
+/// Every impl belonging to `root_fn` that can carry a delegation obligation to
+/// a child expression-scrutinee match.
+fn tree_impls<'tcx>(prog: &Program<'tcx>, root_fn: ZfnId) -> Vec<LocalDefId> {
     let mut out = Vec::new();
-    for (&fn_id, zfn) in &prog.functions {
-        if !in_tree(prog, fn_id, root) {
-            continue;
-        }
-        if let Some(im) = zfn.eval_impl {
-            out.push(im);
-        }
-        for arm in &zfn.arms {
-            if let Some(im) = arm.eval_impl {
+    let Some(zfn) = prog.zfns.get(&root_fn) else {
+        return out;
+    };
+    match zfn.body {
+        ZfnBody::Direct { eval_impl, .. } | ZfnBody::Match { eval_impl, .. } => {
+            if let Some(im) = eval_impl {
                 out.push(im);
             }
         }
-        out.extend(zfn.blocks.iter().map(|blk| blk.impl_def_id));
-        out.extend(zfn.struct_lits.iter().map(|sl| sl.impl_def_id));
+    }
+    for &mid in &zfn.matches {
+        if let Some(m) = prog.matches.get(&mid) {
+            for arm in &m.arms {
+                if let Some(im) = arm.eval_impl {
+                    out.push(im);
+                }
+            }
+        }
+    }
+    for &bid in &zfn.blocks {
+        if let Some(b) = prog.blocks.get(&bid) {
+            out.push(b.impl_def_id);
+        }
+    }
+    for &sid in &zfn.struct_lits {
+        if let Some(s) = prog.struct_lits.get(&sid) {
+            out.push(s.impl_def_id);
+        }
     }
     out
 }
 
-/// Check 7 — Expression scrutinees (`match Expr as Dom::AsTrait<...>`). The
-/// child's `HasElim` obligation rides the parent computation directly, or a
-/// parent `_block_k` / `_struct_k` / `_match_j` impl when nested.
+/// Check 7 — Expression scrutinees (`match Expr as Dom::AsTrait<...>`).
 fn check_expr_scrutinees<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
-    for &fn_id in &prog.local_fn_order {
-        let Some(zfn) = prog.functions.get(&fn_id) else {
+    for &mid in &prog.local_matches {
+        let Some(m) = prog.matches.get(&mid) else {
             continue;
         };
-        let ZfnKind::NestedMatch {
-            parent,
-            is_expr_scrut: true,
-            ..
-        } = zfn.kind
-        else {
+        if !matches!(m.scrut, MatchScrut::Expr { .. }) {
+            continue;
+        }
+        let Some(dom) = prog.domain(m.scrut_dom) else {
             continue;
         };
-        let Some(scrut_dom_id) = zfn.scrut_dom else {
-            continue;
-        };
-        let Some(dom) = prog.domains.get(&scrut_dom_id) else {
-            continue;
-        };
-        let Some(parent_fn) = prog.functions.get(&parent) else {
-            continue;
-        };
-        let fn_name = display_fn_name(tcx, prog, parent_fn);
+        let fn_name = compat::clean_def_path(tcx, m.root_fn.0);
 
-        'impls: for impl_local in tree_impls(prog, parent) {
+        'impls: for impl_local in tree_impls(prog, m.root_fn) {
             let impl_did = impl_local.to_def_id();
             let env = compat::explicit_param_env(tcx, impl_did);
             for (pred_clause, _) in compat::explicit_predicates_of(tcx, impl_did) {
                 let ty::ClauseKind::Trait(tp) = pred_clause.kind().skip_binder() else {
                     continue;
                 };
-                if tcx.parent(tp.def_id()) != zfn.mod_id {
+                if tcx.parent(tp.def_id()) != m.id.0 {
                     continue;
                 }
                 let Some((elim_assoc, scrut_ty)) = compat::as_projection(tp.self_ty()) else {
@@ -417,17 +379,17 @@ fn check_expr_scrutinees<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &D
                 {
                     continue;
                 }
-                let dom_name = compat::clean_def_path(tcx, scrut_dom_id);
+                let dom_name = compat::clean_def_path(tcx, m.scrut_dom.def_id());
                 let label = compat::format_dtt_ty(tcx, scrut_ty);
                 let expected = format!("{dom_name}::AsTrait");
                 let found_type = compat::format_dtt_ty(tcx, found_ty);
                 let message = format!(
                     "[dtt] match scrutinee `{label}` in `{fn_name}` expects `{expected}`, but has type `{found_type}`"
                 );
-                tcx.dcx().struct_span_err(zfn.span, message.clone()).emit();
+                tcx.dcx().struct_span_err(m.span, message.clone()).emit();
                 sink.push(
                     DttDiagnostic::error(DiagKind::ScrutineeTypeMismatch, message)
-                        .with_span(diag::span_info(tcx.sess.source_map(), zfn.span))
+                        .with_span(diag::span_info(tcx.sess.source_map(), m.span))
                         .with_expected(expected)
                         .with_found(found_type),
                 );
@@ -439,72 +401,66 @@ fn check_expr_scrutinees<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &D
 
 /// Check 8 — `zstruct` literal field RHSs (`type Field = Rhs;`).
 fn check_struct_lits<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
-    for &fn_id in &prog.local_fn_order {
-        let Some(zfn) = prog.functions.get(&fn_id) else {
+    for &sl_id in &prog.local_struct_lits {
+        let Some(sl) = prog.struct_lits.get(&sl_id) else {
             continue;
         };
-        let fn_name = display_fn_name(tcx, prog, zfn);
+        let Some(zs) = prog.zstructs.get(&sl.target_dom) else {
+            continue;
+        };
+        let fn_name = compat::clean_def_path(tcx, sl.owner_fn.0);
+        let dom_name = compat::clean_def_path(tcx, zs.id.0);
+        let impl_did = sl.impl_def_id.to_def_id();
+        let env = compat::param_env(tcx, impl_did);
 
-        for sl in &zfn.struct_lits {
-            let Some(dom_id) = sl.target_dom else {
+        for item in &zs.items {
+            if !matches!(item.kind, ty::AssocKind::Type { .. }) {
+                continue;
+            }
+            let Some((_, rhs_ty, rhs_span)) =
+                compat::impl_assoc_type(tcx, impl_did, item.name.as_str())
+            else {
                 continue;
             };
-            let Some(Domain::Zstruct(zs)) = prog.domains.get(&dom_id) else {
-                continue;
-            };
-            let dom_name = compat::clean_def_path(tcx, dom_id);
-            let impl_did = sl.impl_def_id.to_def_id();
-            let env = compat::param_env(tcx, impl_did);
-
-            for item in &zs.items {
-                if !matches!(item.kind, ty::AssocKind::Type { .. }) {
+            let bounds = assoc_type_bounds(tcx, item.def_id, sl.iface_trait_ref.args);
+            for b in bounds {
+                if expected_as_type(tcx, prog, b).is_none() {
                     continue;
                 }
-                let Some((_, rhs_ty, rhs_span)) =
-                    compat::impl_assoc_type(tcx, impl_did, item.name.as_str())
-                else {
-                    continue;
-                };
-                let bounds = assoc_type_bounds(tcx, item.def_id, sl.iface_trait_ref.args);
-                for b in bounds {
-                    if expected_as_type(tcx, prog, b).is_none() {
-                        continue;
+                match check_rhs_against_bound(tcx, prog, env, rhs_ty, b) {
+                    BoundCheck::Ok => {}
+                    BoundCheck::DttTypeMismatch {
+                        expected_bound,
+                        found_type,
+                    } => {
+                        let rhs_str = compat::format_dtt_ty(tcx, rhs_ty);
+                        let message = format!(
+                            "[dtt] field `{}` of `{dom_name}` in `{fn_name}` expects `{expected_bound}`, found `{rhs_str}` (`{found_type}`)",
+                            item.name
+                        );
+                        tcx.dcx().struct_span_err(rhs_span, message.clone()).emit();
+                        sink.push(
+                            DttDiagnostic::error(DiagKind::StructFieldTypeMismatch, message)
+                                .with_span(diag::span_info(tcx.sess.source_map(), rhs_span))
+                                .with_expected(expected_bound)
+                                .with_found(found_type),
+                        );
+                        break;
                     }
-                    match check_rhs_against_bound(tcx, prog, env, rhs_ty, b) {
-                        BoundCheck::Ok => {}
-                        BoundCheck::DttTypeMismatch {
-                            expected_bound,
-                            found_type,
-                        } => {
-                            let rhs_str = compat::format_dtt_ty(tcx, rhs_ty);
-                            let message = format!(
-                                "[dtt] field `{}` of `{dom_name}` in `{fn_name}` expects `{expected_bound}`, found `{rhs_str}` (`{found_type}`)",
-                                item.name
-                            );
-                            tcx.dcx().struct_span_err(rhs_span, message.clone()).emit();
-                            sink.push(
-                                DttDiagnostic::error(DiagKind::StructFieldTypeMismatch, message)
-                                    .with_span(diag::span_info(tcx.sess.source_map(), rhs_span))
-                                    .with_expected(expected_bound)
-                                    .with_found(found_type),
-                            );
-                            break;
-                        }
-                        BoundCheck::TraitUnsatisfied { expected_bound } => {
-                            let rhs_str = compat::format_dtt_ty(tcx, rhs_ty);
-                            let message = format!(
-                                "[dtt] field `{}` of `{dom_name}` in `{fn_name}` expects `{expected_bound}`, which `{rhs_str}` does not satisfy",
-                                item.name
-                            );
-                            tcx.dcx().struct_span_err(rhs_span, message.clone()).emit();
-                            sink.push(
-                                DttDiagnostic::error(DiagKind::StructFieldTypeMismatch, message)
-                                    .with_span(diag::span_info(tcx.sess.source_map(), rhs_span))
-                                    .with_expected(expected_bound)
-                                    .with_found(rhs_str),
-                            );
-                            break;
-                        }
+                    BoundCheck::TraitUnsatisfied { expected_bound } => {
+                        let rhs_str = compat::format_dtt_ty(tcx, rhs_ty);
+                        let message = format!(
+                            "[dtt] field `{}` of `{dom_name}` in `{fn_name}` expects `{expected_bound}`, which `{rhs_str}` does not satisfy",
+                            item.name
+                        );
+                        tcx.dcx().struct_span_err(rhs_span, message.clone()).emit();
+                        sink.push(
+                            DttDiagnostic::error(DiagKind::StructFieldTypeMismatch, message)
+                                .with_span(diag::span_info(tcx.sess.source_map(), rhs_span))
+                                .with_expected(expected_bound)
+                                .with_found(rhs_str),
+                        );
+                        break;
                     }
                 }
             }
@@ -515,84 +471,89 @@ fn check_struct_lits<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagS
 /// Check 9 — `zfn` arm / direct-body return RHSs (`type _Ret = Rhs;` on
 /// `_ReturnCheck` and `type Result = Rhs;` on `_match_k::ArmCheck`).
 fn check_clause_returns<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
-    for &fn_id in &prog.local_fn_order {
-        let Some(zfn) = prog.functions.get(&fn_id) else {
+    let mut targets: Vec<(DefId, LocalDefId, &str)> = Vec::new();
+    for &zid in &prog.local_zfns {
+        if let Some(zfn) = prog.zfns.get(&zid) {
+            if let ZfnBody::Direct {
+                return_check_impl: Some(im),
+                ..
+            } = zfn.body
+            {
+                targets.push((zid.0, im, "_Ret"));
+            }
+        }
+    }
+    for &mid in &prog.local_matches {
+        if let Some(m) = prog.matches.get(&mid) {
+            for arm in &m.arms {
+                if let Some(im) = arm.arm_check_impl {
+                    targets.push((m.root_fn.0, im, "Result"));
+                }
+            }
+        }
+    }
+
+    for (root_mod, impl_local, assoc_name) in targets {
+        let fn_name = compat::clean_def_path(tcx, root_mod);
+        let impl_did = impl_local.to_def_id();
+        let Some((_, out_ty, out_span)) = compat::impl_assoc_type(tcx, impl_did, assoc_name) else {
             continue;
         };
-        let fn_name = display_fn_name(tcx, prog, zfn);
-
-        let mut return_impls: Vec<(rustc_hir::def_id::LocalDefId, &str)> = Vec::new();
-        if let Some(im) = zfn.return_check_impl {
-            return_impls.push((im, "_Ret"));
-        }
-        for arm in &zfn.arms {
-            if let Some(im) = arm.arm_check_impl {
-                return_impls.push((im, "Result"));
-            }
+        if matches!(compat::as_projection(out_ty), Some((did, _)) if {
+            let p = tcx.parent(tcx.parent(did));
+            let n = tcx.opt_item_name(p).map(|s| s.as_str().to_string());
+            matches!(n.as_deref(), Some(s) if s.starts_with("_match_") || s.starts_with("_block_") || s.starts_with("_struct_"))
+        }) {
+            continue;
         }
 
-        for (impl_local, assoc_name) in return_impls {
-            let impl_did = impl_local.to_def_id();
-            let Some((_, out_ty, out_span)) = compat::impl_assoc_type(tcx, impl_did, assoc_name)
-            else {
-                continue;
-            };
-            if matches!(compat::as_projection(out_ty), Some((did, _)) if {
-                let p = tcx.parent(tcx.parent(did));
-                let n = tcx.opt_item_name(p).map(|s| s.as_str().to_string());
-                matches!(n.as_deref(), Some(s) if s.starts_with("_match_") || s.starts_with("_block_") || s.starts_with("_struct_"))
-            }) {
+        let impl_tr = compat::impl_trait_ref(tcx, impl_did);
+        let Some(out_assoc) = compat::assoc_items(tcx, impl_tr.def_id)
+            .into_iter()
+            .find(|(n, _, _)| n.as_str() == assoc_name)
+            .map(|(_, d, _)| d)
+        else {
+            continue;
+        };
+
+        let env = compat::param_env(tcx, impl_did);
+        let bounds = assoc_type_bounds(tcx, out_assoc, impl_tr.args);
+        for b in bounds {
+            if expected_as_type(tcx, prog, b).is_none() {
                 continue;
             }
-
-            let impl_tr = compat::impl_trait_ref(tcx, impl_did);
-            let Some(out_assoc) = compat::assoc_items(tcx, impl_tr.def_id)
-                .into_iter()
-                .find(|(n, _, _)| n.as_str() == assoc_name)
-                .map(|(_, d, _)| d)
-            else {
-                continue;
-            };
-
-            let env = compat::param_env(tcx, impl_did);
-            let bounds = assoc_type_bounds(tcx, out_assoc, impl_tr.args);
-            for b in bounds {
-                if expected_as_type(tcx, prog, b).is_none() {
-                    continue;
+            match check_rhs_against_bound(tcx, prog, env, out_ty, b) {
+                BoundCheck::Ok => {}
+                BoundCheck::DttTypeMismatch {
+                    expected_bound,
+                    found_type,
+                } => {
+                    let rhs_str = compat::format_dtt_ty(tcx, out_ty);
+                    let message = format!(
+                        "[dtt] return expression `{rhs_str}` in `{fn_name}` does not satisfy `{expected_bound}` (found `{found_type}`)"
+                    );
+                    tcx.dcx().struct_span_err(out_span, message.clone()).emit();
+                    sink.push(
+                        DttDiagnostic::error(DiagKind::ReturnTypeMismatch, message)
+                            .with_span(diag::span_info(tcx.sess.source_map(), out_span))
+                            .with_expected(expected_bound)
+                            .with_found(found_type),
+                    );
+                    break;
                 }
-                match check_rhs_against_bound(tcx, prog, env, out_ty, b) {
-                    BoundCheck::Ok => {}
-                    BoundCheck::DttTypeMismatch {
-                        expected_bound,
-                        found_type,
-                    } => {
-                        let rhs_str = compat::format_dtt_ty(tcx, out_ty);
-                        let message = format!(
-                            "[dtt] return expression `{rhs_str}` in `{fn_name}` does not satisfy `{expected_bound}` (found `{found_type}`)"
-                        );
-                        tcx.dcx().struct_span_err(out_span, message.clone()).emit();
-                        sink.push(
-                            DttDiagnostic::error(DiagKind::ReturnTypeMismatch, message)
-                                .with_span(diag::span_info(tcx.sess.source_map(), out_span))
-                                .with_expected(expected_bound)
-                                .with_found(found_type),
-                        );
-                        break;
-                    }
-                    BoundCheck::TraitUnsatisfied { expected_bound } => {
-                        let rhs_str = compat::format_dtt_ty(tcx, out_ty);
-                        let message = format!(
-                            "[dtt] return expression `{rhs_str}` in `{fn_name}` does not satisfy `{expected_bound}`"
-                        );
-                        tcx.dcx().struct_span_err(out_span, message.clone()).emit();
-                        sink.push(
-                            DttDiagnostic::error(DiagKind::ReturnTypeMismatch, message)
-                                .with_span(diag::span_info(tcx.sess.source_map(), out_span))
-                                .with_expected(expected_bound)
-                                .with_found(rhs_str),
-                        );
-                        break;
-                    }
+                BoundCheck::TraitUnsatisfied { expected_bound } => {
+                    let rhs_str = compat::format_dtt_ty(tcx, out_ty);
+                    let message = format!(
+                        "[dtt] return expression `{rhs_str}` in `{fn_name}` does not satisfy `{expected_bound}`"
+                    );
+                    tcx.dcx().struct_span_err(out_span, message.clone()).emit();
+                    sink.push(
+                        DttDiagnostic::error(DiagKind::ReturnTypeMismatch, message)
+                            .with_span(diag::span_info(tcx.sess.source_map(), out_span))
+                            .with_expected(expected_bound)
+                            .with_found(rhs_str),
+                    );
+                    break;
                 }
             }
         }

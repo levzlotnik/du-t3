@@ -6,14 +6,13 @@
 
 use std::sync::Arc;
 
-use rustc_ast::ast::LitKind;
 use rustc_errors::annotate_snippet_emitter_writer::AnnotateSnippetEmitter;
 use rustc_errors::emitter::{Destination, stderr_destination};
 use rustc_errors::{AutoStream, ColorChoice, ColorConfig, DiagInner};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::Defaultness;
 use rustc_hir::def_id::{CrateNum, DefId, LocalDefId, LocalModId, LOCAL_CRATE};
-use rustc_hir::{ConstItemRhs, ExprKind, ItemKind};
+use rustc_hir::ItemKind;
 use rustc_infer::infer::TyCtxtInferExt;
 use rustc_middle::ty::{
     self, EarlyBinder, GenericArg, GenericArgsRef, IsRigid, Ty, TyCtxt, TyKind, TypingMode,
@@ -179,29 +178,128 @@ pub fn find_child_mod(tcx: TyCtxt<'_>, mod_id: DefId, name: &str) -> Option<DefI
     find_child(tcx, mod_id, name).and_then(|(id, kind)| (kind == DefKind::Mod).then_some(id))
 }
 
-/// Read a local `const __DTT_META: &str = "..."` item's string literal directly
-/// from HIR without running const-eval.
-pub fn read_local_meta_const(tcx: TyCtxt<'_>, mod_id: DefId) -> Option<String> {
-    let local_mod = mod_id.as_local()?;
-    let (const_def, kind) = find_child(tcx, local_mod.to_def_id(), "__DTT_META")?;
-    if !matches!(kind, DefKind::Const { .. }) {
+/// Lower a closed surface HIR type node directly into a `ty::Ty<'tcx>`
+/// without invoking body `typeck` (so ill-typed obligations never emit
+/// incidental rustc diagnostics or `.long-type-*.txt` dumps before Phase 2
+/// checks run). Returns `None` for unsupported or polymorphic HIR type forms.
+pub fn lower_hir_ty<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    hir_ty: &'tcx rustc_hir::Ty<'tcx>,
+) -> Option<Ty<'tcx>> {
+    match hir_ty.kind {
+        rustc_hir::TyKind::Tup(elems) => {
+            let mut lowered = Vec::with_capacity(elems.len());
+            for elem in elems {
+                lowered.push(lower_hir_ty(tcx, elem)?);
+            }
+            Some(Ty::new_tup(tcx, &lowered))
+        }
+        rustc_hir::TyKind::Path(rustc_hir::QPath::Resolved(qself, path)) => match path.res {
+            Res::Def(DefKind::Struct | DefKind::Enum | DefKind::Union, did) => {
+                let seg_args = path.segments.last().and_then(|s| s.args);
+                let args = lower_hir_generic_args(tcx, did, seg_args)?;
+                Some(Ty::new_adt(tcx, tcx.adt_def(did), args))
+            }
+            Res::Def(DefKind::TyAlias, did) => {
+                let seg_args = path.segments.last().and_then(|s| s.args);
+                let args = lower_hir_generic_args(tcx, did, seg_args)?;
+                Some(tcx.type_of(did).instantiate(tcx, args).skip_normalization())
+            }
+            Res::Def(DefKind::AssocTy, assoc_did) => {
+                let self_hir = qself?;
+                let self_ty = lower_hir_ty(tcx, self_hir)?;
+                let trait_did = tcx.parent(assoc_did);
+                let trait_seg = path
+                    .segments
+                    .len()
+                    .checked_sub(2)
+                    .and_then(|idx| path.segments.get(idx));
+                let assoc_seg = path.segments.last();
+                let mut all_args: Vec<GenericArg<'tcx>> = vec![GenericArg::from(self_ty)];
+                let trait_gens = tcx.generics_of(trait_did);
+                let trait_hir_args = trait_seg.and_then(|s| s.args);
+                append_hir_args(
+                    tcx,
+                    &trait_gens.own_params[1..],
+                    trait_hir_args,
+                    &mut all_args,
+                )?;
+                let assoc_gens = tcx.generics_of(assoc_did);
+                let assoc_hir_args = assoc_seg.and_then(|s| s.args);
+                append_hir_args(tcx, &assoc_gens.own_params, assoc_hir_args, &mut all_args)?;
+                Some(Ty::new_projection_from_args(
+                    tcx,
+                    IsRigid::No,
+                    assoc_did,
+                    tcx.mk_args(&all_args),
+                ))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Lower explicit HIR generic arguments matching `def_id`'s own parameters.
+fn lower_hir_generic_args<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    def_id: DefId,
+    hir_args: Option<&'tcx rustc_hir::GenericArgs<'tcx>>,
+) -> Option<GenericArgsRef<'tcx>> {
+    let gens = tcx.generics_of(def_id);
+    if gens.parent.is_some() {
         return None;
     }
-    let local_const = const_def.as_local()?;
-    let item = tcx.hir_expect_item(local_const);
-    let ItemKind::Const(_, _, _, rhs) = item.kind else {
-        return None;
-    };
-    let ConstItemRhs::Body(body_id) = rhs else {
-        return None;
-    };
-    let body = tcx.hir_body(body_id);
-    if let ExprKind::Lit(lit) = &body.value.kind {
-        if let LitKind::Str(sym, _) = lit.node {
-            return Some(sym.as_str().to_string());
+    let mut out = Vec::with_capacity(gens.own_params.len());
+    append_hir_args(tcx, &gens.own_params, hir_args, &mut out)?;
+    Some(tcx.mk_args(&out))
+}
+
+/// Append lowered HIR generic arguments for `params` into `out`.
+fn append_hir_args<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    params: &[ty::GenericParamDef],
+    hir_args: Option<&'tcx rustc_hir::GenericArgs<'tcx>>,
+    out: &mut Vec<GenericArg<'tcx>>,
+) -> Option<()> {
+    let raw = hir_args.map(|a| a.args).unwrap_or(&[]);
+    let mut iter = raw.iter();
+    for param in params {
+        match param.kind {
+            ty::GenericParamDefKind::Lifetime => {
+                out.push(GenericArg::from(tcx.lifetimes.re_erased));
+                if matches!(iter.clone().next(), Some(rustc_hir::GenericArg::Lifetime(_))) {
+                    let _ = iter.next();
+                }
+            }
+            ty::GenericParamDefKind::Type { .. } => {
+                let Some(rustc_hir::GenericArg::Type(hir_ty)) = iter.next() else {
+                    return None;
+                };
+                out.push(GenericArg::from(lower_hir_ty(tcx, hir_ty.as_unambig_ty())?));
+            }
+            ty::GenericParamDefKind::Const { .. } => return None,
         }
     }
-    None
+    Some(())
+}
+
+/// Normalize `<ty as du_t3_core::Eval>::__DttEvalOut` in `param_env`, returning
+/// `None` if evaluation fails, references an error, or stays unnormalized.
+pub fn eval_normalize<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    eval_out_assoc: DefId,
+    param_env: ty::ParamEnv<'tcx>,
+    ty: Ty<'tcx>,
+) -> Option<Ty<'tcx>> {
+    use rustc_middle::ty::TypeVisitableExt;
+    let proj = new_projection(tcx, eval_out_assoc, ty);
+    let norm = normalize_ty(tcx, param_env, proj);
+    if norm == proj || norm.references_error() || as_projection(norm).is_some() {
+        None
+    } else {
+        Some(norm)
+    }
 }
 
 /// Return all direct local `impl` items inside `mod_id`.
@@ -212,19 +310,6 @@ pub fn local_impls_in_mod(tcx: TyCtxt<'_>, mod_id: LocalDefId) -> Vec<LocalDefId
         let item = tcx.hir_item(item_id);
         if matches!(item.kind, ItemKind::Impl(_)) {
             out.push(item_id.owner_id.def_id);
-        }
-    }
-    out
-}
-
-/// Return all direct local child submodules inside `mod_id`.
-pub fn local_submods_in_mod(tcx: TyCtxt<'_>, mod_id: LocalDefId) -> Vec<(Symbol, LocalDefId)> {
-    let mut out = Vec::new();
-    let mod_def_id = LocalModId::new_unchecked(mod_id);
-    for item_id in tcx.hir_module_items(mod_def_id).free_items() {
-        let item = tcx.hir_item(item_id);
-        if let ItemKind::Mod(ident, _) = item.kind {
-            out.push((ident.name, item_id.owner_id.def_id));
         }
     }
     out

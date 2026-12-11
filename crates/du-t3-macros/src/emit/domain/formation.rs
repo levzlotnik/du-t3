@@ -13,18 +13,17 @@ use crate::tokens::app;
 /// Emit the uniform `pub mod formation` submodule shared by `zenum`,
 /// `zstruct`, and `decl zfn`, including `Expr`, `Eval` (normalizing `: Type`
 /// parameters and `AsTrait`-bounded indices while leaving non-DTT Rust params
-/// intact), `Type`, and the `Dtt::Meta::Interface` / `Dtt::IsDtt`
-/// registrations on `AsType`.
+/// intact), and `Type` on `AsType`.
 ///
 /// `struct AsType` keeps its type parameters unbounded so `AsType<T::__DttEvalOut, ...>`
 /// stays acyclic under `Eval`; the surface bounds and `where_clause` ride on
-/// `Eval`, `Type`, and the `Dtt` impls.
+/// `Eval` and `Type`.
 #[allow(clippy::too_many_arguments)]
 pub fn emit_formation_mod(
     dom_str: &str,
     dom_span: Span,
     member_kind: &str,
-    meta_kind: &str,
+    expr_kind: &str,
     lifetimes: &[LifetimeParam],
     params: &[(Ident, TokenStream)],
     indices: &[(Ident, TokenStream)],
@@ -33,14 +32,12 @@ pub fn emit_formation_mod(
 ) -> TokenStream {
     let mut all_unbounded: Vec<(Ident, TokenStream)> = Vec::new();
     let mut all_eval_pairs: Vec<(Ident, TokenStream)> = Vec::new();
-    let mut all_dtt_pairs: Vec<(Ident, TokenStream)> = Vec::new();
     let mut all_names: Vec<TokenStream> = life_names(lifetimes);
     let mut eval_out_args: Vec<TokenStream> = life_names(lifetimes);
 
     for (n, b) in params {
         all_unbounded.push((n.clone(), TokenStream::new()));
         all_eval_pairs.push((n.clone(), b.clone()));
-        all_dtt_pairs.push((n.clone(), b.clone()));
         all_names.push(quote! { #n });
         if is_type_bound(b) {
             eval_out_args.push(quote! { <#n as Dtt::Eval>::__DttEvalOut });
@@ -51,7 +48,6 @@ pub fn emit_formation_mod(
 
     for (n, b) in indices {
         all_unbounded.push((n.clone(), TokenStream::new()));
-        all_dtt_pairs.push((n.clone(), b.clone()));
         all_names.push(quote! { #n });
         if split_scrut_type(b).is_some() {
             all_eval_pairs.push((n.clone(), quote! { Dtt::Eval }));
@@ -64,24 +60,13 @@ pub fn emit_formation_mod(
 
     let struct_decl = decls_with_lifetimes(lifetimes, &all_unbounded);
     let eval_decl = decls_with_lifetimes(lifetimes, &all_eval_pairs);
-    let dtt_decl = decls_with_lifetimes(lifetimes, &all_dtt_pairs);
 
     let struct_head = impl_head(&struct_decl);
     let eval_head = impl_head(&eval_decl);
-    let dtt_head = impl_head(&dtt_decl);
 
     let as_type = app(quote! { AsType }, &all_names);
     let as_type_eval_out = app(quote! { AsType }, &eval_out_args);
-    let kind_ident = Ident::new(meta_kind, dom_span);
-    let expr_kind_ident = Ident::new(
-        match meta_kind {
-            "Zenum" => "Zenum",
-            "Zstruct" => "Zstruct",
-            "DeclZfn" => "Pi",
-            other => other,
-        },
-        dom_span,
-    );
+    let expr_kind_ident = Ident::new(expr_kind, dom_span);
 
     let as_type_struct = if all_names.is_empty() {
         quote_spanned! { dom_span =>
@@ -109,14 +94,6 @@ pub fn emit_formation_mod(
 
         #[doc = "The former is a type."]
         #eval_head Type for #as_type #where_clause {}
-
-        #[doc = "The former carries its DTT meta-kind."]
-        #dtt_head Dtt::Meta::Interface for #as_type #where_clause {
-            type Kind = Dtt::MetaKind::#kind_ident;
-        }
-
-        #[doc = "The former registers with the uniform DTT discovery trait."]
-        #dtt_head Dtt::IsDtt<Dtt::MetaKind::#kind_ident> for #as_type #where_clause {}
     };
 
     let formation_doc = format!(

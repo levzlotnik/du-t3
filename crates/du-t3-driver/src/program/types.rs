@@ -1,5 +1,7 @@
-//! Phase 1 data structures: the DTT domains, functions, and impls discovered
-//! by [`super::Program::collect`].
+//! Phase 1 entity definitions for [`super::Program`]: kernel defs, classified
+//! expressions, domains (`ZenumDef`, `ZstructDef`, `DeclZfnDef`), standalone
+//! `ZfnDef`, separate `MatchDef`, `BlockDef`, `StructLitDef`, `AttachmentDef`,
+//! `HoleDef`, and closed-world impl tables.
 
 #![allow(dead_code)]
 
@@ -7,40 +9,33 @@ use rustc_hir::def_id::{CrateNum, DefId, LocalDefId};
 use rustc_middle::ty::{self, GenericArg, Ty};
 use rustc_span::{Span, Symbol};
 
-/// Fixed `DefId`s of the `du_t3_core` kernel traits and `Dtt::{MetaKind, ExprKind}` tags.
+use super::expr_kind::ExprKind;
+use super::ids::{
+    AttachmentId, BlockId, DeclZfnId, DomainId, HoleId, MatchId, MatchOwner, MatchScrut,
+    StructLitId, ZenumId, ZfnBody, ZfnId, ZfnTarget, ZstructId,
+};
+
+/// Fixed `DefId`s of the `du_t3_core` kernel traits and 17 `Dtt::ExprKind` tags.
 #[derive(Clone, Debug)]
 pub struct KernelDefs {
-    /// Crate number of the kernel crate (`du_t3_core`, or the `du_t3` facade
-    /// when only the facade is linked).
+    /// Crate number of the kernel crate (`du_t3_core`, or `du_t3` fallback).
     pub kernel_crate: CrateNum,
-    /// `du_t3_core::Expr` (re-exported as `du_t3::Expr`).
+    /// `du_t3_core::Expr`.
     pub expr_trait: DefId,
     /// `du_t3_core::Expr::__DttExprKind`.
     pub expr_kind_assoc: DefId,
-    /// `du_t3_core::Eval` (re-exported as `du_t3::Eval`).
+    /// `du_t3_core::Eval`.
     pub eval_trait: DefId,
     /// `du_t3_core::Eval::__DttEvalOut`.
     pub eval_out_assoc: DefId,
-    /// `du_t3_core::IsDefEq` (re-exported as `du_t3::IsDefEq`).
+    /// `du_t3_core::IsDefEq`.
     pub is_def_eq: DefId,
-    /// `du_t3_core::Type` (re-exported as `du_t3::Type`).
+    /// `du_t3_core::Type`.
     pub type_trait: DefId,
-    /// `du_t3_core::InferType` (re-exported as `du_t3::InferType`).
+    /// `du_t3_core::InferType`.
     pub infer_type: DefId,
-    /// `du_t3_core::TypeCheck` (re-exported as `du_t3::TypeCheck`).
+    /// `du_t3_core::TypeCheck`.
     pub type_check: DefId,
-    /// `Dtt::IsDtt`.
-    pub is_dtt: DefId,
-    /// `Dtt::IsDttTerm`.
-    pub is_dtt_term: DefId,
-    /// `Dtt::MetaKind::Zenum`.
-    pub kind_zenum: DefId,
-    /// `Dtt::MetaKind::Zstruct`.
-    pub kind_zstruct: DefId,
-    /// `Dtt::MetaKind::DeclZfn`.
-    pub kind_decl_zfn: DefId,
-    /// `Dtt::MetaKind::Zfn`.
-    pub kind_zfn: DefId,
     /// `Dtt::ExprKind::Zenum`.
     pub expr_kind_zenum: DefId,
     /// `Dtt::ExprKind::ZenumCtor`.
@@ -77,62 +72,19 @@ pub struct KernelDefs {
     pub expr_kind_hole: DefId,
 }
 
-/// Discovered DTT domain (`zenum`, `zstruct`, or `decl zfn`), local or upstream.
+/// One classified `impl Dtt::Expr` entry discovered during the unified pass.
 #[derive(Clone, Debug)]
-pub enum Domain {
-    /// An inductive `zenum` domain.
-    Zenum(ZenumDef),
-    /// A record `zstruct` domain.
-    Zstruct(ZstructDef),
-    /// A first-class `decl zfn` function-signature domain.
-    DeclZfn(DeclZfnDef),
-}
-
-impl Domain {
-    /// Domain module `DefId`.
-    pub fn mod_id(&self) -> DefId {
-        match self {
-            Domain::Zenum(z) => z.mod_id,
-            Domain::Zstruct(s) => s.mod_id,
-            Domain::DeclZfn(d) => d.mod_id,
-        }
-    }
-
-    /// Domain `AsType` struct `DefId`.
-    pub fn as_type(&self) -> DefId {
-        match self {
-            Domain::Zenum(z) => z.as_type,
-            Domain::Zstruct(s) => s.as_type,
-            Domain::DeclZfn(d) => d.as_type,
-        }
-    }
-
-    /// Domain `AsTrait` trait `DefId`.
-    pub fn as_trait(&self) -> DefId {
-        match self {
-            Domain::Zenum(z) => z.as_trait,
-            Domain::Zstruct(s) => s.as_trait,
-            Domain::DeclZfn(d) => d.as_trait,
-        }
-    }
-
-    /// Canonical `intro` module `DefId`.
-    pub fn intro_mod(&self) -> DefId {
-        match self {
-            Domain::Zenum(z) => z.intro_mod,
-            Domain::Zstruct(s) => s.intro_mod,
-            Domain::DeclZfn(d) => d.intro_mod,
-        }
-    }
-
-    /// Canonical introduction struct `DefId`s allowed to inhabit this domain.
-    pub fn canonical_intros(&self) -> Vec<DefId> {
-        match self {
-            Domain::Zenum(z) => z.ctors.iter().map(|c| c.def_id).collect(),
-            Domain::Zstruct(s) => vec![s.data],
-            Domain::DeclZfn(d) => vec![d.lambda],
-        }
-    }
+pub struct ExprEntry<'tcx> {
+    /// The `Self` ADT `DefId` implementing `Dtt::Expr`.
+    pub def_id: DefId,
+    /// The `impl Dtt::Expr` `DefId`.
+    pub impl_def_id: DefId,
+    /// Immediate enclosing module `DefId` of `def_id`.
+    pub mod_id: DefId,
+    /// Definition span of `def_id`.
+    pub span: Span,
+    /// Deep-embedded, statically type-safe [`ExprKind`] tree.
+    pub kind: ExprKind<'tcx>,
 }
 
 /// One constructor of a `zenum` domain.
@@ -151,11 +103,11 @@ pub struct CtorDef {
     pub coord_count: usize,
 }
 
-/// Discovered `zenum` domain.
+/// Discovered `zenum` inductive domain.
 #[derive(Clone, Debug)]
 pub struct ZenumDef {
-    /// Domain module `DefId`.
-    pub mod_id: DefId,
+    /// Typed `zenum` module ID.
+    pub id: ZenumId,
     /// Surface span of the domain.
     pub span: Span,
     /// Whether defined in the local crate.
@@ -185,16 +137,15 @@ pub struct StructItemDef {
     pub def_id: DefId,
     /// Associated item kind (`Type`, `Const`, `Fn`).
     pub kind: ty::AssocKind,
-    /// Whether the trait supplies a default body / value for the item, so an
-    /// impl or struct literal may inherit it.
+    /// Whether the trait supplies a default body / value for the item.
     pub has_default: bool,
 }
 
-/// Discovered `zstruct` domain.
+/// Discovered `zstruct` record domain.
 #[derive(Clone, Debug)]
 pub struct ZstructDef {
-    /// Domain module `DefId`.
-    pub mod_id: DefId,
+    /// Typed `zstruct` module ID.
+    pub id: ZstructId,
     /// Surface span of the domain.
     pub span: Span,
     /// Whether defined in the local crate.
@@ -219,11 +170,11 @@ pub struct ZstructDef {
     pub items: Vec<StructItemDef>,
 }
 
-/// Discovered `decl zfn` function-signature domain.
+/// Discovered `decl zfn` Pi function-signature domain.
 #[derive(Clone, Debug)]
 pub struct DeclZfnDef {
-    /// Domain module `DefId`.
-    pub mod_id: DefId,
+    /// Typed `decl zfn` module ID.
+    pub id: DeclZfnId,
     /// Surface span of the domain.
     pub span: Span,
     /// Whether defined in the local crate.
@@ -254,23 +205,7 @@ pub struct DeclZfnDef {
     pub call_alias: Option<DefId>,
 }
 
-/// Classification of a `ZfnDef`.
-#[derive(Clone, Debug)]
-pub enum ZfnKind {
-    /// Standalone `zfn F`.
-    Standalone,
-    /// Lowered child `_match_k` module.
-    NestedMatch {
-        /// Enclosing function or `_match_j` module.
-        parent: DefId,
-        /// `true` when lowered from an expression scrutinee (not a bare var).
-        is_expr_scrut: bool,
-        /// Surface scrutinee text recorded in `__DTT_META`.
-        scrut_text: String,
-    },
-}
-
-/// One lowered compute arm of a local `_match_k` module.
+/// One lowered arm of a local `_match_k` module.
 #[derive(Clone, Debug)]
 pub struct ArmDef<'tcx> {
     /// Constructor name (the `Matcher` associated-type name).
@@ -292,7 +227,7 @@ pub struct ArmDef<'tcx> {
     pub infer_impl: Option<DefId>,
 }
 
-/// A duplicated match arm reported from a repeated `Arm{Ctor}` `Eval` impl.
+/// A duplicated match arm reported from a repeated `Arm{Ctor}` `Eval` / `Input` impl.
 #[derive(Clone, Debug)]
 pub struct DuplicateArm {
     /// Constructor name.
@@ -303,98 +238,150 @@ pub struct DuplicateArm {
     pub span: Span,
 }
 
-/// One lowered `_block_k` compute block inside a local `ZfnDef`.
+/// Discovered standalone `zfn` clause-function (never a `_match_k`!).
 #[derive(Clone, Debug)]
-pub struct ComputeBlockDef<'tcx> {
-    /// `_block_k` module `LocalDefId`.
-    pub mod_id: LocalDefId,
-    /// Enclosing function module `DefId`.
-    pub parent_fn: DefId,
-    /// Surface span of the compute block.
-    pub span: Span,
-    /// `ComputeBlock` trait `DefId`.
-    pub compute_trait: DefId,
-    /// `impl ComputeBlock for LocalCapture<...>` `LocalDefId`.
-    pub impl_def_id: LocalDefId,
-    /// Generic args of `LocalCapture<Caps...>`.
-    pub carrier_args: &'tcx [GenericArg<'tcx>],
-    /// Ordered `let` binding names (from `__DTT_META`).
-    pub let_names: Vec<Symbol>,
-}
-
-/// One lowered `_struct_k` struct literal inside a local `ZfnDef`.
-#[derive(Clone, Debug)]
-pub struct StructLitDef<'tcx> {
-    /// `_struct_k` module `LocalDefId`.
-    pub mod_id: LocalDefId,
-    /// Enclosing function module `DefId`.
-    pub parent_fn: DefId,
-    /// Surface span of the struct literal.
-    pub span: Span,
-    /// Resolved target `Zstruct` domain module `DefId`.
-    pub target_dom: Option<DefId>,
-    /// Instantiated `Dom::Interface<TArgs...>` trait ref on `Carrier`.
-    pub iface_trait_ref: ty::TraitRef<'tcx>,
-    /// `impl Interface for Carrier<...>` `LocalDefId`.
-    pub impl_def_id: LocalDefId,
-    /// Generic args of `Carrier<Caps...>`.
-    pub carrier_args: &'tcx [GenericArg<'tcx>],
-}
-
-/// Discovered standalone `zfn` or local `_match_k` function.
-#[derive(Clone, Debug)]
-pub struct ZfnDef<'tcx> {
-    /// Function module `DefId`.
-    pub mod_id: DefId,
+pub struct ZfnDef {
+    /// Typed `zfn` module ID.
+    pub id: ZfnId,
     /// Function name.
     pub name: Symbol,
-    /// Surface span of the function (or `match` keyword for `_match_k`).
+    /// Surface span of the function.
     pub span: Span,
     /// Whether defined in the local crate.
     pub is_local: bool,
-    /// Standalone or `_match_k`.
-    pub kind: ZfnKind,
-    /// Immediate module that emitted this `_match_k` (the `zfn` for a body
-    /// match, a `_match_k` for a nested arm match, or a block/literal module).
-    pub match_owner: Option<DefId>,
-    /// Effective scrutinee slot in the input telescope when this function owns
-    /// a match (either its own top-level match or a delegated `_match_k`).
-    pub scrut_slot: Option<usize>,
-    /// The scrutinee slot recorded in this module's own `__DTT_META` (only a
-    /// top-level parameter match or `_match_k` records one).
-    pub own_scrut_slot: Option<usize>,
-    /// Resolved scrutinee `Domain` module `DefId` when this module owns a match.
-    pub scrut_dom: Option<DefId>,
-    /// ATB index names explicitly written in `match ... as Dom::AsTrait<..., Idx = ...>`.
-    pub match_atbs: Vec<Symbol>,
-    /// The local `App<...>` unevaluated application struct (standalone `zfn`).
+    /// Zero-generic `AsTerm` token struct `DefId`.
+    pub as_term: DefId,
+    /// The `App<...>` unevaluated application struct.
     pub app_struct: Option<DefId>,
-    /// The `Input` telescope trait (on `_match_k`).
-    pub input_trait: Option<DefId>,
-    /// The body `impl Dtt::Eval for App<...>` (top-level `zfn`) or `None`.
-    pub eval_impl: Option<LocalDefId>,
-    /// The direct-body `impl _ReturnCheck<...> for App<...>` (direct `zfn`) or `None`.
-    pub return_check_impl: Option<LocalDefId>,
-    /// The `ArmCheck` trait (on `_match_k`).
-    pub arm_check_trait: Option<DefId>,
     /// The public `CanCall` trait.
     pub can_call: Option<DefId>,
     /// `CanCall::Out` associated type `DefId`.
     pub out_assoc: Option<DefId>,
     /// The public `Call` alias.
     pub call_alias: Option<DefId>,
-    /// Compute arms (only populated for `_match_k` modules).
+    /// Body shape (`Direct` vs top-level parameter `Match`).
+    pub body: ZfnBody,
+    /// All `_match_k` modules owned by this `zfn`.
+    pub matches: Vec<MatchId>,
+    /// All `_block_k` compute blocks owned by this `zfn`.
+    pub blocks: Vec<BlockId>,
+    /// All `_struct_k` struct literals owned by this `zfn`.
+    pub struct_lits: Vec<StructLitId>,
+    /// All named typed holes (`?name`) declared inside this `zfn`.
+    pub holes: Vec<HoleId>,
+}
+
+/// Discovered `_match_k` capture module (separate from [`ZfnDef`]).
+#[derive(Clone, Debug)]
+pub struct MatchDef<'tcx> {
+    /// Typed `_match_k` module ID.
+    pub id: MatchId,
+    /// Module name (`_match_0`, `_match_1`, ...).
+    pub name: Symbol,
+    /// Surface span of the `match` keyword.
+    pub span: Span,
+    /// Whether defined in the local crate.
+    pub is_local: bool,
+    /// Enclosing standalone `zfn`.
+    pub root_fn: ZfnId,
+    /// Immediate enclosing module (`Zfn`, `Match`, `Block`, or `StructLit`).
+    pub owner: MatchOwner,
+    /// `true` iff this `_match_0` is the direct body of `ZfnBody::Match` on `root_fn`.
+    pub is_top_match: bool,
+    /// Resolved scrutinee domain ID.
+    pub scrut_dom: DomainId,
+    /// Scrutinee classification (`Param` vs `Expr`), recovered from `tcx`.
+    pub scrut: MatchScrut<'tcx>,
+    /// ATB index names explicitly bound on `impl Dom::Motive`.
+    pub match_atbs: Vec<Symbol>,
+    /// `_match_k::Input` trait `DefId`.
+    pub input_trait: Option<DefId>,
+    /// `_match_k::ArmCheck` trait `DefId`.
+    pub arm_check_trait: Option<DefId>,
+    /// `impl Dom::Matcher for _match_k::Matcher`.
+    pub matcher_impl: Option<LocalDefId>,
+    /// Match arms in declaration order.
     pub arms: Vec<ArmDef<'tcx>>,
     /// Repeated match arms.
     pub duplicate_arms: Vec<DuplicateArm>,
-    /// `impl Dom::Matcher for _match_k::Matcher`.
-    pub matcher_impl: Option<LocalDefId>,
-    /// Descendant `_block_k` modules.
-    pub blocks: Vec<ComputeBlockDef<'tcx>>,
-    /// Descendant `_struct_k` modules.
-    pub struct_lits: Vec<StructLitDef<'tcx>>,
-    /// Direct child `_match_k` module `DefId`s (also entered in `Program::functions`).
-    pub child_matches: Vec<DefId>,
+}
+
+/// Discovered `_block_k` compute-block module.
+#[derive(Clone, Debug)]
+pub struct BlockDef<'tcx> {
+    /// Typed `_block_k` module ID.
+    pub id: BlockId,
+    /// Enclosing standalone `zfn` (recovered from `Dtt::ExprKind::Block<Fn>`).
+    pub owner_fn: ZfnId,
+    /// Surface span of the compute block.
+    pub span: Span,
+    /// `ComputeBlock` trait `DefId`.
+    pub compute_trait: DefId,
+    /// `impl ComputeBlock for LocalCapture<...>` `LocalDefId`.
+    pub impl_def_id: LocalDefId,
+    /// Non-lifetime generic args of `LocalCapture<Caps...>`.
+    pub carrier_args: &'tcx [GenericArg<'tcx>],
+    /// Ordered `let` binding names (from `tcx.associated_items(compute_trait)`).
+    pub let_names: Vec<Symbol>,
+}
+
+/// Discovered `_struct_k` struct-literal carrier module.
+#[derive(Clone, Debug)]
+pub struct StructLitDef<'tcx> {
+    /// Typed `_struct_k` module ID.
+    pub id: StructLitId,
+    /// Enclosing standalone `zfn`.
+    pub owner_fn: ZfnId,
+    /// Surface span of the struct literal.
+    pub span: Span,
+    /// Target `zstruct` domain ID (recovered from `Dtt::ExprKind::StructCarrier<Of>`).
+    pub target_dom: ZstructId,
+    /// Instantiated `Dom::Interface<TArgs...>` trait ref on `Carrier`.
+    pub iface_trait_ref: ty::TraitRef<'tcx>,
+    /// `impl Interface for Carrier<...>` `LocalDefId`.
+    pub impl_def_id: LocalDefId,
+    /// Non-lifetime generic args of `Carrier<Caps...>`.
+    pub carrier_args: &'tcx [GenericArg<'tcx>],
+}
+
+/// Discovered ad-hoc signature attachment (`impl ... [Handle =] Zfn<...> as Sig<...>(...)`).
+#[derive(Clone, Debug)]
+pub struct AttachmentDef<'tcx> {
+    /// Typed `adapters::pi_<hash>` module ID.
+    pub id: AttachmentId,
+    /// Target `decl zfn` signature ID.
+    pub sig_id: DeclZfnId,
+    /// Attached standalone `zfn` or named handle target.
+    pub target: ZfnTarget,
+    /// The `adapters::pi_<hash>::Adapter` struct `DefId`.
+    pub adapter_def: DefId,
+    /// The corresponding `impl Sig::Interface for Target` `DefId`, if found.
+    pub iface_impl: Option<DefId>,
+    /// Whether declared in the local crate.
+    pub is_local: bool,
+    /// Surface span of the attachment.
+    pub span: Span,
+    /// The `Sig::AsType<...>` type argument carried by `PiAdapter`.
+    pub sig_ty: Ty<'tcx>,
+    /// The `Target` (`Zfn::AsTerm` or named handle) type argument carried by `PiAdapter`.
+    pub fn_term_ty: Ty<'tcx>,
+}
+
+/// Discovered named typed hole (`?name`) inside a `zfn`.
+#[derive(Clone, Debug)]
+pub struct HoleDef {
+    /// Typed `holes::<name>` module ID.
+    pub id: HoleId,
+    /// The `Hole` struct `DefId` (carries `?name`'s exact span and capture generics).
+    pub hole_struct: DefId,
+    /// Hole identifier (`name` from `?name`).
+    pub name: Symbol,
+    /// Enclosing standalone `zfn` (recovered from `Dtt::ExprKind::Hole<Fn>`).
+    pub owner_fn: ZfnId,
+    /// Exact source span of `?name`.
+    pub span: Span,
+    /// Whether declared in the local crate.
+    pub is_local: bool,
 }
 
 /// One `impl InferType` across the crate graph.
@@ -417,34 +404,10 @@ pub struct InferImpl<'tcx> {
 pub struct GateImpl<'tcx> {
     /// Local impl `LocalDefId`.
     pub impl_def_id: LocalDefId,
-    /// Target domain module `DefId`.
-    pub dom_id: DefId,
+    /// Target domain ID.
+    pub dom_id: DomainId,
     /// `Self` type of the impl.
     pub self_ty: Ty<'tcx>,
     /// Span of the impl.
     pub span: Span,
-}
-
-/// One discovered ad-hoc signature attachment (`impl ... [Handle =] Zfn<...> as Sig<...>(...)`),
-/// recovered from `Dtt::ExprKind::PiAdapter<Sig::AsType<...>, Target>`.
-#[derive(Clone, Debug)]
-pub struct AttachmentDef<'tcx> {
-    /// Target `decl zfn` signature module `DefId`.
-    pub sig_def: DefId,
-    /// Target `zfn` module `DefId` (for `Zfn::AsTerm`) or named handle struct `DefId`.
-    pub fn_def: DefId,
-    /// Whether `fn_def` is a named attachment handle struct rather than a `zfn` module.
-    pub is_named_handle: bool,
-    /// The `adapters::pi_<hash>::Adapter` struct `DefId`.
-    pub adapter_def: DefId,
-    /// The corresponding `impl Sig::Interface for Target` `DefId`, if found.
-    pub iface_impl: Option<DefId>,
-    /// Whether declared in the local crate.
-    pub is_local: bool,
-    /// Surface span of the attachment.
-    pub span: Span,
-    /// The `Sig::AsType<...>` type argument carried by `PiAdapter`.
-    pub sig_ty: Ty<'tcx>,
-    /// The `Target` (`Zfn::AsTerm` or named handle) type argument carried by `PiAdapter`.
-    pub fn_term_ty: Ty<'tcx>,
 }

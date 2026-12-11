@@ -11,7 +11,6 @@ use crate::analyze::{dedup_obligs, subst_idents};
 use crate::convention::names;
 use crate::emit::cascade::emit_child_mod;
 use crate::emit::cascade::traits::{abi_ident, scope_imports};
-use crate::emit::meta::meta_const;
 use crate::emit::render::{
     angle, assoc_type_decl, decls_with_lifetimes, impl_head, impl_head_spanned, life_decls,
     life_names, life_phantoms, module_allow, phantom_tuple, ts_decls, where_ts,
@@ -25,7 +24,6 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
     let span = spec.span;
     let lint = module_allow();
     let imports = scope_imports(&ScopeNesting::Child, mod_name);
-    let meta = meta_const(span, &spec.meta);
 
     let lifetimes = &spec.input_telescope.lifetimes;
     let life_decl = life_decls(lifetimes);
@@ -353,8 +351,6 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
         #lint
         pub mod #mod_name {
             #imports
-
-            #meta
 
             #[doc = "The stripped capture telescope."]
             pub trait Input #life_generics {

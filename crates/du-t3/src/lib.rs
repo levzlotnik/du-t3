@@ -9,9 +9,9 @@
 //! `TypeCheck`), the uniform `Unit` domain (carrying the exact expanded
 //! `zenum Unit { Tt }` ABI so match-exhaustiveness witnesses need no special
 //! case), the empty `Void` domain, the self-hosted `Dtt` meta-domain
-//! (`ExprKind`, `MetaKind`, `Meta`, `IsDtt`, `IsDttTerm`) for O(1) cross-crate
-//! discovery in `du-t3-driver`, and the `prelude` re-export module that
-//! emitted modules and downstream crates import. Everything the kernel exports
+//! (`ExprKind`) for O(1) cross-crate discovery in `du-t3-driver`, and the
+//! `prelude` re-export module that emitted modules and downstream crates
+//! import. Everything the kernel exports
 //! is re-exported here verbatim, so `du_t3::Type`, `du_t3::prelude::*`,
 //! `du_t3::Unit`, `du_t3::Void`, and `du_t3::Dtt` are spelled exactly as
 //! before the kernel moved to `du-t3-core`.

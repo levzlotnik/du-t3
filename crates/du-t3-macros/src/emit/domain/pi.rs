@@ -66,7 +66,7 @@ pub fn emit_pi(spec: &PiSigSpec, adapters: &TokenStream) -> TokenStream {
         &dom_str,
         span,
         "lambdas",
-        abi::KIND_DECL_ZFN,
+        abi::EXPR_KIND_PI,
         lifetimes,
         &type_pairs,
         &[],
@@ -193,9 +193,6 @@ pub fn emit_pi(spec: &PiSigSpec, adapters: &TokenStream) -> TokenStream {
             #[doc = "The lambda passes the gate."]
             #lam_head Gate for #lam_app {}
 
-            #[doc = "The lambda is a canonical DeclZfn term."]
-            #lam_head Dtt::IsDttTerm<Dtt::MetaKind::DeclZfn> for #lam_app {}
-
             #[doc = "The lambda is an expression."]
             #lam_head Dtt::Expr for #lam_app {
                 type __DttExprKind = Dtt::ExprKind::PiLambda<#as_type>;
@@ -245,17 +242,16 @@ pub fn emit_pi(spec: &PiSigSpec, adapters: &TokenStream) -> TokenStream {
     let mut blanket_pairs = type_pairs.clone();
     blanket_pairs.push((
         term_ident.clone(),
-        quote! { formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::Eval + Dtt::IsDttTerm<Dtt::MetaKind::DeclZfn> },
+        quote! { formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::Eval },
     ));
     let blanket_decl = decls_with_lifetimes(lifetimes, &blanket_pairs);
     let as_trait_decl = quote_spanned! { span =>
-        #[doc = "The point judgement: pure 0-method blanket over gate, checking judgement, eliminator, evaluation, and DTT term marker."]
+        #[doc = "The point judgement: pure 0-method blanket over gate, checking judgement, eliminator, and evaluation."]
         pub trait AsTrait #targ_generics :
             formation::Gate
             + TypeCheck<#as_type>
             + #has_elim
             + Dtt::Eval
-            + Dtt::IsDttTerm<Dtt::MetaKind::DeclZfn>
         {}
 
         #[doc = "The blanket witness of the signature point judgement."]

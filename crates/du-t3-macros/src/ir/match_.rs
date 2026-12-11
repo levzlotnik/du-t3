@@ -73,8 +73,6 @@ pub struct MatchCaptureSpec {
     pub mod_name: Ident,
     /// Span of the `match` keyword.
     pub span: Span,
-    /// `__DTT_META` string.
-    pub meta: String,
     /// Domain module path (`TNat`, `TVec`, ...).
     pub dom_path: TokenStream,
     /// Positional domain arguments (`Params...` of `Dom::AsTrait<Params...>`).

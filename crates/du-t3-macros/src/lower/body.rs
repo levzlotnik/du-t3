@@ -7,6 +7,7 @@ use proc_macro2::{Ident, TokenStream};
 use crate::analyze::{collect_calls, dedup_obligs, Oblig};
 use crate::diagnostics::Error;
 use crate::lower::carrier::{lower_block, lower_struct_lit, rewrite_inline_struct_lits};
+use crate::lower::holes::rewrite_holes;
 use crate::lower::match_::lower_nested_match;
 use crate::lower::LowerCtx;
 use crate::syntax::{Body, LifetimeParam};
@@ -31,11 +32,12 @@ pub(crate) fn lower_body(
     match b {
         Body::Expr(e) => {
             let lowered = rewrite_inline_struct_lits(e, lifetimes, ambient, ctx)?;
-            let mut all = ctx.recursion.instantiate(&lowered.expr);
-            all.extend(collect_calls(&lowered.expr, ambient));
+            let expr = rewrite_holes(&lowered.expr, lifetimes, ambient, ctx)?;
+            let mut all = ctx.recursion.instantiate(&expr);
+            all.extend(collect_calls(&expr, ambient));
             all.extend(lowered.obligs);
             Ok(LoweredExpr {
-                expr: lowered.expr,
+                expr,
                 obligs: dedup_obligs(all),
             })
         }

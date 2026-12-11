@@ -1,15 +1,17 @@
-//! Program summary, hover, inlay-hint, domain-arm, and goal extraction from
-//! a collected [`Program`].
+//! Program summary, hover, inlay-hint, domain-arm, hole, and goal extraction
+//! from a collected [`Program`].
 
-use rustc_hir::def_id::DefId;
+use std::collections::BTreeMap;
+
+use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_middle::ty::{self, ParamEnv, Ty, TyCtxt, TyKind, TypeVisitableExt};
 use rustc_span::{Span, Symbol};
 
 use crate::checks;
 use crate::compat;
-use crate::diag::{self, SpanInfo};
+use crate::diag::{self, HoleInfo, SpanInfo};
 use crate::pretty;
-use crate::program::{Domain, Program, ZfnDef, ZfnKind};
+use crate::program::{DomainRef, HoleId, MatchDef, Program, ZfnBody, ZfnDef};
 
 use super::query::{DomainArms, GoalEntry, HoverEntry, inferred_type_in, same_file};
 use super::types::{
@@ -30,7 +32,10 @@ fn param_names(tcx: TyCtxt<'_>, def_id: DefId) -> Vec<String> {
 
 /// Render the first declared bound on an associated type, if any.
 fn assoc_bound(tcx: TyCtxt<'_>, assoc: DefId) -> Option<String> {
-    let bounds = tcx.item_bounds(assoc).instantiate_identity().skip_normalization();
+    let bounds = tcx
+        .item_bounds(assoc)
+        .instantiate_identity()
+        .skip_normalization();
     for clause in bounds.iter() {
         let ty::ClauseKind::Trait(predicate) = clause.kind().skip_binder() else {
             continue;
@@ -49,91 +54,111 @@ fn span_of(tcx: TyCtxt<'_>, span: Span) -> Option<SpanInfo> {
     diag::span_info(tcx.sess.source_map(), span)
 }
 
-/// Build the full `ProgramSummary`.
+/// Primary match of a standalone `zfn` (its top-level match when present, else
+/// its first direct child match).
+fn primary_match<'a, 'tcx>(prog: &'a Program<'tcx>, zfn: &ZfnDef) -> Option<&'a MatchDef<'tcx>> {
+    if let ZfnBody::Match { match_id, .. } = zfn.body {
+        return prog.matches.get(&match_id);
+    }
+    zfn.matches
+        .first()
+        .and_then(|mid| prog.matches.get(mid))
+}
+
+/// Build the full `ProgramSummary` (including `ZfnSummary::holes` and
+/// `ProgramSummary::holes`).
 pub(crate) fn build_summary<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
+    hole_infos: &BTreeMap<HoleId, HoleInfo>,
     crate_name: &str,
 ) -> ProgramSummary {
     let mut zenums: Vec<ZenumSummary> = Vec::new();
     let mut zstructs: Vec<ZstructSummary> = Vec::new();
     let mut decl_zfns: Vec<DeclZfnSummary> = Vec::new();
-    for domain in prog.domains.values() {
-        match domain {
-            Domain::Zenum(z) => {
-                let name = compat::clean_def_path(tcx, z.mod_id);
-                let ctors = z
-                    .ctors
-                    .iter()
-                    .map(|ctor| CtorSummary {
-                        name: ctor.name.to_string(),
-                        arm_skeleton: checks::ctor_skeleton(tcx, ctor),
-                    })
-                    .collect();
-                zenums.push(ZenumSummary {
-                    name,
-                    params: param_names(tcx, z.as_trait),
-                    indices: z.indices.iter().map(|s| s.to_string()).collect(),
-                    ctors,
-                    span: span_of(tcx, z.span),
-                });
-            }
-            Domain::Zstruct(s) => {
-                let name = compat::clean_def_path(tcx, s.mod_id);
-                let items = s
-                    .items
-                    .iter()
-                    .map(|item| StructItemSummary {
-                        kind: assoc_kind_name(item.kind),
-                        name: item.name.to_string(),
-                        has_default: item.has_default,
-                    })
-                    .collect();
-                let has_dyn_trait = compat::find_child(tcx, s.mod_id, "AsDynTrait").is_some();
-                zstructs.push(ZstructSummary {
-                    name,
-                    params: param_names(tcx, s.as_trait),
-                    items,
-                    has_dyn_trait,
-                    span: span_of(tcx, s.span),
-                });
-            }
-            Domain::DeclZfn(d) => {
-                let name = compat::clean_def_path(tcx, d.mod_id);
-                decl_zfns.push(DeclZfnSummary {
-                    name,
-                    params: param_names(tcx, d.as_trait),
-                    return_bound: d.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc)),
-                    span: span_of(tcx, d.span),
-                });
-            }
-        }
+
+    for z in prog.zenums.values() {
+        let name = compat::clean_def_path(tcx, z.id.0);
+        let ctors = z
+            .ctors
+            .iter()
+            .map(|ctor| CtorSummary {
+                name: ctor.name.to_string(),
+                arm_skeleton: checks::ctor_skeleton(tcx, ctor),
+            })
+            .collect();
+        zenums.push(ZenumSummary {
+            name,
+            params: param_names(tcx, z.as_trait),
+            indices: z.indices.iter().map(|s| s.to_string()).collect(),
+            ctors,
+            span: span_of(tcx, z.span),
+        });
+    }
+    for s in prog.zstructs.values() {
+        let name = compat::clean_def_path(tcx, s.id.0);
+        let items = s
+            .items
+            .iter()
+            .map(|item| StructItemSummary {
+                kind: assoc_kind_name(item.kind),
+                name: item.name.to_string(),
+                has_default: item.has_default,
+            })
+            .collect();
+        let has_dyn_trait = compat::find_child(tcx, s.id.0, "AsDynTrait").is_some();
+        zstructs.push(ZstructSummary {
+            name,
+            params: param_names(tcx, s.as_trait),
+            items,
+            has_dyn_trait,
+            span: span_of(tcx, s.span),
+        });
+    }
+    for d in prog.decl_zfns.values() {
+        let name = compat::clean_def_path(tcx, d.id.0);
+        decl_zfns.push(DeclZfnSummary {
+            name,
+            params: param_names(tcx, d.as_trait),
+            return_bound: d.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc)),
+            span: span_of(tcx, d.span),
+        });
     }
     zenums.sort_by(|a, b| a.name.cmp(&b.name));
     zstructs.sort_by(|a, b| a.name.cmp(&b.name));
     decl_zfns.sort_by(|a, b| a.name.cmp(&b.name));
 
+    let mut crate_holes: BTreeMap<String, HoleInfo> = BTreeMap::new();
     let mut zfns: Vec<ZfnSummary> = Vec::new();
-    for &fn_id in &prog.local_fn_order {
-        let Some(zfn) = prog.functions.get(&fn_id) else {
+    for &zid in &prog.local_zfns {
+        let Some(zfn) = prog.zfns.get(&zid) else {
             continue;
         };
-        let kind = match &zfn.kind {
-            ZfnKind::Standalone => "zfn".to_string(),
-            ZfnKind::NestedMatch { .. } => continue,
-        };
+        let fn_name = compat::clean_def_path(tcx, zfn.id.0);
         let mut attached_sigs: Vec<String> = prog
-            .attachments
-            .iter()
-            .filter(|a| !a.is_named_handle && a.fn_def == zfn.mod_id)
-            .map(|a| compat::clean_def_path(tcx, a.sig_def))
+            .attachments_by_zfn
+            .get(&zid)
+            .into_iter()
+            .flatten()
+            .filter_map(|aid| prog.attachments.get(aid))
+            .map(|a| compat::clean_def_path(tcx, a.sig_id.0))
             .collect();
         attached_sigs.sort();
         attached_sigs.dedup();
         let sig_name = attached_sigs.first().cloned();
+
+        let mut fn_holes: BTreeMap<String, HoleInfo> = BTreeMap::new();
+        for &hid in &zfn.holes {
+            if let Some(info) = hole_infos.get(&hid) {
+                fn_holes.insert(info.name.clone(), info.clone());
+                crate_holes.insert(format!("{fn_name}::{}", info.name), info.clone());
+            }
+        }
+
+        let pm = primary_match(prog, zfn);
         zfns.push(ZfnSummary {
-            name: compat::clean_def_path(tcx, zfn.mod_id),
-            kind,
+            name: fn_name,
+            kind: "zfn".to_string(),
             sig_name,
             attached_sigs,
             params: zfn
@@ -141,9 +166,10 @@ pub(crate) fn build_summary<'tcx>(
                 .map(|alias| param_names(tcx, alias))
                 .unwrap_or_default(),
             return_bound: zfn.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc)),
-            is_matching: zfn.scrut_slot.is_some(),
-            scrut_domain: zfn.scrut_dom.map(|id| compat::clean_def_path(tcx, id)),
+            is_matching: pm.is_some(),
+            scrut_domain: pm.map(|m| compat::clean_def_path(tcx, m.scrut_dom.def_id())),
             span: span_of(tcx, zfn.span),
+            holes: fn_holes,
         });
     }
     zfns.sort_by(|a, b| a.name.cmp(&b.name));
@@ -154,6 +180,7 @@ pub(crate) fn build_summary<'tcx>(
         zstructs,
         decl_zfns,
         zfns,
+        holes: crate_holes,
     }
 }
 
@@ -182,100 +209,92 @@ fn as_trait_type(name: &str, params: &[String], indices: &[String]) -> String {
     }
 }
 
-/// Build hover entries for local `zenum`, `zstruct`, `decl zfn`, and `zfn`
-/// definitions.
+/// Build hover entries for local `zenum`, `zstruct`, `decl zfn`, `zfn`, and
+/// named typed hole (`?name`) definitions.
 pub(crate) fn build_definition_hovers<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
+    hole_infos: &BTreeMap<HoleId, HoleInfo>,
 ) -> Vec<HoverEntry> {
     let mut out = Vec::new();
-    for domain in prog.domains.values() {
-        match domain {
-            Domain::Zenum(z) if z.is_local => {
-                let Some(span) = span_of(tcx, z.span) else {
-                    continue;
-                };
-                let name = compat::clean_def_path(tcx, z.mod_id);
-                let params = param_names(tcx, z.as_trait);
-                let indices: Vec<String> = z.indices.iter().map(|s| s.to_string()).collect();
-                let ctors = z
-                    .ctors
-                    .iter()
-                    .map(|ctor| format!("- `{}`", checks::ctor_skeleton(tcx, ctor)))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                out.push(HoverEntry::new(
-                    span,
-                    HoverInfo {
-                        title: format!("zenum {}", short_name(&name)),
-                        dtt_type: Some(as_trait_type(&name, &params, &indices)),
-                        normalized: None,
-                        detail: Some(format!("Constructors:\n{ctors}")),
-                        span: None,
-                    },
-                ));
-            }
-            Domain::Zstruct(s) if s.is_local => {
-                let Some(span) = span_of(tcx, s.span) else {
-                    continue;
-                };
-                let name = compat::clean_def_path(tcx, s.mod_id);
-                let items = s
-                    .items
-                    .iter()
-                    .map(|item| format!("- `{} {}`", assoc_kind_name(item.kind), item.name))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                out.push(HoverEntry::new(
-                    span,
-                    HoverInfo {
-                        title: format!("zstruct {}", short_name(&name)),
-                        dtt_type: Some(as_trait_type(&name, &[], &[])),
-                        normalized: None,
-                        detail: Some(format!("Record items:\n{items}")),
-                        span: None,
-                    },
-                ));
-            }
-            Domain::DeclZfn(d) if d.is_local => {
-                let Some(span) = span_of(tcx, d.span) else {
-                    continue;
-                };
-                let name = compat::clean_def_path(tcx, d.mod_id);
-                let params = param_names(tcx, d.as_trait);
-                let detail = d.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc));
-                out.push(HoverEntry::new(
-                    span,
-                    HoverInfo {
-                        title: format!("decl zfn {}", short_name(&name)),
-                        dtt_type: Some(as_trait_type(&name, &params, &[])),
-                        normalized: None,
-                        detail: detail.map(|bound| format!("Return bound: `{bound}`")),
-                        span: None,
-                    },
-                ));
-            }
-            _ => {}
-        }
-    }
-
-    for &fn_id in &prog.local_fn_order {
-        let Some(zfn) = prog.functions.get(&fn_id) else {
+    for z in prog.zenums.values().filter(|z| z.is_local) {
+        let Some(span) = span_of(tcx, z.span) else {
             continue;
         };
-        if matches!(zfn.kind, ZfnKind::NestedMatch { .. }) {
+        let name = compat::clean_def_path(tcx, z.id.0);
+        let params = param_names(tcx, z.as_trait);
+        let indices: Vec<String> = z.indices.iter().map(|s| s.to_string()).collect();
+        let ctors = z
+            .ctors
+            .iter()
+            .map(|ctor| format!("- `{}`", checks::ctor_skeleton(tcx, ctor)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        out.push(HoverEntry::new(
+            span,
+            HoverInfo {
+                title: format!("zenum {}", short_name(&name)),
+                dtt_type: Some(as_trait_type(&name, &params, &indices)),
+                normalized: None,
+                detail: Some(format!("Constructors:\n{ctors}")),
+                span: None,
+            },
+        ));
+    }
+    for s in prog.zstructs.values().filter(|s| s.is_local) {
+        let Some(span) = span_of(tcx, s.span) else {
             continue;
-        }
+        };
+        let name = compat::clean_def_path(tcx, s.id.0);
+        let items = s
+            .items
+            .iter()
+            .map(|item| format!("- `{} {}`", assoc_kind_name(item.kind), item.name))
+            .collect::<Vec<_>>()
+            .join("\n");
+        out.push(HoverEntry::new(
+            span,
+            HoverInfo {
+                title: format!("zstruct {}", short_name(&name)),
+                dtt_type: Some(as_trait_type(&name, &[], &[])),
+                normalized: None,
+                detail: Some(format!("Record items:\n{items}")),
+                span: None,
+            },
+        ));
+    }
+    for d in prog.decl_zfns.values().filter(|d| d.is_local) {
+        let Some(span) = span_of(tcx, d.span) else {
+            continue;
+        };
+        let name = compat::clean_def_path(tcx, d.id.0);
+        let params = param_names(tcx, d.as_trait);
+        let detail = d.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc));
+        out.push(HoverEntry::new(
+            span,
+            HoverInfo {
+                title: format!("decl zfn {}", short_name(&name)),
+                dtt_type: Some(as_trait_type(&name, &params, &[])),
+                normalized: None,
+                detail: detail.map(|bound| format!("Return bound: `{bound}`")),
+                span: None,
+            },
+        ));
+    }
+
+    for &zid in &prog.local_zfns {
+        let Some(zfn) = prog.zfns.get(&zid) else {
+            continue;
+        };
         let Some(span) = span_of(tcx, zfn.span) else {
             continue;
         };
-        let name = compat::clean_def_path(tcx, zfn.mod_id);
+        let name = compat::clean_def_path(tcx, zfn.id.0);
         let params = zfn
             .call_alias
             .map(|alias| param_names(tcx, alias))
             .unwrap_or_default();
         let return_bound = zfn.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc));
-        let kind = "zfn";
         let call = if params.is_empty() {
             format!("{name}::Call")
         } else {
@@ -289,19 +308,51 @@ pub(crate) fn build_definition_hovers<'tcx>(
         if !params.is_empty() {
             detail.push_str(&format!("Parameters: {}\n", params.join(", ")));
         }
-        if let Some(scrut) = zfn.scrut_dom {
+        if let Some(m) = primary_match(prog, zfn) {
             detail.push_str(&format!(
                 "Scrutinee domain: `{}`\n",
-                compat::clean_def_path(tcx, scrut)
+                compat::clean_def_path(tcx, m.scrut_dom.def_id())
             ));
         }
         out.push(HoverEntry::new(
             span,
             HoverInfo {
-                title: format!("{kind} {}", short_name(&name)),
+                title: format!("zfn {}", short_name(&name)),
                 dtt_type: Some(dtt_type),
                 normalized: None,
                 detail: (!detail.is_empty()).then(|| detail.trim_end().to_string()),
+                span: None,
+            },
+        ));
+    }
+
+    for info in hole_infos.values() {
+        let Some(span) = info.span.clone() else {
+            continue;
+        };
+        let expected = (!info.expected.is_empty()).then(|| info.expected.join(" + "));
+        let mut detail = format!("Owner: `{}`", info.owner);
+        if !info.context.is_empty() {
+            detail.push_str("\n\nIn scope:\n");
+            for entry in &info.context {
+                if entry.bounds.is_empty() {
+                    detail.push_str(&format!("- `{}`\n", entry.name));
+                } else {
+                    detail.push_str(&format!(
+                        "- `{}: {}`\n",
+                        entry.name,
+                        entry.bounds.join(" + ")
+                    ));
+                }
+            }
+        }
+        out.push(HoverEntry::new(
+            span,
+            HoverInfo {
+                title: format!("typed hole ?{}", info.name),
+                dtt_type: expected,
+                normalized: None,
+                detail: Some(detail.trim_end().to_string()),
                 span: None,
             },
         ));
@@ -331,81 +382,24 @@ pub(crate) fn build_inlay_hints<'tcx>(
     hovers: &mut Vec<HoverEntry>,
 ) -> Vec<InlayHintInfo> {
     let mut hints = Vec::new();
-    for &fn_id in &prog.local_fn_order {
-        let Some(zfn) = prog.functions.get(&fn_id) else {
+
+    for &bid in &prog.local_blocks {
+        let Some(block) = prog.blocks.get(&bid) else {
             continue;
         };
-
-        for block in &zfn.blocks {
-            let impl_did = block.impl_def_id.to_def_id();
-            let param_env = compat::param_env(tcx, impl_did);
-            for &let_name in &block.let_names {
-                let Some((_, rhs_ty, rhs_span)) =
-                    compat::impl_assoc_type(tcx, impl_did, let_name.as_str())
-                else {
-                    continue;
-                };
-                let Some(span) = span_of(tcx, rhs_span) else {
-                    continue;
-                };
-                let normalized = normalized_term(tcx, param_env, rhs_ty);
-                let dtt_type = inferred_type_in(tcx, param_env, rhs_ty);
-                let label = match (&dtt_type, &normalized) {
-                    (Some(ty), _) => format!(": {ty}"),
-                    (None, Some(term)) => format!("= {term}"),
-                    (None, None) => continue,
-                };
-                hovers.push(HoverEntry::new(
-                    span.clone(),
-                    HoverInfo {
-                        title: format!("let {let_name}"),
-                        dtt_type: dtt_type.clone(),
-                        normalized: normalized.clone(),
-                        detail: normalized
-                            .as_ref()
-                            .map(|term| format!("Reduces to `{term}`")),
-                        span: None,
-                    },
-                ));
-                hints.push(InlayHintInfo {
-                    file: span.file,
-                    line: span.line,
-                    col: span.col,
-                    label,
-                    kind: "type".to_string(),
-                    tooltip: normalized,
-                });
-            }
-        }
-
-        let mut return_impls: Vec<(rustc_hir::def_id::LocalDefId, &str)> = Vec::new();
-        if let Some(im) = zfn.return_check_impl {
-            return_impls.push((im, "_Ret"));
-        }
-        for arm in &zfn.arms {
-            if let Some(im) = arm.arm_check_impl {
-                return_impls.push((im, "Result"));
-            }
-        }
-        for (impl_local, assoc_name) in return_impls {
-            let impl_did = impl_local.to_def_id();
-            let Some((_, out_ty, out_span)) = compat::impl_assoc_type(tcx, impl_did, assoc_name)
+        let impl_did = block.impl_def_id.to_def_id();
+        let param_env = compat::param_env(tcx, impl_did);
+        for &let_name in &block.let_names {
+            let Some((_, rhs_ty, rhs_span)) =
+                compat::impl_assoc_type(tcx, impl_did, let_name.as_str())
             else {
                 continue;
             };
-            if matches!(compat::as_projection(out_ty), Some((did, _)) if {
-                let p = tcx.parent(tcx.parent(did));
-                let n = tcx.opt_item_name(p).map(|s| s.as_str().to_string());
-                matches!(n.as_deref(), Some(s) if s.starts_with("_match_") || s.starts_with("_block_") || s.starts_with("_struct_"))
-            }) {
-                continue;
-            }
-            let Some(span) = span_of(tcx, out_span) else {
+            let Some(span) = span_of(tcx, rhs_span) else {
                 continue;
             };
-            let param_env = compat::param_env(tcx, impl_did);
-            let normalized = normalized_term(tcx, param_env, out_ty);
-            let dtt_type = inferred_type_in(tcx, param_env, out_ty);
+            let normalized = normalized_term(tcx, param_env, rhs_ty);
+            let dtt_type = inferred_type_in(tcx, param_env, rhs_ty);
             let label = match (&dtt_type, &normalized) {
                 (Some(ty), _) => format!(": {ty}"),
                 (None, Some(term)) => format!("= {term}"),
@@ -414,10 +408,12 @@ pub(crate) fn build_inlay_hints<'tcx>(
             hovers.push(HoverEntry::new(
                 span.clone(),
                 HoverInfo {
-                    title: "return".to_string(),
+                    title: format!("let {let_name}"),
                     dtt_type: dtt_type.clone(),
                     normalized: normalized.clone(),
-                    detail: normalized.as_ref().map(|term| format!("Returns `{term}`")),
+                    detail: normalized
+                        .as_ref()
+                        .map(|term| format!("Reduces to `{term}`")),
                     span: None,
                 },
             ));
@@ -430,18 +426,84 @@ pub(crate) fn build_inlay_hints<'tcx>(
                 tooltip: normalized,
             });
         }
+    }
 
-        if matches!(zfn.kind, ZfnKind::NestedMatch { .. }) {
+    let mut return_impls: Vec<(LocalDefId, &str)> = Vec::new();
+    for &zid in &prog.local_zfns {
+        if let Some(zfn) = prog.zfns.get(&zid) {
+            if let ZfnBody::Direct {
+                return_check_impl: Some(im),
+                ..
+            } = zfn.body
+            {
+                return_impls.push((im, "_Ret"));
+            }
+        }
+    }
+    for &mid in &prog.local_matches {
+        if let Some(m) = prog.matches.get(&mid) {
+            for arm in &m.arms {
+                if let Some(im) = arm.arm_check_impl {
+                    return_impls.push((im, "Result"));
+                }
+            }
+        }
+    }
+    for (impl_local, assoc_name) in return_impls {
+        let impl_did = impl_local.to_def_id();
+        let Some((_, out_ty, out_span)) = compat::impl_assoc_type(tcx, impl_did, assoc_name) else {
+            continue;
+        };
+        if matches!(compat::as_projection(out_ty), Some((did, _)) if {
+            let p = tcx.parent(tcx.parent(did));
+            let n = tcx.opt_item_name(p).map(|s| s.as_str().to_string());
+            matches!(n.as_deref(), Some(s) if s.starts_with("_match_") || s.starts_with("_block_") || s.starts_with("_struct_"))
+        }) {
             continue;
         }
-        let Some(scrut_dom) = zfn.scrut_dom else {
+        let Some(span) = span_of(tcx, out_span) else {
+            continue;
+        };
+        let param_env = compat::param_env(tcx, impl_did);
+        let normalized = normalized_term(tcx, param_env, out_ty);
+        let dtt_type = inferred_type_in(tcx, param_env, out_ty);
+        let label = match (&dtt_type, &normalized) {
+            (Some(ty), _) => format!(": {ty}"),
+            (None, Some(term)) => format!("= {term}"),
+            (None, None) => continue,
+        };
+        hovers.push(HoverEntry::new(
+            span.clone(),
+            HoverInfo {
+                title: "return".to_string(),
+                dtt_type: dtt_type.clone(),
+                normalized: normalized.clone(),
+                detail: normalized.as_ref().map(|term| format!("Returns `{term}`")),
+                span: None,
+            },
+        ));
+        hints.push(InlayHintInfo {
+            file: span.file,
+            line: span.line,
+            col: span.col,
+            label,
+            kind: "type".to_string(),
+            tooltip: normalized,
+        });
+    }
+
+    for &zid in &prog.local_zfns {
+        let Some(zfn) = prog.zfns.get(&zid) else {
+            continue;
+        };
+        let Some(m) = primary_match(prog, zfn) else {
             continue;
         };
         let Some(span) = span_of(tcx, zfn.span) else {
             continue;
         };
-        let dom_name = compat::clean_def_path(tcx, scrut_dom);
-        let atbs: Vec<String> = zfn
+        let dom_name = compat::clean_def_path(tcx, m.scrut_dom.def_id());
+        let atbs: Vec<String> = m
             .match_atbs
             .iter()
             .map(|index| format!("{index} = ..."))
@@ -467,10 +529,10 @@ pub(crate) fn build_inlay_hints<'tcx>(
 /// Build the domain arm suggestion table.
 pub(crate) fn build_domains<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Vec<DomainArms> {
     let mut out = Vec::new();
-    for domain in prog.domains.values() {
+    for domain in prog.all_domains() {
         match domain {
-            Domain::Zenum(z) => {
-                let name = compat::clean_def_path(tcx, z.mod_id);
+            DomainRef::Zenum(z) => {
+                let name = compat::clean_def_path(tcx, z.id.0);
                 let indices: Vec<String> = z.indices.iter().map(|s| s.to_string()).collect();
                 let arms: Vec<String> = z
                     .ctors
@@ -502,8 +564,8 @@ pub(crate) fn build_domains<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Ve
                     snippet,
                 });
             }
-            Domain::Zstruct(s) => {
-                let name = compat::clean_def_path(tcx, s.mod_id);
+            DomainRef::Zstruct(s) => {
+                let name = compat::clean_def_path(tcx, s.id.0);
                 let arm = format!("{name}::Data<..., I: {name}::Interface<...>> => ...");
                 let hint = format!("{name}::AsTrait<...>");
                 out.push(DomainArms {
@@ -514,8 +576,8 @@ pub(crate) fn build_domains<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Ve
                     snippet: format!("match <scrutinee> as {hint} {{\n    {arm},\n}}"),
                 });
             }
-            Domain::DeclZfn(d) => {
-                let name = compat::clean_def_path(tcx, d.mod_id);
+            DomainRef::DeclZfn(d) => {
+                let name = compat::clean_def_path(tcx, d.id.0);
                 let arm = format!("{name}::Lambda<..., I: {name}::Interface<...>> => ...");
                 let hint = format!("{name}::AsTrait<...>");
                 out.push(DomainArms {
@@ -530,18 +592,6 @@ pub(crate) fn build_domains<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Ve
     }
     out.sort_by(|a, b| a.domain.cmp(&b.domain));
     out
-}
-
-/// Walk a function's parent `_match_k` chain to its top-level function.
-fn top_level<'a, 'tcx>(prog: &'a Program<'tcx>, zfn: &'a ZfnDef<'tcx>) -> &'a ZfnDef<'tcx> {
-    let mut current = zfn;
-    while let ZfnKind::NestedMatch { parent, .. } = current.kind {
-        let Some(next) = prog.functions.get(&parent) else {
-            break;
-        };
-        current = next;
-    }
-    current
 }
 
 /// Render ambient bindings from a function's `App` struct.
@@ -578,18 +628,12 @@ fn ambient_bindings(tcx: TyCtxt<'_>, app_struct: Option<DefId>) -> Vec<AmbientBi
     out
 }
 
-/// Constructors not covered by a matching function's compute arms.
-fn missing_arms<'tcx>(prog: &Program<'tcx>, zfn: &ZfnDef<'tcx>) -> Vec<String> {
-    let Some(domain_id) = zfn.scrut_dom else {
+/// Constructors not covered by a match's arms.
+fn missing_arms_for_match<'tcx>(prog: &Program<'tcx>, m: &MatchDef<'tcx>) -> Vec<String> {
+    let Some(DomainRef::Zenum(z)) = prog.domain(m.scrut_dom) else {
         return Vec::new();
     };
-    let Some(Domain::Zenum(z)) = prog.domains.get(&domain_id) else {
-        return Vec::new();
-    };
-    let Some((_, arms)) = crate::checks::match_source(prog, zfn) else {
-        return Vec::new();
-    };
-    let seen: Vec<Symbol> = arms.iter().map(|arm| arm.name).collect();
+    let seen: Vec<Symbol> = m.arms.iter().map(|arm| arm.name).collect();
     z.ctors
         .iter()
         .filter(|ctor| !seen.contains(&ctor.name))
@@ -615,54 +659,117 @@ fn hull_span(mut span: SpanInfo, other: SpanInfo) -> SpanInfo {
     span
 }
 
-/// Build the per-function goal table.
-///
-/// A generated `zfn` module's own span covers only its name (the macro emits
-/// the module with the name's span), so the recorded span is the hull of the
-/// name plus every arm, compute block, and struct literal of that function.
-/// That makes the goal span the full surface range a cursor can sit in.
-pub(crate) fn build_goals<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Vec<GoalEntry> {
+/// Build the per-function and per-match goal table.
+pub(crate) fn build_goals<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    hole_infos: &BTreeMap<HoleId, HoleInfo>,
+) -> Vec<GoalEntry> {
     let mut out = Vec::new();
-    for &fn_id in &prog.local_fn_order {
-        let Some(zfn) = prog.functions.get(&fn_id) else {
+
+    for &zid in &prog.local_zfns {
+        let Some(zfn) = prog.zfns.get(&zid) else {
             continue;
         };
         let Some(mut span) = span_of(tcx, zfn.span) else {
             continue;
         };
-        for arm in &zfn.arms {
-            if let Some(arm_span) = span_of(tcx, arm.span) {
-                span = hull_span(span, arm_span);
+        let eval_impl = match zfn.body {
+            ZfnBody::Direct { eval_impl, .. } | ZfnBody::Match { eval_impl, .. } => eval_impl,
+        };
+        if let Some(im) = eval_impl {
+            if let Some(sp) = span_of(tcx, tcx.def_span(im)) {
+                span = hull_span(span, sp);
             }
         }
-        if let Some(im) = zfn.eval_impl {
-            if let Some(compute_span) = span_of(tcx, tcx.def_span(im)) {
-                span = hull_span(span, compute_span);
+        for &mid in &zfn.matches {
+            if let Some(m) = prog.matches.get(&mid) {
+                if let Some(sp) = span_of(tcx, m.span) {
+                    span = hull_span(span, sp);
+                }
+                for arm in &m.arms {
+                    if let Some(sp) = span_of(tcx, arm.span) {
+                        span = hull_span(span, sp);
+                    }
+                }
             }
         }
-        for block in &zfn.blocks {
-            if let Some(block_span) = span_of(tcx, block.span) {
-                span = hull_span(span, block_span);
+        for &bid in &zfn.blocks {
+            if let Some(b) = prog.blocks.get(&bid) {
+                if let Some(sp) = span_of(tcx, b.span) {
+                    span = hull_span(span, sp);
+                }
             }
         }
-        for lit in &zfn.struct_lits {
-            if let Some(lit_span) = span_of(tcx, lit.span) {
-                span = hull_span(span, lit_span);
+        for &sid in &zfn.struct_lits {
+            if let Some(s) = prog.struct_lits.get(&sid) {
+                if let Some(sp) = span_of(tcx, s.span) {
+                    span = hull_span(span, sp);
+                }
             }
         }
-        let top = top_level(prog, zfn);
+        let mut fn_holes = BTreeMap::new();
+        for &hid in &zfn.holes {
+            if let Some(info) = hole_infos.get(&hid) {
+                if let Some(sp) = info.span.clone() {
+                    span = hull_span(span, sp);
+                }
+                fn_holes.insert(info.name.clone(), info.clone());
+            }
+        }
+        let pm = primary_match(prog, zfn);
         out.push(GoalEntry {
             file: span.file,
             start_line: span.line,
             start_col: span.col,
             end_line: span.end_line.max(span.line),
             end_col: span.end_col.max(span.col),
-            enclosing_fn: compat::clean_def_path(tcx, top.mod_id),
-            return_bound: top.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc)),
-            ambient_bindings: ambient_bindings(tcx, top.app_struct),
-            scrutinee_domain: zfn.scrut_dom.map(|id| compat::clean_def_path(tcx, id)),
-            missing_arms: missing_arms(prog, zfn),
+            enclosing_fn: compat::clean_def_path(tcx, zfn.id.0),
+            return_bound: zfn.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc)),
+            ambient_bindings: ambient_bindings(tcx, zfn.app_struct),
+            scrutinee_domain: pm.map(|m| compat::clean_def_path(tcx, m.scrut_dom.def_id())),
+            missing_arms: pm
+                .map(|m| missing_arms_for_match(prog, m))
+                .unwrap_or_default(),
+            holes: fn_holes,
         });
     }
+
+    for &mid in &prog.local_matches {
+        let Some(m) = prog.matches.get(&mid) else {
+            continue;
+        };
+        let Some(top) = prog.zfns.get(&m.root_fn) else {
+            continue;
+        };
+        let Some(mut span) = span_of(tcx, m.span) else {
+            continue;
+        };
+        for arm in &m.arms {
+            if let Some(sp) = span_of(tcx, arm.span) {
+                span = hull_span(span, sp);
+            }
+        }
+        let mut fn_holes = BTreeMap::new();
+        for &hid in &top.holes {
+            if let Some(info) = hole_infos.get(&hid) {
+                fn_holes.insert(info.name.clone(), info.clone());
+            }
+        }
+        out.push(GoalEntry {
+            file: span.file,
+            start_line: span.line,
+            start_col: span.col,
+            end_line: span.end_line.max(span.line),
+            end_col: span.end_col.max(span.col),
+            enclosing_fn: compat::clean_def_path(tcx, top.id.0),
+            return_bound: top.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc)),
+            ambient_bindings: ambient_bindings(tcx, top.app_struct),
+            scrutinee_domain: Some(compat::clean_def_path(tcx, m.scrut_dom.def_id())),
+            missing_arms: missing_arms_for_match(prog, m),
+            holes: fn_holes,
+        });
+    }
+
     out
 }

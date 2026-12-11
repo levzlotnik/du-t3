@@ -5,7 +5,6 @@ mod attached;
 pub mod cascade;
 mod domain;
 mod macro_def;
-pub mod meta;
 pub mod oblig;
 pub mod render;
 

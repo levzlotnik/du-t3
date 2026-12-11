@@ -196,57 +196,69 @@ pub mod intro {
     }
 
     /// Kind tag for eliminator motives over domain `Dom`.
-    pub struct Motive<Dom: Expr>(PhantomData<fn() -> Dom>);
-    impl<Dom: Expr> seal::Sealed for Motive<Dom> {}
-    impl<Dom: Expr> Gate for Motive<Dom> {}
-    impl<Dom: Expr> Expr for Motive<Dom> {
+    pub struct Motive<Dom: Expr<__DttExprKind: IsDomainKind>>(PhantomData<fn() -> Dom>);
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>> seal::Sealed for Motive<Dom> {}
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>> Gate for Motive<Dom> {}
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>> Expr for Motive<Dom> {
         type __DttExprKind = ZenumCtor<AsType>;
     }
-    impl<Dom: Expr> Eval for Motive<Dom> {
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>> Eval for Motive<Dom> {
         type __DttEvalOut = Self;
     }
-    impl<Dom: Expr> InferType for Motive<Dom> {
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>> InferType for Motive<Dom> {
         type Type = AsType;
     }
 
     /// Kind tag for eliminator matchers over domain `Dom` and motive `Of`.
-    pub struct Matcher<Dom: Expr, Of: Expr<__DttExprKind = Motive<Dom>>>(
+    pub struct Matcher<Dom: Expr<__DttExprKind: IsDomainKind>, Of: Expr<__DttExprKind = Motive<Dom>>>(
         PhantomData<fn() -> (Dom, Of)>,
     );
-    impl<Dom: Expr, Of: Expr<__DttExprKind = Motive<Dom>>> seal::Sealed for Matcher<Dom, Of> {}
-    impl<Dom: Expr, Of: Expr<__DttExprKind = Motive<Dom>>> Gate for Matcher<Dom, Of> {}
-    impl<Dom: Expr, Of: Expr<__DttExprKind = Motive<Dom>>> Expr for Matcher<Dom, Of> {
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>, Of: Expr<__DttExprKind = Motive<Dom>>> seal::Sealed
+        for Matcher<Dom, Of>
+    {
+    }
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>, Of: Expr<__DttExprKind = Motive<Dom>>> Gate
+        for Matcher<Dom, Of>
+    {
+    }
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>, Of: Expr<__DttExprKind = Motive<Dom>>> Expr
+        for Matcher<Dom, Of>
+    {
         type __DttExprKind = ZenumCtor<AsType>;
     }
-    impl<Dom: Expr, Of: Expr<__DttExprKind = Motive<Dom>>> Eval for Matcher<Dom, Of> {
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>, Of: Expr<__DttExprKind = Motive<Dom>>> Eval
+        for Matcher<Dom, Of>
+    {
         type __DttEvalOut = Self;
     }
-    impl<Dom: Expr, Of: Expr<__DttExprKind = Motive<Dom>>> InferType for Matcher<Dom, Of> {
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>, Of: Expr<__DttExprKind = Motive<Dom>>> InferType
+        for Matcher<Dom, Of>
+    {
         type Type = AsType;
     }
 
     /// Kind tag for match arm carriers belonging to `Matcher<Dom, M>`.
     pub struct MatchArm<
-        Dom: Expr,
+        Dom: Expr<__DttExprKind: IsDomainKind>,
         M: Expr<__DttExprKind = Motive<Dom>>,
         Of: Expr<__DttExprKind = Matcher<Dom, M>>,
     >(PhantomData<fn() -> (Dom, M, Of)>);
     impl<
-        Dom: Expr,
+        Dom: Expr<__DttExprKind: IsDomainKind>,
         M: Expr<__DttExprKind = Motive<Dom>>,
         Of: Expr<__DttExprKind = Matcher<Dom, M>>,
     > seal::Sealed for MatchArm<Dom, M, Of>
     {
     }
     impl<
-        Dom: Expr,
+        Dom: Expr<__DttExprKind: IsDomainKind>,
         M: Expr<__DttExprKind = Motive<Dom>>,
         Of: Expr<__DttExprKind = Matcher<Dom, M>>,
     > Gate for MatchArm<Dom, M, Of>
     {
     }
     impl<
-        Dom: Expr,
+        Dom: Expr<__DttExprKind: IsDomainKind>,
         M: Expr<__DttExprKind = Motive<Dom>>,
         Of: Expr<__DttExprKind = Matcher<Dom, M>>,
     > Expr for MatchArm<Dom, M, Of>
@@ -254,7 +266,7 @@ pub mod intro {
         type __DttExprKind = ZenumCtor<AsType>;
     }
     impl<
-        Dom: Expr,
+        Dom: Expr<__DttExprKind: IsDomainKind>,
         M: Expr<__DttExprKind = Motive<Dom>>,
         Of: Expr<__DttExprKind = Matcher<Dom, M>>,
     > Eval for MatchArm<Dom, M, Of>
@@ -262,7 +274,7 @@ pub mod intro {
         type __DttEvalOut = Self;
     }
     impl<
-        Dom: Expr,
+        Dom: Expr<__DttExprKind: IsDomainKind>,
         M: Expr<__DttExprKind = Motive<Dom>>,
         Of: Expr<__DttExprKind = Matcher<Dom, M>>,
     > InferType for MatchArm<Dom, M, Of>
@@ -284,17 +296,17 @@ pub mod intro {
         type Type = AsType;
     }
 
-    /// Kind tag for compute-block capture carriers (`_block_k::LocalCapture`).
-    pub struct Block;
-    impl seal::Sealed for Block {}
-    impl Gate for Block {}
-    impl Expr for Block {
+    /// Kind tag for compute-block capture carriers (`_block_k::LocalCapture`) inside `In`.
+    pub struct Block<In: Expr<__DttExprKind = Zfn>>(PhantomData<fn() -> In>);
+    impl<In: Expr<__DttExprKind = Zfn>> seal::Sealed for Block<In> {}
+    impl<In: Expr<__DttExprKind = Zfn>> Gate for Block<In> {}
+    impl<In: Expr<__DttExprKind = Zfn>> Expr for Block<In> {
         type __DttExprKind = ZenumCtor<AsType>;
     }
-    impl Eval for Block {
+    impl<In: Expr<__DttExprKind = Zfn>> Eval for Block<In> {
         type __DttEvalOut = Self;
     }
-    impl InferType for Block {
+    impl<In: Expr<__DttExprKind = Zfn>> InferType for Block<In> {
         type Type = AsType;
     }
 
@@ -312,17 +324,17 @@ pub mod intro {
         type Type = AsType;
     }
 
-    /// Kind tag reserved for typed holes (`?`).
-    pub struct Hole;
-    impl seal::Sealed for Hole {}
-    impl Gate for Hole {}
-    impl Expr for Hole {
+    /// Kind tag for named typed holes (`?name`) inside function `In`.
+    pub struct Hole<In: Expr<__DttExprKind = Zfn>>(PhantomData<fn() -> In>);
+    impl<In: Expr<__DttExprKind = Zfn>> seal::Sealed for Hole<In> {}
+    impl<In: Expr<__DttExprKind = Zfn>> Gate for Hole<In> {}
+    impl<In: Expr<__DttExprKind = Zfn>> Expr for Hole<In> {
         type __DttExprKind = ZenumCtor<AsType>;
     }
-    impl Eval for Hole {
+    impl<In: Expr<__DttExprKind = Zfn>> Eval for Hole<In> {
         type __DttEvalOut = Self;
     }
-    impl InferType for Hole {
+    impl<In: Expr<__DttExprKind = Zfn>> InferType for Hole<In> {
         type Type = AsType;
     }
 }
@@ -381,14 +393,17 @@ pub mod elim {
         type PiAdapter<Sig: Expr<__DttExprKind = intro::Pi>, Fn: Expr<__DttExprKind = intro::Zfn>>:
             TypeCheck<<Self::ElimMotive as Motive>::At<intro::PiAdapter<Sig, Fn>>>;
         /// The `Motive` arm.
-        type Motive<Dom: Expr>: TypeCheck<<Self::ElimMotive as Motive>::At<intro::Motive<Dom>>>;
-        /// The `Matcher` arm.
-        type Matcher<Dom: Expr, Of: Expr<__DttExprKind = intro::Motive<Dom>>>: TypeCheck<
-            <Self::ElimMotive as Motive>::At<intro::Matcher<Dom, Of>>,
+        type Motive<Dom: Expr<__DttExprKind: IsDomainKind>>: TypeCheck<
+            <Self::ElimMotive as Motive>::At<intro::Motive<Dom>>,
         >;
+        /// The `Matcher` arm.
+        type Matcher<
+            Dom: Expr<__DttExprKind: IsDomainKind>,
+            Of: Expr<__DttExprKind = intro::Motive<Dom>>,
+        >: TypeCheck<<Self::ElimMotive as Motive>::At<intro::Matcher<Dom, Of>>>;
         /// The `MatchArm` arm.
         type MatchArm<
-            Dom: Expr,
+            Dom: Expr<__DttExprKind: IsDomainKind>,
             M: Expr<__DttExprKind = intro::Motive<Dom>>,
             Of: Expr<__DttExprKind = intro::Matcher<Dom, M>>,
         >: TypeCheck<<Self::ElimMotive as Motive>::At<intro::MatchArm<Dom, M, Of>>>;
@@ -397,11 +412,15 @@ pub mod elim {
             <Self::ElimMotive as Motive>::At<intro::StructCarrier<Of>>,
         >;
         /// The `Block` arm.
-        type Block: TypeCheck<<Self::ElimMotive as Motive>::At<intro::Block>>;
+        type Block<In: Expr<__DttExprKind = intro::Zfn>>: TypeCheck<
+            <Self::ElimMotive as Motive>::At<intro::Block<In>>,
+        >;
         /// The `InternalType` arm.
         type InternalType: TypeCheck<<Self::ElimMotive as Motive>::At<intro::InternalType>>;
         /// The `Hole` arm.
-        type Hole: TypeCheck<<Self::ElimMotive as Motive>::At<intro::Hole>>;
+        type Hole<In: Expr<__DttExprKind = intro::Zfn>>: TypeCheck<
+            <Self::ElimMotive as Motive>::At<intro::Hole<In>>,
+        >;
     }
 
     /// The eliminator: every `ExprKind` point eliminates.
@@ -419,6 +438,14 @@ pub trait AsTrait: formation::Gate + TypeCheck<AsType> + HasElim + Eval {}
 
 /// The blanket witness of the point judgement.
 impl<Term: formation::Gate + TypeCheck<AsType> + HasElim + Eval> AsTrait for Term {}
+
+/// Sealed marker trait for the three domain type-former kinds: `Zenum`,
+/// `Zstruct`, and `Pi`.
+pub trait IsDomainKind: formation::seal::Sealed + AsTrait {}
+
+impl IsDomainKind for intro::Zenum {}
+impl IsDomainKind for intro::Zstruct {}
+impl IsDomainKind for intro::Pi {}
 
 /// The conversion position: the eliminator on each of the 17 constructors.
 pub mod conv {
@@ -479,20 +506,22 @@ pub mod conv {
     }
 
     /// `Motive` eliminates to its arm.
-    impl<Dom: Expr> HasElim for intro::Motive<Dom> {
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>> HasElim for intro::Motive<Dom> {
         type Elim<M: ElimMatcher> = M::Motive<Dom>;
     }
 
     /// `Matcher` eliminates to its arm.
-    impl<Dom: Expr, Of: Expr<__DttExprKind = intro::Motive<Dom>>> HasElim
-        for intro::Matcher<Dom, Of>
+    impl<
+        Dom: Expr<__DttExprKind: IsDomainKind>,
+        Of: Expr<__DttExprKind = intro::Motive<Dom>>,
+    > HasElim for intro::Matcher<Dom, Of>
     {
         type Elim<M: ElimMatcher> = M::Matcher<Dom, Of>;
     }
 
     /// `MatchArm` eliminates to its arm.
     impl<
-        Dom: Expr,
+        Dom: Expr<__DttExprKind: IsDomainKind>,
         M: Expr<__DttExprKind = intro::Motive<Dom>>,
         Of: Expr<__DttExprKind = intro::Matcher<Dom, M>>,
     > HasElim for intro::MatchArm<Dom, M, Of>
@@ -506,8 +535,8 @@ pub mod conv {
     }
 
     /// `Block` eliminates to its arm.
-    impl HasElim for intro::Block {
-        type Elim<M: ElimMatcher> = M::Block;
+    impl<In: Expr<__DttExprKind = intro::Zfn>> HasElim for intro::Block<In> {
+        type Elim<M: ElimMatcher> = M::Block<In>;
     }
 
     /// `InternalType` eliminates to its arm.
@@ -516,7 +545,7 @@ pub mod conv {
     }
 
     /// `Hole` eliminates to its arm.
-    impl HasElim for intro::Hole {
-        type Elim<M: ElimMatcher> = M::Hole;
+    impl<In: Expr<__DttExprKind = intro::Zfn>> HasElim for intro::Hole<In> {
+        type Elim<M: ElimMatcher> = M::Hole<In>;
     }
 }

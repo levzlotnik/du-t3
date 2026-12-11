@@ -211,65 +211,14 @@ fn backtick_after<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     Some(inner[..end].trim())
 }
 
-/// Extract untruncated `(expected, found)` types from rustc's `.long-type-*.txt`
-/// file when rustc truncated the inline diagnostic note.
-fn parse_long_type_file(text: &str) -> Option<(String, String)> {
-    let marker = "the full name for the type has been written to '";
-    let start = text.find(marker)? + marker.len();
-    let end = text[start..].find('\'')?;
-    let path = &text[start..start + end];
-    let content = std::fs::read_to_string(path).ok()?;
-    let lines: Vec<&str> = content
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
-    for (idx, line) in lines.iter().enumerate() {
-        if let Some(rhs) = def_eq_rhs(line) {
-            if let Some(lhs_raw) = lines[..idx]
-                .iter()
-                .rev()
-                .find(|prev| !prev.contains("==") && !prev.contains("IsDefEq<"))
-            {
-                return Some((rhs, pretty::pretty_dtt_string(lhs_raw)));
-            }
-        }
-    }
-    for line in &lines {
-        if let Some((lhs_part, rhs_part)) = line.split_once("==") {
-            let exp_raw = lhs_part
-                .trim()
-                .strip_prefix('<')
-                .and_then(|s| s.split_once(" as "))
-                .map(|(ty, _)| ty.trim())
-                .unwrap_or_else(|| lhs_part.trim());
-            let found_raw = rhs_part.trim();
-            if !exp_raw.is_empty() && !found_raw.is_empty() {
-                return Some((
-                    pretty::pretty_dtt_string(exp_raw),
-                    pretty::pretty_dtt_string(found_raw),
-                ));
-            }
-        }
-    }
-    None
-}
-
 /// Whether a rendered type fragment was truncated by rustc's short-type printer.
 fn is_truncated(s: &str) -> bool {
     s.contains("...") || s.contains(", _") || s.contains("<_") || s.contains("_>")
 }
 
-/// Parse the `expected` (RHS) and `found` (LHS) terms of an `IsDefEq` failure.
-///
-/// Prefers the untruncated `.long-type-*.txt` dump when rustc shortened the
-/// inline diagnostic, then untruncated `expected` / `found` or `required for`
-/// lines, falling back to inline lines if all candidates were truncated.
+/// Parse the `expected` (RHS) and `found` (LHS) terms of an `IsDefEq` failure
+/// from inline rustc diagnostic text.
 fn parse_def_eq(text: &str) -> (Option<String>, Option<String>) {
-    if let Some((expected, found)) = parse_long_type_file(text) {
-        return (Some(expected), Some(found));
-    }
-
     let mut fallback: Option<(String, String)> = None;
 
     for line in text.lines() {

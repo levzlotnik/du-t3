@@ -81,6 +81,18 @@ pub enum ChildMod {
     Carrier(Box<CarrierSpec>),
 }
 
+/// One named typed hole `?name` discovered anywhere inside a `zfn`.
+pub struct HoleSpec {
+    /// Hole identifier (`name` from `?name`).
+    pub name: Ident,
+    /// Exact source span of `?name` (stamped onto `pub struct Hole`).
+    pub span: Span,
+    /// Captured ambient lifetimes and variables in scope at the hole site.
+    pub captures: Telescope,
+    /// Well-formedness obligations for `captures`'s bounds (`(): Callee::CanCall<...>`).
+    pub obligs: Vec<Oblig>,
+}
+
 /// Complete IR of one standalone `zfn` module.
 pub struct CascadeSpec {
     /// Leading surface attributes (doc comments included).
@@ -93,8 +105,6 @@ pub struct CascadeSpec {
     pub nesting: ScopeNesting,
     /// Leading `use ...;` items.
     pub uses: Vec<TokenStream>,
-    /// `__DTT_META` string.
-    pub meta: String,
     /// Input telescope (with full outer index equalities preserved).
     pub telescope: Telescope,
     /// Input preconditions (B4 param-bound calls + user `where`), plain form.
@@ -105,4 +115,6 @@ pub struct CascadeSpec {
     pub body: CascadeBody,
     /// Sibling child modules (`_block_k`, `_struct_k`, nested `_match_k`).
     pub child_mods: Vec<ChildMod>,
+    /// Named typed holes (`?name`) declared anywhere inside this `zfn`.
+    pub holes: Vec<HoleSpec>,
 }

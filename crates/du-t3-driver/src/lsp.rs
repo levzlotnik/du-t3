@@ -378,6 +378,7 @@ fn diag_kind_code(kind: DiagKind) -> &'static str {
         DiagKind::CallMismatch => "call_mismatch",
         DiagKind::InferTypeMismatch => "infer_type_mismatch",
         DiagKind::SolverOverflow => "solver_overflow",
+        DiagKind::TypedHole => "typed_hole",
     }
 }
 

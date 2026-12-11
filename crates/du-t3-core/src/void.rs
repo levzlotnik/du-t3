@@ -30,14 +30,6 @@ pub mod formation {
 
     /// The void type is a type.
     impl Type for AsType {}
-
-    /// `Void` registers as a `zenum` in the `Dtt` meta-domain.
-    impl Dtt::Meta::Interface for AsType {
-        type Kind = Dtt::MetaKind::Zenum;
-    }
-
-    /// `Void` carries the uniform `IsDtt` marker for `Zenum`.
-    impl Dtt::IsDtt<Dtt::MetaKind::Zenum> for AsType {}
 }
 
 pub use formation::AsType;
@@ -72,27 +64,12 @@ pub mod elim {
 
 pub use elim::{HasElim, Matcher, Motive};
 
-/// The point judgement: gate, checking judgement, eliminator, evaluation,
-/// and `Dtt` term marker together.
-pub trait AsTrait:
-    formation::Gate
-    + TypeCheck<AsType>
-    + HasElim
-    + Eval
-    + Dtt::IsDttTerm<Dtt::MetaKind::Zenum>
-{
-}
+/// The point judgement: gate, checking judgement, eliminator, and evaluation
+/// together.
+pub trait AsTrait: formation::Gate + TypeCheck<AsType> + HasElim + Eval {}
 
 /// The blanket witness of the point judgement (uninhabited).
-impl<
-    Term: formation::Gate
-        + TypeCheck<AsType>
-        + HasElim
-        + Eval
-        + Dtt::IsDttTerm<Dtt::MetaKind::Zenum>,
-> AsTrait for Term
-{
-}
+impl<Term: formation::Gate + TypeCheck<AsType> + HasElim + Eval> AsTrait for Term {}
 
 /// The conversion position: empty — no constructors.
 pub mod conv {}

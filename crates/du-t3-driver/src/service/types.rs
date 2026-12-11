@@ -5,13 +5,15 @@
 //! exactly one result model. The `schemars` derives feed the MCP tool input
 //! schemas; the `serde` derives feed the JSON text payloads.
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::diag::DttDiagnostic;
 
-/// A source span attached to a program item.
-pub use crate::diag::SpanInfo;
+/// Named typed hole metadata and source spans attached to program items.
+pub use crate::diag::{HoleContextEntry, HoleInfo, SpanInfo};
 
 /// One constructor of a `zenum` domain.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -100,6 +102,9 @@ pub struct ZfnSummary {
     pub scrut_domain: Option<String>,
     /// Surface span of the function, when available.
     pub span: Option<SpanInfo>,
+    /// Named typed holes (`?name`) declared inside this function, keyed by `hole_name`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub holes: BTreeMap<String, HoleInfo>,
 }
 
 /// The complete DTT program discovered in one crate.
@@ -115,7 +120,13 @@ pub struct ProgramSummary {
     pub decl_zfns: Vec<DeclZfnSummary>,
     /// Discovered `zfn` clause-functions.
     pub zfns: Vec<ZfnSummary>,
+    /// All named typed holes across the crate, keyed by `"{fn_name}::{hole_name}"`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub holes: BTreeMap<String, HoleInfo>,
 }
+
+/// Alias for [`ProgramSummary`] representing one crate's DTT summary.
+pub type CrateSummary = ProgramSummary;
 
 /// The result of checking one crate with all Phase 2A/2B passes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -244,4 +255,7 @@ pub struct InspectGoalResult {
     pub missing_arms: Vec<String>,
     /// Diagnostics whose span contains the cursor.
     pub diagnostics_at_cursor: Vec<DttDiagnostic>,
+    /// Named typed holes declared in the enclosing function, keyed by `hole_name`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub holes: BTreeMap<String, HoleInfo>,
 }

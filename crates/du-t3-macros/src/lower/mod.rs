@@ -4,9 +4,13 @@
 mod attach;
 mod body;
 mod carrier;
+mod holes;
 mod match_;
 mod pi;
 mod precond;
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::format_ident;
@@ -18,7 +22,7 @@ use crate::analyze::{
 use crate::diagnostics::Error;
 use crate::emit::oblig::user_where_obligs;
 use crate::ir::{
-    CascadeBody, CascadeSpec, ChildMod, CtorIndexInfo, DomainIndexInfo, DomainIndexTable,
+    CascadeBody, CascadeSpec, ChildMod, CtorIndexInfo, DomainIndexInfo, DomainIndexTable, HoleSpec,
     PiSigSpec, ScopeNesting, Telescope,
 };
 use crate::syntax::{Body, DeclZfn, Item, LifetimeParam, Param, Zfn};
@@ -129,12 +133,15 @@ impl Recursion {
 }
 
 /// Shared lowering state for one module: minted child-module counters, child
-/// sink, recursion signature, and same-block domain index table.
+/// sink, per-`zfn` hole registry, module path from `__fn`, recursion
+/// signature, and same-block domain index table.
 pub(crate) struct LowerCtx<'a> {
     pub match_counter: usize,
     pub block_counter: usize,
     pub struct_counter: usize,
     pub child_mods: Vec<ChildMod>,
+    pub mod_path: Vec<Ident>,
+    holes: Rc<RefCell<Vec<HoleSpec>>>,
     pub recursion: Recursion,
     pub domain_table: &'a DomainIndexTable,
 }
@@ -147,23 +154,52 @@ impl<'a> LowerCtx<'a> {
             block_counter: 0,
             struct_counter: 0,
             child_mods: Vec::new(),
+            mod_path: Vec::new(),
+            holes: Rc::new(RefCell::new(Vec::new())),
             recursion,
             domain_table,
         }
     }
 
     /// Spawn a child lowering context for a nested module (`_match_k`,
-    /// `_block_k`, `_struct_k`) sharing the same recursion signature and
-    /// domain table, with its own local child-module sink.
-    pub fn child(&self) -> LowerCtx<'a> {
+    /// `_block_k`, `_struct_k`) sharing the same per-`zfn` hole registry,
+    /// recursion signature, and domain table, with its own local child-module
+    /// sink.
+    pub fn child(&self, mod_name: Ident) -> LowerCtx<'a> {
+        let mut mod_path = self.mod_path.clone();
+        mod_path.push(mod_name);
         LowerCtx {
             match_counter: 1,
             block_counter: 0,
             struct_counter: 0,
             child_mods: Vec::new(),
+            mod_path,
+            holes: Rc::clone(&self.holes),
             recursion: self.recursion.clone(),
             domain_table: self.domain_table,
         }
+    }
+
+    /// Register one named hole `?name` in the enclosing `zfn`'s hole registry,
+    /// rejecting duplicates inside the same function.
+    pub fn push_hole(&self, spec: HoleSpec) -> Result<(), Error> {
+        let mut holes = self.holes.borrow_mut();
+        if holes.iter().any(|h| h.name == spec.name) {
+            return Err(Error::new(
+                spec.span,
+                format!(
+                    "du_t3::program!: duplicate hole name `?{}` in the same function",
+                    spec.name
+                ),
+            ));
+        }
+        holes.push(spec);
+        Ok(())
+    }
+
+    /// Drain all registered holes for the enclosing `zfn` in discovery order.
+    pub fn take_holes(&self) -> Vec<HoleSpec> {
+        std::mem::take(&mut *self.holes.borrow_mut())
     }
 
     /// Mint the next `_match_k` index and identifier.
@@ -259,7 +295,7 @@ fn lower_standalone_zfn(
     let recursion = Recursion::new(&f.name, &f.lifetimes, &tel_pairs, dedup_obligs(rec_obligs));
     let mut ctx = LowerCtx::new(recursion, domain_table);
 
-    let (body, meta) = lower_top_body(
+    let body = lower_top_body(
         &f.body,
         f.name.span(),
         &f.lifetimes,
@@ -270,6 +306,7 @@ fn lower_standalone_zfn(
         &user_obligs,
         &mut ctx,
     )?;
+    let holes = ctx.take_holes();
 
     Ok(CascadeSpec {
         attrs: f.attrs.clone(),
@@ -277,19 +314,19 @@ fn lower_standalone_zfn(
         span: f.name.span(),
         nesting,
         uses: f.uses.clone(),
-        meta,
         telescope,
         input_plain_preds,
         ret,
         body,
         child_mods: ctx.child_mods,
+        holes,
     })
 }
 
 /// Lower the top-level body of a standalone `zfn` into a `CascadeBody`
 /// (`CascadeBody::Match` for a top-level parameter `match`, or
 /// `CascadeBody::Direct` for expressions, expression matches, `let` blocks,
-/// and struct literals), returning `(body, meta_string)`.
+/// and struct literals).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_top_body(
     b: &Body,
@@ -301,12 +338,12 @@ pub(crate) fn lower_top_body(
     enclosing_sig_obligs: &[Oblig],
     user_obligs: &[Oblig],
     ctx: &mut LowerCtx<'_>,
-) -> Result<(CascadeBody, String), Error> {
+) -> Result<CascadeBody, Error> {
     if let Body::Match(m) = b {
         let is_param = single_ident(&m.scrut)
             .and_then(|id| tel_pairs.iter().position(|(n, _)| *n == id));
         if is_param.is_some() {
-            let (match_mod, delegation, atb_names) = match_::lower_top_match(
+            let (match_mod, delegation) = match_::lower_top_match(
                 m,
                 lifetimes,
                 tel_pairs,
@@ -315,33 +352,25 @@ pub(crate) fn lower_top_body(
                 user_obligs,
                 ctx,
             )?;
-            let meta = crate::emit::meta::top_zfn_meta(is_param, &atb_names);
-            return Ok((
-                CascadeBody::Match {
-                    span: m.span,
-                    scrut_expr: delegation.scrut_expr,
-                    dom_has_elim: delegation.dom_has_elim,
-                    matcher_args: delegation.matcher_args,
-                    obligs: delegation.obligs,
-                    match_mod: Box::new(match_mod),
-                },
-                meta,
-            ));
+            return Ok(CascadeBody::Match {
+                span: m.span,
+                scrut_expr: delegation.scrut_expr,
+                dom_has_elim: delegation.dom_has_elim,
+                matcher_args: delegation.matcher_args,
+                obligs: delegation.obligs,
+                match_mod: Box::new(match_mod),
+            });
         }
     }
 
     let lowered = body::lower_body(b, lifetimes, tel_pairs, raw_ret, ctx)?;
     let mut obligs = lowered.obligs;
     obligs.extend(ret_spec.plain_precond_obligs.iter().cloned());
-    let meta = crate::emit::meta::top_zfn_meta(None, &[]);
-    Ok((
-        CascadeBody::Direct {
-            span: body_span(b, fn_span),
-            expr: lowered.expr,
-            obligs: dedup_obligs(obligs),
-        },
-        meta,
-    ))
+    Ok(CascadeBody::Direct {
+        span: body_span(b, fn_span),
+        expr: lowered.expr,
+        obligs: dedup_obligs(obligs),
+    })
 }
 
 /// Re-export `DeclZfn` lowering signature cleanly.

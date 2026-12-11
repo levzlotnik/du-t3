@@ -2,8 +2,7 @@
 //! field bounds.
 //!
 //! Preempts rustc's `E0271`/`E0284` on `_match_k::Arm{Ctor}` `Input` /
-//! `Eval` impls AND closes the partial-arm gap (an arm `Input` impl
-//! strips extra bounds from pattern vars).
+//! `Eval` impls AND closes the partial-arm gap.
 //! Permits only:
 //! 1. Exact declared constructor bounds (instantiated at the pattern args).
 //! 2. The principled narrowing `TypeCheck<Dom::AsType<Args...>>` →
@@ -11,44 +10,25 @@
 
 use rustc_middle::ty::{self, GenericArgsRef, TyCtxt, TyKind};
 
-use crate::checks::exhaustiveness::match_source;
 use crate::compat;
 use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
 use crate::pretty;
-use crate::program::{Domain, Program, ZfnDef, ZfnKind};
-
-/// User-facing enclosing function name.
-fn display_fn_name<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, zfn: &ZfnDef<'tcx>) -> String {
-    let mut cur = zfn;
-    while let ZfnKind::NestedMatch { parent, .. } = cur.kind {
-        if let Some(p) = prog.functions.get(&parent) {
-            cur = p;
-        } else {
-            break;
-        }
-    }
-    compat::clean_def_path(tcx, cur.mod_id)
-}
+use crate::program::{DomainId, DomainRef, Program};
 
 /// Check constructor membership and strict pattern-variable bounds across all
-/// local matching functions.
+/// local `_match_k` modules.
 pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     let sized_did = tcx.lang_items().sized_trait();
 
-    for &fn_id in &prog.local_fn_order {
-        let Some(zfn) = prog.functions.get(&fn_id) else {
+    for &match_id in &prog.local_matches {
+        let Some(m) = prog.matches.get(&match_id) else {
             continue;
         };
-        let Some((source, arms)) = match_source(prog, zfn) else {
-            continue;
-        };
-        let Some(scrut_dom_id) = source.scrut_dom else {
-            continue;
-        };
-        let fn_name = display_fn_name(tcx, prog, source);
-        let scrut_dom_name = compat::clean_def_path(tcx, scrut_dom_id);
+        let fn_name = compat::clean_def_path(tcx, m.root_fn.0);
+        let scrut_dom_id = m.scrut_dom;
+        let scrut_dom_name = compat::clean_def_path(tcx, scrut_dom_id.def_id());
 
-        for arm in arms {
+        for arm in &m.arms {
             let Some(compute_impl) = arm.eval_impl else {
                 continue;
             };
@@ -57,11 +37,28 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
             };
             let ctor_did = ctor_adt.did();
 
-            match prog.ctor_to_domain.get(&ctor_did) {
-                Some(&(owner_dom, _)) if owner_dom == scrut_dom_id => {}
-                Some(&(owner_dom, _)) => {
+            let ctor_owner: Option<DomainId> = prog
+                .ctor_to_zenum
+                .get(&ctor_did)
+                .map(|&(zid, _)| DomainId::Zenum(zid))
+                .or_else(|| {
+                    prog.zstructs
+                        .values()
+                        .find(|s| s.data == ctor_did)
+                        .map(|s| DomainId::Zstruct(s.id))
+                })
+                .or_else(|| {
+                    prog.decl_zfns
+                        .values()
+                        .find(|d| d.lambda == ctor_did)
+                        .map(|d| DomainId::DeclZfn(d.id))
+                });
+
+            match ctor_owner {
+                Some(owner_dom) if owner_dom == scrut_dom_id => {}
+                Some(owner_dom) => {
                     let ctor_name = compat::clean_def_path(tcx, ctor_did);
-                    let owner_name = compat::clean_def_path(tcx, owner_dom);
+                    let owner_name = compat::clean_def_path(tcx, owner_dom.def_id());
                     let message = format!(
                         "[dtt] constructor `{ctor_name}` belongs to `{owner_name}`, not scrutinee domain `{scrut_dom_name}` in `{fn_name}`"
                     );
@@ -90,13 +87,13 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                 }
             }
 
-            let (bounds_owner, coord_count) = match prog.domains.get(&scrut_dom_id) {
-                Some(Domain::Zenum(z)) => z
+            let (bounds_owner, coord_count) = match prog.domain(scrut_dom_id) {
+                Some(DomainRef::Zenum(z)) => z
                     .ctors
                     .iter()
                     .find(|c| c.def_id == ctor_did)
                     .map_or((ctor_did, 0), |c| (c.infer_impl.unwrap_or(ctor_did), c.coord_count)),
-                Some(Domain::Zstruct(s)) => (
+                Some(DomainRef::Zstruct(s)) => (
                     s.data_infer_impl.unwrap_or(ctor_did),
                     tcx.generics_of(s.as_type).own_params.len(),
                 ),
@@ -163,9 +160,9 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                     .collect();
 
                 for (w_tr, w_span) in &written {
-                    let allowed = expected_for_param.iter().any(|e_tr| {
-                        trait_bound_allowed(tcx, prog, *w_tr, *e_tr)
-                    });
+                    let allowed = expected_for_param
+                        .iter()
+                        .any(|e_tr| trait_bound_allowed(tcx, prog, *w_tr, *e_tr));
                     if !allowed {
                         let param_name = tcx
                             .generics_of(compute_impl)
@@ -182,11 +179,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                                 .join(" + ")
                         };
                         let ctor_name = tcx.item_name(ctor_did);
-                        let span = if w_span.is_dummy() {
-                            arm.span
-                        } else {
-                            *w_span
-                        };
+                        let span = if w_span.is_dummy() { arm.span } else { *w_span };
                         let message = format!(
                             "[dtt] match arm bound mismatch on `{param_name}` in `{ctor_name}` arm of `{fn_name}`: wrote `{written_str}`, but `{ctor_name}` declares `{expected_str}`"
                         );
@@ -215,10 +208,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
 }
 
 /// Return `true` iff a written pattern-variable bound `written` is permitted
-/// given the constructor's declared bound `expected`:
-/// - exact equality (`written == expected`), OR
-/// - principled narrowing: `expected` is `TypeCheck<Dom::AsType<Args...>>`
-///   and `written` is `Dom::AsTrait<Args...>` (for the same domain & args).
+/// given the constructor's declared bound `expected`.
 fn trait_bound_allowed<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -233,7 +223,7 @@ fn trait_bound_allowed<'tcx>(
         if let Some(expected_type_arg) = expected.args.types().nth(1) {
             if let TyKind::Adt(as_type_adt, as_type_args) = expected_type_arg.kind() {
                 if let Some(&dom_id) = prog.as_type_to_domain.get(&as_type_adt.did()) {
-                    if let Some(dom) = prog.domains.get(&dom_id) {
+                    if let Some(dom) = prog.domain(dom_id) {
                         if written.def_id == dom.as_trait()
                             && type_args_match(written.args, as_type_args)
                         {
@@ -249,7 +239,7 @@ fn trait_bound_allowed<'tcx>(
         if let Some(written_type_arg) = written.args.types().nth(1) {
             if let TyKind::Adt(as_type_adt, as_type_args) = written_type_arg.kind() {
                 if let Some(&dom_id) = prog.as_type_to_domain.get(&as_type_adt.did()) {
-                    if let Some(dom) = prog.domains.get(&dom_id) {
+                    if let Some(dom) = prog.domain(dom_id) {
                         if expected.def_id == dom.as_trait()
                             && type_args_match(expected.args, as_type_args)
                         {
@@ -265,8 +255,7 @@ fn trait_bound_allowed<'tcx>(
     false
 }
 
-/// Compare the non-`Self` type arguments of a trait ref against the type
-/// arguments of `AsType<...>`.
+/// Compare the non-`Self` type arguments of a trait ref against `AsType<...>`.
 fn type_args_match<'tcx>(
     trait_args: GenericArgsRef<'tcx>,
     as_type_args: GenericArgsRef<'tcx>,

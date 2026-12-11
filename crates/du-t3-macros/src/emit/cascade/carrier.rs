@@ -7,8 +7,7 @@ use quote::{quote, quote_spanned};
 use crate::analyze::{collect_calls, dedup_obligs};
 use crate::convention::names;
 use crate::emit::cascade::emit_child_mod;
-use crate::emit::cascade::traits::scope_imports;
-use crate::emit::meta::meta_const;
+use crate::emit::cascade::traits::{abi_ident, scope_imports};
 use crate::emit::render::{
     assoc_type_decl, decls_with_lifetimes, impl_head, life_names, life_phantoms, module_allow,
     phantom_tuple, where_ts,
@@ -23,7 +22,6 @@ pub(crate) fn emit_block(spec: &BlockSpec) -> TokenStream {
     let span = spec.span;
     let lint = module_allow();
     let imports = scope_imports(&ScopeNesting::Child, module);
-    let meta = meta_const(span, &spec.meta);
 
     let lifetimes = &spec.captures.lifetimes;
     let caps_pairs = spec.captures.as_pairs();
@@ -83,6 +81,8 @@ pub(crate) fn emit_block(spec: &BlockSpec) -> TokenStream {
     let tail_item = quote_spanned! { spec.tail_span => type #return_ident = #tail_expr; };
     let child_mods: Vec<TokenStream> = spec.child_mods.iter().map(emit_child_mod).collect();
 
+    let fn_id = abi_ident(names::FN_ALIAS);
+    let as_term_id = abi_ident(names::AS_TERM);
     let module_doc = format!(
         "The compute block {module}: captures, let telescope, and result; callee obligations ride the where-clauses."
     );
@@ -92,8 +92,6 @@ pub(crate) fn emit_block(spec: &BlockSpec) -> TokenStream {
         #lint
         pub mod #module {
             #imports
-
-            #meta
 
             #[doc = "The context of the block: every captured ambient variable rides as a generic parameter carrying its own bound."]
             pub trait #capture_def {}
@@ -111,7 +109,7 @@ pub(crate) fn emit_block(spec: &BlockSpec) -> TokenStream {
 
             #[doc = "The local capture record is a `Block` expression."]
             #head Dtt::Expr for #caps_applied {
-                type __DttExprKind = Dtt::ExprKind::Block;
+                type __DttExprKind = Dtt::ExprKind::Block<#fn_id::#as_term_id>;
             }
 
             #[doc = "The record is a substitution for the captures."]
@@ -135,7 +133,6 @@ pub(crate) fn emit_carrier(spec: &CarrierSpec) -> TokenStream {
     let span = spec.span;
     let lint = module_allow();
     let imports = scope_imports(&ScopeNesting::Child, module);
-    let meta = meta_const(span, &spec.meta);
 
     let lifetimes = &spec.captures.lifetimes;
     let caps_pairs = spec.captures.as_pairs();
@@ -194,8 +191,6 @@ pub(crate) fn emit_carrier(spec: &CarrierSpec) -> TokenStream {
         #lint
         pub mod #module {
             #imports
-
-            #meta
 
             #[doc = "The carrier of the literal's items."]
             #carrier_decl

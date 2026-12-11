@@ -17,9 +17,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 pub use types::{
-    AmbientBinding, CheckCrateResult, CheckEqResult, CtorSummary, DeclZfnSummary, HoverInfo,
-    InlayHintInfo, InspectGoalResult, NormalizeResult, ProgramSummary, SpanInfo, StructItemSummary,
-    SuggestArmsResult, ZenumSummary, ZfnSummary, ZstructSummary,
+    AmbientBinding, CheckCrateResult, CheckEqResult, CrateSummary, CtorSummary, DeclZfnSummary,
+    HoleContextEntry, HoleInfo, HoverInfo, InlayHintInfo, InspectGoalResult, NormalizeResult,
+    ProgramSummary, SpanInfo, StructItemSummary, SuggestArmsResult, ZenumSummary, ZfnSummary,
+    ZstructSummary,
 };
 
 pub(crate) use query::same_file;
@@ -94,6 +95,12 @@ impl WorkspaceService {
     pub fn list_program(&self, package: Option<&str>) -> Result<ProgramSummary, String> {
         let analysis = self.analysis(package)?;
         Ok(analysis.summary.clone())
+    }
+
+    /// Return all named typed holes (`?name`) in `package`, keyed by `"{fn_name}::{hole_name}"`.
+    pub fn holes(&self, package: Option<&str>) -> Result<BTreeMap<String, HoleInfo>, String> {
+        let analysis = self.analysis(package)?;
+        Ok(analysis.summary.holes.clone())
     }
 
     /// Run every DTT check over `package`.
@@ -183,6 +190,7 @@ impl WorkspaceService {
                 scrutinee_domain: goal.scrutinee_domain.clone(),
                 missing_arms: goal.missing_arms.clone(),
                 diagnostics_at_cursor: diagnostics,
+                holes: goal.holes.clone(),
             }),
             None => Ok(InspectGoalResult {
                 file: file.to_string(),
@@ -194,6 +202,7 @@ impl WorkspaceService {
                 scrutinee_domain: None,
                 missing_arms: Vec::new(),
                 diagnostics_at_cursor: diagnostics,
+                holes: BTreeMap::new(),
             }),
         }
     }

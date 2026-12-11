@@ -10,7 +10,7 @@ use rustc_span::Span;
 
 use crate::compat;
 use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
-use crate::program::{Program, ZfnKind};
+use crate::program::{MatchDef, MatchId, ModuleRef, Program, ZfnBody, ZfnDef};
 
 /// Size-change ordering between a caller parameter slot and a callee argument
 /// slot.
@@ -102,7 +102,7 @@ struct EdgeKey {
     mat: Matrix,
 }
 
-/// Collect parameter indices of `impl_def_id` whose declared bound is `du_t3::Type`.
+/// Collect parameter indices of `def_id` whose declared bound is `du_t3::Type`.
 fn type_param_indices(tcx: TyCtxt<'_>, type_trait: DefId, def_id: DefId) -> HashSet<u32> {
     let mut out = HashSet::new();
     for (clause, _) in compat::predicates_of(tcx, def_id) {
@@ -117,9 +117,7 @@ fn type_param_indices(tcx: TyCtxt<'_>, type_trait: DefId, def_id: DefId) -> Hash
     out
 }
 
-/// Map each generic parameter index of `impl_def_id` to `(caller_slot, Rel)`
-/// derived from the caller's `Ind<...>` / `LocalCapture<...>` / `Carrier<...>`
-/// argument pattern.
+/// Map each generic parameter index of `impl_def_id` to `(caller_slot, Rel)`.
 fn map_caller_params<'tcx>(
     tcx: TyCtxt<'tcx>,
     type_trait: DefId,
@@ -274,9 +272,7 @@ fn extract_edges<'tcx>(
 }
 
 /// Reconstruct a call-graph edge target `(_match_k, callee_args)` from an
-/// eliminator projection `<Scrut as Dom::HasElim<...>>::Elim<_match_k::Matcher<Caps...>>`
-/// by inserting `Scrut` into `Matcher`'s term arguments at `_match_k`'s
-/// `own_scrut_slot`.
+/// eliminator projection `<Scrut as Dom::HasElim<...>>::Elim<_match_k::Matcher<Caps...>>`.
 fn match_elim_edge_target<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -303,8 +299,8 @@ fn match_elim_edge_target<'tcx>(
     if !match_nodes.contains(&match_mod) {
         return None;
     }
-    let match_zfn = prog.functions.get(&match_mod)?;
-    let scrut_slot = match_zfn.own_scrut_slot?;
+    let m = prog.matches.get(&MatchId(match_mod))?;
+    let scrut_slot = m.scrut.slot();
     let mut args = compat::term_args(matcher_args.as_slice()).to_vec();
     if scrut_slot > args.len() {
         return None;
@@ -313,20 +309,21 @@ fn match_elim_edge_target<'tcx>(
     Some((match_mod, args))
 }
 
-/// The number of non-lifetime generic slots of a `zfn` / `_match_k` node:
-/// for standalone `zfn`s read off `Call` (or `App`), and for `_match_k` read
-/// off the number of associated `type` items on `_match_k::Input`.
-fn zfn_arity(tcx: TyCtxt<'_>, zfn: &crate::program::ZfnDef<'_>) -> Option<usize> {
-    if let Some(def_id) = zfn.call_alias.or(zfn.app_struct) {
-        return Some(
-            tcx.generics_of(def_id)
-                .own_params
-                .iter()
-                .filter(|p| !matches!(p.kind, ty::GenericParamDefKind::Lifetime))
-                .count(),
-        );
-    }
-    let input = zfn.input_trait?;
+/// Non-lifetime parameter arity of a standalone `zfn`.
+fn zfn_arity(tcx: TyCtxt<'_>, zfn: &ZfnDef) -> Option<usize> {
+    let def_id = zfn.call_alias.or(zfn.app_struct)?;
+    Some(
+        tcx.generics_of(def_id)
+            .own_params
+            .iter()
+            .filter(|p| !matches!(p.kind, ty::GenericParamDefKind::Lifetime))
+            .count(),
+    )
+}
+
+/// Non-lifetime telescope arity of a `_match_k` module (from `_match_k::Input`).
+fn match_arity(tcx: TyCtxt<'_>, m: &MatchDef<'_>) -> Option<usize> {
+    let input = m.input_trait?;
     Some(
         compat::assoc_items(tcx, input)
             .into_iter()
@@ -345,12 +342,8 @@ fn identity_args<'tcx>(tcx: TyCtxt<'tcx>, impl_def_id: LocalDefId) -> Vec<Generi
         .collect()
 }
 
-/// The match telescope slot types of one arm, in `Input` declaration order and
-/// expressed in the arm impl's generic-parameter space.
-fn arm_slot_args<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    input_impl: LocalDefId,
-) -> Vec<GenericArg<'tcx>> {
+/// The match telescope slot types of one arm, in `Input` declaration order.
+fn arm_slot_args<'tcx>(tcx: TyCtxt<'tcx>, input_impl: LocalDefId) -> Vec<GenericArg<'tcx>> {
     let impl_did = input_impl.to_def_id();
     let tr = compat::impl_trait_ref(tcx, impl_did);
     let mut out = Vec::new();
@@ -374,30 +367,42 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     let mut direct_edges: Vec<(DefId, DefId)> = Vec::new();
     let mut match_nodes: HashSet<DefId> = HashSet::new();
 
-    for &fn_id in &prog.local_fn_order {
-        let Some(zfn) = prog.functions.get(&fn_id) else {
+    for &zid in &prog.local_zfns {
+        let Some(zfn) = prog.zfns.get(&zid) else {
             continue;
         };
-        if matches!(zfn.kind, ZfnKind::NestedMatch { .. }) {
-            match_nodes.insert(fn_id);
-        }
         if let Some(arity) = zfn_arity(tcx, zfn) {
-            node_arity.insert(fn_id, arity);
-            node_span.insert(fn_id, zfn.span);
-            node_order.push(fn_id);
+            node_arity.insert(zid.0, arity);
+            node_span.insert(zid.0, zfn.span);
+            node_order.push(zid.0);
         }
-        for blk in &zfn.blocks {
-            let mid = blk.mod_id.to_def_id();
-            node_arity.insert(mid, blk.carrier_args.len());
-            node_span.insert(mid, blk.span);
-            node_order.push(mid);
+    }
+    for &mid in &prog.local_matches {
+        let Some(m) = prog.matches.get(&mid) else {
+            continue;
+        };
+        match_nodes.insert(mid.0);
+        if let Some(arity) = match_arity(tcx, m) {
+            node_arity.insert(mid.0, arity);
+            node_span.insert(mid.0, m.span);
+            node_order.push(mid.0);
         }
-        for sl in &zfn.struct_lits {
-            let mid = sl.mod_id.to_def_id();
-            node_arity.insert(mid, sl.carrier_args.len());
-            node_span.insert(mid, sl.span);
-            node_order.push(mid);
-        }
+    }
+    for &bid in &prog.local_blocks {
+        let Some(blk) = prog.blocks.get(&bid) else {
+            continue;
+        };
+        node_arity.insert(bid.0, blk.carrier_args.len());
+        node_span.insert(bid.0, blk.span);
+        node_order.push(bid.0);
+    }
+    for &sid in &prog.local_struct_lits {
+        let Some(sl) = prog.struct_lits.get(&sid) else {
+            continue;
+        };
+        node_arity.insert(sid.0, sl.carrier_args.len());
+        node_span.insert(sid.0, sl.span);
+        node_order.push(sid.0);
     }
 
     let mut seen: HashSet<EdgeKey> = HashSet::new();
@@ -417,62 +422,67 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
         }
     };
 
-    for &fn_id in &prog.local_fn_order {
-        let Some(zfn) = prog.functions.get(&fn_id) else {
+    for &zid in &prog.local_zfns {
+        let Some(zfn) = prog.zfns.get(&zid) else {
             continue;
         };
-        let mut reps: Vec<(LocalDefId, Vec<GenericArg<'tcx>>)> = Vec::new();
-        if let Some(im) = zfn.eval_impl {
-            reps.push((im, identity_args(tcx, im)));
+        let eval_impl = match zfn.body {
+            ZfnBody::Direct { eval_impl, .. } | ZfnBody::Match { eval_impl, .. } => eval_impl,
+        };
+        if let Some(im) = eval_impl {
+            let args = identity_args(tcx, im);
+            for e in extract_edges(tcx, prog, zid.0, im, &args, &node_arity, &match_nodes) {
+                direct_edges.push((e.from, e.to));
+                push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
+            }
         }
-        for arm in &zfn.arms {
+    }
+    for &mid in &prog.local_matches {
+        let Some(m) = prog.matches.get(&mid) else {
+            continue;
+        };
+        for arm in &m.arms {
             if let Some(im) = arm.eval_impl {
-                reps.push((im, arm_slot_args(tcx, arm.input_impl)));
+                let args = arm_slot_args(tcx, arm.input_impl);
+                for e in extract_edges(tcx, prog, mid.0, im, &args, &node_arity, &match_nodes) {
+                    direct_edges.push((e.from, e.to));
+                    push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
+                }
             }
         }
-        for (im, args) in reps {
-            for e in extract_edges(
-                tcx,
-                prog,
-                fn_id,
-                im,
-                &args,
-                &node_arity,
-                &match_nodes,
-            ) {
-                direct_edges.push((e.from, e.to));
-                push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
-            }
+    }
+    for &bid in &prog.local_blocks {
+        let Some(blk) = prog.blocks.get(&bid) else {
+            continue;
+        };
+        for e in extract_edges(
+            tcx,
+            prog,
+            bid.0,
+            blk.impl_def_id,
+            blk.carrier_args,
+            &node_arity,
+            &match_nodes,
+        ) {
+            direct_edges.push((e.from, e.to));
+            push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
         }
-        for blk in &zfn.blocks {
-            let mid = blk.mod_id.to_def_id();
-            for e in extract_edges(
-                tcx,
-                prog,
-                mid,
-                blk.impl_def_id,
-                blk.carrier_args,
-                &node_arity,
-                &match_nodes,
-            ) {
-                direct_edges.push((e.from, e.to));
-                push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
-            }
-        }
-        for sl in &zfn.struct_lits {
-            let mid = sl.mod_id.to_def_id();
-            for e in extract_edges(
-                tcx,
-                prog,
-                mid,
-                sl.impl_def_id,
-                sl.carrier_args,
-                &node_arity,
-                &match_nodes,
-            ) {
-                direct_edges.push((e.from, e.to));
-                push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
-            }
+    }
+    for &sid in &prog.local_struct_lits {
+        let Some(sl) = prog.struct_lits.get(&sid) else {
+            continue;
+        };
+        for e in extract_edges(
+            tcx,
+            prog,
+            sid.0,
+            sl.impl_def_id,
+            sl.carrier_args,
+            &node_arity,
+            &match_nodes,
+        ) {
+            direct_edges.push((e.from, e.to));
+            push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
         }
     }
 
@@ -545,7 +555,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
 
 /// Find a shortest cycle starting and ending at `root` over the direct call
 /// graph, lifting internal `_match_k` / `_block_k` / `_struct_k` nodes to their
-/// enclosing user function and collapsing trivial self-hops.
+/// enclosing user function.
 fn shortest_cycle<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -616,7 +626,9 @@ fn shortest_cycle<'tcx>(
         }
     }
 
-    let cycle = best.filter(|path| path.len() >= 3).unwrap_or_else(|| vec![root, root]);
+    let cycle = best
+        .filter(|path| path.len() >= 3)
+        .unwrap_or_else(|| vec![root, root]);
     cycle
         .iter()
         .map(|&node| compat::clean_def_path(tcx, node))
@@ -624,29 +636,14 @@ fn shortest_cycle<'tcx>(
         .join(" -> ")
 }
 
-/// Walk up `_match_k` / `_block_k` / `_struct_k` ownership to the enclosing
-/// top-level `zfn` module `DefId`.
-fn top_level_owner<'tcx>(prog: &Program<'tcx>, mut node: DefId) -> DefId {
-    loop {
-        if let Some(zfn) = prog.functions.get(&node) {
-            if let ZfnKind::NestedMatch { parent, .. } = zfn.kind {
-                node = parent;
-                continue;
-            }
-            return node;
-        }
-        let mut found_parent = None;
-        for (&fn_id, zfn) in &prog.functions {
-            if zfn.blocks.iter().any(|b| b.mod_id.to_def_id() == node)
-                || zfn.struct_lits.iter().any(|s| s.mod_id.to_def_id() == node)
-            {
-                found_parent = Some(fn_id);
-                break;
-            }
-        }
-        match found_parent {
-            Some(p) => node = p,
-            None => return node,
-        }
+/// Lift any `_match_k` / `_block_k` / `_struct_k` module `DefId` to its
+/// enclosing standalone `zfn` module `DefId` in O(1) via [`Program::module`].
+fn top_level_owner<'tcx>(prog: &Program<'tcx>, node: DefId) -> DefId {
+    match prog.module(node) {
+        Some(ModuleRef::Match(m)) => m.root_fn.0,
+        Some(ModuleRef::Block(b)) => b.owner_fn.0,
+        Some(ModuleRef::StructLit(s)) => s.owner_fn.0,
+        Some(ModuleRef::Hole(h)) => h.owner_fn.0,
+        _ => node,
     }
 }

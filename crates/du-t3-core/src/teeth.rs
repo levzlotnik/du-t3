@@ -1,13 +1,13 @@
 //! Kernel regression teeth: compile-time assertions and runtime sanity tests
 //! pinning the judgement traits, the uniform `Unit` / `Void` domain contracts,
-//! the 17-constructor relational `Dtt::ExprKind`, and zero-collision
-//! projection of `Out` / `Kind` associated types.
+//! the 17-constructor relational `Dtt::ExprKind` (including `IsDomainKind`),
+//! and zero-collision projection of `Out` / `Kind` associated types.
 
 #![allow(dead_code, unused_variables, unused_imports)]
 
 use crate::prelude::*;
 
-/// Sample open type for testing `TypeCheck` blanket discharge.
+/// Sample open `zenum` type for testing `TypeCheck` blanket discharge.
 struct SampleType;
 impl Expr for SampleType {
     type __DttExprKind = Dtt::ExprKind::Zenum;
@@ -28,6 +28,16 @@ impl Eval for SampleTerm {
 impl InferType for SampleTerm {
     type Type = SampleType;
 }
+
+/// Sample `Zstruct` type former for `Dtt::ExprKind` relational tests.
+struct SampleZstruct;
+impl Expr for SampleZstruct {
+    type __DttExprKind = Dtt::ExprKind::Zstruct;
+}
+impl Eval for SampleZstruct {
+    type __DttEvalOut = Self;
+}
+impl Type for SampleZstruct {}
 
 /// Sample `Pi` type former for `Dtt::ExprKind` relational tests.
 struct SamplePi;
@@ -121,17 +131,20 @@ impl Dtt::ExprKind::elim::Matcher for ExprKindTagMatcher {
         Sig: Expr<__DttExprKind = Dtt::ExprKind::Pi>,
         Fn: Expr<__DttExprKind = Dtt::ExprKind::Zfn>,
     > = ArmTag<9>;
-    type Motive<Dom: Expr> = ArmTag<10>;
-    type Matcher<Dom: Expr, Of: Expr<__DttExprKind = Dtt::ExprKind::Motive<Dom>>> = ArmTag<11>;
+    type Motive<Dom: Expr<__DttExprKind: Dtt::ExprKind::IsDomainKind>> = ArmTag<10>;
+    type Matcher<
+        Dom: Expr<__DttExprKind: Dtt::ExprKind::IsDomainKind>,
+        Of: Expr<__DttExprKind = Dtt::ExprKind::Motive<Dom>>,
+    > = ArmTag<11>;
     type MatchArm<
-        Dom: Expr,
+        Dom: Expr<__DttExprKind: Dtt::ExprKind::IsDomainKind>,
         M: Expr<__DttExprKind = Dtt::ExprKind::Motive<Dom>>,
         Of: Expr<__DttExprKind = Dtt::ExprKind::Matcher<Dom, M>>,
     > = ArmTag<12>;
     type StructCarrier<Of: Expr<__DttExprKind = Dtt::ExprKind::Zstruct>> = ArmTag<13>;
-    type Block = ArmTag<14>;
+    type Block<In: Expr<__DttExprKind = Dtt::ExprKind::Zfn>> = ArmTag<14>;
     type InternalType = ArmTag<15>;
-    type Hole = ArmTag<16>;
+    type Hole<In: Expr<__DttExprKind = Dtt::ExprKind::Zfn>> = ArmTag<16>;
 }
 
 /// Domain carrying both `type Out` and `type Kind` on `AsTrait` (plus `Eval`
@@ -155,7 +168,7 @@ mod collision_free {
         /// Associated type named `Out` (must not collide with `Eval::__DttEvalOut`).
         type Out: Unit::AsTrait;
         /// Associated type named `Kind` (must not collide with `Expr::__DttExprKind`).
-        type Kind: Dtt::MetaKind::AsTrait;
+        type Kind: Dtt::ExprKind::AsTrait;
     }
 
     /// Concrete point inhabiting `collision_free::AsTrait`.
@@ -171,14 +184,14 @@ mod collision_free {
     }
     impl AsTrait for Point {
         type Out = Unit::Tt;
-        type Kind = Dtt::MetaKind::Zstruct;
+        type Kind = Dtt::ExprKind::Zstruct;
     }
 
     /// Generic projection of `X::Out` and `X::Kind` without trait qualification.
     pub fn project_unqualified<X: AsTrait>()
     where
         X::Out: Unit::AsTrait,
-        X::Kind: Dtt::MetaKind::AsTrait,
+        X::Kind: Dtt::ExprKind::AsTrait,
     {
         type _Out<T: AsTrait> = T::Out;
         type _Kind<T: AsTrait> = T::Kind;
@@ -234,45 +247,28 @@ const _: () = {
         assert_eq_abstract::<SampleTerm>();
     }
 
-    /// `Dtt::MetaKind` constructors satisfy `Dtt::MetaKind::AsTrait` and
-    /// `TypeCheck<Dtt::MetaKind::AsType>`.
-    fn meta_kind_checks()
-    where
-        Dtt::MetaKind::AsType: Type,
-        Dtt::MetaKind::Zenum: Dtt::MetaKind::AsTrait + TypeCheck<Dtt::MetaKind::AsType>,
-        Dtt::MetaKind::Zstruct: Dtt::MetaKind::AsTrait + TypeCheck<Dtt::MetaKind::AsType>,
-        Dtt::MetaKind::DeclZfn: Dtt::MetaKind::AsTrait + TypeCheck<Dtt::MetaKind::AsType>,
-        Dtt::MetaKind::Zfn: Dtt::MetaKind::AsTrait + TypeCheck<Dtt::MetaKind::AsType>,
-    {
-    }
-
-    /// `Unit::AsType` implements `Dtt::IsDtt<Dtt::MetaKind::Zenum>`,
-    /// `Dtt::Meta::Data<Unit::AsType>` satisfies `Dtt::Meta::AsTrait` with
-    /// `Kind = Dtt::MetaKind::Zenum`, and `Unit::Tt` satisfies `IsDttTerm`.
-    fn unit_meta_checks()
-    where
-        Dtt::Meta::AsType: Type,
-        Unit::AsType: Dtt::Meta::Interface<Kind = Dtt::MetaKind::Zenum>
-            + Dtt::IsDtt<Dtt::MetaKind::Zenum>,
-        Dtt::Meta::Data<Unit::AsType>:
-            Dtt::Meta::AsTrait<Kind = Dtt::MetaKind::Zenum> + TypeCheck<Dtt::Meta::AsType>,
-        Dtt::Meta::Kind<Dtt::Meta::Data<Unit::AsType>>: IsDefEq<Dtt::MetaKind::Zenum>,
-        Unit::Tt: Dtt::IsDttTerm<Dtt::MetaKind::Zenum>,
-    {
-    }
-
-    /// `Void::AsType` is a `Type` registered as `Zenum`, `Void::Absurd<T, V>`
-    /// checks at any target type `T: Type` for any `V: Void::AsTrait`, and
-    /// `Void::AbsurdMotive` / `Void::AbsurdMatcher` carry exact relational kinds.
+    /// `Void::AsType` is a `Type`, `Void::Absurd<T, V>` checks at any target
+    /// type `T: Type` for any `V: Void::AsTrait`, and `Void::AbsurdMotive` /
+    /// `Void::AbsurdMatcher` carry exact relational kinds.
     fn void_checks<T: Type, V: Void::AsTrait>()
     where
-        Void::AsType: Type
-            + Dtt::Meta::Interface<Kind = Dtt::MetaKind::Zenum>
-            + Dtt::IsDtt<Dtt::MetaKind::Zenum>,
+        Void::AsType: Type + Expr<__DttExprKind = Dtt::ExprKind::Zenum>,
         Void::Absurd<T, V>: TypeCheck<T>,
         Void::AbsurdMotive<T>: Expr<__DttExprKind = Dtt::ExprKind::Motive<Void::AsType>>,
         Void::AbsurdMatcher<T>:
             Expr<__DttExprKind = Dtt::ExprKind::Matcher<Void::AsType, Void::AbsurdMotive<T>>>,
+    {
+    }
+
+    /// `IsDomainKind` is implemented for `Zenum`, `Zstruct`, and `Pi`.
+    fn domain_kinds_check()
+    where
+        Dtt::ExprKind::Zenum: Dtt::ExprKind::IsDomainKind,
+        Dtt::ExprKind::Zstruct: Dtt::ExprKind::IsDomainKind,
+        Dtt::ExprKind::Pi: Dtt::ExprKind::IsDomainKind,
+        Dtt::ExprKind::Motive<SampleType>: Dtt::ExprKind::AsTrait,
+        Dtt::ExprKind::Motive<SampleZstruct>: Dtt::ExprKind::AsTrait,
+        Dtt::ExprKind::Motive<SamplePi>: Dtt::ExprKind::AsTrait,
     {
     }
 
@@ -287,7 +283,7 @@ const _: () = {
             + Expr<__DttExprKind = Dtt::ExprKind::ZenumCtor<Dtt::ExprKind::AsType>>,
         Dtt::ExprKind::ZenumCtor<SampleType>: Dtt::ExprKind::AsTrait,
         Dtt::ExprKind::Zstruct: Dtt::ExprKind::AsTrait,
-        Dtt::ExprKind::ZstructData<Dtt::Meta::AsType>: Dtt::ExprKind::AsTrait,
+        Dtt::ExprKind::ZstructData<SampleZstruct>: Dtt::ExprKind::AsTrait,
         Dtt::ExprKind::Pi: Dtt::ExprKind::AsTrait,
         Dtt::ExprKind::PiLambda<SamplePi>: Dtt::ExprKind::AsTrait,
         Dtt::ExprKind::Zfn: Dtt::ExprKind::AsTrait,
@@ -297,17 +293,17 @@ const _: () = {
         Dtt::ExprKind::Motive<SampleType>: Dtt::ExprKind::AsTrait,
         Dtt::ExprKind::Matcher<SampleType, SampleMotive>: Dtt::ExprKind::AsTrait,
         Dtt::ExprKind::MatchArm<SampleType, SampleMotive, SampleMatcher>: Dtt::ExprKind::AsTrait,
-        Dtt::ExprKind::StructCarrier<Dtt::Meta::AsType>: Dtt::ExprKind::AsTrait,
-        Dtt::ExprKind::Block: Dtt::ExprKind::AsTrait,
+        Dtt::ExprKind::StructCarrier<SampleZstruct>: Dtt::ExprKind::AsTrait,
+        Dtt::ExprKind::Block<SampleZfn>: Dtt::ExprKind::AsTrait,
         Dtt::ExprKind::InternalType: Dtt::ExprKind::AsTrait,
-        Dtt::ExprKind::Hole: Dtt::ExprKind::AsTrait,
+        Dtt::ExprKind::Hole<SampleZfn>: Dtt::ExprKind::AsTrait,
         <Dtt::ExprKind::Zenum as Dtt::ExprKind::HasElim>::Elim<ExprKindTagMatcher>:
             IsDefEq<ArmTag<0>>,
         <Dtt::ExprKind::ZenumCtor<SampleType> as Dtt::ExprKind::HasElim>::Elim<ExprKindTagMatcher>:
             IsDefEq<ArmTag<1>>,
         <Dtt::ExprKind::Zstruct as Dtt::ExprKind::HasElim>::Elim<ExprKindTagMatcher>:
             IsDefEq<ArmTag<2>>,
-        <Dtt::ExprKind::ZstructData<Dtt::Meta::AsType> as Dtt::ExprKind::HasElim>::Elim<
+        <Dtt::ExprKind::ZstructData<SampleZstruct> as Dtt::ExprKind::HasElim>::Elim<
             ExprKindTagMatcher,
         >: IsDefEq<ArmTag<3>>,
         <Dtt::ExprKind::Pi as Dtt::ExprKind::HasElim>::Elim<ExprKindTagMatcher>: IsDefEq<ArmTag<4>>,
@@ -330,14 +326,14 @@ const _: () = {
         <Dtt::ExprKind::MatchArm<SampleType, SampleMotive, SampleMatcher> as Dtt::ExprKind::HasElim>::Elim<
             ExprKindTagMatcher,
         >: IsDefEq<ArmTag<12>>,
-        <Dtt::ExprKind::StructCarrier<Dtt::Meta::AsType> as Dtt::ExprKind::HasElim>::Elim<
+        <Dtt::ExprKind::StructCarrier<SampleZstruct> as Dtt::ExprKind::HasElim>::Elim<
             ExprKindTagMatcher,
         >: IsDefEq<ArmTag<13>>,
-        <Dtt::ExprKind::Block as Dtt::ExprKind::HasElim>::Elim<ExprKindTagMatcher>:
+        <Dtt::ExprKind::Block<SampleZfn> as Dtt::ExprKind::HasElim>::Elim<ExprKindTagMatcher>:
             IsDefEq<ArmTag<14>>,
         <Dtt::ExprKind::InternalType as Dtt::ExprKind::HasElim>::Elim<ExprKindTagMatcher>:
             IsDefEq<ArmTag<15>>,
-        <Dtt::ExprKind::Hole as Dtt::ExprKind::HasElim>::Elim<ExprKindTagMatcher>:
+        <Dtt::ExprKind::Hole<SampleZfn> as Dtt::ExprKind::HasElim>::Elim<ExprKindTagMatcher>:
             IsDefEq<ArmTag<16>>,
     {
     }
@@ -347,7 +343,7 @@ const _: () = {
     fn out_and_kind_project_unambiguously()
     where
         <collision_free::Point as collision_free::AsTrait>::Out: IsDefEq<Unit::Tt>,
-        <collision_free::Point as collision_free::AsTrait>::Kind: IsDefEq<Dtt::MetaKind::Zstruct>,
+        <collision_free::Point as collision_free::AsTrait>::Kind: IsDefEq<Dtt::ExprKind::Zstruct>,
     {
         collision_free::project_unqualified::<collision_free::Point>();
     }
@@ -366,24 +362,13 @@ mod tests {
     }
 
     #[test]
-    fn dtt_meta_markers_are_zero_sized() {
-        assert_eq!(core::mem::size_of::<Dtt::MetaKind::AsType>(), 0);
-        assert_eq!(core::mem::size_of::<Dtt::MetaKind::Zenum>(), 0);
-        assert_eq!(core::mem::size_of::<Dtt::MetaKind::Zstruct>(), 0);
-        assert_eq!(core::mem::size_of::<Dtt::MetaKind::DeclZfn>(), 0);
-        assert_eq!(core::mem::size_of::<Dtt::MetaKind::Zfn>(), 0);
-        assert_eq!(core::mem::size_of::<Dtt::Meta::AsType>(), 0);
-        assert_eq!(core::mem::size_of::<Dtt::Meta::Data<Unit::AsType>>(), 0);
-    }
-
-    #[test]
     fn expr_kind_all_17_constructors_are_zero_sized() {
         assert_eq!(core::mem::size_of::<Dtt::ExprKind::AsType>(), 0);
         assert_eq!(core::mem::size_of::<Dtt::ExprKind::Zenum>(), 0);
         assert_eq!(core::mem::size_of::<Dtt::ExprKind::ZenumCtor<SampleType>>(), 0);
         assert_eq!(core::mem::size_of::<Dtt::ExprKind::Zstruct>(), 0);
         assert_eq!(
-            core::mem::size_of::<Dtt::ExprKind::ZstructData<Dtt::Meta::AsType>>(),
+            core::mem::size_of::<Dtt::ExprKind::ZstructData<SampleZstruct>>(),
             0
         );
         assert_eq!(core::mem::size_of::<Dtt::ExprKind::Pi>(), 0);
@@ -405,12 +390,12 @@ mod tests {
             0
         );
         assert_eq!(
-            core::mem::size_of::<Dtt::ExprKind::StructCarrier<Dtt::Meta::AsType>>(),
+            core::mem::size_of::<Dtt::ExprKind::StructCarrier<SampleZstruct>>(),
             0
         );
-        assert_eq!(core::mem::size_of::<Dtt::ExprKind::Block>(), 0);
+        assert_eq!(core::mem::size_of::<Dtt::ExprKind::Block<SampleZfn>>(), 0);
         assert_eq!(core::mem::size_of::<Dtt::ExprKind::InternalType>(), 0);
-        assert_eq!(core::mem::size_of::<Dtt::ExprKind::Hole>(), 0);
+        assert_eq!(core::mem::size_of::<Dtt::ExprKind::Hole<SampleZfn>>(), 0);
     }
 
     #[test]
@@ -424,8 +409,6 @@ mod tests {
             check_defeq::<X, X>();
         }
         check_unit::<Unit::AsType, Unit::Tt>();
-        check_unit::<Dtt::MetaKind::AsType, Dtt::MetaKind::Zenum>();
-        check_unit::<Dtt::Meta::AsType, Dtt::Meta::Data<Unit::AsType>>();
         check_unit::<Dtt::ExprKind::AsType, Dtt::ExprKind::Zenum>();
         check_unit::<Dtt::ExprKind::AsType, Dtt::ExprKind::PiAdapter<SamplePi, SampleZfn>>();
         collision_free::project_unqualified::<collision_free::Point>();

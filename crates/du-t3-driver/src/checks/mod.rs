@@ -1,31 +1,36 @@
-//! Phase 2A (structural cross-checks) and Phase 2B (targeted `InfCx`
-//! trait-solver checks) executed in `Callbacks::after_expansion` before
-//! rustc's `analysis` pass runs.
+//! Phase 2A (structural cross-checks + named typed holes) and Phase 2B
+//! (targeted `InfCx` trait-solver checks + real `tcx`-level `IsDefEq` checks)
+//! executed in `Callbacks::after_expansion` before rustc's `analysis` pass runs.
 
 mod arm_bounds;
 mod closed_world;
+mod def_eq;
 mod exhaustiveness;
+mod holes;
 mod solver;
 mod struct_lits;
 mod termination;
 
-pub(crate) use exhaustiveness::{ctor_skeleton, match_source};
+pub(crate) use exhaustiveness::ctor_skeleton;
+pub(crate) use holes::collect_hole_infos;
 
 use rustc_middle::ty::TyCtxt;
 
 use crate::diag::DiagSink;
 use crate::program::Program;
 
-/// Run all Phase 2A structural checks, followed by Phase 2B targeted solver
-/// checks when Phase 2A reported no structural errors.
+/// Run all Phase 2A structural checks and named typed-hole checks, followed by
+/// Phase 2B targeted solver and `IsDefEq` checks when Phase 2A reported no errors.
 pub fn run_all<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     exhaustiveness::check(tcx, prog, sink);
     arm_bounds::check(tcx, prog, sink);
     struct_lits::check(tcx, prog, sink);
     closed_world::check(tcx, prog, sink);
     termination::check(tcx, prog, sink);
+    holes::check(tcx, prog, sink);
 
     if tcx.dcx().has_errors().is_none() {
         solver::check(tcx, prog, sink);
+        def_eq::check(tcx, prog, sink);
     }
 }

@@ -24,7 +24,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
         let Some(&dom_id) = prog.as_type_to_domain.get(&target_adt.did()) else {
             continue;
         };
-        let Some(dom) = prog.domains.get(&dom_id) else {
+        let Some(dom) = prog.domain(dom_id) else {
             continue;
         };
         let canonical = dom.canonical_intros();
@@ -33,7 +33,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
             _ => false,
         };
         if !is_canonical {
-            let dom_name = compat::clean_def_path(tcx, dom_id);
+            let dom_name = compat::clean_def_path(tcx, dom_id.def_id());
             let self_str = compat::format_dtt_ty(tcx, imp.self_ty);
             let message = format!(
                 "[dtt] rogue `InferType` impl for `{self_str}` targeting sealed DTT domain `{dom_name}`"
@@ -55,7 +55,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     }
 
     for imp in &prog.local_gate_impls {
-        let Some(dom) = prog.domains.get(&imp.dom_id) else {
+        let Some(dom) = prog.domain(imp.dom_id) else {
             continue;
         };
         let canonical = dom.canonical_intros();
@@ -64,7 +64,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
             _ => false,
         };
         if !is_canonical {
-            let dom_name = compat::clean_def_path(tcx, imp.dom_id);
+            let dom_name = compat::clean_def_path(tcx, imp.dom_id.def_id());
             let self_str = compat::format_dtt_ty(tcx, imp.self_ty);
             let message = format!(
                 "[dtt] cannot implement sealed DTT domain `{dom_name}` externally for `{self_str}`"

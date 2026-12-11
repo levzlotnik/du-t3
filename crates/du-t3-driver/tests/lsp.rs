@@ -873,3 +873,75 @@ fn lsp_did_save_and_did_close() {
         .expect("join server thread")
         .expect("server exited cleanly");
 }
+
+/// Named typed holes publish exact `typed_hole` diagnostics and rich hover
+/// payloads directly over `?name`.
+#[test]
+fn lsp_named_typed_hole_diagnostic_and_hover() {
+    const HOLE_SOURCE: &str = r#"
+du_t3::setup!();
+use du_t3::std::TNat;
+
+du_t3::program! {
+    zfn Todo<N: TNat::AsTrait>: TNat::AsTrait {
+        TNat::Succ<?inner>
+    }
+}
+"#;
+    let fixture = LspFixture::new("lsp-holes");
+    let uri = fixture.source_uri();
+    let workspace_uri = du_t3_driver::lsp::path_to_uri(fixture.project_dir())
+        .expect("workspace URI")
+        .as_str()
+        .to_string();
+    let (client, server) = Connection::memory();
+    let project_dir = fixture.project_dir().to_path_buf();
+    let server_thread = thread::spawn(move || du_t3_driver::lsp::serve(server, Some(project_dir)));
+
+    initialize_memory(&client, Some(workspace_uri));
+
+    send_notification(
+        &client,
+        "textDocument/didOpen",
+        json!({
+            "textDocument": {
+                "uri": uri,
+                "languageId": "rust",
+                "version": 1,
+                "text": HOLE_SOURCE,
+            }
+        }),
+    );
+    let published = recv_diagnostics(&client);
+    let diags = diagnostics_array(&published);
+    assert_eq!(diags.len(), 1, "expected 1 typed_hole diagnostic: {diags:#?}");
+    assert_eq!(diags[0]["code"].as_str(), Some("typed_hole"));
+    let (hole_line, hole_col) = position_of(HOLE_SOURCE, "?inner");
+    assert_eq!(diags[0]["range"]["start"]["line"].as_u64(), Some(hole_line as u64));
+
+    send_request(
+        &client,
+        2,
+        "textDocument/hover",
+        json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": hole_line, "character": hole_col + 1 },
+        }),
+    );
+    let hover = recv_response(&client, 2);
+    let hover_text = hover["contents"]["value"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing hole hover markdown: {hover:#?}"));
+    assert_eq!(
+        hover_text,
+        "### typed hole ?inner\n\n**Type:** `du_t3::du_t3_std::TNat::AsTrait`\n\nOwner: `Todo`\n\nIn scope:\n- `N: du_t3::du_t3_std::TNat::AsTrait`\n"
+    );
+
+    send_request(&client, 3, "shutdown", json!(null));
+    let _ = recv_response(&client, 3);
+    send_notification(&client, "exit", json!(null));
+    server_thread
+        .join()
+        .expect("join server thread")
+        .expect("server exited cleanly");
+}

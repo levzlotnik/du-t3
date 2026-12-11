@@ -5,15 +5,18 @@
 //! - **`compat`**: single version-isolated boundary wrapping `rustc_private`
 //!   APIs for the pinned `rustc 1.99.1` toolchain.
 //! - **Phase 1 (`program`)**: eager collection of the crate's DTT world
-//!   (`domains`, `functions`, `infer_type_impls`, `local_gate_impls`) via a
-//!   single `tcx.all_impls(du_t3_core::Dtt::IsDtt)` query (the kernel's
-//!   `du_t3::Dtt::IsDtt` re-export resolves to the same trait).
-//! - **Phase 2A (`checks::{exhaustiveness, arm_bounds, struct_lits, closed_world, termination}`)**:
+//!   (`zenums`, `zstructs`, `decl_zfns`, `zfns`, `matches`, `blocks`,
+//!   `struct_lits`, `attachments`, `holes`, `infer_type_impls`,
+//!   `local_gate_impls`) in one unified pass over `tcx.all_impls(du_t3_core::Expr)`
+//!   producing deep-embedded `ExprKind<'tcx>` trees and typed IDs.
+//! - **Phase 2A (`checks::{exhaustiveness, arm_bounds, struct_lits, closed_world, termination, holes}`)**:
 //!   structural cross-checks preempting `E0046`, `E0119`, `E0271`/`E0284`,
-//!   closing `InferType` & `Gate`, and checking Size-Change Termination.
-//! - **Phase 2B (`checks::solver`)**: targeted `InfCx` checks on `ComputeBlock`
-//!   `let` bindings (preempting `E0275` overflow), expression scrutinees,
-//!   `zstruct` field RHSs, and `zfn` arm return RHSs.
+//!   closing `InferType` & `Gate`, checking Size-Change Termination, and
+//!   reporting named typed holes (`?name`).
+//! - **Phase 2B (`checks::{solver, def_eq}`)**: targeted `InfCx` checks on
+//!   `ComputeBlock` `let` bindings (preempting `E0275` overflow), expression
+//!   scrutinees, `zstruct` field RHSs, `zfn` arm return RHSs, and concrete
+//!   `IsDefEq` obligations.
 //! - **Phase 3 (`emitter`)**: `DttEmitter` wrapper for remaining userspace
 //!   `analysis` diagnostics (concrete `IsDefEq`, external calls, `E0603`).
 //! - **`pretty`**: the shared DTT term printer folding lowered `rustc` types

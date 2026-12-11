@@ -6,10 +6,9 @@
 //! `IsDefEq`, `Type`, `InferType`, `TypeCheck`), the uniform `Unit` domain
 //! (carrying the exact expanded `zenum Unit { Tt }` ABI so match-exhaustiveness
 //! witnesses need no special case), the empty `Void` domain with ex falso
-//! quodlibet, the self-hosted `Dtt` meta-domain (`ExprKind`, `MetaKind`,
-//! `Meta`, `IsDtt`, `IsDttTerm`) for O(1) cross-crate discovery in
-//! `du-t3-driver`, and the `prelude` re-export module that emitted modules and
-//! downstream crates import.
+//! quodlibet, the self-hosted `Dtt` meta-domain (`ExprKind`) for O(1)
+//! cross-crate discovery in `du-t3-driver`, and the `prelude` re-export module
+//! that emitted modules and downstream crates import.
 //!
 //! # Usage
 //!
@@ -32,16 +31,18 @@
 //! {
 //! }
 //!
-//! /// The `Dtt` kind tags are points of the meta-domain.
-//! fn meta_kinds_check()
+//! /// The `Dtt::ExprKind` tags are points of the meta-domain.
+//! fn expr_kinds_check()
 //! where
-//!     Dtt::MetaKind::Zenum: Dtt::MetaKind::AsTrait + TypeCheck<Dtt::MetaKind::AsType>,
+//!     Dtt::ExprKind::Zenum: Dtt::ExprKind::AsTrait
+//!         + Dtt::ExprKind::IsDomainKind
+//!         + TypeCheck<Dtt::ExprKind::AsType>,
 //! {
 //! }
 //!
 //! fn main() {
 //!     unit_term_checks();
-//!     meta_kinds_check();
+//!     expr_kinds_check();
 //! }
 //! ```
 
@@ -107,9 +108,8 @@ pub mod Unit;
 #[path = "void.rs"]
 pub mod Void;
 
-/// The self-hosted DTT meta-domain: hand-written `ExprKind` (`zenum`),
-/// `MetaKind` (`zenum`), `Meta` (`zstruct`), and the `IsDtt` / `IsDttTerm`
-/// discovery marker traits.
+/// The self-hosted DTT meta-domain: hand-written relational `ExprKind`
+/// (`zenum`) and the core judgement re-exports.
 #[path = "dtt/mod.rs"]
 pub mod Dtt;
 

@@ -10,7 +10,7 @@ use crate::syntax::{Ctor, Zenum};
 use crate::tokens::app;
 
 /// Emit one constructor's introduction items (`struct`, `Sealed`, `Gate`,
-/// `IsDttTerm`, `Expr`, `Eval`, `InferType`).
+/// `Expr`, `Eval`, `InferType`).
 pub fn emit_intro_ctor(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
     let dom = z.name.to_string();
     let cname = &c.name;
@@ -41,7 +41,6 @@ pub fn emit_intro_ctor(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
     let ctor_doc = format!("The {cname} constructor.");
     let sealed_doc = format!("The {cname} constructor is sealed.");
     let gate_doc = format!("The {cname} constructor passes the gate.");
-    let term_doc = format!("The {cname} constructor is a canonical Zenum term.");
     let infer_doc = format!("The {cname} constructor infers the {dom} type.");
     quote_spanned! { cname.span() =>
         #[doc = #ctor_doc]
@@ -52,9 +51,6 @@ pub fn emit_intro_ctor(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
 
         #[doc = #gate_doc]
         #head Gate for #applied {}
-
-        #[doc = #term_doc]
-        #head Dtt::IsDttTerm<Dtt::MetaKind::Zenum> for #applied {}
 
         #[doc = "The constructor is an expression."]
         #head Dtt::Expr for #applied {

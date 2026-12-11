@@ -8,17 +8,18 @@ use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::Symbol;
 
 use crate::compat;
-use crate::program::types::{CtorDef, DeclZfnDef, KernelDefs, StructItemDef, ZenumDef, ZstructDef};
+use crate::program::ids::{DeclZfnId, ZenumId, ZstructId};
+use crate::program::types::{CtorDef, DeclZfnDef, StructItemDef, ZenumDef, ZstructDef};
 
 /// Collect a `zenum` domain from its `formation::AsType` struct `DefId`.
 pub(super) fn collect_zenum(
     tcx: TyCtxt<'_>,
-    _kernel: &KernelDefs,
+    id: ZenumId,
     as_type: DefId,
     ctor_infer_map: &HashMap<DefId, DefId>,
 ) -> Option<ZenumDef> {
+    let mod_id = id.0;
     let formation_mod = tcx.parent(as_type);
-    let mod_id = tcx.parent(formation_mod);
     let as_trait = compat::find_child(tcx, mod_id, "AsTrait")?.0;
     let intro_mod = compat::find_child_mod(tcx, mod_id, "intro")?;
     let elim_mod = compat::find_child_mod(tcx, mod_id, "elim");
@@ -63,7 +64,7 @@ pub(super) fn collect_zenum(
     }
 
     Some(ZenumDef {
-        mod_id,
+        id,
         span: tcx.def_span(as_type),
         is_local: mod_id.is_local(),
         as_type,
@@ -79,11 +80,12 @@ pub(super) fn collect_zenum(
 /// Collect a `zstruct` domain from its `formation::AsType` struct `DefId`.
 pub(super) fn collect_zstruct(
     tcx: TyCtxt<'_>,
+    id: ZstructId,
     as_type: DefId,
     ctor_infer_map: &HashMap<DefId, DefId>,
 ) -> Option<ZstructDef> {
+    let mod_id = id.0;
     let formation_mod = tcx.parent(as_type);
-    let mod_id = tcx.parent(formation_mod);
     let as_trait = compat::find_child(tcx, mod_id, "AsTrait")?.0;
     let intro_mod = compat::find_child_mod(tcx, mod_id, "intro")?;
     let gate = compat::find_child(tcx, formation_mod, "Gate").map(|(d, _)| d);
@@ -104,7 +106,7 @@ pub(super) fn collect_zstruct(
         .collect();
 
     Some(ZstructDef {
-        mod_id,
+        id,
         span: tcx.def_span(as_type),
         is_local: mod_id.is_local(),
         as_type,
@@ -119,10 +121,14 @@ pub(super) fn collect_zstruct(
     })
 }
 
-/// Collect a `decl zfn` domain from its `formation::AsType` struct `DefId`.
-pub(super) fn collect_decl_zfn(tcx: TyCtxt<'_>, as_type: DefId) -> Option<DeclZfnDef> {
+/// Collect a `decl zfn` Pi signature domain from its `formation::AsType` struct `DefId`.
+pub(super) fn collect_decl_zfn(
+    tcx: TyCtxt<'_>,
+    id: DeclZfnId,
+    as_type: DefId,
+) -> Option<DeclZfnDef> {
+    let mod_id = id.0;
     let formation_mod = tcx.parent(as_type);
-    let mod_id = tcx.parent(formation_mod);
     let as_trait = compat::find_child(tcx, mod_id, "AsTrait")?.0;
     let intro_mod = compat::find_child_mod(tcx, mod_id, "intro")?;
     let gate = compat::find_child(tcx, formation_mod, "Gate").map(|(d, _)| d);
@@ -142,7 +148,7 @@ pub(super) fn collect_decl_zfn(tcx: TyCtxt<'_>, as_type: DefId) -> Option<DeclZf
     let call_alias = compat::find_child(tcx, mod_id, "Call").map(|(d, _)| d);
 
     Some(DeclZfnDef {
-        mod_id,
+        id,
         span: tcx.def_span(as_type),
         is_local: mod_id.is_local(),
         as_type,

@@ -90,6 +90,14 @@ pub struct SuggestArmsParams {
     pub package: Option<String>,
 }
 
+/// Parameters of `du_t3_holes`.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub struct HolesParams {
+    /// Optional Cargo package name; defaults to the project's root package.
+    #[serde(default)]
+    pub package: Option<String>,
+}
+
 /// Parameters of `inspect_goal`.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub struct InspectGoalParams {
@@ -208,7 +216,7 @@ impl DttMcpServer {
     }
 
     /// Inspect the proof goal at a cursor position.
-    #[tool(name = "inspect_goal", description = "Return the enclosing function, return bound, ambient bindings, scrutinee domain, missing arms, and diagnostics at a cursor.")]
+    #[tool(name = "inspect_goal", description = "Return the enclosing function, return bound, ambient bindings, scrutinee domain, missing arms, named typed holes, and diagnostics at a cursor.")]
     async fn inspect_goal(
         &self,
         params: Parameters<InspectGoalParams>,
@@ -226,12 +234,25 @@ impl DttMcpServer {
         .await;
         join_result(joined)
     }
+
+    /// List every named typed hole (`?name`) and its expected trait obligations and local context.
+    #[tool(name = "du_t3_holes", description = "Return a dictionary of all named typed holes (`?name`) in the package, mapping `fn::hole` to expected trait obligations and local scope context.")]
+    async fn du_t3_holes(
+        &self,
+        params: Parameters<HolesParams>,
+    ) -> Result<CallToolResult, String> {
+        let service = self.service.clone();
+        let package = params.0.package;
+        let joined =
+            tokio::task::spawn_blocking(move || service.holes(package.as_deref())).await;
+        join_result(joined)
+    }
 }
 
 #[tool_handler(
     router = self.tool_router,
     name = "du-t3-mcp",
-    instructions = "DTT tools for Rust crates written with du_t3::program!: list_program discovers zenums, zstructs, decl zfns, and zfns; check_crate runs Phase 2A/2B checks; normalize reduces type-level expressions; check_eq decides definitional equality; suggest_arms returns paste-ready match arms; inspect_goal reports the proof context at a cursor."
+    instructions = "DTT tools for Rust crates written with du_t3::program!: list_program discovers zenums, zstructs, decl zfns, zfns, and named typed holes; check_crate runs Phase 2A/2B checks; normalize reduces type-level expressions; check_eq decides definitional equality; suggest_arms returns paste-ready match arms; inspect_goal reports the proof context at a cursor; du_t3_holes lists named typed holes with expected trait obligations and local context."
 )]
 impl ServerHandler for DttMcpServer {}
 

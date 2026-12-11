@@ -9,7 +9,7 @@ mod pi;
 
 pub use attach::AttachSpec;
 pub use carrier::{BlockSpec, CarrierSpec, LetBinding};
-pub use cascade::{CascadeBody, CascadeSpec, ChildMod, Precond, RetSpec};
+pub use cascade::{CascadeBody, CascadeSpec, ChildMod, HoleSpec, Precond, RetSpec};
 pub use common::{
     CtorIndexInfo, DomainIndexInfo, DomainIndexTable, ScopeNesting, Telescope, TypeParam,
 };

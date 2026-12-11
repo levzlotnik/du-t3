@@ -230,14 +230,15 @@ async fn call_json(
         .unwrap_or_else(|err| panic!("tool `{name}` returned invalid JSON ({err}): {text}"))
 }
 
-/// The six tool names the server must advertise.
-const TOOL_NAMES: [&str; 6] = [
+/// The seven tool names the server must advertise.
+const TOOL_NAMES: [&str; 7] = [
     "list_program",
     "check_crate",
     "normalize",
     "check_eq",
     "suggest_arms",
     "inspect_goal",
+    "du_t3_holes",
 ];
 
 /// Serve `DttMcpServer` over a duplex pipe and drive all six tools with the
@@ -661,6 +662,124 @@ async fn mcp_normalize_unresolved_type_reports_error() {
             .is_some_and(|error| !error.trim().is_empty()),
         "unresolved type must carry a compiler diagnostic: {normalized:#?}"
     );
+
+    client.cancel().await.expect("cancel client");
+    server_task.await.expect("join server task").expect("server ok");
+}
+
+/// Exact structured assertions for `ZfnSummary::holes`, `CrateSummary::holes`,
+/// `WorkspaceService::holes`, and the MCP `du_t3_holes` + `list_program` tools
+/// across direct, match-arm, block, struct-literal, nested-call, and cross-fn
+/// reused `?name` holes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mcp_named_typed_holes_dictionary_exact() {
+    use du_t3_driver::service::{HoleContextEntry, HoleInfo};
+
+    const HOLES_SOURCE: &str = r#"
+du_t3::setup!();
+use du_t3::std::{TBool, TNat, TPair};
+
+du_t3::program! {
+    zfn Direct<N: TNat::AsTrait>: TNat::AsTrait {
+        ?rhs
+    }
+
+    zfn OtherDirect<B: TBool::AsTrait>: TBool::AsTrait {
+        ?rhs
+    }
+
+    zfn Step<A: TNat::AsTrait, B: TNat::AsTrait>: TNat::AsTrait {
+        match A {
+            TNat::Zero => ?base,
+            TNat::Succ<P: TNat::AsTrait> => TNat::Add::Call<?lhs, B>,
+        }
+    }
+
+    zfn PairHole<U: Unit::AsTrait>: TPair::AsTrait<TNat::AsType, TBool::AsType> {
+        TPair::AsTrait<TNat::AsType, TBool::AsType> {
+            type Fst = ?fst;
+            type Snd = TBool::True;
+        }
+    }
+}
+"#;
+
+    let fixture = McpFixture::new("mcp-holes");
+    fixture.write_source(HOLES_SOURCE);
+    let service = WorkspaceService::new(fixture.project_dir().to_path_buf());
+
+    let summary = service.list_program(None).expect("list_program with holes");
+    let direct_zfn = summary
+        .zfns
+        .iter()
+        .find(|z| z.name == "Direct")
+        .expect("Direct zfn summary");
+    let direct_hole = direct_zfn.holes.get("rhs").expect("Direct::rhs hole");
+    assert_eq!(direct_hole.name, "rhs");
+    assert_eq!(direct_hole.owner, "Direct");
+    assert_eq!(direct_hole.expected, vec!["du_t3::du_t3_std::TNat::AsTrait"]);
+    assert_eq!(
+        direct_hole.context,
+        vec![HoleContextEntry {
+            name: "N".into(),
+            bounds: vec!["du_t3::du_t3_std::TNat::AsTrait".into()],
+        }]
+    );
+
+    let crate_keys: Vec<String> = summary.holes.keys().cloned().collect();
+    assert_eq!(
+        crate_keys,
+        vec![
+            "Direct::rhs",
+            "OtherDirect::rhs",
+            "PairHole::fst",
+            "Step::base",
+            "Step::lhs",
+        ]
+    );
+    assert_eq!(
+        summary.holes["OtherDirect::rhs"].expected,
+        vec!["du_t3::du_t3_std::TBool::AsTrait"]
+    );
+    assert_eq!(
+        summary.holes["PairHole::fst"].expected,
+        vec!["du_t3::TypeCheck<du_t3::du_t3_std::TNat::AsType>"]
+    );
+    assert_eq!(
+        summary.holes["Step::lhs"].expected,
+        vec!["du_t3::du_t3_std::TNat::AsTrait"]
+    );
+    assert_eq!(
+        summary.holes["Step::lhs"].context,
+        vec![
+            HoleContextEntry {
+                name: "B".into(),
+                bounds: vec!["du_t3::du_t3_std::TNat::AsTrait".into()],
+            },
+            HoleContextEntry {
+                name: "P".into(),
+                bounds: vec!["du_t3::du_t3_std::TNat::AsTrait".into()],
+            },
+            HoleContextEntry {
+                name: "IH_P".into(),
+                bounds: vec!["du_t3::TypeCheck<Step::_match_0::MatchAsType>".into()],
+            },
+        ]
+    );
+
+    let server = new_server(service);
+    let (server_transport, client_transport) = tokio::io::duplex(8 * 1024 * 1024);
+    let server_task = tokio::spawn(async move {
+        let running = server.serve(server_transport).await?;
+        running.waiting().await?;
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    });
+    let client = ().serve(client_transport).await.expect("connect client");
+
+    let mcp_holes_val = call_json(&client, "du_t3_holes", json!({})).await;
+    let mcp_holes: std::collections::BTreeMap<String, HoleInfo> =
+        serde_json::from_value(mcp_holes_val).expect("deserialize du_t3_holes");
+    assert_eq!(mcp_holes, summary.holes);
 
     client.cancel().await.expect("cancel client");
     server_task.await.expect("join server task").expect("server ok");
