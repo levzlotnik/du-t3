@@ -42,8 +42,8 @@ flowchart TD
 Inside `rustc` macro expansion:
 1. `du_t3::setup!();` expands to `use ::du_t3::prelude::*;` (plus the `#[cfg(not(du_t3_driver))] compile_error!(...)` guard if `require-driver` is enabled).
 2. `du_t3::program! { ... }` runs `parse → analyze → lower → ir → emit`:
-   - Domains emit `{formation, intro, elim, conv}` modules with `Dtt::Expr` tags.
-   - Functions emit `AsTerm`, `App`, `CanCall`, `Call`, plus `_match_k`, `_block_k`, `_struct_k`, and `holes::<name>`.
+   - Domains emit `{formation, intro, elim, conv}` modules tagged with `Dtt::Expr` and inheriting the global `Dtt::{AsTrait, Motive, Matcher, HasElim, Interface}` marker supertraits.
+   - Functions emit `AsTerm`, `App`, `CanCall: Dtt::CanCall`, `Call`, `_ReturnCheck: Dtt::ReturnCheck`, plus `_match_k` (`Input: Dtt::MatchInput`, `ArmCheck: Dtt::ArmCheck`), `_block_k` (`ComputeBlock: Dtt::ComputeBlock`), `_struct_k`, and `holes::<name>`.
    - Attachments emit `adapters::pi_<hash>::Adapter`.
    - Literal macros expand via `du-t3-builtins` (`builtin_nat_lit!`, `builtin_fin_lit!`).
 
@@ -52,9 +52,9 @@ Inside `rustc` macro expansion:
 ## Stage 3 — Driver Verification (`Callbacks::after_expansion`)
 
 Before `rustc` runs its main `analysis` pass:
-1. **Phase 1 (`program/`)**: `Program::collect(tcx)` walks `tcx.all_impls(du_t3_core::Expr)` once, classifying all 17 `Dtt::ExprKind` variants into `Program<'tcx>` and running the 7-file `holes/` engine to populate `Program<'tcx>.holes`.
-2. **Phase 2A (`checks/`)**: Runs `exhaustiveness`, `arm_bounds`, `struct_lits`, `closed_world`, `termination` (SCT), and `holes`.
-3. **Phase 2B (`checks/`)**: If Phase 2A is error-free, runs targeted `InfCx` checks (`solver.rs`) and real `tcx`-level `IsDefEq` checks (`def_eq.rs`).
+1. **Phase 1 (`program/`)**: `Program::collect(tcx)` locates `du_t3_core` strictly, discovers all subtraits of the 10 global `Dtt::*` marker traits (`GlobalTraitCollect` → `GlobalTraits`), decodes `tcx.all_impls(du_t3_core::Expr)` (`ExprDecode` / `ExprView`), runs all 9 pure `DriverCollect` entity tables + `StdDefs` (`du_t3_std` `DefId`s), and runs the 7-file `holes/` engine to populate `Program<'tcx>.holes`.
+2. **Phase 2A (`checks/`)**: Emits any Phase 1 `abi_errors` (`MalformedDomain`), then runs `exhaustiveness`, `arm_bounds`, `struct_lits`, `closed_world`, `termination` (SCT), and `holes` — all strictly by `Program` `DefId`s and `ExprKind`.
+3. **Phase 2B (`checks/`)**: If Phase 2A is error-free, runs targeted `InfCx` checks (`solver.rs`) and real `tcx`-level `IsDefEq` checks (`def_eq.rs`, pretty-printing normalized terms via `pretty_ty(tcx, prog, ...)`).
 4. If Phase 2A/2B reported errors, the driver aborts before noisy downstream raw `rustc` trait-solver cascades run.
 
 ---
@@ -63,7 +63,7 @@ Before `rustc` runs its main `analysis` pass:
 
 When Phase 2A/2B pass (or during plain stable `cargo build`), `rustc` runs its full trait solver, borrow checker (`'a`), coherence checker, and LLVM codegen:
 - Every DTT type, equality, and sealed domain witness is erased to zero-sized types (or transparent `Data<..., I>` wrappers), leaving **zero runtime overhead**.
-- Under `cargo-du-t3`, any residual diagnostic is intercepted by `DttEmitter` and pretty-printed through `pretty.rs` as a `[dtt]` diagnostic.
+- Under `cargo-du-t3`, any residual diagnostic reaching `analysis` is classified by `DttEmitter`, which appends a concise `[dtt]` note and records it in `DiagSink`.
 
 ---
 

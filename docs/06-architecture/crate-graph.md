@@ -36,11 +36,11 @@ flowchart TD
 
 | Crate | Path | Published? | Stability | Role |
 |---|---|---|---|---|
-| `du-t3-core` | `crates/du-t3-core` | Yes | 100% stable (`no_std`-compatible) | 6 judgement traits (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`), `Unit`, `Void`, 17-ctor `Dtt::ExprKind`, `prelude`, `teeth.rs` |
+| `du-t3-core` | `crates/du-t3-core` | Yes | 100% stable (`no_std`-compatible) | 6 judgement traits (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`), 10 global `Dtt::*` marker supertraits, `Unit`, `Void`, 17-ctor `Dtt::ExprKind`, `prelude`, `#[cfg(test)]` `teeth.rs` |
 | `du-t3-macros` | `crates/du-t3-macros` | Yes | 100% stable (zero `syn`) | 64-module `program!` proc-macro compiler |
 | `du-t3-builtins` | `crates/du-t3-builtins` | Yes | 100% stable (zero `syn`) | `builtin_nat_lit!`, `builtin_fin_lit!` proc-macros |
 | `du-t3-std` | `crates/du-t3-std` | Yes | 100% stable | `TBool`, `TNat`, `TOrdering`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn` + `lit!` + `Reify` |
 | `du-t3` | `crates/du-t3` | Yes | 100% stable | Single user-facing facade re-exporting core, macros, builtins, `std` (default feature), `setup!()`, and opt-in `require-driver` |
-| `du-t3-driver` | `crates/du-t3-driver` | Yes | Library stable; bin requires `--features driver` (`rustc_private`, Unix) | Deep-embedded `Program<'tcx>`, `holes/`, Phase 2A/2B, `DttEmitter`, `WorkspaceService`, single `cargo-du-t3` binary (CLI/LSP/MCP) |
+| `du-t3-driver` | `crates/du-t3-driver` | Yes | Library stable (`diag`); bin + `pretty`/`program`/`holes`/`checks`/`service` require `--features driver` (`rustc_private`, Unix) | Pure 3-layer `Program<'tcx>` (`GlobalTraits`, `ExprDecode`, `DriverCollect`, `StdDefs`), `holes/`, Phase 2A/2B, `DttEmitter`, `WorkspaceService`, single `cargo-du-t3` binary (CLI/LSP/MCP) |
 | `du-t3-corpus` | `crates/du-t3-corpus` | `false` | 100% stable | End-to-end passing corpus + 57-fixture failing UI test harness |
 | `du-t3-example-*` | `examples/{tensor,protocol,bytecode,registry}` | `false` | 100% stable | Four flagship showcase crates depending solely on `du-t3` |

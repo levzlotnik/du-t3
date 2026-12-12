@@ -1,8 +1,10 @@
-# Self-Hosted Reflection (`Dtt::ExprKind`)
+# Self-Hosted Reflection (`Dtt::ExprKind` & Global `Dtt::*` Markers)
 
-How does `du-t3-driver` discover every `zenum`, `zstruct`, `decl zfn`, `zfn`, match cascade, compute block, struct literal, Pi attachment, and `?name` hole across an entire Cargo dependency graph without parsing Rust source files or inspecting brittle string names?
+How does `du-t3-driver` discover every `zenum`, `zstruct`, `decl zfn`, `zfn`, match cascade, compute block, struct literal, Pi attachment, `?name` hole, and every emitted ABI trait across an entire Cargo dependency graph **without parsing Rust source files or matching a single string name**?
 
-Through **self-hosted reflection** in [`crates/du-t3-core/src/dtt/expr_kind.rs`](../../crates/du-t3-core/src/dtt/expr_kind.rs): **`Dtt::ExprKind`** is itself a full 17-constructor relational `zenum` following the exact `{formation, intro, elim, conv}` ABI!
+Through two complementary, self-hosted reflection mechanisms in `crates/du-t3-core/src/dtt/`:
+1. **`Dtt::ExprKind`** ([`expr_kind.rs`](../../crates/du-t3-core/src/dtt/expr_kind.rs)) — a full 17-constructor relational `zenum` classifying every DTT **struct** via `impl Expr`.
+2. **10 Global `Dtt::*` Marker Supertraits** ([`mod.rs`](../../crates/du-t3-core/src/dtt/mod.rs)) — empty blanket-implemented supertraits classifying every emitted DTT **trait** via `rustc`'s own trait hierarchy.
 
 ---
 
@@ -46,9 +48,30 @@ Two sealed marker traits in `Dtt::ExprKind` enforce relational well-formedness d
 
 ---
 
-## Why Relational Reflection Matters
+## The 10 Global `Dtt::*` Marker Supertraits
 
-Because every `ExprKind` constructor encodes parent/target links right in its type arguments:
-- **Zero string heuristics**: `du-t3-driver` calls `tcx.all_impls(du_t3_core::Expr)` **once** in `after_expansion` and directly decodes `DefId`-typed `ExprKind<'tcx>` trees (`ZenumCtorExpr { of }`, `HoleExpr { in_zfn, enclosing }`, `PiAdapterExpr { sig, zfn }`, etc.).
-- **O(1) cross-crate discovery**: upstream crates compiled with plain stable `cargo build` automatically emit `impl Expr` metadata in their `.rlib`/`.rmeta`, so downstream crates running `cargo du-t3 check` discover all upstream `du_t3::std` and library domains with zero extra metadata files.
-- **Self-hosted**: `Dtt::ExprKind` itself appears in `Program<'tcx>.zenums` (so closed-world checks protect it too), while `Program::is_kernel_meta_domain` hides it from user-facing `list_program` and `suggest_arms` output.
+`Dtt::ExprKind` classifies every DTT **struct**, while 10 empty blanket-implemented marker traits in [`crates/du-t3-core/src/dtt/mod.rs`](../../crates/du-t3-core/src/dtt/mod.rs) (`impl<T: ?Sized> Dtt::* for T {}`) classify every DTT **trait**:
+
+| # | Kernel Marker Trait | Subtraits Carrying This Supertrait | Owning Module |
+|---|---|---|---|
+| 1 | `Dtt::AsTrait` | `{Dom}::AsTrait` (`zenum`, `zstruct`, `decl zfn`, `Unit`, `Void`, `ExprKind`) | `{Dom}` |
+| 2 | `Dtt::Motive` | `{Dom}::elim::Motive` | `{Dom}` |
+| 3 | `Dtt::Matcher` | `{Dom}::elim::Matcher` | `{Dom}` |
+| 4 | `Dtt::HasElim` | `{Dom}::elim::HasElim` | `{Dom}` |
+| 5 | `Dtt::Interface` | `{Dom}::intro::Interface` (`zstruct`, `decl zfn`) | `{Dom}` |
+| 6 | `Dtt::CanCall` | `{Fn}::CanCall`, `{Sig}::CanCall` | `{Fn}` / `{Sig}` |
+| 7 | `Dtt::ComputeBlock` | `_block_k::ComputeBlock` | `_block_k` |
+| 8 | `Dtt::MatchInput` | `_match_k::Input` | `_match_k` |
+| 9 | `Dtt::ArmCheck` | `_match_k::ArmCheck` | `_match_k` |
+| 10 | `Dtt::ReturnCheck` | `{Fn}::_ReturnCheck`, `{Sig}::ReturnCheck` | `{Fn}` / `{Sig}` |
+
+Because every marker carries a blanket `impl<T: ?Sized>`, adding them as supertraits requires zero extra impls in user code while letting `du-t3-driver` discover every domain and helper trait across the entire crate graph directly via `rustc`'s `explicit_super_clauses_of` — never via `find_child(..., "HasElim")` or `item_name().as_str()`.
+
+---
+
+## Why Trait-System Reflection Matters
+
+Because both structs (`Dtt::ExprKind`) and traits (the 10 `Dtt::*` markers) encode their exact DTT role and parent/target links right inside `rustc`'s type system:
+- **Zero string heuristics**: `du-t3-driver` queries `explicit_super_clauses_of` across crate traits and `tcx.all_impls(du_t3_core::Expr)` **once** in `after_expansion`, decoding pure `DefId`-typed `GlobalTraits` and `ExprKind<'tcx>` trees (`ZenumCtorExpr { of }`, `HoleExpr { owner, enclosing }`, `PiAdapterExpr { sig, fn_term }`, etc.).
+- **O(1) cross-crate discovery**: upstream crates compiled with plain stable `cargo build` automatically emit `impl Expr` and supertrait metadata in their `.rlib`/`.rmeta`, so downstream crates running `cargo du-t3 check` discover all upstream `du_t3::std` and library domains with zero extra metadata files.
+- **Self-hosted**: `Dtt::ExprKind` itself appears in `Program<'tcx>.zenums` (and inherits `Dtt::{AsTrait, Motive, Matcher, HasElim}`, so closed-world and eliminator checks cover it too), while `Program::is_kernel_meta_domain` hides it from user-facing `list_program` and `suggest_arms` output.

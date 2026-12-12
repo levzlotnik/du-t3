@@ -65,7 +65,8 @@ Every domain `Dom` (`zenum`, `zstruct`, or `decl zfn`) defines a sealed point ju
 
 ```rust
 pub trait AsTrait<'a..., Params...>:
-    formation::Gate<'a..., Params...>
+    Dtt::AsTrait
+    + formation::Gate<'a..., Params...>
     + TypeCheck<AsType<'a..., Params...>>
     + HasElim<'a..., Params...>
     + Eval

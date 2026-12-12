@@ -1,6 +1,6 @@
 # Phase 2A & 2B Verification Checks (`checks/`)
 
-`checks::run_all(tcx, prog, sink)` runs inside `Callbacks::after_expansion` before `rustc`'s main `analysis` pass. Phase 2A runs all 6 structural passes unconditionally; if Phase 2A emits zero errors, Phase 2B runs targeted `InfCx` solver and `IsDefEq` checks.
+`checks::run_all(tcx, prog, sink)` runs inside `Callbacks::after_expansion` before `rustc`'s main `analysis` pass. Every check operates strictly on `Program<'tcx>` `DefId` tables and `ExprKind` trees — never by string-matching trait or struct names. Phase 2A first emits any Phase 1 `prog.abi_errors` (`DiagKind::MalformedDomain` — for example a domain missing `HasElim`, `Motive`, `Matcher`, or `AsTrait`, or a `ComputeBlock` missing `__Return`), then runs all 6 structural passes unconditionally; if Phase 2A emits zero errors, Phase 2B runs targeted `InfCx` solver and `IsDefEq` checks.
 
 ---
 

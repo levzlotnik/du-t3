@@ -15,7 +15,7 @@ Emitted by `emit/domain/zenum/{mod,ctor,elim}.rs` + `emit/domain/formation.rs`:
 - `pub mod formation`: private `pub(super) mod seal { pub trait Sealed {} }`, `pub trait Gate<...>: seal::Sealed {}`, `pub struct AsType<...>` (`Expr<__DttExprKind = Dtt::ExprKind::Zenum>`, `Eval<__DttEvalOut = Self>`, `Type`).
 - `pub mod intro`: for each constructor `Ctor<Fields...> => Dom::AsTrait<..., Idx = Expr>`, emits `pub struct Ctor<...>` implementing `seal::Sealed`, `Gate`, `Expr<__DttExprKind = Dtt::ExprKind::ZenumCtor<AsType<...>>>`, `Eval<__DttEvalOut = Self>`, and `InferType<Type = AsType<...>>`.
 - `pub mod elim`: `Motive`, `Matcher` (one GAT arm per constructor), `HasElim` (carrying each index `type Idx: IdxBound;` + `type Elim<M: Matcher<...>>`).
-- `pub trait AsTrait<...>: formation::Gate<...> + TypeCheck<AsType<...>> + HasElim<...> + Eval {}` + blanket `impl`.
+- `pub trait AsTrait<...>: Dtt::AsTrait + formation::Gate<...> + TypeCheck<AsType<...>> + HasElim<...> + Eval {}` + blanket `impl`.
 - `pub mod conv`: `impl HasElim for Ctor<...>` setting every index `type Idx = Expr;` and `type Elim<M> = M::Ctor<...>;`.
 - Any items from same-block `impl Dom { ... }` (associated `zfn`s, `macro_rules!`, pass-through Rust items).
 
@@ -30,7 +30,7 @@ Emitted by `emit/domain/zstruct/{mod,data,items,elim,dyn_trait}.rs`:
   - `pub trait Interface<...>` containing all declared `type`, `const`, and `fn` items (preserving default bodies).
   - `pub struct Data<..., I: Interface<...>>(pub I, PhantomData<...>)` with `new`, `into_inner`, `as_inner`, `as_inner_mut`, `Deref`, `DerefMut`, plus `Sealed`, `Gate`, `Expr<__DttExprKind = Dtt::ExprKind::ZstructData<AsType<...>>>`, `Eval<__DttEvalOut = Self>`, and `InferType<Type = AsType<...>>`.
 - `pub mod elim` & `pub mod conv`: single-arm `Matcher::Data<I: Interface<...>>` and `HasElim` impl for `Data<..., I>`.
-- `pub trait AsTrait<...>: formation::Gate<...> + TypeCheck<AsType<...>> + HasElim<...> + Eval` forwarding every `type` / `const` / `fn` item, plus `impl AsTrait for Data<..., I>`.
+- `pub trait AsTrait<...>: Dtt::AsTrait + formation::Gate<...> + TypeCheck<AsType<...>> + HasElim<...> + Eval` forwarding every `type` / `const` / `fn` item, plus `impl AsTrait for Data<..., I>`.
 - `pub trait AsDynTrait<...>` collecting all dyn-compatible `&self`/`&mut self` methods + blanket `impl<..., T: AsTrait<...>> AsDynTrait<...> for T`.
 - Projection aliases `pub type Field<..., C: AsTrait<...>> = <C as AsTrait<...>>::Field;` for every `type Field`.
 

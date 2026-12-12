@@ -15,12 +15,12 @@ Because `du-t3` compiles surface syntax straight to Rust traits, plain stable `r
 ```mermaid
 flowchart TD
     hook["<code>rustc_driver::Callbacks::after_expansion</code>"]
-    p1["Phase 1: <code>program/</code><br/>Single pass over <code>tcx.all_impls(Dtt::Expr)</code> → <code>Program&lt;'tcx&gt;</code>"]
+    p1["Phase 1: <code>program/</code><br/>10 global <code>Dtt::*</code> markers + <code>tcx.all_impls(Dtt::Expr)</code> → <code>Program&lt;'tcx&gt;</code> + <code>StdDefs</code>"]
     holes["<code>holes/</code> (7 modules)<br/>Deep-embedded <code>HoleInfo&lt;'tcx&gt;</code> on <code>Program&lt;'tcx&gt;.holes</code>"]
-    p2a["Phase 2A: Structural &amp; Totality Checks<br/><code>exhaustiveness</code> · <code>arm_bounds</code> · <code>struct_lits</code> · <code>closed_world</code> · SCT · <code>holes</code>"]
+    p2a["Phase 2A: Structural &amp; Totality Checks<br/><code>abi_errors</code> · <code>exhaustiveness</code> · <code>arm_bounds</code> · <code>struct_lits</code> · <code>closed_world</code> · SCT · <code>holes</code>"]
     gate{"Phase 2A<br/>error-free?"}
     p2b["Phase 2B: Targeted Solver Checks<br/><code>solver.rs</code> (<code>InfCx</code>) + <code>def_eq.rs</code> (<code>tcx</code>-level <code>IsDefEq</code>)"]
-    p3["<code>rustc</code> Trait Solver + Phase 3: <code>DttEmitter</code><br/>preempts raw macro noise &amp; renders pretty <code>[dtt]</code> diagnostics"]
+    p3["<code>rustc</code> Trait Solver + Phase 3: <code>DttEmitter</code><br/>suppresses incidental cascades &amp; appends clean <code>[dtt]</code> notes"]
     abort(["Abort early with clean <code>[dtt]</code> errors"])
 
     hook --> p1
@@ -36,7 +36,7 @@ flowchart TD
 
 ## Pages in This Section
 
-1. **[`program-ir.md`](program-ir.md)** — unified `tcx.all_impls(Dtt::Expr)` collection, deep-embedded 17-struct `ExprKind<'tcx>`, and typed-ID `Program<'tcx>`.
+1. **[`program-ir.md`](program-ir.md)** — pure three-layer Phase 1 collection (`GlobalTraitCollect` over the 10 global `Dtt::*` markers, `ExprDecode` / `ExprView` over `Dtt::Expr`, `DriverCollect` entity tables), `StdDefs`, and typed-ID `Program<'tcx>`.
 2. **[`phase2-checks.md`](phase2-checks.md)** — all 8 Phase 2A & 2B passes (`exhaustiveness`, `arm_bounds`, `struct_lits`, `closed_world`, `termination`, `holes`, `solver`, `def_eq`).
 3. **[`typed-holes.md`](typed-holes.md)** — the 7-file `holes/` backwards-inference, meet-semilattice, and GADT-filtered suggestion engine.
 4. **[`diagnostics-and-pretty.md`](diagnostics-and-pretty.md)** — `pretty.rs` term folding, structured `DttDiagnostic` / `DiagSink`, and Phase 3 `DttEmitter`.

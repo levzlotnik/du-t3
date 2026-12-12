@@ -117,7 +117,7 @@ pub mod Process {
         pub mod _block_0 {
             use super::__fn::*; use super::__scope; use super::__fn;
             pub struct LocalCapture<M: Mode::AsTrait, K: TNat::AsTrait>(...);
-            pub trait ComputeBlock<M: Mode::AsTrait, K: TNat::AsTrait> {
+            pub trait ComputeBlock<M: Mode::AsTrait, K: TNat::AsTrait>: Dtt::ComputeBlock + Capture<M, K> {
                 type Twice: TNat::AsTrait;
                 type __Return: Config::AsTrait;
             }
@@ -163,9 +163,9 @@ flowchart TD
     end
 
     subgraph elim ["elim"]
-        motive["<code>Motive { type At&lt;P&gt;: Type }</code>"]
-        matcher["<code>Matcher { type Motive; arms... }</code>"]
-        haselim["<code>HasElim { indices...; type Elim&lt;M&gt; }</code>"]
+        motive["<code>Motive: Dtt::Motive { type At&lt;P&gt;: Type }</code>"]
+        matcher["<code>Matcher: Dtt::Matcher { type Motive; arms... }</code>"]
+        haselim["<code>HasElim: Dtt::HasElim { indices...; type Elim&lt;M&gt; }</code>"]
         motive --> matcher
         matcher --> haselim
     end
@@ -174,7 +174,7 @@ flowchart TD
         beta["<code>impl HasElim for Ctor/Data/Lambda</code><br/><code>type Elim&lt;M&gt; = M::Arm&lt;...&gt;</code>"]
     end
 
-    astrait["<code>AsTrait&lt;...&gt;</code><br/><code>Gate + TypeCheck&lt;AsType&gt; + HasElim + Eval</code><br/>(blanket impl)"]
+    astrait["<code>AsTrait&lt;...&gt;: Dtt::AsTrait</code><br/><code>Gate + TypeCheck&lt;AsType&gt; + HasElim + Eval</code><br/>(blanket impl)"]
 
     ctor -. "implements" .-> sealed
     ctor -. "infers" .-> astype
@@ -195,20 +195,20 @@ pub mod Dom {
     pub use formation::AsType;
 
     pub mod intro {
-        /// zenum:    pub struct Ctor<...>(...);  impl Sealed, Gate, Expr, Eval, InferType
-        /// zstruct:  pub trait Interface<...>;   pub struct Data<..., I>(pub I, ...);
-        /// decl zfn: pub trait Interface<...>;   pub struct Lambda<..., F>(...);
+        /// zenum:    pub struct Ctor<...>(...);              impl Sealed, Gate, Expr, Eval, InferType
+        /// zstruct:  pub trait Interface<...>: Dtt::Interface; pub struct Data<..., I>(pub I, ...);
+        /// decl zfn: pub trait Interface<...>: Dtt::Interface; pub struct Lambda<..., F>(...);
     }
     pub use intro::{ ... };
 
     pub mod elim {
-        pub trait Motive<...>  { type At<P: HasElim<...>>: Type; }
-        pub trait Matcher<...> { type Motive: Motive<...>; }
-        pub trait HasElim<...> { type Elim<M: Matcher<...>>: TypeCheck<...>; }
+        pub trait Motive<...>: Dtt::Motive  { type At<P: HasElim<...>>: Type; }
+        pub trait Matcher<...>: Dtt::Matcher { type Motive: Motive<...>; }
+        pub trait HasElim<...>: Dtt::HasElim + Sized { type Elim<M: Matcher<...>>: TypeCheck<...>; }
     }
     pub use elim::{HasElim, Matcher, Motive};
 
-    pub trait AsTrait<...>: formation::Gate<...> + TypeCheck<AsType<...>> + HasElim<...> + Eval {}
+    pub trait AsTrait<...>: Dtt::AsTrait + formation::Gate<...> + TypeCheck<AsType<...>> + HasElim<...> + Eval {}
     impl<..., Term: ...> AsTrait<...> for Term {}
 
     pub mod conv {
@@ -216,6 +216,8 @@ pub mod Dom {
     }
 }
 ```
+
+Every domain **must** define all four domain traits (`AsTrait`, `elim::Motive`, `elim::Matcher`, and `elim::HasElim` with its `Elim<M>` GAT) as subtraits of the global `Dtt::*` markers — omitting an eliminator is rejected as a hard `[dtt]` `MalformedDomain` error by `du-t3-driver`.
 
 ---
 
@@ -246,7 +248,7 @@ The kernel provides two canonical zero-dependency domains obeying this exact ABI
 
 ## Non-Vacuity & Regression Teeth (`crates/du-t3-core/src/teeth.rs`)
 
-Because Rust trait bounds can easily become accidentally vacuous (e.g., an unsatisfiable supertrait that silently prevents *any* concrete term from matching, or an overly loose blanket that lets ill-typed terms pass), `du-t3-core` maintains compile-time **non-vacuity teeth**:
+Because Rust trait bounds can easily become accidentally vacuous (e.g., an unsatisfiable supertrait that silently prevents *any* concrete term from matching, or an overly loose blanket that lets ill-typed terms pass), `du-t3-core` maintains unit-test-gated (`#[cfg(test)] mod teeth;`) compile-time **non-vacuity teeth**:
 - Positive witnesses proving concrete terms inhabit `Unit::AsTrait`, `Void::Absurd<T, V>: TypeCheck<T>`, and `Dtt::ExprKind::*`.
 - Negative `compile_fail` / UI fixtures proving wrong `IsDefEq` witnesses (`nonvacuity_wrong_assert_eq.rs`), rogue `Gate` impls (`rogue_gate_cross_crate.rs`), and private `seal` access (`seal_path_private.rs`) all fail with exact `rustc` error codes.
 

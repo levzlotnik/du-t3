@@ -1,6 +1,6 @@
 # `[dtt]` Driver Diagnostics Map
 
-When compiling under **`cargo-du-t3`**, all 18 structured `DiagKind` variants in [`crates/du-t3-driver/src/diag.rs`](../../crates/du-t3-driver/src/diag.rs) surface clean `[dtt]` diagnostics (in terminal stderr, `--json` CLI output, LSP `publishDiagnostics`, and MCP `check_crate`) — preempting raw macro-expanded `rustc` noise.
+When compiling under **`cargo-du-t3`**, all 19 structured `DiagKind` variants in [`crates/du-t3-driver/src/diag.rs`](../../crates/du-t3-driver/src/diag.rs) surface clean `[dtt]` diagnostics (in terminal stderr, `--json` CLI output, LSP `publishDiagnostics`, and MCP `check_crate`) — preempting raw macro-expanded `rustc` noise.
 
 ---
 
@@ -8,6 +8,7 @@ When compiling under **`cargo-du-t3`**, all 18 structured `DiagKind` variants in
 
 | `DiagKind` (`snake_case`) | Phase | Underlying `rustc` Error Preempted | Structured Payload / Automated Fix |
 |---|---|---|---|
+| `malformed_domain` | 1 / 2A (`program` / `checks`) | Missing eliminator / `__Return` ABI violation | Rejects domains lacking mandatory `AsTrait`/`Motive`/`Matcher`/`HasElim`/`Elim` or `ComputeBlock` lacking `__Return` |
 | `missing_match_arm` | 2A (`exhaustiveness`) | `E0046` on `_match_k::Matcher` | Paste-ready missing arm snippet (`suggest_arms` + LSP quick-fix) |
 | `duplicate_match_arm` | 2A (`exhaustiveness`) | `E0119` conflicting impl | Names duplicated constructor and both arm spans |
 | `missing_atb` | 2A (`exhaustiveness`) | `E0277` / `E0271` / `E0275` | Lists every missing ATB index binding (`Idx: Bound = Scrut::Idx`) |

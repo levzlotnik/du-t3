@@ -9,7 +9,7 @@ The core architectural bet of **`du-t3`** is simple: **do not write a type check
 Traditional dependent-type systems embedded in host languages either run an external checker (splitting the build and trusting two different type worlds) or encode everything with fragile ad-hoc traits that leak implementation details across crates.
 
 In `du-t3`:
-- **`crates/du-t3-core`** is a tiny, zero-dependency, hand-written kernel defining only **6 judgement traits** (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, and `TypeCheck`), **`Unit`**, **`Void`** (`Void::Absurd`), and the self-hosted **`Dtt::ExprKind`** meta-domain. It is never macro-emitted.
+- **`crates/du-t3-core`** is a tiny, zero-dependency, hand-written kernel defining only **6 judgement traits** (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, and `TypeCheck`), **10 empty global `Dtt::*` marker supertraits** (`AsTrait`, `Motive`, `Matcher`, `HasElim`, `Interface`, `CanCall`, `ComputeBlock`, `MatchInput`, `ArmCheck`, `ReturnCheck`), **`Unit`**, **`Void`** (`Void::Absurd`), and the self-hosted **`Dtt::ExprKind`** meta-domain. It is never macro-emitted.
 - **`crates/du-t3-macros`** is an untrusted syntax translator: even if the proc-macro emitted malformed code, `rustc` itself rejects every ill-typed term, non-exhaustive match, duplicate arm, rogue constructor, or broken equality witness.
 - **`crates/du-t3-driver`** (`cargo-du-t3`) is a proactive reflection, termination, typed-hole, and UX pass that sits *above* the kernel: it gives crisp `[dtt]` errors and IDE/MCP interactivity without ever weakening `rustc`'s soundness guarantees.
 
@@ -47,5 +47,5 @@ See **[`domain-abi.md`](domain-abi.md)** for the full `{formation, intro, elim, 
 1. **[`judgements.md`](judgements.md)** — the 6 kernel traits (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`) and the `AsTrait` supertrait axiom.
 2. **[`evaluation.md`](evaluation.md)** — how `rustc` evaluates `Eval`, `HasElim::Elim`, `CanCall`/`Call`, `ReturnCheck`, and `ArmCheck`.
 3. **[`domain-abi.md`](domain-abi.md)** — the uniform module convention (all 9 minted module kinds), `{formation, intro, elim, conv}` domain ABI, sealing, `Unit`, `Void::Absurd`, and non-vacuity.
-4. **[`reflection.md`](reflection.md)** — self-hosted `Dtt::ExprKind` (17 relational constructors + sealed `IsDomainKind` & `IsHoleEnclosingKind`).
+4. **[`reflection.md`](reflection.md)** — self-hosted `Dtt::ExprKind` (17 relational constructors + sealed `IsDomainKind` & `IsHoleEnclosingKind`) and the 10 global `Dtt::*` marker supertraits enabling zero-string trait-system reflection.
 5. **[`solver-mechanics.md`](solver-mechanics.md)** — `ParamEnv` normalization, avoiding `E0284`/`E0271` shadowing, and compatibility across both the default solver and `-Znext-solver`.
