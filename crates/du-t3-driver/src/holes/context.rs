@@ -51,7 +51,7 @@ pub(crate) fn extract_context<'tcx>(
             }
             ty::GenericParamDefKind::Type { .. } => {
                 let target_ty = Ty::new_param(tcx, param.index, param.name);
-                if is_internal_ih_binding(tcx, prog, param.name.as_str(), target_ty, &preds) {
+                if is_internal_ih_binding(tcx, prog, target_ty, &preds) {
                     continue;
                 }
                 let bounds =
@@ -77,17 +77,13 @@ pub(crate) fn extract_context<'tcx>(
 }
 
 /// Whether a captured type parameter is an internal match induction-hypothesis
-/// carrier (`IH_*` bounded solely by `TypeCheck<MatchAsType>`).
+/// carrier (bounded solely by `TypeCheck<InternalType>`).
 fn is_internal_ih_binding<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
-    name: &str,
     target_ty: Ty<'tcx>,
     preds: &[ty::Clause<'tcx>],
 ) -> bool {
-    if !name.starts_with("IH_") {
-        return false;
-    }
     let mut saw_internal = false;
     for clause in preds {
         if let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() {

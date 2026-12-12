@@ -119,7 +119,7 @@ pub(crate) fn infer_hole_goal<'tcx>(
                 if is_ignorable_super_trait(tcx, prog, tr_did) {
                     continue;
                 }
-                if is_can_call_trait(tcx, tr_did) {
+                if prog.can_call_to_owner.contains_key(&tr_did) {
                     for (hdr_c, _) in compat::explicit_predicates_of(tcx, tr_did) {
                         let inst = compat::instantiate_clause(tcx, hdr_c, tp.trait_ref.args);
                         if clause_mentions_adt(inst, hole_struct) {
@@ -241,23 +241,33 @@ fn walk_super_exprs<'tcx>(
                 }
             }
             if let Some(entry) = prog.exprs.get(&adt.did()) {
-                if matches!(entry.kind, ExprKind::ZfnApp(_) | ExprKind::PiApp(_)) {
-                    let mod_id = entry.mod_id;
-                    if let Some((cc_did, _)) = compat::find_child(tcx, mod_id, "CanCall") {
-                        let mut cc_args: Vec<ty::GenericArg<'tcx>> =
-                            Vec::with_capacity(args.len() + 1);
-                        cc_args.push(ty::GenericArg::from(tcx.types.unit));
-                        cc_args.extend(args.iter());
-                        let tr = ty::TraitRef::new(tcx, cc_did, cc_args);
-                        let clause = compat::mk_clause(
-                            tcx,
-                            ty::ClauseKind::Trait(ty::TraitPredicate {
-                                trait_ref: tr,
-                                polarity: ty::PredicatePolarity::Positive,
-                            }),
-                        );
-                        push_unique(worklist, seen, clause);
-                    }
+                let cc_did = match &entry.kind {
+                    ExprKind::ZfnApp(app) => app
+                        .fn_term
+                        .target
+                        .as_zfn()
+                        .and_then(|zid| prog.zfns.get(&zid))
+                        .and_then(|z| z.can_call),
+                    ExprKind::PiApp(app) => prog
+                        .decl_zfns
+                        .get(&app.sig.mod_id)
+                        .and_then(|d| d.can_call),
+                    _ => None,
+                };
+                if let Some(cc_did) = cc_did {
+                    let mut cc_args: Vec<ty::GenericArg<'tcx>> =
+                        Vec::with_capacity(args.len() + 1);
+                    cc_args.push(ty::GenericArg::from(tcx.types.unit));
+                    cc_args.extend(args.iter());
+                    let tr = ty::TraitRef::new(tcx, cc_did, cc_args);
+                    let clause = compat::mk_clause(
+                        tcx,
+                        ty::ClauseKind::Trait(ty::TraitPredicate {
+                            trait_ref: tr,
+                            polarity: ty::PredicatePolarity::Positive,
+                        }),
+                    );
+                    push_unique(worklist, seen, clause);
                 }
             }
             for child in args.types() {
@@ -266,10 +276,9 @@ fn walk_super_exprs<'tcx>(
         }
         TyKind::Alias(_, alias) => {
             if let ty::AliasTyKind::Projection { def_id: assoc_did } = alias.kind {
-                let assoc_name = tcx.item_name(assoc_did);
                 let trait_did = tcx.parent(assoc_did);
                 let trait_ref = ty::TraitRef::new_from_args(tcx, trait_did, alias.args);
-                if assoc_name.as_str() == "Out" && is_can_call_trait(tcx, trait_did) {
+                if prog.can_call_out_to_owner.contains_key(&assoc_did) {
                     let clause = compat::mk_clause(
                         tcx,
                         ty::ClauseKind::Trait(ty::TraitPredicate {
@@ -279,7 +288,7 @@ fn walk_super_exprs<'tcx>(
                     );
                     push_unique(worklist, seen, clause);
                 } else if !is_ignorable_super_trait(tcx, prog, trait_did)
-                    && assoc_name.as_str() != "__DttEvalOut"
+                    && assoc_did != prog.kernel.eval_out_assoc
                 {
                     let clause = compat::mk_clause(
                         tcx,
@@ -340,10 +349,16 @@ fn prune_indirect<'tcx>(
                     polarity: ty::PredicatePolarity::Positive,
                 }),
             ));
-            if let Some((_, out_assoc, _)) = compat::assoc_items(tcx, *callee_trait)
-                .into_iter()
-                .find(|(n, _, _)| n.as_str() == "Out")
-            {
+            let out_assoc = match prog.can_call_to_owner.get(callee_trait) {
+                Some(&crate::program::CanCallOwner::Zfn(zid)) => {
+                    prog.zfns.get(&zid).and_then(|z| z.out_assoc)
+                }
+                Some(&crate::program::CanCallOwner::DeclZfn(did)) => {
+                    prog.decl_zfns.get(&did).and_then(|d| d.out_assoc)
+                }
+                None => None,
+            };
+            if let Some(out_assoc) = out_assoc {
                 assumed.extend(compat::item_bounds(tcx, out_assoc, trait_ref.args));
             }
         }
@@ -401,24 +416,16 @@ fn adt_bounds_owner<'tcx>(prog: &Program<'tcx>, adt_did: DefId) -> DefId {
     adt_did
 }
 
-/// Whether `tr_did` is a `CanCall` trait.
-fn is_can_call_trait(tcx: TyCtxt<'_>, tr_did: DefId) -> bool {
-    tcx.opt_item_name(tr_did)
-        .is_some_and(|n| n.as_str() == "CanCall")
-}
-
 /// Whether `tr_did` is internal ABI plumbing on super-expressions that should
 /// never surface in `goal.indirect`.
 fn is_ignorable_super_trait(tcx: TyCtxt<'_>, prog: &Program<'_>, tr_did: DefId) -> bool {
-    if lattice::is_internal_supertrait(tcx, prog, tr_did) {
-        return true;
-    }
-    tcx.opt_item_name(tr_did).is_some_and(|n| {
-        matches!(
-            n.as_str(),
-            "ArmCheck" | "ComputeBlock" | "Capture" | "_ReturnCheck" | "Input"
-        )
-    })
+    lattice::is_internal_supertrait(tcx, prog, tr_did)
+        || prog.arm_check_to_match.contains_key(&tr_did)
+        || prog.compute_block_to_block.contains_key(&tr_did)
+        || prog.capture_to_block.contains_key(&tr_did)
+        || prog.return_check_to_zfn.contains_key(&tr_did)
+        || prog.return_check_to_sig.contains_key(&tr_did)
+        || prog.match_input_to_match.contains_key(&tr_did)
 }
 
 /// Whether `clause` is an internal match/block/struct-lit dispatch predicate
@@ -428,13 +435,17 @@ fn is_internal_dispatch_clause<'tcx>(
     prog: &Program<'tcx>,
     clause: ty::Clause<'tcx>,
 ) -> bool {
+    let is_dispatch_assoc = |assoc_did: DefId| -> bool {
+        prog.elim_assoc_to_domain.contains_key(&assoc_did)
+            || prog.arm_check_to_match.contains_key(&tcx.parent(assoc_did))
+    };
     match clause.kind().skip_binder() {
         ty::ClauseKind::Trait(tp) => {
             if is_ignorable_super_trait(tcx, prog, tp.def_id()) {
                 return true;
             }
             if let Some((assoc_did, _)) = compat::as_projection(tp.self_ty()) {
-                if matches!(tcx.item_name(assoc_did).as_str(), "Elim" | "Result") {
+                if is_dispatch_assoc(assoc_did) {
                     return true;
                 }
             }
@@ -442,7 +453,7 @@ fn is_internal_dispatch_clause<'tcx>(
         }
         ty::ClauseKind::Projection(pp) => {
             if let Some((assoc_did, _)) = compat::as_projection(pp.projection_term.self_ty()) {
-                if matches!(tcx.item_name(assoc_did).as_str(), "Elim" | "Result") {
+                if is_dispatch_assoc(assoc_did) {
                     return true;
                 }
             }

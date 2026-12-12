@@ -8,17 +8,11 @@
 
 #![allow(dead_code)]
 
-use std::collections::HashMap;
-
-use rustc_hir::def::DefKind;
 use rustc_hir::def_id::DefId;
-use rustc_middle::ty::{self, Ty, TyCtxt, TyKind};
+use rustc_middle::ty::Ty;
 use rustc_span::Symbol;
 
-use crate::compat;
-
-use super::ids::{DeclZfnId, DomainId, ZenumId, ZfnId, ZfnTarget, ZstructId};
-use super::types::KernelDefs;
+use super::ids::{DeclZfnId, DomainId, ZenumId, ZfnTarget, ZstructId};
 
 /// A `zenum` type-former expression (`Dom::AsType<...>`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -403,7 +397,7 @@ impl<'tcx> ExprKind<'tcx> {
     }
 
     /// Narrow to [`ZenumTypeExpr`].
-    fn into_zenum(self) -> Option<ZenumTypeExpr<'tcx>> {
+    pub(super) fn into_zenum(self) -> Option<ZenumTypeExpr<'tcx>> {
         match self {
             ExprKind::Zenum(e) => Some(e),
             _ => None,
@@ -411,7 +405,7 @@ impl<'tcx> ExprKind<'tcx> {
     }
 
     /// Narrow to [`ZstructTypeExpr`].
-    fn into_zstruct(self) -> Option<ZstructTypeExpr<'tcx>> {
+    pub(super) fn into_zstruct(self) -> Option<ZstructTypeExpr<'tcx>> {
         match self {
             ExprKind::Zstruct(e) => Some(e),
             _ => None,
@@ -419,7 +413,7 @@ impl<'tcx> ExprKind<'tcx> {
     }
 
     /// Narrow to [`PiTypeExpr`].
-    fn into_pi(self) -> Option<PiTypeExpr<'tcx>> {
+    pub(super) fn into_pi(self) -> Option<PiTypeExpr<'tcx>> {
         match self {
             ExprKind::Pi(e) => Some(e),
             _ => None,
@@ -427,7 +421,7 @@ impl<'tcx> ExprKind<'tcx> {
     }
 
     /// Narrow to [`DomainTypeExpr`] (`IsDomainKind`).
-    fn into_domain(self) -> Option<DomainTypeExpr<'tcx>> {
+    pub(super) fn into_domain(self) -> Option<DomainTypeExpr<'tcx>> {
         match self {
             ExprKind::Zenum(e) => Some(DomainTypeExpr::Zenum(e)),
             ExprKind::Zstruct(e) => Some(DomainTypeExpr::Zstruct(e)),
@@ -437,7 +431,7 @@ impl<'tcx> ExprKind<'tcx> {
     }
 
     /// Narrow to [`ZfnTermExpr`].
-    fn into_zfn_term(self) -> Option<ZfnTermExpr<'tcx>> {
+    pub(super) fn into_zfn_term(self) -> Option<ZfnTermExpr<'tcx>> {
         match self {
             ExprKind::Zfn(e) => Some(e),
             _ => None,
@@ -445,7 +439,7 @@ impl<'tcx> ExprKind<'tcx> {
     }
 
     /// Narrow to [`MotiveExpr`].
-    fn into_motive(self) -> Option<MotiveExpr<'tcx>> {
+    pub(super) fn into_motive(self) -> Option<MotiveExpr<'tcx>> {
         match self {
             ExprKind::Motive(e) => Some(e),
             _ => None,
@@ -453,7 +447,7 @@ impl<'tcx> ExprKind<'tcx> {
     }
 
     /// Narrow to [`MatcherExpr`].
-    fn into_matcher(self) -> Option<MatcherExpr<'tcx>> {
+    pub(super) fn into_matcher(self) -> Option<MatcherExpr<'tcx>> {
         match self {
             ExprKind::Matcher(e) => Some(e),
             _ => None,
@@ -461,7 +455,7 @@ impl<'tcx> ExprKind<'tcx> {
     }
 
     /// Narrow to [`HoleEnclosingExpr`] (`IsHoleEnclosingKind`).
-    fn into_hole_enclosing(self) -> Option<HoleEnclosingExpr<'tcx>> {
+    pub(super) fn into_hole_enclosing(self) -> Option<HoleEnclosingExpr<'tcx>> {
         match self {
             ExprKind::ZfnApp(e) => Some(HoleEnclosingExpr::ZfnApp(e)),
             ExprKind::MatchArm(e) => Some(HoleEnclosingExpr::MatchArm(e)),
@@ -471,272 +465,4 @@ impl<'tcx> ExprKind<'tcx> {
             _ => None,
         }
     }
-}
-
-/// Resolve the owning domain module `DefId` of a `formation::AsType` struct
-/// (handling both `{Dom}::formation::AsType` and any direct `{Dom}::AsType`).
-fn domain_mod_of_as_type(tcx: TyCtxt<'_>, as_type_did: DefId) -> DefId {
-    let parent = tcx.parent(as_type_did);
-    if tcx
-        .opt_item_name(parent)
-        .is_some_and(|n| n.as_str() == "formation")
-    {
-        tcx.parent(parent)
-    } else {
-        parent
-    }
-}
-
-/// Resolve a `Dtt::ExprKind::Zfn` struct `DefId` into [`ZfnTarget`].
-fn zfn_target_of(tcx: TyCtxt<'_>, def_id: DefId) -> ZfnTarget {
-    if tcx
-        .opt_item_name(def_id)
-        .is_some_and(|n| n.as_str() == "AsTerm")
-        && tcx.def_kind(tcx.parent(def_id)) == DefKind::Mod
-    {
-        ZfnTarget::Standalone(ZfnId(tcx.parent(def_id)))
-    } else {
-        ZfnTarget::NamedHandle(def_id)
-    }
-}
-
-/// Resolve the surface hole name `<name>` from `<zfn>::holes::<name>::Hole`.
-fn hole_name_of(tcx: TyCtxt<'_>, hole_def_id: DefId) -> Symbol {
-    tcx.opt_item_name(tcx.parent(hole_def_id))
-        .unwrap_or_else(|| tcx.item_name(hole_def_id))
-}
-
-/// Raw `impl Dtt::Expr` entry indexed by `self_adt.did()` for fast Phase 1
-/// decoding without redundant solver invocations.
-pub(super) type RawExprMap<'tcx> = HashMap<DefId, (DefId, Ty<'tcx>, Ty<'tcx>)>;
-
-/// Decode one `(self_ty, kind_ty)` pair recursively into a full deep-embedded
-/// [`ExprKind`] tree, using `raw_map` when present and falling back to
-/// `normalize_ty` in `param_env` otherwise.
-fn decode_tree<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    kernel: &KernelDefs,
-    param_env: ty::ParamEnv<'tcx>,
-    raw_map: Option<&RawExprMap<'tcx>>,
-    self_ty: Ty<'tcx>,
-    kind_ty: Ty<'tcx>,
-    visited: &mut Vec<Ty<'tcx>>,
-) -> Option<ExprKind<'tcx>> {
-    let TyKind::Adt(self_adt, _) = self_ty.kind() else {
-        return None;
-    };
-    let def_id = self_adt.did();
-    let TyKind::Adt(kind_adt, kind_args) = kind_ty.kind() else {
-        return None;
-    };
-    let kdid = kind_adt.did();
-    let mut tys = kind_args.types();
-
-    let mut classify_child = |child_ty: Ty<'tcx>| -> Option<ExprKind<'tcx>> {
-        classify_inner(tcx, kernel, param_env, raw_map, child_ty, visited)
-    };
-
-    if kdid == kernel.expr_kind_zenum {
-        let mod_id = ZenumId(domain_mod_of_as_type(tcx, def_id));
-        Some(ExprKind::Zenum(ZenumTypeExpr {
-            ty: self_ty,
-            def_id,
-            mod_id,
-        }))
-    } else if kdid == kernel.expr_kind_zenum_ctor {
-        let of = classify_child(tys.next()?)?.into_zenum()?;
-        Some(ExprKind::ZenumCtor(ZenumCtorExpr {
-            ty: self_ty,
-            def_id,
-            of,
-        }))
-    } else if kdid == kernel.expr_kind_zstruct {
-        let mod_id = ZstructId(domain_mod_of_as_type(tcx, def_id));
-        Some(ExprKind::Zstruct(ZstructTypeExpr {
-            ty: self_ty,
-            def_id,
-            mod_id,
-        }))
-    } else if kdid == kernel.expr_kind_zstruct_data {
-        let of = classify_child(tys.next()?)?.into_zstruct()?;
-        Some(ExprKind::ZstructData(ZstructDataExpr {
-            ty: self_ty,
-            def_id,
-            of,
-        }))
-    } else if kdid == kernel.expr_kind_pi {
-        let mod_id = DeclZfnId(domain_mod_of_as_type(tcx, def_id));
-        Some(ExprKind::Pi(PiTypeExpr {
-            ty: self_ty,
-            def_id,
-            mod_id,
-        }))
-    } else if kdid == kernel.expr_kind_pi_lambda {
-        let of = classify_child(tys.next()?)?.into_pi()?;
-        Some(ExprKind::PiLambda(PiLambdaExpr {
-            ty: self_ty,
-            def_id,
-            of,
-        }))
-    } else if kdid == kernel.expr_kind_zfn {
-        let target = zfn_target_of(tcx, def_id);
-        Some(ExprKind::Zfn(ZfnTermExpr {
-            ty: self_ty,
-            def_id,
-            target,
-        }))
-    } else if kdid == kernel.expr_kind_zfn_app {
-        let fn_term = classify_child(tys.next()?)?.into_zfn_term()?;
-        Some(ExprKind::ZfnApp(ZfnAppExpr {
-            ty: self_ty,
-            def_id,
-            fn_term,
-        }))
-    } else if kdid == kernel.expr_kind_pi_app {
-        let sig = classify_child(tys.next()?)?.into_pi()?;
-        Some(ExprKind::PiApp(PiAppExpr {
-            ty: self_ty,
-            def_id,
-            sig,
-        }))
-    } else if kdid == kernel.expr_kind_pi_adapter {
-        let sig = classify_child(tys.next()?)?.into_pi()?;
-        let fn_term = classify_child(tys.next()?)?.into_zfn_term()?;
-        Some(ExprKind::PiAdapter(PiAdapterExpr {
-            ty: self_ty,
-            def_id,
-            sig,
-            fn_term,
-        }))
-    } else if kdid == kernel.expr_kind_motive {
-        let dom = classify_child(tys.next()?)?.into_domain()?;
-        Some(ExprKind::Motive(MotiveExpr {
-            ty: self_ty,
-            def_id,
-            dom,
-        }))
-    } else if kdid == kernel.expr_kind_matcher {
-        let dom = classify_child(tys.next()?)?.into_domain()?;
-        let motive = classify_child(tys.next()?)?.into_motive()?;
-        if dom.domain_id() != motive.dom.domain_id() || dom.def_id() != motive.dom.def_id() {
-            return None;
-        }
-        Some(ExprKind::Matcher(MatcherExpr {
-            ty: self_ty,
-            def_id,
-            motive,
-        }))
-    } else if kdid == kernel.expr_kind_match_arm {
-        let dom = classify_child(tys.next()?)?.into_domain()?;
-        let motive = classify_child(tys.next()?)?.into_motive()?;
-        let matcher = classify_child(tys.next()?)?.into_matcher()?;
-        if dom.domain_id() != motive.dom.domain_id()
-            || dom.domain_id() != matcher.motive.dom.domain_id()
-            || motive.def_id != matcher.motive.def_id
-        {
-            return None;
-        }
-        Some(ExprKind::MatchArm(MatchArmExpr {
-            ty: self_ty,
-            def_id,
-            matcher,
-        }))
-    } else if kdid == kernel.expr_kind_struct_carrier {
-        let of = classify_child(tys.next()?)?.into_zstruct()?;
-        Some(ExprKind::StructCarrier(StructCarrierExpr {
-            ty: self_ty,
-            def_id,
-            of,
-        }))
-    } else if kdid == kernel.expr_kind_block {
-        let owner = classify_child(tys.next()?)?.into_zfn_term()?;
-        Some(ExprKind::Block(BlockExpr {
-            ty: self_ty,
-            def_id,
-            owner,
-        }))
-    } else if kdid == kernel.expr_kind_internal_type {
-        Some(ExprKind::InternalType(InternalTypeExpr {
-            ty: self_ty,
-            def_id,
-        }))
-    } else if kdid == kernel.expr_kind_hole {
-        let owner = classify_child(tys.next()?)?.into_zfn_term()?;
-        let enclosing = classify_child(tys.next()?)?.into_hole_enclosing()?;
-        let name = hole_name_of(tcx, def_id);
-        Some(ExprKind::Hole(HoleExpr {
-            ty: self_ty,
-            def_id,
-            name,
-            owner,
-            enclosing: Box::new(enclosing),
-        }))
-    } else {
-        None
-    }
-}
-
-/// Recursive classifier with a visited-`Ty` cycle guard.
-fn classify_inner<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    kernel: &KernelDefs,
-    param_env: ty::ParamEnv<'tcx>,
-    raw_map: Option<&RawExprMap<'tcx>>,
-    raw_ty: Ty<'tcx>,
-    visited: &mut Vec<Ty<'tcx>>,
-) -> Option<ExprKind<'tcx>> {
-    let ty = if compat::as_projection(raw_ty).is_some() {
-        compat::normalize_ty(tcx, param_env, raw_ty)
-    } else {
-        raw_ty
-    };
-    if visited.contains(&ty) {
-        return None;
-    }
-    visited.push(ty);
-
-    let result = if let (Some(map), TyKind::Adt(adt, _)) = (raw_map, ty.kind()) {
-        if let Some(&(_, _, kind_ty)) = map.get(&adt.did()) {
-            decode_tree(tcx, kernel, param_env, raw_map, ty, kind_ty, visited)
-        } else {
-            let proj = compat::new_projection(tcx, kernel.expr_kind_assoc, ty);
-            let norm_kind = compat::normalize_ty(tcx, param_env, proj);
-            decode_tree(tcx, kernel, param_env, raw_map, ty, norm_kind, visited)
-        }
-    } else {
-        let proj = compat::new_projection(tcx, kernel.expr_kind_assoc, ty);
-        let norm_kind = compat::normalize_ty(tcx, param_env, proj);
-        decode_tree(tcx, kernel, param_env, raw_map, ty, norm_kind, visited)
-    };
-
-    visited.pop();
-    result
-}
-
-/// Fast Phase 1 decode using the pre-scanned `raw_map` of `impl Dtt::Expr`
-/// items (no redundant trait-solver calls for concrete ADT children).
-pub(super) fn decode_raw_expr<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    kernel: &KernelDefs,
-    raw_map: &RawExprMap<'tcx>,
-    impl_def_id: DefId,
-    self_ty: Ty<'tcx>,
-    kind_ty: Ty<'tcx>,
-) -> Option<ExprKind<'tcx>> {
-    let mut visited = vec![self_ty];
-    let env = compat::explicit_param_env(tcx, impl_def_id);
-    decode_tree(tcx, kernel, env, Some(raw_map), self_ty, kind_ty, &mut visited)
-}
-
-/// Classify any `Ty<'tcx>` by normalizing `<ty as du_t3_core::Expr>::__DttExprKind`
-/// in `param_env` and recursively decoding its full deep-embedded [`ExprKind`]
-/// tree down to the leaves.
-pub fn classify_expr_kind<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    kernel: &KernelDefs,
-    param_env: ty::ParamEnv<'tcx>,
-    ty: Ty<'tcx>,
-) -> Option<ExprKind<'tcx>> {
-    let mut visited = Vec::new();
-    classify_inner(tcx, kernel, param_env, None, ty, &mut visited)
 }

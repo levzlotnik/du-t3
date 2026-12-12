@@ -31,7 +31,12 @@ fn param_names(tcx: TyCtxt<'_>, def_id: DefId) -> Vec<String> {
 }
 
 /// Render the first declared bound on an associated type, if any.
-fn assoc_bound(tcx: TyCtxt<'_>, assoc: DefId) -> Option<String> {
+fn assoc_bound<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    assoc: DefId,
+) -> Option<String> {
+    let sized_did = tcx.lang_items().sized_trait();
     let bounds = tcx
         .item_bounds(assoc)
         .instantiate_identity()
@@ -40,11 +45,10 @@ fn assoc_bound(tcx: TyCtxt<'_>, assoc: DefId) -> Option<String> {
         let ty::ClauseKind::Trait(predicate) = clause.kind().skip_binder() else {
             continue;
         };
-        let rendered = pretty::pretty_trait_ref(tcx, predicate.trait_ref);
-        if rendered.ends_with("::Sized") || rendered == "Sized" {
+        if Some(predicate.def_id()) == sized_did {
             continue;
         }
-        return Some(rendered);
+        return Some(pretty::pretty_trait_ref(tcx, prog, predicate.trait_ref));
     }
     None
 }
@@ -87,7 +91,7 @@ pub(crate) fn build_summary<'tcx>(
             .iter()
             .map(|ctor| CtorSummary {
                 name: ctor.name.to_string(),
-                arm_skeleton: checks::ctor_skeleton(tcx, ctor),
+                arm_skeleton: checks::ctor_skeleton(tcx, prog, ctor),
             })
             .collect();
         zenums.push(ZenumSummary {
@@ -109,7 +113,7 @@ pub(crate) fn build_summary<'tcx>(
                 has_default: item.has_default,
             })
             .collect();
-        let has_dyn_trait = compat::find_child(tcx, s.id.0, "AsDynTrait").is_some();
+        let has_dyn_trait = s.as_dyn_trait.is_some();
         zstructs.push(ZstructSummary {
             name,
             params: param_names(tcx, s.as_trait),
@@ -123,7 +127,7 @@ pub(crate) fn build_summary<'tcx>(
         decl_zfns.push(DeclZfnSummary {
             name,
             params: param_names(tcx, d.as_trait),
-            return_bound: d.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc)),
+            return_bound: d.out_assoc.and_then(|assoc| assoc_bound(tcx, prog, assoc)),
             span: span_of(tcx, d.span),
         });
     }
@@ -168,7 +172,7 @@ pub(crate) fn build_summary<'tcx>(
                 .call_alias
                 .map(|alias| param_names(tcx, alias))
                 .unwrap_or_default(),
-            return_bound: zfn.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc)),
+            return_bound: zfn.out_assoc.and_then(|assoc| assoc_bound(tcx, prog, assoc)),
             is_matching: pm.is_some(),
             scrut_domain: pm.map(|m| compat::clean_def_path(tcx, m.scrut_dom.def_id())),
             span: span_of(tcx, zfn.span),
@@ -230,7 +234,7 @@ pub(crate) fn build_definition_hovers<'tcx>(
         let ctors = z
             .ctors
             .iter()
-            .map(|ctor| format!("- `{}`", checks::ctor_skeleton(tcx, ctor)))
+            .map(|ctor| format!("- `{}`", checks::ctor_skeleton(tcx, prog, ctor)))
             .collect::<Vec<_>>()
             .join("\n");
         out.push(HoverEntry::new(
@@ -272,7 +276,7 @@ pub(crate) fn build_definition_hovers<'tcx>(
         };
         let name = compat::clean_def_path(tcx, d.id.0);
         let params = param_names(tcx, d.as_trait);
-        let detail = d.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc));
+        let detail = d.out_assoc.and_then(|assoc| assoc_bound(tcx, prog, assoc));
         out.push(HoverEntry::new(
             span,
             HoverInfo {
@@ -297,7 +301,7 @@ pub(crate) fn build_definition_hovers<'tcx>(
             .call_alias
             .map(|alias| param_names(tcx, alias))
             .unwrap_or_default();
-        let return_bound = zfn.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc));
+        let return_bound = zfn.out_assoc.and_then(|assoc| assoc_bound(tcx, prog, assoc));
         let call = if params.is_empty() {
             format!("{name}::Call")
         } else {
@@ -384,6 +388,7 @@ pub(crate) fn build_definition_hovers<'tcx>(
 /// Normalize `ty` in `param_env` and render it, returning `None` on error types.
 fn normalized_term<'tcx>(
     tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
     param_env: ParamEnv<'tcx>,
     ty: Ty<'tcx>,
 ) -> Option<String> {
@@ -391,7 +396,7 @@ fn normalized_term<'tcx>(
     if normalized.references_error() {
         None
     } else {
-        Some(pretty::pretty_ty(tcx, normalized))
+        Some(pretty::pretty_ty(tcx, prog, normalized))
     }
 }
 
@@ -419,8 +424,8 @@ pub(crate) fn build_inlay_hints<'tcx>(
             let Some(span) = span_of(tcx, rhs_span) else {
                 continue;
             };
-            let normalized = normalized_term(tcx, param_env, rhs_ty);
-            let dtt_type = inferred_type_in(tcx, param_env, rhs_ty);
+            let normalized = normalized_term(tcx, prog, param_env, rhs_ty);
+            let dtt_type = inferred_type_in(tcx, prog, param_env, rhs_ty);
             let label = match (&dtt_type, &normalized) {
                 (Some(ty), _) => format!(": {ty}"),
                 (None, Some(term)) => format!("= {term}"),
@@ -482,8 +487,8 @@ pub(crate) fn build_inlay_hints<'tcx>(
             continue;
         };
         let param_env = compat::param_env(tcx, impl_did);
-        let normalized = normalized_term(tcx, param_env, out_ty);
-        let dtt_type = inferred_type_in(tcx, param_env, out_ty);
+        let normalized = normalized_term(tcx, prog, param_env, out_ty);
+        let dtt_type = inferred_type_in(tcx, prog, param_env, out_ty);
         let label = match (&dtt_type, &normalized) {
             (Some(ty), _) => format!(": {ty}"),
             (None, Some(term)) => format!("= {term}"),
@@ -557,7 +562,7 @@ pub(crate) fn build_domains<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Ve
                 let arms: Vec<String> = z
                     .ctors
                     .iter()
-                    .map(|ctor| checks::ctor_skeleton(tcx, ctor))
+                    .map(|ctor| checks::ctor_skeleton(tcx, prog, ctor))
                     .collect();
                 let atb = if indices.is_empty() {
                     String::new()
@@ -615,7 +620,11 @@ pub(crate) fn build_domains<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Ve
 }
 
 /// Render ambient bindings from a function's `App` struct.
-fn ambient_bindings(tcx: TyCtxt<'_>, app_struct: Option<DefId>) -> Vec<AmbientBinding> {
+fn ambient_bindings<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    app_struct: Option<DefId>,
+) -> Vec<AmbientBinding> {
     let Some(app_struct) = app_struct else {
         return Vec::new();
     };
@@ -637,7 +646,7 @@ fn ambient_bindings(tcx: TyCtxt<'_>, app_struct: Option<DefId>) -> Vec<AmbientBi
                     return None;
                 };
                 (self_param.index == param.index)
-                    .then(|| pretty::pretty_trait_ref(tcx, predicate.trait_ref))
+                    .then(|| pretty::pretty_trait_ref(tcx, prog, predicate.trait_ref))
             })
             .unwrap_or_else(|| "Type".to_string());
         out.push(AmbientBinding {
@@ -745,8 +754,8 @@ pub(crate) fn build_goals<'tcx>(
             end_line: span.end_line.max(span.line),
             end_col: span.end_col.max(span.col),
             enclosing_fn: compat::clean_def_path(tcx, zfn.id.0),
-            return_bound: zfn.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc)),
-            ambient_bindings: ambient_bindings(tcx, zfn.app_struct),
+            return_bound: zfn.out_assoc.and_then(|assoc| assoc_bound(tcx, prog, assoc)),
+            ambient_bindings: ambient_bindings(tcx, prog, zfn.app_struct),
             scrutinee_domain: pm.map(|m| compat::clean_def_path(tcx, m.scrut_dom.def_id())),
             missing_arms: pm
                 .map(|m| missing_arms_for_match(prog, m))
@@ -783,8 +792,8 @@ pub(crate) fn build_goals<'tcx>(
             end_line: span.end_line.max(span.line),
             end_col: span.end_col.max(span.col),
             enclosing_fn: compat::clean_def_path(tcx, top.id.0),
-            return_bound: top.out_assoc.and_then(|assoc| assoc_bound(tcx, assoc)),
-            ambient_bindings: ambient_bindings(tcx, top.app_struct),
+            return_bound: top.out_assoc.and_then(|assoc| assoc_bound(tcx, prog, assoc)),
+            ambient_bindings: ambient_bindings(tcx, prog, top.app_struct),
             scrutinee_domain: Some(compat::clean_def_path(tcx, m.scrut_dom.def_id())),
             missing_arms: missing_arms_for_match(prog, m),
             holes: fn_holes,

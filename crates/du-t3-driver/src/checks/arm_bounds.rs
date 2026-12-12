@@ -168,13 +168,13 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                             .generics_of(compute_impl)
                             .param_at(*param_idx as usize, tcx)
                             .name;
-                        let written_str = pretty::pretty_trait_ref(tcx, *w_tr);
+                        let written_str = pretty::pretty_trait_ref(tcx, prog, *w_tr);
                         let expected_str = if expected_for_param.is_empty() {
                             "<none>".to_string()
                         } else {
                             expected_for_param
                                 .iter()
-                                .map(|tr| pretty::pretty_trait_ref(tcx, *tr))
+                                .map(|tr| pretty::pretty_trait_ref(tcx, prog, *tr))
                                 .collect::<Vec<_>>()
                                 .join(" + ")
                         };

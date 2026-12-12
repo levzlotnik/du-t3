@@ -43,19 +43,19 @@ pub mod elim {
     use super::*;
 
     /// The motive family over void points.
-    pub trait Motive {
+    pub trait Motive: Dtt::Motive {
         /// The motive's value at a point.
         type At<P: HasElim>: Type;
     }
 
     /// The match arms record — zero constructor arms.
-    pub trait Matcher {
+    pub trait Matcher: Dtt::Matcher {
         /// The matcher's motive.
         type Motive: Motive;
     }
 
     /// The eliminator: every void point eliminates.
-    pub trait HasElim: Sized {
+    pub trait HasElim: Dtt::HasElim + Sized {
         /// The eliminator's output, checked at the motive's value on
         /// `Self`.
         type Elim<M: Matcher>: TypeCheck<<M::Motive as Motive>::At<Self>>;
@@ -66,7 +66,7 @@ pub use elim::{HasElim, Matcher, Motive};
 
 /// The point judgement: gate, checking judgement, eliminator, and evaluation
 /// together.
-pub trait AsTrait: formation::Gate + TypeCheck<AsType> + HasElim + Eval {}
+pub trait AsTrait: Dtt::AsTrait + formation::Gate + TypeCheck<AsType> + HasElim + Eval {}
 
 /// The blanket witness of the point judgement (uninhabited).
 impl<Term: formation::Gate + TypeCheck<AsType> + HasElim + Eval> AsTrait for Term {}

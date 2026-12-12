@@ -68,6 +68,8 @@ extern crate rustc_span;
 extern crate rustc_trait_selection;
 
 pub mod diag;
+
+#[cfg(feature = "driver")]
 pub mod pretty;
 
 #[cfg(feature = "driver")]

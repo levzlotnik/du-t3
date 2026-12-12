@@ -17,23 +17,28 @@ use super::DirectObligation;
 
 /// Whether `tr_did` is an elaborated kernel/ABI or Rust sizing supertrait
 /// (`Sized`, `MetaSized`, `PointeeSized`, `Gate`, `Sealed`, `HasElim`, `Expr`,
-/// `Eval`, `InferType`) that should be omitted from surface hole bounds.
+/// `Eval`, `InferType`, or any of the 10 global `Dtt::*` marker traits) that
+/// should be omitted from surface hole bounds.
 pub(crate) fn is_internal_supertrait(tcx: TyCtxt<'_>, prog: &Program<'_>, tr_did: DefId) -> bool {
-    if Some(tr_did) == tcx.lang_items().sized_trait()
+    let k = &prog.kernel;
+    Some(tr_did) == tcx.lang_items().sized_trait()
         || Some(tr_did) == tcx.lang_items().meta_sized_trait()
         || Some(tr_did) == tcx.lang_items().pointee_sized_trait()
-        || tr_did == prog.kernel.expr_trait
-        || tr_did == prog.kernel.eval_trait
-        || tr_did == prog.kernel.infer_type
+        || tr_did == k.expr_trait
+        || tr_did == k.eval_trait
+        || tr_did == k.infer_type
+        || tr_did == k.dtt_as_trait
+        || tr_did == k.dtt_motive
+        || tr_did == k.dtt_matcher
+        || tr_did == k.dtt_has_elim
+        || tr_did == k.dtt_interface
+        || tr_did == k.dtt_can_call
+        || tr_did == k.dtt_compute_block
+        || tr_did == k.dtt_match_input
+        || tr_did == k.dtt_arm_check
+        || tr_did == k.dtt_return_check
         || prog.gate_to_domain.contains_key(&tr_did)
-    {
-        return true;
-    }
-    tcx.opt_item_name(tr_did)
-        .is_some_and(|n| n.as_str() == "HasElim")
-        && tcx
-            .opt_item_name(tcx.parent(tr_did))
-            .is_some_and(|n| n.as_str() == "elim")
+        || prog.has_elim_to_domain.contains_key(&tr_did)
 }
 
 /// Normalize `_match_k::Input` projections inside `ty` while leaving surface
@@ -188,17 +193,12 @@ fn merge_direct_trait<'tcx>(
 
 /// Whether `proj_trait` is `Dom::elim::HasElim` for domain `dom`.
 fn is_domain_has_elim(
-    tcx: TyCtxt<'_>,
-    _prog: &Program<'_>,
+    _tcx: TyCtxt<'_>,
+    prog: &Program<'_>,
     dom: DomainId,
     proj_trait: DefId,
 ) -> bool {
-    tcx.opt_item_name(proj_trait)
-        .is_some_and(|n| n.as_str() == "HasElim")
-        && tcx
-            .opt_item_name(tcx.parent(proj_trait))
-            .is_some_and(|n| n.as_str() == "elim")
-        && tcx.parent(tcx.parent(proj_trait)) == dom.def_id()
+    prog.has_elim_to_domain.get(&proj_trait) == Some(&dom)
 }
 
 /// Convert one [`DirectObligation`] on `target_ty` into its `'tcx` clauses

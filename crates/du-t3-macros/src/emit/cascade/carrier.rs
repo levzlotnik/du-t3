@@ -97,7 +97,7 @@ pub(crate) fn emit_block(spec: &BlockSpec) -> TokenStream {
             pub trait #capture_def {}
 
             #[doc = "The block telescope: the let-bound values, then the result."]
-            pub trait #compute_def: #capture_ref {
+            pub trait #compute_def: Dtt::ComputeBlock + #capture_ref {
                 #(#block_items)*
 
                 #[doc = "The block's result."]

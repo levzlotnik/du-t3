@@ -626,44 +626,40 @@ fn probe_module(tcx: TyCtxt<'_>) -> Option<DefId> {
     compat::find_child_mod(tcx, LOCAL_CRATE.as_def_id(), "__du_t3_query_probe")
 }
 
-/// Build `<term as InferType>::Type` and normalize it in `param_env`, falling
-/// back to `<<term as InferType>::Type as Eval>::__DttEvalOut` when
-/// `InferType::Type` stays an un-normalized projection.
+/// Build `<term as InferType>::Type` and normalize it in `param_env`, normalizing
+/// `<Type as Eval>::__DttEvalOut` when `InferType::Type` remains a projection.
 pub(crate) fn inferred_type_in<'tcx>(
     tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
     param_env: ParamEnv<'tcx>,
     term: Ty<'tcx>,
 ) -> Option<String> {
-    let kernel = compat::find_crate(tcx, "du_t3_core")
-        .or_else(|| compat::find_crate(tcx, "du_t3"))?;
-    let infer_trait = compat::find_child(tcx, kernel.as_def_id(), "InferType")?.0;
-    let type_assoc = compat::find_child(tcx, infer_trait, "Type")?.0;
-    let projection = compat::new_projection(tcx, type_assoc, term);
+    let projection = compat::new_projection(tcx, prog.kernel.infer_type_assoc, term);
     let normalized = compat::normalize_ty(tcx, param_env, projection);
     if normalized.references_error() {
         return None;
     }
     if normalized != projection && compat::as_projection(normalized).is_none() {
-        return Some(pretty::pretty_ty(tcx, normalized));
+        return Some(pretty::pretty_ty(tcx, prog, normalized));
     }
-    if let Some((eval_trait, _)) = compat::find_child(tcx, kernel.as_def_id(), "Eval") {
-        if let Some((out_assoc, _)) = compat::find_child(tcx, eval_trait, "__DttEvalOut") {
-            let eval_proj = compat::new_projection(tcx, out_assoc, normalized);
-            let eval_norm = compat::normalize_ty(tcx, param_env, eval_proj);
-            if !eval_norm.references_error()
-                && eval_norm != eval_proj
-                && compat::as_projection(eval_norm).is_none()
-            {
-                return Some(pretty::pretty_ty(tcx, eval_norm));
-            }
-        }
+    let eval_proj = compat::new_projection(tcx, prog.kernel.eval_out_assoc, normalized);
+    let eval_norm = compat::normalize_ty(tcx, param_env, eval_proj);
+    if !eval_norm.references_error()
+        && eval_norm != eval_proj
+        && compat::as_projection(eval_norm).is_none()
+    {
+        return Some(pretty::pretty_ty(tcx, prog, eval_norm));
     }
-    Some(pretty::pretty_ty(tcx, normalized))
+    Some(pretty::pretty_ty(tcx, prog, normalized))
 }
 
 /// Build `<term as InferType>::Type` and normalize it in the empty env.
-fn inferred_type<'tcx>(tcx: TyCtxt<'tcx>, term: Ty<'tcx>) -> Option<String> {
-    inferred_type_in(tcx, ParamEnv::empty(), term)
+fn inferred_type<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    term: Ty<'tcx>,
+) -> Option<String> {
+    inferred_type_in(tcx, prog, ParamEnv::empty(), term)
 }
 
 /// Compute one `Analyze` pass.
@@ -752,11 +748,20 @@ fn eval_impl(tcx: TyCtxt<'_>, expr: &str, _imports: &[String]) -> EvalResult {
             error: Some("evaluation produced an unresolved DTT type".to_string()),
         };
     }
+    let Some(prog) = Program::collect(tcx) else {
+        return EvalResult {
+            ok: false,
+            input: expr.to_string(),
+            normalized: None,
+            inferred_type: None,
+            error: Some("the du-t3 kernel crate `du_t3_core` is not linked".to_string()),
+        };
+    };
     EvalResult {
         ok: true,
         input: expr.to_string(),
-        normalized: Some(pretty::pretty_ty(tcx, normalized)),
-        inferred_type: inferred_type(tcx, normalized).or_else(|| inferred_type(tcx, ty)),
+        normalized: Some(pretty::pretty_ty(tcx, &prog, normalized)),
+        inferred_type: inferred_type(tcx, &prog, normalized),
         error: None,
     }
 }
@@ -800,19 +805,13 @@ fn check_eq_impl(tcx: TyCtxt<'_>, lhs: &str, rhs: &str, _imports: &[String]) -> 
         result.error = Some("normalization produced an unresolved DTT type".to_string());
         return result;
     }
-    result.lhs_normalized = Some(pretty::pretty_ty(tcx, lhs_norm));
-    result.rhs_normalized = Some(pretty::pretty_ty(tcx, rhs_norm));
+    let Some(prog) = Program::collect(tcx) else {
+        result.error = Some("the du-t3 kernel crate `du_t3_core` is not linked".to_string());
+        return result;
+    };
+    result.lhs_normalized = Some(pretty::pretty_ty(tcx, &prog, lhs_norm));
+    result.rhs_normalized = Some(pretty::pretty_ty(tcx, &prog, rhs_norm));
 
-    let Some(kernel) = compat::find_crate(tcx, "du_t3_core")
-        .or_else(|| compat::find_crate(tcx, "du_t3"))
-    else {
-        result.error = Some("the du-t3 kernel crate is not linked".to_string());
-        return result;
-    };
-    let Some((is_def_eq, _)) = compat::find_child(tcx, kernel.as_def_id(), "IsDefEq") else {
-        result.error = Some("the `IsDefEq` kernel trait is missing".to_string());
-        return result;
-    };
     let args = tcx.mk_args_from_iter(
         [
             ty::GenericArg::from(lhs_ty),
@@ -820,7 +819,7 @@ fn check_eq_impl(tcx: TyCtxt<'_>, lhs: &str, rhs: &str, _imports: &[String]) -> 
         ]
         .into_iter(),
     );
-    let trait_ref = ty::TraitRef::new_from_args(tcx, is_def_eq, args);
+    let trait_ref = ty::TraitRef::new_from_args(tcx, prog.kernel.is_def_eq, args);
     let predicate = ty::Binder::dummy(ty::PredicateKind::Clause(ty::ClauseKind::Trait(
         ty::TraitPredicate {
             trait_ref,

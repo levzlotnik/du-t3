@@ -10,6 +10,7 @@ use rustc_hir::def_id::DefId;
 use rustc_middle::ty::{self, Ty, TyCtxt, TyKind};
 
 mod collect;
+mod expr_decode;
 mod expr_kind;
 mod ids;
 mod types;
@@ -20,28 +21,40 @@ pub use crate::holes::{
     IndirectObligation,
 };
 #[allow(unused_imports)]
+pub use expr_decode::classify_expr_kind;
+#[allow(unused_imports)]
 pub use expr_kind::{
     BlockExpr, DomainTypeExpr, ExprKind, HoleEnclosingExpr, HoleExpr, InternalTypeExpr,
     MatchArmExpr, MatcherExpr, MotiveExpr, PiAdapterExpr, PiAppExpr, PiLambdaExpr, PiTypeExpr,
     StructCarrierExpr, ZenumCtorExpr, ZenumTypeExpr, ZfnAppExpr, ZfnTermExpr, ZstructDataExpr,
-    ZstructTypeExpr, classify_expr_kind,
+    ZstructTypeExpr,
 };
 #[allow(unused_imports)]
 pub use ids::{
-    AttachmentId, BlockId, DeclZfnId, DomainId, DomainRef, HoleId, MatchId, MatchOwner, MatchScrut,
-    ModuleId, ModuleRef, StructLitId, ZenumId, ZfnBody, ZfnId, ZfnTarget, ZstructId,
+    AttachmentId, BlockId, CanCallOwner, DeclZfnId, DomainId, DomainRef, HoleId, MatchId,
+    MatchOwner, MatchScrut, ModuleId, ModuleRef, StructLitId, ZenumId, ZfnBody, ZfnId, ZfnTarget,
+    ZstructId,
 };
 #[allow(unused_imports)]
 pub use types::{
-    ArmDef, AttachmentDef, BlockDef, CtorDef, DeclZfnDef, DuplicateArm, ExprEntry, GateImpl,
-    InferImpl, KernelDefs, MatchDef, StructItemDef, StructLitDef, ZenumDef, ZfnDef, ZstructDef,
+    AbiError, ArmDef, AttachmentDef, BlockDef, CtorDef, DeclZfnDef, DuplicateArm, ExprEntry,
+    GateImpl, InferImpl, KernelDefs, MatchDef, StdDefs, StructItemDef, StructLitDef, ZenumDef,
+    ZfnDef, ZstructDef,
 };
 
 /// Unified cross-linked DTT program IR collected once in `after_expansion` from
-/// a single pass over `tcx.all_impls(Dtt::Expr)`.
+/// a single pass over `tcx.all_impls(Dtt::Expr)` and the 10 global `Dtt::*`
+/// marker traits.
 pub struct Program<'tcx> {
-    /// Kernel `DefId`s (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`, and the 17 `ExprKind` tags).
+    /// Kernel `DefId`s (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`,
+    /// the 10 global `Dtt::*` marker traits, and the 17 `ExprKind` tags).
     pub kernel: KernelDefs,
+    /// `du_t3_std` `DefId`s for exact literal pretty-printing (`None` only when
+    /// `du_t3_std` is not linked).
+    pub std_defs: Option<StdDefs>,
+    /// Structural ABI errors discovered during Phase 1 collection (emitted as
+    /// hard `[dtt]` diagnostics in Phase 2A).
+    pub abi_errors: Vec<AbiError>,
     /// All classified `impl Dtt::Expr` entries keyed by `Self` ADT `DefId`.
     pub exprs: HashMap<DefId, ExprEntry<'tcx>>,
     /// Classified `Self` ADT `DefId`s grouped by immediate enclosing module `DefId`.
@@ -84,12 +97,38 @@ pub struct Program<'tcx> {
     pub attachments_by_zfn: HashMap<ZfnId, Vec<AttachmentId>>,
     /// Reverse index: `AsType` struct `DefId` → [`DomainId`].
     pub as_type_to_domain: HashMap<DefId, DomainId>,
-    /// Reverse index: `AsTrait` trait `DefId` → [`DomainId`].
+    /// Reverse index: `AsTrait` trait `DefId` (subtrait of `Dtt::AsTrait`) → [`DomainId`].
     pub as_trait_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `elim::Motive` trait `DefId` (subtrait of `Dtt::Motive`) → [`DomainId`].
+    pub motive_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `elim::Matcher` trait `DefId` (subtrait of `Dtt::Matcher`) → [`DomainId`].
+    pub matcher_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `elim::HasElim` trait `DefId` (subtrait of `Dtt::HasElim`) → [`DomainId`].
+    pub has_elim_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `elim::HasElim::Elim` assoc `DefId` → [`DomainId`].
+    pub elim_assoc_to_domain: HashMap<DefId, DomainId>,
     /// Reverse index: `formation::Gate` or `seal::Sealed` trait `DefId` → [`DomainId`].
     pub gate_to_domain: HashMap<DefId, DomainId>,
-    /// Reverse index: `zstruct` / `decl zfn` `Interface` trait `DefId` → [`DomainId`].
+    /// Reverse index: `zstruct` / `decl zfn` `Interface` trait `DefId` (subtrait of `Dtt::Interface`) → [`DomainId`].
     pub iface_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `CanCall` trait `DefId` (subtrait of `Dtt::CanCall`) → [`CanCallOwner`].
+    pub can_call_to_owner: HashMap<DefId, CanCallOwner>,
+    /// Reverse index: `CanCall::Out` assoc `DefId` → [`CanCallOwner`].
+    pub can_call_out_to_owner: HashMap<DefId, CanCallOwner>,
+    /// Reverse index: `_block_k::ComputeBlock` trait `DefId` (subtrait of `Dtt::ComputeBlock`) → [`BlockId`].
+    pub compute_block_to_block: HashMap<DefId, BlockId>,
+    /// Reverse index: `_block_k::Capture` supertrait `DefId` → [`BlockId`].
+    pub capture_to_block: HashMap<DefId, BlockId>,
+    /// Reverse index: `_match_k::Matcher` struct `DefId` → [`MatchId`].
+    pub matcher_struct_to_match: HashMap<DefId, MatchId>,
+    /// Reverse index: `_match_k::Input` trait `DefId` (subtrait of `Dtt::MatchInput`) → [`MatchId`].
+    pub match_input_to_match: HashMap<DefId, MatchId>,
+    /// Reverse index: `_match_k::ArmCheck` trait `DefId` (subtrait of `Dtt::ArmCheck`) → [`MatchId`].
+    pub arm_check_to_match: HashMap<DefId, MatchId>,
+    /// Reverse index: `zfn::_ReturnCheck` trait `DefId` (subtrait of `Dtt::ReturnCheck`) → [`ZfnId`].
+    pub return_check_to_zfn: HashMap<DefId, ZfnId>,
+    /// Reverse index: `decl zfn::ReturnCheck` trait `DefId` (subtrait of `Dtt::ReturnCheck`) → [`DeclZfnId`].
+    pub return_check_to_sig: HashMap<DefId, DeclZfnId>,
     /// Reverse index: `zenum` constructor struct `DefId` → `(ZenumId, ctor_index)`.
     pub ctor_to_zenum: HashMap<DefId, (ZenumId, usize)>,
     /// All `impl InferType` across local + upstream crates.

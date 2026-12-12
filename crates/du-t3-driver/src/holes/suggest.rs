@@ -71,7 +71,7 @@ pub(crate) fn compute_suggestions<'tcx>(
             DomainId::Zenum(zid) => {
                 if let Some(z) = prog.zenums.get(&zid) {
                     for (idx, ctor) in z.ctors.iter().enumerate() {
-                        if ctor_compatible_with_indices(tcx, ctor.def_id, assoc_eqs)
+                        if ctor_compatible_with_indices(tcx, prog, ctor.def_id, assoc_eqs)
                             && !ctors.contains(&(zid, idx))
                         {
                             ctors.push((zid, idx));
@@ -183,18 +183,19 @@ impl<'a, 'tcx> TypeFolder<TyCtxt<'tcx>> for RemapHoleAndParams<'a, 'tcx> {
 /// concrete ATB equality in `assoc_eqs` (e.g. `VNil` when `Len = Succ<...>`).
 fn ctor_compatible_with_indices<'tcx>(
     tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
     ctor_def: DefId,
     assoc_eqs: &[(DefId, Symbol, Ty<'tcx>)],
 ) -> bool {
     if assoc_eqs.is_empty() {
         return true;
     }
-    let Some(has_elim_impl) = find_ctor_has_elim_impl(tcx, ctor_def) else {
+    let Some(has_elim_impl) = find_ctor_has_elim_impl(tcx, prog, ctor_def) else {
         return true;
     };
-    for &(_, idx_name, expected_ty) in assoc_eqs {
+    for &(assoc_did, _, expected_ty) in assoc_eqs {
         let Some((_, actual_ty, _)) =
-            compat::impl_assoc_type(tcx, has_elim_impl, idx_name.as_str())
+            compat::impl_assoc_type_by_def(tcx, has_elim_impl, assoc_did)
         else {
             continue;
         };
@@ -207,12 +208,10 @@ fn ctor_compatible_with_indices<'tcx>(
     true
 }
 
-/// Find a constructor's `impl HasElim` `DefId`.
-fn find_ctor_has_elim_impl(tcx: TyCtxt<'_>, ctor_def: DefId) -> Option<DefId> {
-    let intro_mod = tcx.parent(ctor_def);
-    let dom_mod = tcx.parent(intro_mod);
-    let (elim_mod, _) = compat::find_child(tcx, dom_mod, "elim")?;
-    let (has_elim_tr, _) = compat::find_child(tcx, elim_mod, "HasElim")?;
+/// Find a constructor's `impl HasElim` `DefId` via `Program` `DefId` tables.
+fn find_ctor_has_elim_impl(tcx: TyCtxt<'_>, prog: &Program<'_>, ctor_def: DefId) -> Option<DefId> {
+    let &(zid, _) = prog.ctor_to_zenum.get(&ctor_def)?;
+    let has_elim_tr = prog.zenums.get(&zid)?.has_elim;
     for impl_did in tcx.all_impls(has_elim_tr) {
         let self_ty = compat::impl_trait_ref(tcx, impl_did).self_ty();
         if matches!(self_ty.kind(), TyKind::Adt(adt, _) if adt.did() == ctor_def) {

@@ -97,7 +97,7 @@ pub fn emit_zfn(spec: &CascadeSpec, adapters: &TokenStream) -> TokenStream {
             };
             let rc = quote_spanned! { *bspan =>
                 #[doc(hidden)]
-                pub trait _ReturnCheck #generics #ret_check_trait_where {
+                pub trait _ReturnCheck #generics : Dtt::ReturnCheck #ret_check_trait_where {
                     type _Ret: #raw_ret;
                 }
 
@@ -162,9 +162,9 @@ pub fn emit_zfn(spec: &CascadeSpec, adapters: &TokenStream) -> TokenStream {
         })
         .collect();
     let can_call_super_clause = if can_call_supers.is_empty() {
-        TokenStream::new()
+        quote! { : Dtt::CanCall }
     } else {
-        quote! { : #(#can_call_supers)+* }
+        quote! { : Dtt::CanCall + #(#can_call_supers)+* }
     };
 
     let mut impl_cc_preds = spec.input_plain_preds.clone();

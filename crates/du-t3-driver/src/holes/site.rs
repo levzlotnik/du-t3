@@ -348,16 +348,19 @@ fn find_match_parent_impl<'tcx>(
             }
         }
     }
-    let matcher_mod = mid.0;
     for im in &candidates {
         for (c, _) in compat::explicit_predicates_of(tcx, im.to_def_id()) {
             if clause_mentions_adt(c, hole_struct) {
                 if let ty::ClauseKind::Trait(tp) = c.kind().skip_binder() {
                     if let Some((assoc_did, _)) = compat::as_projection(tp.self_ty()) {
-                        if tcx.item_name(assoc_did).as_str() == "Elim" {
+                        if prog.elim_assoc_to_domain.contains_key(&assoc_did) {
                             if let TyKind::Alias(_, alias) = tp.self_ty().kind() {
                                 if alias.args.types().any(|t| {
-                                    matches!(t.kind(), TyKind::Adt(a, _) if tcx.parent(a.did()) == matcher_mod)
+                                    matches!(
+                                        t.kind(),
+                                        TyKind::Adt(a, _)
+                                            if prog.matcher_struct_to_match.get(&a.did()) == Some(&mid)
+                                    )
                                 }) {
                                     return Some(*im);
                                 }
@@ -368,11 +371,7 @@ fn find_match_parent_impl<'tcx>(
             }
         }
     }
-    candidates.into_iter().find(|im| {
-        compat::explicit_predicates_of(tcx, im.to_def_id())
-            .into_iter()
-            .any(|(c, _)| clause_mentions_adt(c, hole_struct))
-    })
+    None
 }
 
 /// Extract expected bounds for an expression-scrutinee match from

@@ -48,6 +48,7 @@
 
 #![allow(non_snake_case, type_alias_bounds)]
 
+#[cfg(test)]
 mod teeth;
 
 /// Syntax: every canonical value, type former, unevaluated application,

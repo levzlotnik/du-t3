@@ -111,7 +111,7 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
     let as_trait_items: Vec<TokenStream> = s.items.iter().map(items::struct_item_decl).collect();
     let as_trait_decl = quote_spanned! { dom.span() =>
         #[doc = "The point judgement: gate, checking judgement, eliminator, normal-form evaluation, and the items together."]
-        pub trait AsTrait #generics : formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::Eval #user_where {
+        pub trait AsTrait #generics : Dtt::AsTrait + formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::Eval #user_where {
             #(#as_trait_items)*
         }
     };

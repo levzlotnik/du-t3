@@ -10,7 +10,7 @@ use rustc_span::Span;
 
 use crate::compat;
 use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
-use crate::program::{MatchDef, MatchId, ModuleRef, Program, ZfnBody, ZfnDef};
+use crate::program::{ExprKind, MatchDef, ModuleRef, Program, ZfnBody, ZfnDef};
 
 /// Size-change ordering between a caller parameter slot and a callee argument
 /// slot.
@@ -209,51 +209,57 @@ fn extract_edges<'tcx>(
             continue;
         };
         let tr_did = tp.def_id();
-        let tr_parent = tcx.parent(tr_did);
-        let tr_name = tcx.item_name(tr_did);
 
-        let target: Option<(DefId, Vec<GenericArg<'tcx>>)> = match tr_name.as_str() {
-            "CanCall" => {
-                if node_arity.contains_key(&tr_parent) && tp.trait_ref.args.len() > 1 {
+        let target: Option<(DefId, Vec<GenericArg<'tcx>>)> =
+            if let Some(&owner) = prog.can_call_to_owner.get(&tr_did) {
+                let owner_mod = owner.mod_id();
+                if node_arity.contains_key(&owner_mod) && tp.trait_ref.args.len() > 1 {
                     Some((
-                        tr_parent,
+                        owner_mod,
                         compat::term_args(&tp.trait_ref.args.as_slice()[1..]).to_vec(),
                     ))
                 } else {
                     None
                 }
-            }
-            "ComputeBlock" => {
-                if node_arity.contains_key(&tr_parent) {
+            } else if let Some(&bid) = prog.compute_block_to_block.get(&tr_did) {
+                if node_arity.contains_key(&bid.0) {
                     match tp.self_ty().kind() {
                         TyKind::Adt(_, args) => {
-                            Some((tr_parent, compat::term_args(args.as_slice()).to_vec()))
+                            Some((bid.0, compat::term_args(args.as_slice()).to_vec()))
                         }
                         _ => None,
                     }
                 } else {
                     None
                 }
-            }
-            "Interface" => {
+            } else if prog.iface_to_domain.contains_key(&tr_did) {
                 if let TyKind::Adt(carrier_adt, args) = tp.self_ty().kind() {
-                    let struct_mod = tcx.parent(carrier_adt.did());
-                    if node_arity.contains_key(&struct_mod) {
-                        Some((struct_mod, compat::term_args(args.as_slice()).to_vec()))
+                    if matches!(
+                        prog.exprs.get(&carrier_adt.did()).map(|e| &e.kind),
+                        Some(ExprKind::StructCarrier(_))
+                    ) {
+                        let struct_mod = tcx.parent(carrier_adt.did());
+                        if node_arity.contains_key(&struct_mod) {
+                            Some((struct_mod, compat::term_args(args.as_slice()).to_vec()))
+                        } else {
+                            None
+                        }
                     } else {
                         None
                     }
                 } else {
                     None
                 }
-            }
-            _ if tr_did == prog.kernel.eval_trait
-                || (tr_name.as_str() == "ArmCheck" && match_nodes.contains(&tr_parent)) =>
+            } else if tr_did == prog.kernel.eval_trait
+                || prog
+                    .arm_check_to_match
+                    .get(&tr_did)
+                    .is_some_and(|mid| match_nodes.contains(&mid.0))
             {
-                match_elim_edge_target(tcx, prog, tp.self_ty(), match_nodes)
-            }
-            _ => None,
-        };
+                match_elim_edge_target(prog, tp.self_ty(), match_nodes)
+            } else {
+                None
+            };
 
         let Some((to_node, callee_args)) = target else {
             continue;
@@ -299,9 +305,9 @@ fn extract_edges<'tcx>(
 }
 
 /// Reconstruct a call-graph edge target `(_match_k, callee_args)` from an
-/// eliminator projection `<Scrut as Dom::HasElim<...>>::Elim<_match_k::Matcher<Caps...>>`.
+/// eliminator projection `<Scrut as Dom::HasElim<...>>::Elim<_match_k::Matcher<Caps...>>`
+/// strictly by `Program` `DefId` lookup.
 fn match_elim_edge_target<'tcx>(
-    tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
     self_ty: Ty<'tcx>,
     match_nodes: &HashSet<DefId>,
@@ -312,21 +318,19 @@ fn match_elim_edge_target<'tcx>(
     let ty::AliasTyKind::Projection { def_id: elim_assoc } = alias.kind else {
         return None;
     };
-    if tcx.item_name(elim_assoc).as_str() != "Elim" {
+    if !prog.elim_assoc_to_domain.contains_key(&elim_assoc) {
         return None;
     }
     let matcher_ty = alias.args.types().last()?;
     let TyKind::Adt(matcher_adt, matcher_args) = matcher_ty.kind() else {
         return None;
     };
-    if tcx.item_name(matcher_adt.did()).as_str() != "Matcher" {
-        return None;
-    }
-    let match_mod = tcx.parent(matcher_adt.did());
+    let &mid = prog.matcher_struct_to_match.get(&matcher_adt.did())?;
+    let match_mod = mid.0;
     if !match_nodes.contains(&match_mod) {
         return None;
     }
-    let m = prog.matches.get(&MatchId(match_mod))?;
+    let m = prog.matches.get(&mid)?;
     let scrut_slot = m.scrut.slot();
     let mut args = compat::term_args(matcher_args.as_slice()).to_vec();
     if scrut_slot > args.len() {

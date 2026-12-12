@@ -19,13 +19,13 @@ impl<'tcx> HoleInfo<'tcx> {
     pub fn to_view(&self, tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> HoleInfoView {
         let owner = compat::clean_def_path(tcx, self.owner_fn.0);
         let span = diag::span_info(tcx.sess.source_map(), self.span);
-        let site = self.site.as_ref().map(|s| render_site(tcx, s));
+        let site = self.site.as_ref().map(|s| render_site(tcx, prog, s));
         let context = self
             .context
             .iter()
-            .map(|b| render_binding(tcx, b))
+            .map(|b| render_binding(tcx, prog, b))
             .collect();
-        let goal = render_goal(tcx, &self.goal);
+        let goal = render_goal(tcx, prog, &self.goal);
         let suggestions = render_suggestions(tcx, prog, &self.suggestions);
         HoleInfoView {
             name: self.name.as_str().to_string(),
@@ -40,7 +40,11 @@ impl<'tcx> HoleInfo<'tcx> {
 }
 
 /// Render a [`HoleSite`] into [`HoleSiteView`].
-fn render_site<'tcx>(tcx: TyCtxt<'tcx>, site: &HoleSite<'tcx>) -> HoleSiteView {
+fn render_site<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    site: &HoleSite<'tcx>,
+) -> HoleSiteView {
     let (kind, expr) = match site {
         HoleSite::ZfnBody { enclosing_expr, .. } => ("zfn_body", *enclosing_expr),
         HoleSite::MatchArm { enclosing_expr, .. } => ("match_arm", *enclosing_expr),
@@ -52,13 +56,17 @@ fn render_site<'tcx>(tcx: TyCtxt<'tcx>, site: &HoleSite<'tcx>) -> HoleSiteView {
     };
     HoleSiteView {
         kind: kind.to_string(),
-        enclosing_expr: pretty::pretty_ty(tcx, expr),
+        enclosing_expr: pretty::pretty_ty(tcx, prog, expr),
     }
 }
 
 /// Render a [`HoleBinding`] into [`HoleContextEntry`], formatting lifetimes
 /// with a leading `'` and `__Self` as `Self`.
-fn render_binding<'tcx>(tcx: TyCtxt<'tcx>, binding: &HoleBinding<'tcx>) -> HoleContextEntry {
+fn render_binding<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    binding: &HoleBinding<'tcx>,
+) -> HoleContextEntry {
     match binding {
         HoleBinding::Lifetime { name, outlives, .. } => {
             let raw = name.as_str();
@@ -81,7 +89,7 @@ fn render_binding<'tcx>(tcx: TyCtxt<'tcx>, binding: &HoleBinding<'tcx>) -> HoleC
             };
             let rendered = bounds
                 .iter()
-                .map(|ob| render_direct_obligation(tcx, ob))
+                .map(|ob| render_direct_obligation(tcx, prog, ob))
                 .collect();
             HoleContextEntry {
                 name: display,
@@ -90,7 +98,7 @@ fn render_binding<'tcx>(tcx: TyCtxt<'tcx>, binding: &HoleBinding<'tcx>) -> HoleC
         }
         HoleBinding::Const { name, ty, .. } => HoleContextEntry {
             name: name.as_str().to_string(),
-            bounds: vec![pretty::pretty_ty(tcx, *ty)],
+            bounds: vec![pretty::pretty_ty(tcx, prog, *ty)],
         },
     }
 }
@@ -99,6 +107,7 @@ fn render_binding<'tcx>(tcx: TyCtxt<'tcx>, binding: &HoleBinding<'tcx>) -> HoleC
 /// `TVec::AsTrait<T, Len = N>`).
 pub(crate) fn render_direct_obligation<'tcx>(
     tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
     ob: &DirectObligation<'tcx>,
 ) -> String {
     match ob {
@@ -116,12 +125,16 @@ pub(crate) fn render_direct_obligation<'tcx>(
                             rendered_args.push(lt.to_string());
                         }
                     }
-                    GenericArgKind::Type(t) => rendered_args.push(pretty::pretty_ty(tcx, t)),
+                    GenericArgKind::Type(t) => rendered_args.push(pretty::pretty_ty(tcx, prog, t)),
                     GenericArgKind::Const(c) => rendered_args.push(c.to_string()),
                 }
             }
             for &(_, idx_name, val_ty) in assoc_eqs {
-                rendered_args.push(format!("{} = {}", idx_name, pretty::pretty_ty(tcx, val_ty)));
+                rendered_args.push(format!(
+                    "{} = {}",
+                    idx_name,
+                    pretty::pretty_ty(tcx, prog, val_ty)
+                ));
             }
             if rendered_args.is_empty() {
                 path
@@ -137,71 +150,92 @@ pub(crate) fn render_direct_obligation<'tcx>(
 /// (e.g. `(): TNat::Add::CanCall<?add_arg, MPrev>`).
 pub(crate) fn render_indirect_obligation<'tcx>(
     tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
     ob: &IndirectObligation<'tcx>,
 ) -> String {
     match ob {
         IndirectObligation::CanCall { trait_ref, .. } => {
             format!(
                 "{}: {}",
-                pretty::pretty_ty(tcx, trait_ref.self_ty()),
-                pretty::pretty_trait_ref(tcx, *trait_ref)
+                pretty::pretty_ty(tcx, prog, trait_ref.self_ty()),
+                pretty::pretty_trait_ref(tcx, prog, *trait_ref)
             )
         }
         IndirectObligation::DefEq { lhs, rhs } => {
             format!(
                 "{}: IsDefEq<{}>",
-                pretty::pretty_ty(tcx, *lhs),
-                pretty::pretty_ty(tcx, *rhs)
+                pretty::pretty_ty(tcx, prog, *lhs),
+                pretty::pretty_ty(tcx, prog, *rhs)
             )
         }
-        IndirectObligation::Clause(clause) => render_clause(tcx, *clause),
+        IndirectObligation::Clause(clause) => render_clause(tcx, prog, *clause),
     }
 }
 
-/// Render an arbitrary residual `ty::Clause` cleanly.
-fn render_clause<'tcx>(tcx: TyCtxt<'tcx>, clause: ty::Clause<'tcx>) -> String {
+/// Render an arbitrary residual `ty::Clause` structurally.
+fn render_clause<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    clause: ty::Clause<'tcx>,
+) -> String {
     match clause.kind().skip_binder() {
         ty::ClauseKind::Trait(tp) => format!(
             "{}: {}",
-            pretty::pretty_ty(tcx, tp.self_ty()),
-            pretty::pretty_trait_ref(tcx, tp.trait_ref)
+            pretty::pretty_ty(tcx, prog, tp.self_ty()),
+            pretty::pretty_trait_ref(tcx, prog, tp.trait_ref)
         ),
         ty::ClauseKind::Projection(pp) => {
             let lhs = match pp.projection_term.kind {
-                ty::AliasTermKind::ProjectionTy { def_id } => format!(
+                ty::AliasTermKind::ProjectionTy { def_id }
+                | ty::AliasTermKind::ProjectionConst { def_id } => format!(
                     "<{} as {}>::{}",
-                    pretty::pretty_ty(tcx, pp.projection_term.self_ty()),
+                    pretty::pretty_ty(tcx, prog, pp.projection_term.self_ty()),
                     pretty::clean_def_path(tcx, tcx.parent(def_id)),
                     tcx.item_name(def_id)
                 ),
-                _ => pretty::pretty_dtt_string(&pp.projection_term.to_string()),
+                ty::AliasTermKind::InherentTy { def_id }
+                | ty::AliasTermKind::InherentConst { def_id }
+                | ty::AliasTermKind::FreeTy { def_id }
+                | ty::AliasTermKind::FreeConst { def_id }
+                | ty::AliasTermKind::OpaqueTy { def_id }
+                | ty::AliasTermKind::AnonConst { def_id } => {
+                    pretty::clean_def_path(tcx, def_id)
+                }
             };
             let rhs = pp
                 .term
                 .as_type()
-                .map(|t| pretty::pretty_ty(tcx, t))
+                .map(|t| pretty::pretty_ty(tcx, prog, t))
                 .unwrap_or_else(|| pp.term.to_string());
             format!("{lhs} = {rhs}")
         }
         ty::ClauseKind::TypeOutlives(to) => {
-            format!("{}: {}", pretty::pretty_ty(tcx, to.0), to.1)
+            format!("{}: {}", pretty::pretty_ty(tcx, prog, to.0), to.1)
         }
-        _ => pretty::pretty_dtt_string(&clause.to_string()),
+        ty::ClauseKind::RegionOutlives(ro) => format!("{}: {}", ro.0, ro.1),
+        ty::ClauseKind::ConstArgHasType(c, ty) => {
+            format!("{c}: {}", pretty::pretty_ty(tcx, prog, ty))
+        }
+        other => format!("{other:?}"),
     }
 }
 
 /// Render [`HoleGoal`] into [`GoalView`].
-fn render_goal<'tcx>(tcx: TyCtxt<'tcx>, goal: &HoleGoal<'tcx>) -> GoalView {
+fn render_goal<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    goal: &HoleGoal<'tcx>,
+) -> GoalView {
     let mut direct = Vec::new();
     for ob in &goal.direct {
-        let s = render_direct_obligation(tcx, ob);
+        let s = render_direct_obligation(tcx, prog, ob);
         if !direct.contains(&s) {
             direct.push(s);
         }
     }
     let mut indirect = Vec::new();
     for ob in &goal.indirect {
-        let s = render_indirect_obligation(tcx, ob);
+        let s = render_indirect_obligation(tcx, prog, ob);
         if !indirect.contains(&s) {
             indirect.push(s);
         }

@@ -15,10 +15,11 @@ use super::ids::{
     StructLitId, ZenumId, ZfnBody, ZfnId, ZfnTarget, ZstructId,
 };
 
-/// Fixed `DefId`s of the `du_t3_core` kernel traits and 17 `Dtt::ExprKind` tags.
+/// Fixed `DefId`s of the `du_t3_core` kernel traits, 10 global marker
+/// supertraits, and 17 `Dtt::ExprKind` tags.
 #[derive(Clone, Debug)]
 pub struct KernelDefs {
-    /// Crate number of the kernel crate (`du_t3_core`, or `du_t3` fallback).
+    /// Crate number of the kernel crate (`du_t3_core`).
     pub kernel_crate: CrateNum,
     /// `du_t3_core::Expr`.
     pub expr_trait: DefId,
@@ -34,8 +35,30 @@ pub struct KernelDefs {
     pub type_trait: DefId,
     /// `du_t3_core::InferType`.
     pub infer_type: DefId,
+    /// `du_t3_core::InferType::Type`.
+    pub infer_type_assoc: DefId,
     /// `du_t3_core::TypeCheck`.
     pub type_check: DefId,
+    /// `du_t3_core::Dtt::AsTrait`.
+    pub dtt_as_trait: DefId,
+    /// `du_t3_core::Dtt::Motive`.
+    pub dtt_motive: DefId,
+    /// `du_t3_core::Dtt::Matcher`.
+    pub dtt_matcher: DefId,
+    /// `du_t3_core::Dtt::HasElim`.
+    pub dtt_has_elim: DefId,
+    /// `du_t3_core::Dtt::Interface`.
+    pub dtt_interface: DefId,
+    /// `du_t3_core::Dtt::CanCall`.
+    pub dtt_can_call: DefId,
+    /// `du_t3_core::Dtt::ComputeBlock`.
+    pub dtt_compute_block: DefId,
+    /// `du_t3_core::Dtt::MatchInput`.
+    pub dtt_match_input: DefId,
+    /// `du_t3_core::Dtt::ArmCheck`.
+    pub dtt_arm_check: DefId,
+    /// `du_t3_core::Dtt::ReturnCheck`.
+    pub dtt_return_check: DefId,
     /// `du_t3_core::Dtt::ExprKind` meta-domain module `DefId`.
     pub expr_kind_mod: DefId,
     /// `Dtt::ExprKind::Zenum`.
@@ -72,6 +95,47 @@ pub struct KernelDefs {
     pub expr_kind_internal_type: DefId,
     /// `Dtt::ExprKind::Hole`.
     pub expr_kind_hole: DefId,
+}
+
+/// Fixed `DefId`s of `du_t3_std` domains and constructors for exact
+/// `DefId`-based literal pretty-printing (`TNat`, `TFin`, `TList`, `TVec`).
+#[derive(Clone, Debug)]
+pub struct StdDefs {
+    /// `du_t3_std::TNat` domain.
+    pub tnat: ZenumId,
+    /// `du_t3_std::TNat::Zero`.
+    pub tnat_zero: DefId,
+    /// `du_t3_std::TNat::Succ`.
+    pub tnat_succ: DefId,
+    /// `du_t3_std::TFin` domain.
+    pub tfin: ZenumId,
+    /// `du_t3_std::TFin::FZero`.
+    pub tfin_fzero: DefId,
+    /// `du_t3_std::TFin::FSucc`.
+    pub tfin_fsucc: DefId,
+    /// `du_t3_std::TList` domain.
+    pub tlist: ZenumId,
+    /// `du_t3_std::TList::Nil`.
+    pub tlist_nil: DefId,
+    /// `du_t3_std::TList::Cons`.
+    pub tlist_cons: DefId,
+    /// `du_t3_std::TVec` domain.
+    pub tvec: ZenumId,
+    /// `du_t3_std::TVec::VNil`.
+    pub tvec_vnil: DefId,
+    /// `du_t3_std::TVec::VCons`.
+    pub tvec_vcons: DefId,
+}
+
+/// Structural ABI violation discovered during Phase 1 collection (for example a
+/// domain lacking its mandatory `AsTrait` / `Motive` / `Matcher` / `HasElim`,
+/// or a `ComputeBlock` lacking `__Return`).
+#[derive(Clone, Debug)]
+pub struct AbiError {
+    /// Span of the offending domain or block.
+    pub span: Span,
+    /// Surface-level `[dtt]` error message.
+    pub message: String,
 }
 
 /// One classified `impl Dtt::Expr` entry discovered during the unified pass.
@@ -122,12 +186,16 @@ pub struct ZenumDef {
     pub gate: Option<DefId>,
     /// `formation::seal::Sealed`.
     pub sealed: Option<DefId>,
-    /// `intro` submodule.
-    pub intro_mod: DefId,
-    /// `elim::Matcher` trait `DefId` (if the domain defines an eliminator).
-    pub matcher_trait: Option<DefId>,
-    /// `elim::Motive` trait `DefId` (if the domain defines an eliminator).
-    pub motive_trait: Option<DefId>,
+    /// `intro` submodule (`None` for uninhabited `zenum`s such as `Void`).
+    pub intro_mod: Option<DefId>,
+    /// `elim::Matcher` trait `DefId`.
+    pub matcher_trait: DefId,
+    /// `elim::Motive` trait `DefId`.
+    pub motive_trait: DefId,
+    /// `elim::HasElim` trait `DefId`.
+    pub has_elim: DefId,
+    /// `elim::HasElim::Elim` associated type `DefId`.
+    pub elim_assoc: DefId,
     /// Declared ATB index names from `HasElim` (empty for non-indexed `zenum`s).
     pub indices: Vec<Symbol>,
     /// Constructors in declaration order.
@@ -167,9 +235,15 @@ pub struct ZstructDef {
     /// `intro` submodule.
     pub intro_mod: DefId,
     /// `elim::Matcher` trait `DefId`.
-    pub matcher_trait: Option<DefId>,
+    pub matcher_trait: DefId,
     /// `elim::Motive` trait `DefId`.
-    pub motive_trait: Option<DefId>,
+    pub motive_trait: DefId,
+    /// `elim::HasElim` trait `DefId`.
+    pub has_elim: DefId,
+    /// `elim::HasElim::Elim` associated type `DefId`.
+    pub elim_assoc: DefId,
+    /// `AsDynTrait` trait `DefId` (if emitted).
+    pub as_dyn_trait: Option<DefId>,
     /// `intro::Interface`.
     pub iface: DefId,
     /// `intro::Data`.
@@ -200,9 +274,13 @@ pub struct DeclZfnDef {
     /// `intro` submodule.
     pub intro_mod: DefId,
     /// `elim::Matcher` trait `DefId`.
-    pub matcher_trait: Option<DefId>,
+    pub matcher_trait: DefId,
     /// `elim::Motive` trait `DefId`.
-    pub motive_trait: Option<DefId>,
+    pub motive_trait: DefId,
+    /// `elim::HasElim` trait `DefId`.
+    pub has_elim: DefId,
+    /// `elim::HasElim::Elim` associated type `DefId`.
+    pub elim_assoc: DefId,
     /// `intro::Interface`.
     pub iface: DefId,
     /// `intro::Lambda`.
@@ -273,6 +351,8 @@ pub struct ZfnDef {
     pub out_assoc: Option<DefId>,
     /// The public `Call` alias.
     pub call_alias: Option<DefId>,
+    /// `_ReturnCheck` trait `DefId` (for direct-body `zfn`s).
+    pub return_check_trait: Option<DefId>,
     /// Body shape (`Direct` vs top-level parameter `Match`).
     pub body: ZfnBody,
     /// All `_match_k` modules owned by this `zfn`.
@@ -308,6 +388,8 @@ pub struct MatchDef<'tcx> {
     pub scrut: MatchScrut<'tcx>,
     /// ATB index names explicitly bound on `impl Dom::Motive`.
     pub match_atbs: Vec<Symbol>,
+    /// `_match_k::Matcher` carrier struct `DefId`.
+    pub matcher_struct: DefId,
     /// `_match_k::Input` trait `DefId`.
     pub input_trait: Option<DefId>,
     /// `_match_k::ArmCheck` trait `DefId`.
@@ -331,6 +413,10 @@ pub struct BlockDef<'tcx> {
     pub span: Span,
     /// `ComputeBlock` trait `DefId`.
     pub compute_trait: DefId,
+    /// `Capture` supertrait `DefId` of `ComputeBlock`.
+    pub capture_trait: Option<DefId>,
+    /// `ComputeBlock::__Return` associated type `DefId`.
+    pub return_assoc: DefId,
     /// `impl ComputeBlock for LocalCapture<...>` `LocalDefId`.
     pub impl_def_id: LocalDefId,
     /// Non-lifetime generic args of `LocalCapture<Caps...>`.

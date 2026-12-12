@@ -142,12 +142,12 @@ fn in_process_diagnostics_and_pretty_printer() {
         .unwrap_or_else(|| panic!("AssertEq diagnostic lacks found: {assert_eq:?}"));
     assert_eq!(
         expected,
-        "du_t3_corpus::List::lit![du_t3_corpus::Nat::AsType; du_t3_corpus::Nat::Zero, du_t3_corpus::Nat::lit!(1), du_t3_corpus::Nat::lit!(2)]",
+        "du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Zero, du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Zero>, du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Zero>>, du_t3_corpus::List::Nil<du_t3_corpus::Nat::AsType>>>>",
         "unexpected expected term in Phase 2 IsDefEq diagnostic"
     );
     assert_eq!(
         found,
-        "du_t3_corpus::List::lit![du_t3_corpus::Nat::AsType; du_t3_corpus::Nat::Zero, du_t3_corpus::Nat::lit!(2), du_t3_corpus::Nat::lit!(4)]",
+        "du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Zero, du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Zero>>, du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Zero>>>>, du_t3_corpus::List::Nil<du_t3_corpus::Nat::AsType>>>>",
         "unexpected found term in Phase 2 IsDefEq diagnostic"
     );
 
@@ -518,5 +518,48 @@ pub fn check() {
     assert!(
         diags.iter().all(|d| d.kind == DiagKind::ReturnTypeMismatch),
         "M5: def_eq::check must not run after solver::check reports errors: {diags:#?}"
+    );
+}
+
+/// Every domain must define its mandatory `AsTrait`, `Motive`, `Matcher`, and
+/// `HasElim` subtraits of the global `Dtt::*` markers — omitting `HasElim`
+/// produces a hard `[dtt]` `MalformedDomain` error.
+#[test]
+fn domain_missing_has_elim_is_hard_error() {
+    let env = Env::new();
+    let src = r#"
+du_t3::setup!();
+
+pub mod BrokenDom {
+    use super::*;
+    pub mod formation {
+        use super::*;
+        pub struct AsType;
+        impl Expr for AsType {
+            type __DttExprKind = Dtt::ExprKind::Zenum;
+        }
+        impl Eval for AsType {
+            type __DttEvalOut = Self;
+        }
+        impl Type for AsType {}
+    }
+    pub trait AsTrait: Dtt::AsTrait + TypeCheck<formation::AsType> + Eval {}
+    pub mod elim {
+        use super::*;
+        pub trait Motive: Dtt::Motive {}
+        pub trait Matcher: Dtt::Matcher {}
+    }
+}
+"#;
+    let file = env.out_dir.join("missing_has_elim.rs");
+    fs::write(&file, src).expect("write missing_has_elim fixture");
+    let args = env.compile_args("missing_has_elim", &file, false);
+    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    assert!(!ok, "domain lacking HasElim must fail compilation");
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.kind == DiagKind::MalformedDomain && d.message.contains("HasElim")),
+        "expected MalformedDomain diagnostic mentioning HasElim, got: {diags:#?}"
     );
 }

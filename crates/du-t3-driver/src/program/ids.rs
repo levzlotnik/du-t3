@@ -111,6 +111,25 @@ impl DomainId {
     }
 }
 
+/// Owner of a `CanCall` trait (`zfn` module or `decl zfn` Pi signature).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum CanCallOwner {
+    /// A standalone `zfn` module.
+    Zfn(ZfnId),
+    /// A first-class `decl zfn` Pi signature module.
+    DeclZfn(DeclZfnId),
+}
+
+impl CanCallOwner {
+    /// Underlying module `DefId` owning `CanCall`.
+    pub fn mod_id(self) -> DefId {
+        match self {
+            CanCallOwner::Zfn(id) => id.0,
+            CanCallOwner::DeclZfn(id) => id.0,
+        }
+    }
+}
+
 /// Target of a `Dtt::ExprKind::Zfn` term token: either a standalone `zfn`'s
 /// `AsTerm` or a named attachment handle struct.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -320,8 +339,8 @@ impl<'a> DomainRef<'a> {
         }
     }
 
-    /// Domain `elim::Matcher` trait `DefId`, if any.
-    pub fn matcher_trait(&self) -> Option<DefId> {
+    /// Domain `elim::Matcher` trait `DefId`.
+    pub fn matcher_trait(&self) -> DefId {
         match self {
             DomainRef::Zenum(z) => z.matcher_trait,
             DomainRef::Zstruct(s) => s.matcher_trait,
@@ -329,12 +348,30 @@ impl<'a> DomainRef<'a> {
         }
     }
 
-    /// Domain `elim::Motive` trait `DefId`, if any.
-    pub fn motive_trait(&self) -> Option<DefId> {
+    /// Domain `elim::Motive` trait `DefId`.
+    pub fn motive_trait(&self) -> DefId {
         match self {
             DomainRef::Zenum(z) => z.motive_trait,
             DomainRef::Zstruct(s) => s.motive_trait,
             DomainRef::DeclZfn(d) => d.motive_trait,
+        }
+    }
+
+    /// Domain `elim::HasElim` trait `DefId`.
+    pub fn has_elim(&self) -> DefId {
+        match self {
+            DomainRef::Zenum(z) => z.has_elim,
+            DomainRef::Zstruct(s) => s.has_elim,
+            DomainRef::DeclZfn(d) => d.has_elim,
+        }
+    }
+
+    /// Domain `elim::HasElim::Elim` associated type `DefId`.
+    pub fn elim_assoc(&self) -> DefId {
+        match self {
+            DomainRef::Zenum(z) => z.elim_assoc,
+            DomainRef::Zstruct(s) => s.elim_assoc,
+            DomainRef::DeclZfn(d) => d.elim_assoc,
         }
     }
 

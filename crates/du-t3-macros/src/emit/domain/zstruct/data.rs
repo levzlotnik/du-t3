@@ -70,7 +70,7 @@ pub fn emit_intro_mod(c: &DataConfig<'_>) -> TokenStream {
             use super::*;
 
             #[doc = "The record interface: the items, as a trait. A method with a default body may be inherited by an impl."]
-            pub trait Interface #generics #user_where {
+            pub trait Interface #generics : Dtt::Interface #user_where {
                 #(#iface_decl_items)*
             }
 

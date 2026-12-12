@@ -155,9 +155,19 @@ lookup sees the default-features `libdu_t3.rlib`):
 
 ## Conventions that are easy to get wrong
 
+- **Trait-system reflection, never string matching (and no unapproved fallbacks)**:
+  `du-t3-driver` must ALWAYS obtain structural information through the trait
+  system itself — `Dtt::ExprKind`, the 10 global `Dtt::*` marker supertraits
+  (`Dtt::{AsTrait, Motive, Matcher, HasElim, Interface, CanCall, ComputeBlock,
+  MatchInput, ArmCheck, ReturnCheck}`), `DefId` tables on `Program<'tcx>`,
+  `StdDefs` `DefId`s, and `rustc`'s trait solver — **never** by string-matching
+  item, trait, or module names. Do not introduce fallbacks of any kind anywhere
+  in the repository without explicit user permission.
 - **The AsTrait supertrait axiom**: `{Domain}::AsTrait<...>` ALWAYS carries
-  `TypeCheck<{Domain}::AsType<...>>` as a supertrait. Never write, emit, or
-  document `AsTrait` without it.
+  `Dtt::AsTrait + TypeCheck<{Domain}::AsType<...>>` as supertraits (and every
+  domain ALWAYS defines `elim::{Motive, Matcher, HasElim}` as subtraits of
+  `Dtt::{Motive, Matcher, HasElim}`). Never write, emit, or document `AsTrait`
+  without them.
 - **Docstrings only**: comments in Rust files must be docstrings (`///`, `//!`)
   only — no plain `//` or `/* */` comments anywhere in the codebase.
 - **File size discipline**: keep every `.rs` file (`src/` and `tests/`) under

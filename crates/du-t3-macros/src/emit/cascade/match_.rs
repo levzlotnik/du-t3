@@ -55,7 +55,7 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
     let arm_check_where = where_ts(&spec.ret.self_precond_obligs);
     let arm_check_decl = quote! {
         #[doc = "Definition-time arm return-type check and result projection."]
-        pub trait #arm_check_id #life_generics : #input_ref + Dtt::#eval_id #arm_check_where {
+        pub trait #arm_check_id #life_generics : Dtt::ArmCheck + #input_ref + Dtt::#eval_id #arm_check_where {
             #[doc = "The checked arm result."]
             type Result: #ret_self;
         }
@@ -353,7 +353,7 @@ pub(crate) fn emit_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
             #imports
 
             #[doc = "The stripped capture telescope."]
-            pub trait Input #life_generics {
+            pub trait Input #life_generics : Dtt::MatchInput {
                 #(#input_types)*
             }
 

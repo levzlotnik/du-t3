@@ -530,6 +530,55 @@ pub fn assoc_item_has_default(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
     )
 }
 
+/// Return every trait `DefId` across the local crate (including private local
+/// modules) and every linked upstream crate.
+pub fn all_traits_in_crate_graph(tcx: TyCtxt<'_>) -> Vec<DefId> {
+    let mut out = Vec::new();
+    for item_id in tcx.hir_crate_items(()).free_items() {
+        let did = item_id.owner_id.to_def_id();
+        if tcx.def_kind(did) == DefKind::Trait {
+            out.push(did);
+        }
+    }
+    for &cnum in tcx.crates(()) {
+        out.extend_from_slice(tcx.traits(cnum));
+    }
+    out
+}
+
+/// Return the direct supertrait `DefId`s explicitly declared on `trait_did`.
+pub fn explicit_supertrait_def_ids(tcx: TyCtxt<'_>, trait_did: DefId) -> Vec<DefId> {
+    tcx.explicit_super_clauses_of(trait_did)
+        .iter_identity_copied()
+        .filter_map(|item| {
+            let (clause, _) = item.skip_normalization();
+            let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() else {
+                return None;
+            };
+            Some(tp.def_id())
+        })
+        .collect()
+}
+
+/// Look up the type RHS and span of an associated `type Name = Rhs;` inside an
+/// impl by its trait associated-item `DefId`.
+pub fn impl_assoc_type_by_def<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    impl_def_id: DefId,
+    trait_item_def_id: DefId,
+) -> Option<(DefId, Ty<'tcx>, Span)> {
+    let item = tcx
+        .associated_items(impl_def_id)
+        .in_definition_order()
+        .find(|i| {
+            i.trait_item_def_id() == Some(trait_item_def_id)
+                && matches!(i.kind, ty::AssocKind::Type { .. })
+        })?;
+    let ty = type_of(tcx, item.def_id);
+    let span = tcx.def_span(item.def_id);
+    Some((item.def_id, ty, span))
+}
+
 /// Look up the type RHS and span of an associated `type Name = Rhs;` inside a
 /// local impl.
 pub fn impl_assoc_type<'tcx>(

@@ -1,6 +1,6 @@
 //! `Dtt::ExprKind` — the 17-constructor relational syntactic kinds of every `Expr`.
 
-use super::*;
+use crate::{Dtt, Eval, Expr, InferType, Type, TypeCheck};
 
 /// The formation position: the seal, the gate, and the type former.
 pub mod formation {
@@ -367,13 +367,13 @@ pub mod elim {
     use super::*;
 
     /// The motive family over `ExprKind` points.
-    pub trait Motive {
+    pub trait Motive: Dtt::Motive {
         /// The motive's value at a point.
         type At<P: HasElim>: Type;
     }
 
     /// The exhaustive match-arms record for all 17 `ExprKind` constructors.
-    pub trait Matcher {
+    pub trait Matcher: Dtt::Matcher {
         /// The matcher's motive.
         type ElimMotive: Motive;
 
@@ -441,7 +441,7 @@ pub mod elim {
     }
 
     /// The eliminator: every `ExprKind` point eliminates.
-    pub trait HasElim: Sized {
+    pub trait HasElim: Dtt::HasElim + Sized {
         /// The eliminator's output, checked at the motive's value on `Self`.
         type Elim<M: Matcher>: TypeCheck<<M::ElimMotive as Motive>::At<Self>>;
     }
@@ -451,7 +451,7 @@ pub use elim::HasElim;
 
 /// The point judgement: gate, checking judgement, eliminator, and
 /// evaluation together.
-pub trait AsTrait: formation::Gate + TypeCheck<AsType> + HasElim + Eval {}
+pub trait AsTrait: Dtt::AsTrait + formation::Gate + TypeCheck<AsType> + HasElim + Eval {}
 
 /// The blanket witness of the point judgement.
 impl<Term: formation::Gate + TypeCheck<AsType> + HasElim + Eval> AsTrait for Term {}

@@ -284,8 +284,8 @@ fn check_def_eq_pair<'tcx>(
         return;
     }
 
-    let expected = pretty::pretty_ty(tcx, rhs_norm);
-    let found = pretty::pretty_ty(tcx, lhs_norm);
+    let expected = pretty::pretty_ty(tcx, prog, rhs_norm);
+    let found = pretty::pretty_ty(tcx, prog, lhs_norm);
     let message = format!(
         "[dtt] definitional equality failed: expected `{expected}`, found `{found}`"
     );

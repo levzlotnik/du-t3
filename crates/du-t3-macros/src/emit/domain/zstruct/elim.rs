@@ -41,13 +41,13 @@ pub fn emit_elim_mod(c: &ElimConfig<'_>) -> TokenStream {
             use super::*;
 
             #[doc = "The motive family over points of the domain."]
-            pub trait Motive #generics #user_where {
+            pub trait Motive #generics : Dtt::Motive #user_where {
                 #[doc = "The motive's value at a point."]
                 type At<P: #has_elim>: Type;
             }
 
             #[doc = "The match arms record: the single data arm, at the interface witness."]
-            pub trait Matcher #generics #user_where {
+            pub trait Matcher #generics : Dtt::Matcher #user_where {
                 #[doc = "The matcher's motive."]
                 type Motive: #motive;
 
@@ -56,7 +56,7 @@ pub fn emit_elim_mod(c: &ElimConfig<'_>) -> TokenStream {
             }
 
             #[doc = "The eliminator: every point of the domain eliminates."]
-            pub trait HasElim #generics : Sized #user_where {
+            pub trait HasElim #generics : Dtt::HasElim + Sized #user_where {
                 #[doc = "The eliminator's output, checked at the motive's value on Self."]
                 type Elim<#elim_m_ident: #matcher>: TypeCheck<<#elim_m_ident::Motive as #motive>::At<Self>>;
             }

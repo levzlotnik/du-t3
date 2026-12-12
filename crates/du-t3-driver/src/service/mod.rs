@@ -632,6 +632,28 @@ fn char_to_byte(line: &str, index: usize) -> usize {
 
 /// Extract a DTT expression (a path plus a balanced angle-bracket argument
 /// list) that contains the 1-based `col` on `line`.
+/// Find the byte offset of the `>` matching the `<` at `open_byte`, skipping
+/// arrow tails (`->`, `=>`).
+fn matching_angle_str(s: &str, open_byte: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut depth = 0usize;
+    let mut i = open_byte;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'<' if !(i > 0 && matches!(bytes[i - 1], b'-' | b'=')) => depth += 1,
+            b'>' if !(i > 0 && matches!(bytes[i - 1], b'-' | b'=')) => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
 fn expression_in_line(line: &str, col: usize) -> Option<String> {
     let chars: Vec<char> = line.chars().collect();
     let cursor = col.saturating_sub(1).min(chars.len());
@@ -648,7 +670,7 @@ fn expression_in_line(line: &str, col: usize) -> Option<String> {
     }
     if end < chars.len() && chars[end] == '<' {
         let open_byte = char_to_byte(line, end);
-        let close_byte = crate::pretty::matching_angle_str(line, open_byte)?;
+        let close_byte = matching_angle_str(line, open_byte)?;
         end = line[..=close_byte].chars().count();
     }
     let expr: String = chars[start..end].iter().collect();

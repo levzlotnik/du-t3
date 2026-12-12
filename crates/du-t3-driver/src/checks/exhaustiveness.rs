@@ -16,7 +16,12 @@ use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
 use crate::program::{CtorDef, DomainRef, Program};
 
 /// Format a paste-ready arm skeleton for a missing `zenum` constructor.
-pub(crate) fn ctor_skeleton(tcx: TyCtxt<'_>, ctor: &CtorDef) -> String {
+pub(crate) fn ctor_skeleton<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    ctor: &CtorDef,
+) -> String {
+    let sized_did = tcx.lang_items().sized_trait();
     let bounds_owner = ctor.infer_impl.unwrap_or(ctor.def_id);
     let gens = tcx.generics_of(bounds_owner);
     if gens.own_params.is_empty() {
@@ -35,16 +40,16 @@ pub(crate) fn ctor_skeleton(tcx: TyCtxt<'_>, ctor: &CtorDef) -> String {
                 if let rustc_middle::ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() {
                     if let TyKind::Param(p) = tp.self_ty().kind() {
                         if p.index as usize == i {
-                            let tr_name = compat::clean_def_path(tcx, tp.def_id());
-                            if tr_name.ends_with("::Sized") || tr_name == "Sized" {
+                            if Some(tp.def_id()) == sized_did {
                                 continue;
                             }
+                            let tr_name = compat::clean_def_path(tcx, tp.def_id());
                             let args: Vec<String> = tp
                                 .trait_ref
                                 .args
                                 .types()
                                 .skip(1)
-                                .map(|t| compat::format_dtt_ty(tcx, t))
+                                .map(|t| compat::format_dtt_ty(tcx, prog, t))
                                 .collect();
                             if args.is_empty() {
                                 bounds.push(tr_name);
@@ -157,7 +162,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                     let missing_names: Vec<String> =
                         missing.iter().map(|c| format!("`{}`", c.name)).collect();
                     let skeletons: Vec<String> =
-                        missing.iter().map(|c| ctor_skeleton(tcx, c)).collect();
+                        missing.iter().map(|c| ctor_skeleton(tcx, prog, c)).collect();
                     let message = format!(
                         "[dtt] non-exhaustive match on `{dom_name}` in `{fn_name}`: missing {}",
                         missing_names.join(", ")
@@ -178,8 +183,11 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                     );
                 }
             }
-            DomainRef::Zstruct(_) => {
-                if !seen.contains(&Symbol::intern("Data")) {
+            DomainRef::Zstruct(s) => {
+                let has_data_arm = m.arms.iter().any(|arm| {
+                    matches!(arm.scrut_ty.kind(), TyKind::Adt(adt, _) if adt.did() == s.data)
+                });
+                if !has_data_arm {
                     let message = format!(
                         "[dtt] non-exhaustive match on `{dom_name}` in `{fn_name}`: missing `Data`"
                     );

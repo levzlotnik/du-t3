@@ -113,7 +113,7 @@ pub fn emit_pi(spec: &PiSigSpec, adapters: &TokenStream) -> TokenStream {
     let return_check_decl = if rc_extra.is_empty() {
         quote! {
             #[doc = "Strictly 0-generic definition-time return-type check trait."]
-            pub trait #return_check_id #life_generics : #input_ref + Dtt::Eval<__DttEvalOut: #ret_self> {}
+            pub trait #return_check_id #life_generics : Dtt::ReturnCheck + #input_ref + Dtt::Eval<__DttEvalOut: #ret_self> {}
         }
     } else {
         rc_extra.push(Oblig {
@@ -122,7 +122,7 @@ pub fn emit_pi(spec: &PiSigSpec, adapters: &TokenStream) -> TokenStream {
         let rc_where = where_ts(&dedup_obligs(rc_extra));
         quote! {
             #[doc = "Strictly 0-generic definition-time return-type check trait."]
-            pub trait #return_check_id #life_generics : #input_ref + Dtt::Eval #rc_where {}
+            pub trait #return_check_id #life_generics : Dtt::ReturnCheck + #input_ref + Dtt::Eval #rc_where {}
         }
     };
 
@@ -179,7 +179,7 @@ pub fn emit_pi(spec: &PiSigSpec, adapters: &TokenStream) -> TokenStream {
             use super::*;
 
             #[doc = "The attachment interface: maps term arguments to an attached `Expr` carrying `Input`."]
-            pub trait Interface #targ_generics {
+            pub trait Interface #targ_generics : Dtt::Interface {
                 #[doc = "The attached expression for this signature's term arguments."]
                 type Apply #term_generics : #input_eq_ref + TypeCheck<#apply_as_type_app> #apply_b4_where;
             }
@@ -216,13 +216,13 @@ pub fn emit_pi(spec: &PiSigSpec, adapters: &TokenStream) -> TokenStream {
             use super::*;
 
             #[doc = "The motive family over points of the signature."]
-            pub trait Motive #targ_generics {
+            pub trait Motive #targ_generics : Dtt::Motive {
                 #[doc = "The motive's value at a point."]
                 type At<P: #has_elim>: Type;
             }
 
             #[doc = "The match arms record: the single lambda arm, at the interface witness."]
-            pub trait Matcher #targ_generics {
+            pub trait Matcher #targ_generics : Dtt::Matcher {
                 #[doc = "The matcher's motive."]
                 type Motive: #motive;
 
@@ -231,7 +231,7 @@ pub fn emit_pi(spec: &PiSigSpec, adapters: &TokenStream) -> TokenStream {
             }
 
             #[doc = "The eliminator: every point of the signature eliminates."]
-            pub trait HasElim #targ_generics : Sized {
+            pub trait HasElim #targ_generics : Dtt::HasElim + Sized {
                 #[doc = "The eliminator's output, checked at the motive's value on Self."]
                 type Elim<__M: #matcher>: TypeCheck<<__M::Motive as #motive>::At<Self>>;
             }
@@ -248,7 +248,8 @@ pub fn emit_pi(spec: &PiSigSpec, adapters: &TokenStream) -> TokenStream {
     let as_trait_decl = quote_spanned! { span =>
         #[doc = "The point judgement: pure 0-method blanket over gate, checking judgement, eliminator, and evaluation."]
         pub trait AsTrait #targ_generics :
-            formation::Gate
+            Dtt::AsTrait
+            + formation::Gate
             + TypeCheck<#as_type>
             + #has_elim
             + Dtt::Eval
@@ -356,9 +357,9 @@ pub fn emit_pi(spec: &PiSigSpec, adapters: &TokenStream) -> TokenStream {
         })
         .collect();
     let can_call_super_clause = if can_call_supers.is_empty() {
-        TokenStream::new()
+        quote! { : Dtt::CanCall }
     } else {
-        quote! { : #(#can_call_supers)+* }
+        quote! { : Dtt::CanCall + #(#can_call_supers)+* }
     };
 
     let mut impl_cc_preds = spec.input_plain_preds.clone();

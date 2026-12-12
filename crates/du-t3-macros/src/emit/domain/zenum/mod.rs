@@ -162,7 +162,7 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream) -> TokenStream {
             use super::*;
 
             #[doc = "The motive family over points of the domain."]
-            pub trait Motive #generics {
+            pub trait Motive #generics : Dtt::Motive {
                 #(#idx_assoc_items)*
 
                 #[doc = "The motive's value at a point."]
@@ -170,14 +170,14 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream) -> TokenStream {
             }
 
             #[doc = "The match arms record — exhaustive iff all arms are present. Each arm carries the constructor's fields first, then its inductive hypotheses."]
-            pub trait Matcher #generics {
+            pub trait Matcher #generics : Dtt::Matcher {
                 #matcher_motive_assoc
 
                 #(#matcher_arms)*
             }
 
             #[doc = "The eliminator: every point of the domain eliminates."]
-            pub trait HasElim #generics : Sized {
+            pub trait HasElim #generics : Dtt::HasElim + Sized {
                 #(#idx_assoc_items)*
 
                 #[doc = "The eliminator's output, checked at the motive's value on Self."]
@@ -195,7 +195,7 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream) -> TokenStream {
 
     let as_trait_decl = quote::quote_spanned! { dom.span() =>
         #[doc = "The point judgement: gate, checking judgement, eliminator, and normal-form evaluation together."]
-        pub trait AsTrait #generics : formation::Gate + #has_elim + TypeCheck<#as_type_self> + Dtt::Eval {}
+        pub trait AsTrait #generics : Dtt::AsTrait + formation::Gate + #has_elim + TypeCheck<#as_type_self> + Dtt::Eval {}
     };
 
     let term = Ident::new("Term", Span::call_site());

@@ -34,7 +34,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
         };
         if !is_canonical {
             let dom_name = compat::clean_def_path(tcx, dom_id.def_id());
-            let self_str = compat::format_dtt_ty(tcx, imp.self_ty);
+            let self_str = compat::format_dtt_ty(tcx, prog, imp.self_ty);
             let message = format!(
                 "[dtt] rogue `InferType` impl for `{self_str}` targeting sealed DTT domain `{dom_name}`"
             );
@@ -65,7 +65,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
         };
         if !is_canonical {
             let dom_name = compat::clean_def_path(tcx, imp.dom_id.def_id());
-            let self_str = compat::format_dtt_ty(tcx, imp.self_ty);
+            let self_str = compat::format_dtt_ty(tcx, prog, imp.self_ty);
             let message = format!(
                 "[dtt] cannot implement sealed DTT domain `{dom_name}` externally for `{self_str}`"
             );

@@ -14,12 +14,16 @@ use crate::pretty;
 use crate::program::{Program, StructItemDef};
 
 /// Build a paste-ready skeleton for one missing `zstruct` item.
-fn item_skeleton<'tcx>(tcx: TyCtxt<'tcx>, item: &StructItemDef) -> String {
+fn item_skeleton<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, item: &StructItemDef) -> String {
     match item.kind {
         ty::AssocKind::Type { .. } => format!("type {} = ...;", item.name),
         ty::AssocKind::Const { .. } => {
             let ty = compat::type_of(tcx, item.def_id);
-            format!("const {}: {} = ...;", item.name, pretty::pretty_ty(tcx, ty))
+            format!(
+                "const {}: {} = ...;",
+                item.name,
+                pretty::pretty_ty(tcx, prog, ty)
+            )
         }
         ty::AssocKind::Fn { .. } => format!("fn {}() -> ... {{ ... }}", item.name),
     }
@@ -67,7 +71,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                 .items
                 .iter()
                 .filter(|item| !item.has_default && !provided.contains(&item.name))
-                .map(|item| item_skeleton(tcx, item))
+                .map(|item| item_skeleton(tcx, prog, item))
                 .collect::<Vec<_>>()
                 .join("\n");
             let mut err = tcx.dcx().struct_span_err(sl.span, message.clone());
