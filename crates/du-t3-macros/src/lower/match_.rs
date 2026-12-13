@@ -330,9 +330,15 @@ fn lower_match_core(
         }
         let ctor_app = app(ctor_ts, &ctor_args);
 
+        let arm_field_names: Vec<String> = typed.iter().map(|(n, _)| n.to_string()).collect();
+        let ambient_capture_names: Vec<String> = captures
+            .iter()
+            .map(|c| c.name.to_string())
+            .filter(|name| !arm_field_names.contains(name))
+            .collect();
         let matcher_fields: Vec<(Ident, TokenStream)> = typed
             .iter()
-            .map(|(n, b)| (n.clone(), arm_field_bound(b, st)))
+            .map(|(n, b)| (n.clone(), arm_field_bound(b, st, &ambient_capture_names)))
             .collect();
 
         let ih_names: Vec<Ident> = typed

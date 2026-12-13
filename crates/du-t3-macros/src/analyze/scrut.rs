@@ -66,6 +66,53 @@ pub fn scrut_has_elim_no_atbs(st: &ScrutType) -> TokenStream {
     app(quote! { #dom::HasElim }, &st.params)
 }
 
+/// Strip associated-type bindings (`Idx = Value`) whose `Value` mentions any
+/// identifier in `capture_names` from every `AsTrait<...>` occurrence in
+/// `bound`, preserving positional parameters, lifetimes, concrete/field-bound
+/// ATBs (such as `T = Nat::AsType` or `In = A::Out`), and `+` conjuncts.
+pub fn strip_capture_atbs(bound: &TokenStream, capture_names: &[String]) -> TokenStream {
+    use proc_macro2::Group;
+    if capture_names.is_empty() {
+        return bound.clone();
+    }
+    let toks: Vec<TokenTree> = bound.clone().into_iter().collect();
+    let mut out: Vec<TokenTree> = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        if matches!(&toks[i], TokenTree::Ident(id) if id == names::AS_TRAIT) {
+            if let Some(close) = crate::tokens::angle_end(&toks, i + 1) {
+                let inner: TokenStream = toks[i + 2..close - 1].to_vec().into_iter().collect();
+                let kept: Vec<TokenStream> = split_commas(&inner)
+                    .into_iter()
+                    .filter(|frag| match parse_scrut_atb(frag) {
+                        None => true,
+                        Some(atb) => !capture_names
+                            .iter()
+                            .any(|c| crate::analyze::token_occurs(c, &atb.value)),
+                    })
+                    .collect();
+                out.push(toks[i].clone());
+                if !kept.is_empty() {
+                    out.extend(quote! { <#(#kept),*> });
+                }
+                i = close;
+                continue;
+            }
+        }
+        match &toks[i] {
+            TokenTree::Group(g) => {
+                let inner = strip_capture_atbs(&g.stream(), capture_names);
+                let mut ng = Group::new(g.delimiter(), inner);
+                ng.set_span(g.span());
+                out.push(TokenTree::Group(ng));
+            }
+            t => out.push(t.clone()),
+        }
+        i += 1;
+    }
+    out.into_iter().collect()
+}
+
 /// Strip every associated-type binding (`Idx = ...` or `Idx: Bound = ...`) from
 /// every `AsTrait<...>` occurrence in `bound`, preserving positional parameters
 /// and lifetimes as well as any surrounding `+` conjuncts.
@@ -246,14 +293,6 @@ pub fn is_self_astrait(bound: &TokenStream, dom: &str) -> bool {
         && matches!(&toks[3], TokenTree::Ident(i) if i == names::AS_TRAIT)
 }
 
-/// Whether a bound contains an `AsTrait` segment.
-pub fn has_astrait(bound: &TokenStream) -> bool {
-    bound
-        .clone()
-        .into_iter()
-        .any(|t| matches!(t, TokenTree::Ident(i) if i == names::AS_TRAIT))
-}
-
 /// Whether a bound contains an `Interface` segment (record witness parameter).
 pub fn has_interface(bound: &TokenStream) -> bool {
     bound
@@ -328,21 +367,26 @@ pub fn astrait_conjunct(bound: &TokenStream) -> Option<TokenStream> {
 
 /// The bound an exhaustiveness witness restates for one arm field: the
 /// domain's `Matcher` GAT bound, with a legitimate narrowing mapped back to
-/// its checking form. An arm may narrow a field declared `TypeCheck<T>` to
-/// `Dom::AsTrait<...>` when the scrutinee specializes `T` to `Dom::AsType`
-/// (a positional parameter or an ATB-bound `Type` index); the witness maps
-/// such a field back to `TypeCheck<Dom::AsType<...>>`. A field bounded by
-/// another domain's `AsTrait` outright (`Fin::FZero<K: Nat::AsTrait>`) or an
-/// `Interface` witness is restated verbatim.
-pub fn arm_field_bound(bound: &TokenStream, scrut: &ScrutType) -> TokenStream {
-    if has_interface(bound) || is_recursive_arm_field(bound, scrut) {
+/// its checking form and ambient-capture index ATBs stripped (since `Matcher`
+/// GAT impl bounds must not reference enclosing captures absent from the
+/// domain's `Matcher` trait; the arm's `Input`/`Eval`/`ArmCheck` impls retain
+/// the user's full ATB-refined bound).
+pub fn arm_field_bound(
+    bound: &TokenStream,
+    scrut: &ScrutType,
+    capture_names: &[String],
+) -> TokenStream {
+    if has_interface(bound) {
         return bound.clone();
+    }
+    if is_recursive_arm_field(bound, scrut) {
+        return strip_capture_atbs(bound, capture_names);
     }
     if let Some(tc) = find_typecheck_arg(bound) {
         return quote! { TypeCheck<#tc> };
     }
-    if has_astrait(bound) {
-        let as_t = astrait_to_astype(bound);
+    if let Some(conj) = astrait_conjunct(bound) {
+        let as_t = astrait_to_astype(&conj);
         let narrows_scrutinee = scrut
             .params
             .iter()
@@ -354,6 +398,7 @@ pub fn arm_field_bound(bound: &TokenStream, scrut: &ScrutType) -> TokenStream {
         if narrows_scrutinee {
             return quote! { TypeCheck<#as_t> };
         }
+        return strip_capture_atbs(bound, capture_names);
     }
     bound.clone()
 }

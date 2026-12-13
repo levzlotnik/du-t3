@@ -19,6 +19,7 @@
 mod attachments;
 pub mod common;
 mod core;
+pub mod cross_crate_gadt_atb;
 pub mod gat_and_stateful_zenum;
 mod indexed;
 mod lifetimes;
