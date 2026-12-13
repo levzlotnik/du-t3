@@ -170,7 +170,12 @@ pub(crate) fn emit_carrier(spec: &CarrierSpec) -> TokenStream {
         .items
         .iter()
         .map(|i| match i {
-            LitItem::Type { name, rhs } => quote_spanned! { name.span() => type #name = #rhs; },
+            LitItem::Type {
+                name,
+                generics,
+                rhs,
+                where_clause,
+            } => quote_spanned! { name.span() => type #name #generics = #rhs #where_clause; },
             LitItem::Const { name, ty, rhs } => {
                 quote_spanned! { name.span() => const #name: #ty = #rhs; }
             }

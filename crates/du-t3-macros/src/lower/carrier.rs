@@ -187,7 +187,12 @@ pub(crate) fn lower_struct_lit(
     let mut items: Vec<LitItem> = Vec::new();
     for item in &sl.items {
         match item {
-            LitItem::Type { name, rhs } => {
+            LitItem::Type {
+                name,
+                generics,
+                rhs,
+                where_clause,
+            } => {
                 let lowered =
                     rewrite_inline_struct_lits(rhs, &cap_lifetimes, ambient, &mut struct_ctx)?;
                 let rhs = rewrite_holes(&lowered.expr, &cap_lifetimes, ambient, &mut struct_ctx)?;
@@ -196,7 +201,9 @@ pub(crate) fn lower_struct_lit(
                 rhs_obligs.extend(collect_calls(&rhs, ambient));
                 items.push(LitItem::Type {
                     name: name.clone(),
+                    generics: generics.clone(),
                     rhs,
+                    where_clause: where_clause.clone(),
                 });
             }
             LitItem::Const { name, ty, rhs } => {

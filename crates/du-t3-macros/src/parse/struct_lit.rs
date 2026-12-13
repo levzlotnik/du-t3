@@ -3,6 +3,7 @@
 //! literals recognized inside expressions.
 
 use proc_macro2::{Ident, TokenStream};
+use quote::quote;
 
 use crate::convention::names;
 use crate::diagnostics::Error;
@@ -71,10 +72,34 @@ pub fn parse_lit_items(inner: TokenStream) -> Result<Vec<LitItem>, Error> {
         }
         if c.eat_ident("type") {
             let name = c.expect_next_ident("expected field name")?;
+            let generics = if c.peek_punct('<') {
+                let sp = c.span();
+                let inner = c
+                    .take_angle()
+                    .ok_or_else(|| Error::new(sp, "unbalanced `<...>` in struct literal type"))?;
+                quote! { <#inner> }
+            } else {
+                TokenStream::new()
+            };
+            let mut where_clause = if c.eat_ident("where") {
+                let preds = c.take_until_punct('=');
+                quote! { where #preds }
+            } else {
+                TokenStream::new()
+            };
             c.expect_punct('=', "after field name")?;
-            let rhs = c.take_until_punct(';');
+            let rhs = c.take_until_any(Some("where"), &[';']);
+            if where_clause.is_empty() && c.eat_ident("where") {
+                let preds = c.take_until_punct(';');
+                where_clause = quote! { where #preds };
+            }
             c.expect_punct(';', "after field value")?;
-            items.push(LitItem::Type { name, rhs });
+            items.push(LitItem::Type {
+                name,
+                generics,
+                rhs,
+                where_clause,
+            });
         } else if c.eat_ident("const") {
             let name = c.expect_next_ident("expected const name")?;
             c.expect_punct(':', "after const name")?;

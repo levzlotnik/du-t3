@@ -106,12 +106,16 @@ pub struct StructLit {
 /// One item inside a struct literal.
 #[derive(Clone)]
 pub enum LitItem {
-    /// A type field assignment: `type Name = Rhs;`.
+    /// A type field assignment: `type Name [<Generics...>] = Rhs [where ...];`.
     Type {
         /// The field name.
         name: Ident,
+        /// Optional GAT generic parameter list `<...>` (including outer `< >`).
+        generics: TokenStream,
         /// The field value tokens.
         rhs: TokenStream,
+        /// Optional `where ...` clause (including `where` keyword).
+        where_clause: TokenStream,
     },
     /// A constant assignment: `const Name: Ty = Rhs;`.
     Const {

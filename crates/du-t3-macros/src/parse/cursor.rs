@@ -173,6 +173,19 @@ impl Cur {
         out.into_iter().collect()
     }
 
+    /// Whether the current position starts a `->` or `=>` arrow whose `>` must
+    /// not close an angle-bracket group.
+    fn peek_arrow(&self) -> bool {
+        matches!(
+            self.peek(),
+            Some(TokenTree::Punct(p))
+                if (p.as_char() == '-' || p.as_char() == '=') && p.spacing() == Spacing::Joint
+        ) && matches!(
+            self.toks.get(self.pos + 1),
+            Some(TokenTree::Punct(q)) if q.as_char() == '>'
+        )
+    }
+
     /// Collect tokens until a top-level token satisfying `stop` (not
     /// consumed), tracking angle-bracket depth so nested `<...>` tokens never
     /// stop the scan.
@@ -180,6 +193,12 @@ impl Cur {
         let mut out = Vec::new();
         let mut depth: usize = 0;
         loop {
+            if depth > 0 && self.peek_arrow() {
+                out.push(self.toks[self.pos].clone());
+                out.push(self.toks[self.pos + 1].clone());
+                self.pos += 2;
+                continue;
+            }
             match self.peek() {
                 None => break,
                 Some(TokenTree::Punct(p)) if p.as_char() == '<' => {
@@ -215,6 +234,16 @@ impl Cur {
         self.take_until(|t| match t {
             TokenTree::Ident(i) => i == kw,
             TokenTree::Punct(p) => p.as_char() == c,
+            _ => false,
+        })
+    }
+
+    /// Collect tokens until top-level identifier `kw` (if `Some`) or any
+    /// punctuation in `puncts` (none consumed), tracking angle-bracket depth.
+    pub fn take_until_any(&mut self, kw: Option<&str>, puncts: &[char]) -> TokenStream {
+        self.take_until(|t| match t {
+            TokenTree::Ident(i) => kw.is_some_and(|k| i == k),
+            TokenTree::Punct(p) => puncts.contains(&p.as_char()),
             _ => false,
         })
     }
@@ -261,6 +290,12 @@ impl Cur {
         let mut out = Vec::new();
         let mut depth = 1usize;
         loop {
+            if self.peek_arrow() {
+                out.push(self.toks[self.pos].clone());
+                out.push(self.toks[self.pos + 1].clone());
+                self.pos += 2;
+                continue;
+            }
             match self.peek() {
                 None => return None,
                 Some(TokenTree::Punct(p)) if p.as_char() == '<' => {

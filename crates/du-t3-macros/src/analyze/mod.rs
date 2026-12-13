@@ -37,5 +37,5 @@ pub use scrut::{
 };
 pub use telescope::{
     Receiver, fn_forward, fn_generic_params, fn_has_generics, fn_mentions_self, is_type_bound,
-    partition_telescope, receiver_of, split_pat_args,
+    partition_telescope, receiver_of, split_generic_params, split_pat_args,
 };

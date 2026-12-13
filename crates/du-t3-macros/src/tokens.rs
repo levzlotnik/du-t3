@@ -86,28 +86,51 @@ pub fn same_tokens(a: &TokenStream, b: &TokenStream) -> bool {
     }
 }
 
+/// Whether `toks[i..=i+1]` forms an arrow (`->` or `=>`) whose `>` must not be
+/// mistaken for a closing angle bracket.
+fn is_arrow_at(toks: &[TokenTree], i: usize) -> bool {
+    matches!(
+        toks.get(i),
+        Some(TokenTree::Punct(p))
+            if (p.as_char() == '-' || p.as_char() == '=') && p.spacing() == Spacing::Joint
+    ) && matches!(
+        toks.get(i + 1),
+        Some(TokenTree::Punct(q)) if q.as_char() == '>'
+    )
+}
+
 /// Split a token stream at its top-level occurrences of `sep` (angle-bracket
-/// depth aware). Empty fragments are dropped, so a trailing separator leaves
-/// no empty tail.
+/// depth aware, skipping `->` and `=>` arrows). Empty fragments are dropped, so
+/// a trailing separator leaves no empty tail.
 pub fn split_top_level(ts: &TokenStream, sep: char) -> Vec<TokenStream> {
+    let toks: Vec<TokenTree> = ts.clone().into_iter().collect();
     let mut parts = Vec::new();
     let mut cur: Vec<TokenTree> = Vec::new();
     let mut depth = 0usize;
-    for t in ts.clone() {
-        match &t {
+    let mut i = 0usize;
+    while i < toks.len() {
+        if is_arrow_at(&toks, i) {
+            cur.push(toks[i].clone());
+            cur.push(toks[i + 1].clone());
+            i += 2;
+            continue;
+        }
+        let t = &toks[i];
+        match t {
             TokenTree::Punct(p) if p.as_char() == '<' => {
                 depth += 1;
-                cur.push(t);
+                cur.push(t.clone());
             }
             TokenTree::Punct(p) if p.as_char() == '>' && depth > 0 => {
                 depth -= 1;
-                cur.push(t);
+                cur.push(t.clone());
             }
             TokenTree::Punct(p) if p.as_char() == sep && depth == 0 => {
                 parts.push(std::mem::take(&mut cur));
             }
-            _ => cur.push(t),
+            _ => cur.push(t.clone()),
         }
+        i += 1;
     }
     if !cur.is_empty() {
         parts.push(cur);
@@ -155,6 +178,10 @@ pub fn angle_end(toks: &[TokenTree], open: usize) -> Option<usize> {
     let mut depth = 1usize;
     let mut j = open + 1;
     while j < toks.len() && depth > 0 {
+        if is_arrow_at(toks, j) {
+            j += 2;
+            continue;
+        }
         match &toks[j] {
             TokenTree::Punct(p) if p.as_char() == '<' => depth += 1,
             TokenTree::Punct(p) if p.as_char() == '>' => depth -= 1,

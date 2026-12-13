@@ -462,3 +462,86 @@ pub fn checks() {
         "unexpected diagnostics under du-t3-driver:\n{stderr}"
     );
 }
+
+/// Verbatim `zstruct` `type` items (unbounded types, GATs, default consts),
+/// stateful `zenum` constructors (`Ctor<...> { field: Ty }` + `pub fn new`),
+/// and `zfn` arms returning external `Schema::Data<Special<...>>` compile
+/// cleanly under `du-t3-driver` with zero warnings and zero `[dtt]` errors.
+#[test]
+fn gat_zstruct_and_stateful_zenum_under_driver() {
+    let env = Env::new();
+    let passing = r#"
+du_t3::setup!();
+use du_t3::std::TNat;
+
+du_t3::program! {
+    /// Unbounded GAT `zstruct` with generic `fmap`.
+    zstruct GeneralFunctor {
+        type Obj<X>;
+        fn fmap<X, Y, F: Fn(&X) -> Y>(fx: Self::Obj<X>, f: F) -> Self::Obj<Y>;
+    }
+
+    /// Stateful `zenum` constructor mixed with a ZST constructor.
+    zenum Kind {
+        Empty,
+        Value<N: TNat::AsTrait> { raw: usize },
+    }
+
+    /// Record with an unbounded `type Payload;` and default const.
+    zstruct Schema {
+        type Payload;
+        const VERSION: u32 = 1;
+        fn tag() -> &'static str;
+    }
+}
+
+pub struct Special<N: TNat::AsTrait>(core::marker::PhantomData<N>);
+impl<N: TNat::AsTrait> Schema::Interface for Special<N> {
+    type Payload = [u8; 2];
+    fn tag() -> &'static str { "special" }
+}
+
+du_t3::program! {
+    /// Inline GAT struct literal.
+    zfn OptFunctor<U: Unit::AsTrait>: GeneralFunctor::AsTrait {
+        GeneralFunctor::AsTrait {
+            type Obj<X> = Option<X>;
+            fn fmap<X, Y, F: Fn(&X) -> Y>(fx: Option<X>, f: F) -> Option<Y> {
+                fx.as_ref().map(f)
+            }
+        }
+    }
+
+    /// Mixes inline `Schema::AsTrait { ... }` with external `Schema::Data<Special<N>>`.
+    zfn KindToSchema<K: Kind::AsTrait>: Schema::AsTrait {
+        use Kind::intro::*;
+        match K {
+            Empty => Schema::AsTrait {
+                type Payload = ();
+                fn tag() -> &'static str { "empty" }
+            },
+            Value<N: TNat::AsTrait> => Schema::Data<Special<N>>,
+        }
+    }
+}
+
+pub fn exercise() -> usize {
+    use GeneralFunctor::AsTrait as _;
+    use Schema::AsTrait as _;
+    let v = Kind::Value::<TNat::lit!(3)>::new(7);
+    let mapped = <OptFunctor::Call<Unit::Tt>>::fmap(Some(v.raw), |x| x + 1);
+    let _ = <KindToSchema::Call<Kind::Value<TNat::lit!(3)>>>::tag();
+    mapped.unwrap_or(0)
+}
+"#;
+    let out = env.compile_inline("gat_stateful_passing", passing, true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "GAT zstruct and stateful zenum should compile cleanly under du-t3-driver:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("warning") && !stderr.contains("[dtt]"),
+        "unexpected diagnostics under du-t3-driver:\n{stderr}"
+    );
+}

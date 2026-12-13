@@ -410,7 +410,9 @@ fn check_struct_lits<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagS
         let env = compat::param_env(tcx, impl_did);
 
         for item in &zs.items {
-            if !matches!(item.kind, ty::AssocKind::Type { .. }) {
+            if !matches!(item.kind, ty::AssocKind::Type { .. })
+                || !tcx.generics_of(item.def_id).own_params.is_empty()
+            {
                 continue;
             }
             let Some((_, rhs_ty, rhs_span)) =

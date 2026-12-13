@@ -10,7 +10,7 @@ mod zfn;
 
 pub use attach::{Attach, TermCellBinding, TypeCellBinding};
 pub use attached::{ImplBlock, ImplItem, MacroDef, RustItem};
-pub use domain::{Ctor, DeclZfn, StructItem, Zenum, Zstruct};
+pub use domain::{Ctor, CtorField, DeclZfn, StructItem, Zenum, Zstruct};
 pub use params::{Arg, LifetimeParam, Param, Telescope};
 pub use zfn::{Arm, Body, Let, LitItem, Match, StructLit, Zfn};
 

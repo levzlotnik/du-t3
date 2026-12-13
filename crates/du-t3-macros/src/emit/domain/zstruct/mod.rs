@@ -126,12 +126,66 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
     let proj_decl = decls_with_lifetimes(lifetimes, &proj_generics);
     let mut projections: Vec<TokenStream> = Vec::new();
     for i in &s.items {
-        if let StructItem::Type { name, .. } = i {
+        if let StructItem::Type {
+            name,
+            generics: gat_generics,
+            generic_args: gat_args,
+            where_clause: gat_where,
+            ..
+        } = i
+        {
             let proj_doc = format!("The {name} projection.");
-            projections.push(quote! {
-                #[doc = #proj_doc]
-                pub type #name<#proj_decl> #user_where = <#d_ident as #as_trait>::#name;
-            });
+            if gat_args.is_empty() && gat_where.is_empty() {
+                projections.push(quote! {
+                    #[doc = #proj_doc]
+                    pub type #name<#proj_decl> #user_where = <#d_ident as #as_trait>::#name;
+                });
+            } else {
+                let (gat_lives, gat_others) = crate::analyze::split_generic_params(gat_generics);
+                let dom_lives: Vec<TokenStream> = lifetimes
+                    .iter()
+                    .map(|l| {
+                        let lt = &l.name;
+                        match &l.bound {
+                            None => quote! { #lt },
+                            Some(b) => quote! { #lt: #b },
+                        }
+                    })
+                    .collect();
+                let dom_tys: Vec<TokenStream> = proj_generics
+                    .iter()
+                    .map(|(n, b)| quote! { #n: #b })
+                    .collect();
+                let d_ts = quote! { #d_ident };
+                let self_map = [("Self".to_string(), d_ts)];
+                let gat_others: Vec<TokenStream> = gat_others
+                    .into_iter()
+                    .map(|p| crate::analyze::subst_idents(&p, &self_map))
+                    .collect();
+                let mut all_params: Vec<TokenStream> = Vec::new();
+                all_params.extend(dom_lives);
+                all_params.extend(gat_lives);
+                all_params.extend(dom_tys);
+                all_params.extend(gat_others);
+                let gat_arg_angle = if gat_args.is_empty() {
+                    TokenStream::new()
+                } else {
+                    quote! { <#(#gat_args),*> }
+                };
+                let gat_where_rw = crate::analyze::subst_idents(gat_where, &self_map);
+                let merged_where = if gat_where_rw.is_empty() {
+                    user_where.clone()
+                } else if user_where.is_empty() {
+                    gat_where_rw
+                } else {
+                    let gat_preds: TokenStream = gat_where_rw.into_iter().skip(1).collect();
+                    quote! { #user_where, #gat_preds }
+                };
+                projections.push(quote! {
+                    #[doc = #proj_doc]
+                    pub type #name<#(#all_params),*> #merged_where = <#d_ident as #as_trait>::#name #gat_arg_angle;
+                });
+            }
         }
     }
 

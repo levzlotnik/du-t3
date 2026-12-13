@@ -19,13 +19,53 @@ pub fn emit_intro_ctor(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
     names.extend(view.generics.iter().map(|(n, _)| quote! { #n }));
     let applied = app(quote! { #cname }, &names);
     let head = impl_head(&decl);
-    let field = if names.is_empty() {
-        TokenStream::new()
+    let ctor_doc = format!("The {cname} constructor.");
+    let struct_def = if c.runtime_fields.is_empty() {
+        let field = if names.is_empty() {
+            TokenStream::new()
+        } else {
+            let mut phantoms: Vec<TokenStream> = life_phantoms(&z.lifetimes);
+            phantoms.extend(view.generics.iter().map(|(n, _)| quote! { #n }));
+            let tuple = phantom_tuple(&phantoms);
+            quote! { (::core::marker::PhantomData<fn() -> #tuple>) }
+        };
+        quote_spanned! { cname.span() =>
+            #[doc = #ctor_doc]
+            pub struct #applied #field;
+        }
     } else {
-        let mut phantoms: Vec<TokenStream> = life_phantoms(&z.lifetimes);
-        phantoms.extend(view.generics.iter().map(|(n, _)| quote! { #n }));
-        let tuple = phantom_tuple(&phantoms);
-        quote! { (::core::marker::PhantomData<fn() -> #tuple>) }
+        let struct_generics = crate::emit::render::angle(&decl);
+        let fnames: Vec<&Ident> = c.runtime_fields.iter().map(|f| &f.name).collect();
+        let ftys: Vec<&TokenStream> = c.runtime_fields.iter().map(|f| &f.ty).collect();
+        let (phantom_decl, phantom_init) = if names.is_empty() {
+            (TokenStream::new(), TokenStream::new())
+        } else {
+            let mut phantoms: Vec<TokenStream> = life_phantoms(&z.lifetimes);
+            phantoms.extend(view.generics.iter().map(|(n, _)| quote! { #n }));
+            let tuple = phantom_tuple(&phantoms);
+            (
+                quote! { _dtt_phantom: ::core::marker::PhantomData<fn() -> #tuple>, },
+                quote! { _dtt_phantom: ::core::marker::PhantomData, },
+            )
+        };
+        let new_doc = format!("Construct a stateful `{cname}` value.");
+        quote_spanned! { cname.span() =>
+            #[doc = #ctor_doc]
+            pub struct #cname #struct_generics {
+                #(pub #fnames: #ftys,)*
+                #phantom_decl
+            }
+
+            #head #applied {
+                #[doc = #new_doc]
+                pub fn new(#(#fnames: #ftys),*) -> Self {
+                    Self {
+                        #(#fnames,)*
+                        #phantom_init
+                    }
+                }
+            }
+        }
     };
     let infer_args: Vec<TokenStream> = view
         .ret_coords
@@ -38,13 +78,11 @@ pub fn emit_intro_ctor(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
         )
         .collect();
     let infer_target = app(quote! { AsType }, &infer_args);
-    let ctor_doc = format!("The {cname} constructor.");
     let sealed_doc = format!("The {cname} constructor is sealed.");
     let gate_doc = format!("The {cname} constructor passes the gate.");
     let infer_doc = format!("The {cname} constructor infers the {dom} type.");
     quote_spanned! { cname.span() =>
-        #[doc = #ctor_doc]
-        pub struct #applied #field;
+        #struct_def
 
         #[doc = #sealed_doc]
         #head seal::Sealed for #applied {}

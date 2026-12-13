@@ -21,6 +21,15 @@ pub struct Zenum {
     pub ctors: Vec<Ctor>,
 }
 
+/// A runtime named field on a stateful `zenum` constructor: `name: Ty`.
+#[derive(Clone)]
+pub struct CtorField {
+    /// The field name (emitted as `pub`).
+    pub name: Ident,
+    /// The field type.
+    pub ty: TokenStream,
+}
+
 /// A constructor of a `zenum`.
 #[derive(Clone)]
 pub struct Ctor {
@@ -28,6 +37,8 @@ pub struct Ctor {
     pub name: Ident,
     /// The constructor arguments, in declaration order.
     pub args: Vec<Arg>,
+    /// Optional runtime named fields (`{ x: X, ... }`); empty for ZST constructors.
+    pub runtime_fields: Vec<CtorField>,
     /// Optional explicit result type after `=>`.
     pub ret: Option<TokenStream>,
 }
@@ -47,23 +58,34 @@ pub struct Zstruct {
     pub items: Vec<StructItem>,
 }
 
-/// One item of a `zstruct` declaration: a type field, a constant, or a
-/// runtime function.
+/// One item of a `zstruct` declaration: a type field (optionally generic /
+/// unbounded / with `where` or default), a constant, or a runtime function.
 #[derive(Clone)]
 pub enum StructItem {
-    /// A type field: `type Name: Bound;`.
+    /// A type field or GAT:
+    /// `type Name [<Generics...>] [: Bound] [where Preds...] [= Default];`.
     Type {
         /// The field name.
         name: Ident,
-        /// The field bound.
+        /// Optional generic parameter list `<...>` (including outer `< >`).
+        generics: TokenStream,
+        /// Forwarding generic argument names (`'a, X, Y`) extracted from `generics`.
+        generic_args: Vec<TokenStream>,
+        /// Optional field bound after `:` (empty when omitted).
         bound: TokenStream,
+        /// Optional trailing `where ...` clause (including `where` keyword).
+        where_clause: TokenStream,
+        /// Optional default type after `=` (empty when omitted).
+        default_ty: TokenStream,
     },
-    /// A constant item: `const Name: Ty;`.
+    /// A constant item: `const Name: Ty [= Default];`.
     Const {
         /// The constant name.
         name: Ident,
         /// The constant type.
         ty: TokenStream,
+        /// Optional default constant expression after `=`.
+        default_val: Option<TokenStream>,
     },
     /// A runtime function item: `fn Name(sig);` or `fn Name(sig) { body }`.
     Fn {

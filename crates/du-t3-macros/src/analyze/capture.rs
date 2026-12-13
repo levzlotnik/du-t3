@@ -156,7 +156,12 @@ pub fn scan_struct_lit(sl: &StructLit) -> TokenStream {
     }
     for item in &sl.items {
         match item {
-            LitItem::Type { name, rhs } => ts.extend(quote! { type #name = #rhs; }),
+            LitItem::Type {
+                name,
+                generics,
+                rhs,
+                where_clause,
+            } => ts.extend(quote! { type #name #generics = #rhs #where_clause; }),
             LitItem::Const { name, ty, rhs } => ts.extend(quote! { const #name: #ty = #rhs; }),
             LitItem::Fn { name, sig, body } => ts.extend(quote! { fn #name #sig { #body } }),
         }

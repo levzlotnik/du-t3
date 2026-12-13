@@ -103,7 +103,13 @@ pub fn receiver_of(toks: &[TokenTree]) -> Option<Receiver> {
 /// `zstruct` runtime `fn` signature, for forwarding through `self.0.name(...)`
 /// or `I::name(...)`.
 pub fn fn_forward(sig: &TokenStream) -> Result<(Receiver, Vec<TokenStream>), String> {
-    for t in sig.clone() {
+    let sig_toks: Vec<TokenTree> = sig.clone().into_iter().collect();
+    let start = if fn_has_generics(sig) {
+        angle_end(&sig_toks, 0).unwrap_or(0)
+    } else {
+        0
+    };
+    for t in &sig_toks[start..] {
         if let TokenTree::Group(g) = t {
             if g.delimiter() == Delimiter::Parenthesis {
                 let mut receiver = Receiver::None;
@@ -183,9 +189,40 @@ pub fn fn_generic_params(sig: &TokenStream) -> Vec<TokenStream> {
                 return Some(ts);
             }
             match ft.first() {
+                Some(TokenTree::Ident(id)) if id == "const" => {
+                    let TokenTree::Ident(name) = ft.get(1)? else {
+                        return None;
+                    };
+                    Some(quote! { #name })
+                }
                 Some(TokenTree::Ident(id)) => Some(quote! { #id }),
                 _ => None,
             }
         })
         .collect()
+}
+
+/// Split a `<...>` generic parameter list into `(lifetimes, non_lifetimes)`,
+/// preserving each parameter's full declaration tokens for emission on a
+/// top-level projection alias.
+pub fn split_generic_params(generics: &TokenStream) -> (Vec<TokenStream>, Vec<TokenStream>) {
+    if !fn_has_generics(generics) {
+        return (Vec::new(), Vec::new());
+    }
+    let toks: Vec<TokenTree> = generics.clone().into_iter().collect();
+    let Some(end) = angle_end(&toks, 0) else {
+        return (Vec::new(), Vec::new());
+    };
+    let inner: TokenStream = toks[1..end - 1].iter().cloned().collect();
+    let mut lifetimes = Vec::new();
+    let mut others = Vec::new();
+    for frag in split_commas(&inner) {
+        let mut iter = frag.clone().into_iter();
+        if matches!(iter.next(), Some(TokenTree::Punct(p)) if p.as_char() == '\'') {
+            lifetimes.push(frag);
+        } else if !frag.is_empty() {
+            others.push(frag);
+        }
+    }
+    (lifetimes, others)
 }

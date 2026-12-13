@@ -214,7 +214,9 @@ pub(super) fn resolve_site<'tcx>(
             let impl_did = impl_local.to_def_id();
 
             for item in &zs.items {
-                if !matches!(item.kind, ty::AssocKind::Type { .. }) {
+                if !matches!(item.kind, ty::AssocKind::Type { .. })
+                    || !tcx.generics_of(item.def_id).own_params.is_empty()
+                {
                     continue;
                 }
                 if let Some((_, rhs_ty, _)) =

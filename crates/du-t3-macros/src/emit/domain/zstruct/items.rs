@@ -15,10 +15,16 @@ use crate::tokens::split_commas;
 /// (`patterns_in_fns_without_body`). Reference receivers (`&mut self`) and all
 /// type tokens are unchanged.
 pub fn decl_sig(sig: &TokenStream) -> TokenStream {
+    let sig_toks: Vec<TokenTree> = sig.clone().into_iter().collect();
+    let skip_end = if crate::analyze::fn_has_generics(sig) {
+        crate::tokens::angle_end(&sig_toks, 0).unwrap_or(0)
+    } else {
+        0
+    };
     let mut out = TokenStream::new();
     let mut rewritten = false;
-    for t in sig.clone() {
-        if !rewritten {
+    for (idx, t) in sig_toks.into_iter().enumerate() {
+        if !rewritten && idx >= skip_end {
             if let TokenTree::Group(g) = &t {
                 if g.delimiter() == Delimiter::Parenthesis {
                     let mut frags: Vec<TokenStream> = Vec::new();
@@ -73,11 +79,38 @@ fn sized_suffix(receiver: Receiver) -> TokenStream {
 }
 
 /// Render one record item for the `Interface` trait: a `fn` with a default
-/// body keeps it, so an impl may inherit it.
+/// body (or a `type` / `const` with a default) keeps it, so an impl may inherit
+/// it.
 pub fn struct_item_iface(i: &StructItem) -> TokenStream {
     match i {
-        StructItem::Type { name, bound } => quote_spanned! { name.span() => type #name: #bound; },
-        StructItem::Const { name, ty } => quote_spanned! { name.span() => const #name: #ty; },
+        StructItem::Type {
+            name,
+            generics,
+            bound,
+            where_clause,
+            default_ty,
+            ..
+        } => {
+            let colon_bound = if bound.is_empty() {
+                TokenStream::new()
+            } else {
+                quote! { : #bound }
+            };
+            let eq_default = if default_ty.is_empty() {
+                TokenStream::new()
+            } else {
+                quote! { = #default_ty }
+            };
+            quote_spanned! { name.span() => type #name #generics #colon_bound #eq_default #where_clause; }
+        }
+        StructItem::Const {
+            name,
+            ty,
+            default_val,
+        } => match default_val {
+            Some(val) => quote_spanned! { name.span() => const #name: #ty = #val; },
+            None => quote_spanned! { name.span() => const #name: #ty; },
+        },
         StructItem::Fn {
             name,
             sig,
@@ -105,11 +138,24 @@ pub fn struct_item_iface(i: &StructItem) -> TokenStream {
 }
 
 /// Render one record item's declaration on `AsTrait` (always `;`-terminated: a
-/// default body lives on `Interface` only).
+/// default lives on `Interface` only).
 pub fn struct_item_decl(i: &StructItem) -> TokenStream {
     match i {
-        StructItem::Type { name, bound } => quote_spanned! { name.span() => type #name: #bound; },
-        StructItem::Const { name, ty } => quote_spanned! { name.span() => const #name: #ty; },
+        StructItem::Type {
+            name,
+            generics,
+            bound,
+            where_clause,
+            ..
+        } => {
+            let colon_bound = if bound.is_empty() {
+                TokenStream::new()
+            } else {
+                quote! { : #bound }
+            };
+            quote_spanned! { name.span() => type #name #generics #colon_bound #where_clause; }
+        }
+        StructItem::Const { name, ty, .. } => quote_spanned! { name.span() => const #name: #ty; },
         StructItem::Fn { name, sig, .. } => {
             let receiver = fn_forward(sig).map(|(r, _)| r).unwrap_or(Receiver::None);
             let decl = decl_sig(sig);
@@ -139,8 +185,23 @@ fn forward_call(
 /// `self.0`.
 pub fn struct_item_forward(i: &StructItem) -> Result<TokenStream, (Span, String)> {
     match i {
-        StructItem::Type { name, .. } => Ok(quote_spanned! { name.span() => type #name = I::#name; }),
-        StructItem::Const { name, ty } => {
+        StructItem::Type {
+            name,
+            generics,
+            generic_args,
+            where_clause,
+            ..
+        } => {
+            let arg_angle = if generic_args.is_empty() {
+                TokenStream::new()
+            } else {
+                quote! { <#(#generic_args),*> }
+            };
+            Ok(quote_spanned! {
+                name.span() => type #name #generics = I::#name #arg_angle #where_clause;
+            })
+        }
+        StructItem::Const { name, ty, .. } => {
             Ok(quote_spanned! { name.span() => const #name: #ty = I::#name; })
         }
         StructItem::Fn { name, sig, .. } => {
