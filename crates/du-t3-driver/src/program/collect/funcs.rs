@@ -306,7 +306,7 @@ impl<'tcx> DriverCollect<'tcx> for HoleInfo<'tcx> {
                     name: h.name,
                     owner_fn,
                     enclosing: (*h.enclosing).clone(),
-                    span: tcx.def_span(h.def_id),
+                    span: compat::hole_surface_span(tcx, tcx.def_span(h.def_id)),
                     is_local: h.def_id.is_local(),
                     site: None,
                     context: Vec::new(),

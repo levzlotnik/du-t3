@@ -122,6 +122,11 @@ pub(crate) struct AnalysisOutput {
     pub(crate) diagnostics: Vec<DttDiagnostic>,
     /// Whether the crate passed every check.
     pub(crate) ok: bool,
+    /// Whether `rustc`'s diagnostic context recorded any error during expansion
+    /// or type checking (including unclassified syntax/resolution errors).
+    pub(crate) has_rustc_errors: bool,
+    /// Plain captured diagnostic text emitted during the pass.
+    pub(crate) captured_errors: Vec<String>,
     /// Domain arm suggestions.
     pub(crate) domains: Vec<DomainArms>,
     /// Function goal entries.
@@ -392,7 +397,9 @@ pub(crate) fn analyze_crate(
         .diagnostics
         .iter()
         .any(|diag| diag.severity == Severity::Error);
-    result.ok = success && !has_error;
+    result.has_rustc_errors = result.has_rustc_errors || (!success && !has_error);
+    result.captured_errors = captured;
+    result.ok = result.ok && success && !has_error && !result.has_rustc_errors;
     Ok(result)
 }
 
@@ -673,6 +680,8 @@ fn analyze<'tcx>(tcx: TyCtxt<'tcx>, sink: &DiagSink) -> AnalysisOutput {
             },
             diagnostics: sink.snapshot(),
             ok: tcx.dcx().has_errors().is_none(),
+            has_rustc_errors: tcx.dcx().has_errors().is_some(),
+            captured_errors: Vec::new(),
             domains: Vec::new(),
             goals: Vec::new(),
             hovers: Vec::new(),
@@ -692,14 +701,19 @@ fn analyze<'tcx>(tcx: TyCtxt<'tcx>, sink: &DiagSink) -> AnalysisOutput {
     let mut hovers = build_definition_hovers(tcx, &prog, &hole_infos);
     let inlay_hints = build_inlay_hints(tcx, &prog, &mut hovers);
     let diagnostics = sink.snapshot();
-    let ok = tcx.dcx().has_errors().is_none()
-        && !diagnostics
-            .iter()
-            .any(|diag| diag.severity == Severity::Error);
+    let dtt_error_count = diagnostics
+        .iter()
+        .filter(|diag| diag.severity == Severity::Error)
+        .count();
+    let rustc_err_count = tcx.dcx().err_count();
+    let has_rustc_errors = rustc_err_count > dtt_error_count;
+    let ok = rustc_err_count == 0 && dtt_error_count == 0;
     AnalysisOutput {
         summary,
         diagnostics,
         ok,
+        has_rustc_errors,
+        captured_errors: Vec::new(),
         domains,
         goals,
         hovers,

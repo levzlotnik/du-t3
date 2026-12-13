@@ -315,7 +315,7 @@ impl WorkspaceService {
         speculative_overlays.insert(file_path.clone(), updated.clone());
 
         let checked = query::analyze_crate(&ctx, &speculative_overlays)?;
-        let errors: Vec<crate::diag::DttDiagnostic> = checked
+        let mut errors: Vec<crate::diag::DttDiagnostic> = checked
             .diagnostics
             .iter()
             .filter(|d| {
@@ -324,6 +324,31 @@ impl WorkspaceService {
             })
             .cloned()
             .collect();
+        if errors.is_empty() && checked.has_rustc_errors {
+            let detail = checked
+                .captured_errors
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("; ");
+            let message = if detail.is_empty() {
+                "replacement failed Rust parsing or name resolution".to_string()
+            } else {
+                detail
+            };
+            errors.push(crate::diag::DttDiagnostic {
+                kind: crate::diag::DiagKind::InferTypeMismatch,
+                severity: crate::diag::Severity::Error,
+                message,
+                span: Some(span.clone()),
+                expected: None,
+                found: None,
+                help: None,
+                notes: Vec::new(),
+                suggestion: None,
+            });
+        }
         let typechecks = errors.is_empty();
 
         let applied = if apply && typechecks {

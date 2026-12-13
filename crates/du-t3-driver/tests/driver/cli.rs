@@ -673,7 +673,12 @@ du_t3::program! {
         "--apply",
         "--json",
     ]);
-    assert!(!bad_fill.status.success(), "ill-typed fill must exit non-zero");
+    assert!(
+        !bad_fill.status.success(),
+        "ill-typed fill must exit non-zero\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&bad_fill.stdout),
+        String::from_utf8_lossy(&bad_fill.stderr)
+    );
     let bad_json: Value = serde_json::from_slice(&bad_fill.stdout).expect("parse bad fill json");
     assert_eq!(bad_json["typechecks"], Value::Bool(false));
     assert_eq!(bad_json["applied"], Value::Bool(false));

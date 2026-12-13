@@ -784,6 +784,32 @@ pub fn diag_plain_text(diag: &DiagInner) -> String {
     out
 }
 
+/// Extend a hole's identifier span leftwards to include its leading `?` token.
+///
+/// On stable Rust, `proc_macro2::Span::join` returns `None`, so `du-t3-macros`
+/// falls back to the identifier's span (`name`) without the preceding `?`.
+/// Extending to `?` through rustc's `SourceMap` ensures diagnostics, LSP
+/// ranges, and `fill_hole` splices always cover the full `?name` surface token
+/// identically on both stable and bootstrap builds.
+pub fn hole_surface_span(tcx: TyCtxt<'_>, span: rustc_span::Span) -> rustc_span::Span {
+    let sm = tcx.sess.source_map();
+    if sm
+        .span_to_snippet(span)
+        .is_ok_and(|snippet| snippet.starts_with('?'))
+    {
+        return span;
+    }
+    let Ok(prev) = sm.span_to_prev_source(span) else {
+        return span;
+    };
+    let trimmed = prev.trim_end_matches(|c: char| c.is_ascii_whitespace());
+    if !trimmed.ends_with('?') {
+        return span;
+    }
+    let delta = (prev.len() - trimmed.len() + 1) as u32;
+    span.with_lo(rustc_span::BytePos(span.lo().0.saturating_sub(delta)))
+}
+
 /// Pretty-print a `Ty<'tcx>` in clean DTT surface notation.
 pub use crate::pretty::pretty_ty as format_dtt_ty;
 

@@ -1,13 +1,14 @@
 //! Cargo workspace and crate context discovery.
 //!
 //! Given a project directory (and an optional package name), this module runs
-//! `cargo metadata`, picks the target library, discovers every direct
-//! dependency artifact in `<target>/debug/deps`, and builds the exact `rustc`
-//! argument vector the in-process compiler pass needs. Dependency artifacts are
-//! built on demand with `cargo check`; a failing target crate is fine because
-//! Cargo still builds all of its dependencies before it fails on the target.
+//! `cargo metadata`, picks the target library or binary, builds dependencies
+//! into an isolated `<target>/du-t3-service` directory via
+//! `cargo check --message-format=json`, and extracts exact `--extern` artifact
+//! paths directly from Cargo's `compiler-artifact` messages. Isolating the
+//! target directory prevents external `-Znext-solver`, `--no-default-features`,
+//! or `--features` builds from polluting or invalidating the live service.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -65,35 +66,38 @@ pub(crate) struct CrateContext {
     pub(crate) lock_path: PathBuf,
     /// `Cargo.lock` stamp at resolution time.
     pub(crate) lock_stamp: Option<FileStamp>,
-    /// Direct dependency artifacts that must be passed via `--extern`.
-    pub(crate) dep_artifacts: BTreeMap<String, PathBuf>,
-    /// File stamps of direct dependency artifacts at resolution time.
-    pub(crate) dep_stamps: BTreeMap<String, Option<FileStamp>>,
+    /// File stamps of all dependency artifacts (direct and transitive) produced
+    /// by Cargo into the isolated service target directory.
+    pub(crate) dep_stamps: BTreeMap<PathBuf, Option<FileStamp>>,
+    /// Package directories of reachable local path/workspace dependencies
+    /// (excluding the target package itself).
+    pub(crate) path_dep_roots: Vec<PathBuf>,
+    /// Metadata stamp fingerprint of all reachable local path dependencies at
+    /// resolution time.
+    pub(crate) path_dep_fingerprint: u64,
     /// Exact rustc argument vector (without the program name).
     pub(crate) rustc_args: Vec<String>,
 }
 
 impl CrateContext {
-    /// Whether the cached context still matches the manifest, lock, and dep
-    /// artifacts on disk.
+    /// Whether the cached context still matches the manifest, lock, local path
+    /// dependency sources, and every direct + transitive dependency artifact on
+    /// disk.
     pub(crate) fn is_fresh(&self) -> bool {
-        let manifest = FileStamp::read(&self.manifest_path);
-        if manifest != self.manifest_stamp {
+        if FileStamp::read(&self.manifest_path) != self.manifest_stamp {
             return false;
         }
-        let lock = self.lock_stamp();
-        if lock != self.lock_stamp {
+        if self.lock_stamp() != self.lock_stamp {
             return false;
         }
-        self.dep_artifacts.iter().all(|(name, path)| {
+        if fingerprint_path_deps(&self.path_dep_roots) != self.path_dep_fingerprint {
+            return false;
+        }
+        self.dep_stamps.iter().all(|(path, recorded)| {
             path.is_file()
-                && self
-                    .dep_stamps
-                    .get(name)
-                    .copied()
-                    .flatten()
+                && recorded
                     .zip(FileStamp::read(path))
-                    .is_some_and(|(recorded, current)| recorded == current)
+                    .is_some_and(|(old, cur)| old == cur)
         })
     }
 
@@ -114,8 +118,9 @@ impl CrateContext {
         self.lock_stamp
             .map(|s| s.hash_into(&mut hasher))
             .unwrap_or_default();
-        for (name, stamp) in &self.dep_stamps {
-            name.hash(&mut hasher);
+        self.path_dep_fingerprint.hash(&mut hasher);
+        for (path, stamp) in &self.dep_stamps {
+            path.hash(&mut hasher);
             if let Some(s) = stamp {
                 s.hash_into(&mut hasher);
             }
@@ -165,6 +170,35 @@ fn collect_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Compute a fast metadata-only fingerprint over the `Cargo.toml`, `build.rs`,
+/// and `src/**/*.rs` files of every reachable local path dependency.
+fn fingerprint_path_deps(roots: &[PathBuf]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for root in roots {
+        root.hash(&mut hasher);
+        for top in ["Cargo.toml", "build.rs"] {
+            let file = root.join(top);
+            if let Some(stamp) = FileStamp::read(&file) {
+                file.hash(&mut hasher);
+                stamp.hash_into(&mut hasher);
+            }
+        }
+        let src = root.join("src");
+        if src.is_dir() {
+            let mut files = Vec::new();
+            collect_rust_files(&src, &mut files);
+            files.sort();
+            for file in files {
+                file.hash(&mut hasher);
+                if let Some(stamp) = FileStamp::read(&file) {
+                    stamp.hash_into(&mut hasher);
+                }
+            }
+        }
+    }
+    hasher.finish()
+}
+
 /// The cached rustc sysroot.
 static SYSROOT: OnceLock<Option<String>> = OnceLock::new();
 
@@ -196,12 +230,15 @@ fn cargo_bin() -> String {
 }
 
 /// Strip environment variables that would make a nested Cargo command run
-/// through the DTT wrapper.
+/// through the DTT wrapper or build incompatible `-Z` / `RUSTFLAGS` metadata.
 fn clean_cargo_env(cmd: &mut Command) {
     cmd.env_remove("RUSTC_WORKSPACE_WRAPPER")
         .env_remove("DU_T3_DRIVER")
         .env_remove("DU_T3_DRIVER_IMPL")
-        .env_remove("DU_T3_DRIVER_FORCE");
+        .env_remove("DU_T3_DRIVER_FORCE")
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTC_BOOTSTRAP");
 }
 
 /// A selected Cargo target.
@@ -225,8 +262,16 @@ struct PackageInfo {
 #[derive(Clone, Debug)]
 struct DepInfo {
     extern_name: String,
+    pkg_id: String,
     lib_name: String,
-    is_proc_macro: bool,
+}
+
+/// All dependency artifacts discovered from one `cargo check --message-format=json` run.
+struct BuiltDeps {
+    /// Direct dependencies mapped by `--extern` name.
+    direct: BTreeMap<String, PathBuf>,
+    /// All dependency artifacts (direct and transitive) emitted by Cargo.
+    all_artifacts: Vec<PathBuf>,
 }
 
 /// Resolve the compilation context for `project_dir` and optional `package`.
@@ -260,7 +305,8 @@ pub(crate) fn resolve(project_dir: &Path, package: Option<&str>) -> Result<Crate
         .and_then(Value::as_str)
         .map(PathBuf::from)
         .ok_or_else(|| "cargo metadata returned no target directory".to_string())?;
-    let deps_dir = target_dir.join("debug/deps");
+    let service_target_dir = target_dir.join("du-t3-service");
+    let deps_dir = service_target_dir.join("debug/deps");
     let workspace_root = metadata
         .get("workspace_root")
         .and_then(Value::as_str)
@@ -269,41 +315,50 @@ pub(crate) fn resolve(project_dir: &Path, package: Option<&str>) -> Result<Crate
     let lock_path = workspace_root.join("Cargo.lock");
 
     let deps = direct_dependencies(&metadata, packages, &package_info)?;
-    let dep_artifacts = ensure_dependencies(
+    let enabled_features = resolved_features(&metadata, &package_info.id);
+    let path_dep_roots = reachable_path_dep_roots(&metadata, packages, &package_info.id);
+    let path_dep_fingerprint = fingerprint_path_deps(&path_dep_roots);
+
+    let built = build_dependencies(
         &package_info,
         &deps,
-        &deps_dir,
-        &lock_path,
+        &service_target_dir,
         &project_dir,
         offline,
     )?;
 
+    let crate_type = if package_info.target.is_lib {
+        "--crate-type=lib"
+    } else {
+        "--crate-type=bin"
+    };
+    let crate_name = package_info.target.name.replace('-', "_");
     let mut rustc_args: Vec<String> = vec![
         format!("--edition={}", package_info.target.edition),
-        "--crate-type=lib".to_string(),
-        format!("--crate-name={}", package_info.target.name),
+        crate_type.to_string(),
+        format!("--crate-name={crate_name}"),
         "--emit=metadata".to_string(),
         "--cap-lints=allow".to_string(),
         "-L".to_string(),
         format!("dependency={}", deps_dir.display()),
     ];
-    let out_dir = std::env::temp_dir().join(format!(
-        "du-t3-mcp-{}-{}",
-        std::process::id(),
-        package_info.target.name
-    ));
+    let out_dir = service_target_dir.join("rmeta");
     std::fs::create_dir_all(&out_dir)
         .map_err(|err| format!("cannot create output directory: {err}"))?;
     rustc_args.push("-o".to_string());
     rustc_args.push(
         out_dir
-            .join(format!("lib{}.rmeta", package_info.target.name))
+            .join(format!("lib{crate_name}-{}.rmeta", std::process::id()))
             .display()
             .to_string(),
     );
-    for (name, artifact) in &dep_artifacts {
+    for (name, artifact) in &built.direct {
         rustc_args.push("--extern".to_string());
         rustc_args.push(format!("{name}={}", artifact.display()));
+    }
+    for feature in &enabled_features {
+        rustc_args.push("--cfg".to_string());
+        rustc_args.push(format!("feature=\"{feature}\""));
     }
     rustc_args.push("--cfg".to_string());
     rustc_args.push("du_t3_driver".to_string());
@@ -314,26 +369,33 @@ pub(crate) fn resolve(project_dir: &Path, package: Option<&str>) -> Result<Crate
     }
     rustc_args.push(package_info.target.src_path.display().to_string());
 
-    let dep_stamps = dep_artifacts
-        .iter()
-        .map(|(name, path)| (name.clone(), FileStamp::read(path)))
-        .collect();
+    let mut dep_stamps = BTreeMap::new();
+    for path in built.all_artifacts {
+        dep_stamps.insert(path.clone(), FileStamp::read(&path));
+    }
+    for path in built.direct.values() {
+        dep_stamps
+            .entry(path.clone())
+            .or_insert_with(|| FileStamp::read(path));
+    }
 
     Ok(CrateContext {
         project_dir,
-        crate_name: package_info.target.name,
+        crate_name,
         root_src: package_info.target.src_path,
         manifest_stamp: FileStamp::read(&package_info.manifest_path),
         manifest_path: package_info.manifest_path,
         lock_stamp: FileStamp::read(&lock_path),
         lock_path,
-        dep_artifacts,
         dep_stamps,
+        path_dep_roots,
+        path_dep_fingerprint,
         rustc_args,
     })
 }
 
-/// Run `cargo metadata`, falling back to `--offline`.
+/// Run `cargo metadata`, retrying with `--offline` when network access is
+/// unavailable.
 fn cargo_metadata(project_dir: &Path, manifest: &Path) -> Result<(Value, bool), String> {
     let run = |offline: bool| -> Result<Output, std::io::Error> {
         let mut cmd = Command::new(cargo_bin());
@@ -488,6 +550,19 @@ fn target_is_lib(target: &Value) -> bool {
         })
 }
 
+/// Whether a `cargo metadata` target is a `proc-macro`.
+fn target_is_proc_macro(target: &Value) -> bool {
+    target
+        .get("kind")
+        .and_then(Value::as_array)
+        .is_some_and(|kinds| {
+            kinds
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|kind| kind == "proc-macro")
+        })
+}
+
 /// Whether a package lists `du-t3` or `du-t3-core` as a dependency.
 fn depends_on_du_t3(package: &Value) -> bool {
     package
@@ -502,8 +577,103 @@ fn depends_on_du_t3(package: &Value) -> bool {
         })
 }
 
+/// Return the resolved enabled feature names for `pkg_id`.
+fn resolved_features(metadata: &Value, pkg_id: &str) -> Vec<String> {
+    let Some(nodes) = metadata
+        .get("resolve")
+        .and_then(|r| r.get("nodes"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let Some(node) = nodes.iter().find(|n| {
+        n.get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| id == pkg_id)
+    }) else {
+        return Vec::new();
+    };
+    node.get("features")
+        .and_then(Value::as_array)
+        .map(|feats| {
+            feats
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Return sorted package root directories of all reachable local path
+/// dependencies of `root_pkg_id` (excluding `root_pkg_id` itself).
+fn reachable_path_dep_roots(
+    metadata: &Value,
+    packages: &[Value],
+    root_pkg_id: &str,
+) -> Vec<PathBuf> {
+    let Some(nodes) = metadata
+        .get("resolve")
+        .and_then(|r| r.get("nodes"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let node_by_id: HashMap<&str, &Value> = nodes
+        .iter()
+        .filter_map(|n| Some((n.get("id")?.as_str()?, n)))
+        .collect();
+    let pkg_by_id: HashMap<&str, &Value> = packages
+        .iter()
+        .filter_map(|p| Some((p.get("id")?.as_str()?, p)))
+        .collect();
+
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    visited.insert(root_pkg_id.to_string());
+    queue.push_back(root_pkg_id.to_string());
+
+    let mut roots = Vec::new();
+    while let Some(id) = queue.pop_front() {
+        let Some(node) = node_by_id.get(id.as_str()) else {
+            continue;
+        };
+        let Some(deps) = node.get("deps").and_then(Value::as_array) else {
+            continue;
+        };
+        for dep in deps {
+            if !dependency_is_normal(dep) {
+                continue;
+            }
+            let Some(dep_id) = dep.get("pkg").and_then(Value::as_str) else {
+                continue;
+            };
+            if !visited.insert(dep_id.to_string()) {
+                continue;
+            }
+            queue.push_back(dep_id.to_string());
+            let Some(pkg) = pkg_by_id.get(dep_id) else {
+                continue;
+            };
+            if pkg.get("source").is_some_and(|s| !s.is_null()) {
+                continue;
+            }
+            if let Some(dir) = pkg
+                .get("manifest_path")
+                .and_then(Value::as_str)
+                .and_then(|p| Path::new(p).parent())
+            {
+                roots.push(dir.to_path_buf());
+            }
+        }
+    }
+    roots.sort();
+    roots.dedup();
+    roots
+}
+
 /// Resolve the target package's enabled normal dependencies to extern names,
-/// library names, and proc-macro-ness.
+/// package IDs, library names, and proc-macro-ness.
 fn direct_dependencies(
     metadata: &Value,
     packages: &[Value],
@@ -514,16 +684,13 @@ fn direct_dependencies(
     let Some(nodes) = metadata.get("resolve").and_then(|r| r.get("nodes")) else {
         return Ok(out);
     };
-    let Some(node) = nodes
-        .as_array()
-        .and_then(|nodes| {
-            nodes.iter().find(|n| {
-                n.get("id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| id == package.id)
-            })
+    let Some(node) = nodes.as_array().and_then(|nodes| {
+        nodes.iter().find(|n| {
+            n.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id == package.id)
         })
-    else {
+    }) else {
         return Ok(out);
     };
     let Some(deps) = node.get("deps").and_then(Value::as_array) else {
@@ -558,19 +725,10 @@ fn direct_dependencies(
         let Some(lib_name) = target.get("name").and_then(Value::as_str) else {
             continue;
         };
-        let is_proc_macro = target
-            .get("kind")
-            .and_then(Value::as_array)
-            .is_some_and(|kinds| {
-                kinds
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .any(|kind| kind == "proc-macro")
-            });
         out.push(DepInfo {
             extern_name: extern_name.to_string(),
+            pkg_id: pkg_id.to_string(),
             lib_name: lib_name.to_string(),
-            is_proc_macro,
         });
     }
     Ok(out)
@@ -602,126 +760,109 @@ fn proc_macro_suffix() -> &'static str {
     }
 }
 
-/// Find the newest artifact in `deps_dir` matching `lib<name>-*<suffix>`.
-///
-/// Proc-macro dependencies load from their dynamic library. Metadata-only
-/// dependencies may be either `.rlib` artifacts (after `cargo build`) or
-/// `.rmeta` artifacts (after `cargo check`); both are valid `--extern` inputs
-/// for a `--emit=metadata` compilation.
-fn find_artifact(deps_dir: &Path, name: &str, proc_macro: bool) -> Option<PathBuf> {
-    let suffixes: &[&str] = if proc_macro {
-        &[proc_macro_suffix()]
-    } else {
-        &[".rlib", ".rmeta"]
-    };
-    let prefix = format!("lib{name}-");
-    let entries = std::fs::read_dir(deps_dir).ok()?;
-    let mut best: Option<(SystemTime, PathBuf)> = None;
-    for entry in entries.flatten() {
-        let file_name = entry.file_name();
-        let Some(file_name) = file_name.to_str() else {
-            continue;
-        };
-        if !file_name.starts_with(&prefix)
-            || !suffixes
-                .iter()
-                .any(|suffix| file_name.ends_with(suffix))
-        {
-            continue;
+/// Choose the exact linkable artifact from a Cargo `compiler-artifact` message's
+/// `filenames` array.
+fn select_artifact_filename(filenames: &[Value], is_proc_macro: bool) -> Option<PathBuf> {
+    if is_proc_macro {
+        let suffix = proc_macro_suffix();
+        return filenames
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|f| f.ends_with(suffix))
+            .map(PathBuf::from);
+    }
+    let mut rmeta: Option<PathBuf> = None;
+    for path in filenames.iter().filter_map(Value::as_str) {
+        if path.ends_with(".rlib") {
+            return Some(PathBuf::from(path));
         }
-        let modified = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .unwrap_or(SystemTime::UNIX_EPOCH);
-        if best.as_ref().is_none_or(|(time, _)| modified >= *time) {
-            best = Some((modified, entry.path()));
+        if path.ends_with(".rmeta") && rmeta.is_none() {
+            rmeta = Some(PathBuf::from(path));
         }
     }
-    best.map(|(_, path)| path)
+    rmeta
 }
 
-/// Ensure every direct dependency artifact exists, running `cargo check` once
-/// when any are missing or the manifest is newer than the artifacts.
-fn ensure_dependencies(
+/// Build dependencies into `service_target_dir` via
+/// `cargo check --message-format=json` and map each direct dependency by its
+/// exact Cargo `package_id`.
+fn build_dependencies(
     package: &PackageInfo,
     deps: &[DepInfo],
-    deps_dir: &Path,
-    lock_path: &Path,
+    service_target_dir: &Path,
     project_dir: &Path,
     offline: bool,
-) -> Result<BTreeMap<String, PathBuf>, String> {
-    let mut artifacts = BTreeMap::new();
-    let mut missing = false;
-    let mut oldest_artifact: Option<SystemTime> = None;
-    for dep in deps {
-        match find_artifact(deps_dir, &dep.lib_name, dep.is_proc_macro) {
-            Some(path) => {
-                let modified = std::fs::metadata(&path)
-                    .and_then(|m| m.modified())
-                    .unwrap_or(SystemTime::UNIX_EPOCH);
-                oldest_artifact = Some(match oldest_artifact {
-                    Some(current) if current < modified => current,
-                    _ => modified,
-                });
-                artifacts.insert(dep.extern_name.clone(), path);
-            }
-            None => missing = true,
-        }
-    }
+) -> Result<BuiltDeps, String> {
     if deps.is_empty() {
-        return Ok(artifacts);
+        return Ok(BuiltDeps {
+            direct: BTreeMap::new(),
+            all_artifacts: Vec::new(),
+        });
     }
 
-    let manifest_newer = match (FileStamp::read(&package.manifest_path), oldest_artifact) {
-        (Some(stamp), Some(oldest)) => stamp.modified.is_some_and(|modified| modified > oldest),
-        (Some(_), None) => true,
-        _ => true,
-    };
-    let lock_newer = FileStamp::read(lock_path)
-        .zip(oldest_artifact)
-        .is_some_and(|(stamp, oldest)| stamp.modified.is_some_and(|modified| modified > oldest));
+    let output = run_cargo_check_json(package, service_target_dir, project_dir, offline)?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
 
-    if missing || manifest_newer || lock_newer {
-        let output = run_cargo_check(package, project_dir, offline)?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-            artifacts.clear();
-            for dep in deps {
-                match find_artifact(deps_dir, &dep.lib_name, dep.is_proc_macro) {
-                    Some(path) => {
-                        artifacts.insert(dep.extern_name.clone(), path);
-                    }
-                    None => {
-                        return Err(format!(
-                            "dependency `{}` was not built into {} after `cargo check`:\n{stderr}",
-                            dep.extern_name,
-                            deps_dir.display()
-                        ));
-                    }
-                }
-            }
-            return Ok(artifacts);
+    let mut by_pkg: HashMap<(String, String), PathBuf> = HashMap::new();
+    let mut all_artifacts: Vec<PathBuf> = Vec::new();
+    for line in stdout.lines() {
+        let Ok(msg) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if msg.get("reason").and_then(Value::as_str) != Some("compiler-artifact") {
+            continue;
         }
-        artifacts.clear();
-        for dep in deps {
-            let path = find_artifact(deps_dir, &dep.lib_name, dep.is_proc_macro)
-                .ok_or_else(|| {
-                    format!(
-                        "dependency `{}` is missing from {} after `cargo check`",
-                        dep.extern_name,
-                        deps_dir.display()
-                    )
-                })?;
-            artifacts.insert(dep.extern_name.clone(), path);
+        let Some(pkg_id) = msg.get("package_id").and_then(Value::as_str) else {
+            continue;
+        };
+        if pkg_id == package.id {
+            continue;
+        }
+        let Some(target) = msg.get("target") else {
+            continue;
+        };
+        if !target_is_lib(target) {
+            continue;
+        }
+        let Some(target_name) = target.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(filenames) = msg.get("filenames").and_then(Value::as_array) else {
+            continue;
+        };
+        let is_proc_macro = target_is_proc_macro(target);
+        if let Some(artifact) = select_artifact_filename(filenames, is_proc_macro) {
+            all_artifacts.push(artifact.clone());
+            by_pkg.insert((pkg_id.to_string(), target_name.to_string()), artifact);
         }
     }
-    Ok(artifacts)
+
+    let mut direct = BTreeMap::new();
+    for dep in deps {
+        let key = (dep.pkg_id.clone(), dep.lib_name.clone());
+        let Some(path) = by_pkg.get(&key) else {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "dependency `{}` (package `{}`) was not emitted by `cargo check` into {}:\n{stderr}",
+                dep.extern_name,
+                dep.pkg_id,
+                service_target_dir.display()
+            ));
+        };
+        direct.insert(dep.extern_name.clone(), path.clone());
+    }
+
+    Ok(BuiltDeps {
+        direct,
+        all_artifacts,
+    })
 }
 
-/// Run `cargo check` for the target package so its dependencies land in
-/// `<target>/debug/deps`.
-fn run_cargo_check(
+/// Run `cargo check --message-format=json` for `package` inside
+/// `service_target_dir`.
+fn run_cargo_check_json(
     package: &PackageInfo,
+    service_target_dir: &Path,
     project_dir: &Path,
     offline: bool,
 ) -> Result<Output, String> {
@@ -729,9 +870,12 @@ fn run_cargo_check(
     cmd.arg("check")
         .arg("--manifest-path")
         .arg(&package.manifest_path)
+        .arg("--target-dir")
+        .arg(service_target_dir)
+        .arg("--message-format=json")
         .current_dir(project_dir)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if package.target.is_lib {
         cmd.arg("--lib");
@@ -745,4 +889,3 @@ fn run_cargo_check(
     cmd.output()
         .map_err(|err| format!("cannot run cargo check: {err}"))
 }
-
