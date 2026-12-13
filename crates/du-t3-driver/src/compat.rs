@@ -763,6 +763,36 @@ pub fn make_silent_snippet_emitter(sm: Arc<SourceMap>) -> AnnotateSnippetEmitter
     AnnotateSnippetEmitter::new(destination).sm(Some(sm))
 }
 
+/// Shared in-memory byte writer feeding [`make_capturing_snippet_emitter`].
+struct SharedBufWriter(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for SharedBufWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let mut guard = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Build a plain-text snippet emitter writing into `buf`, so in-process
+/// queries capture full Fluent-translated `rustc` error messages (codes,
+/// spans, and snippets) without touching stderr.
+pub fn make_capturing_snippet_emitter(
+    sm: Arc<SourceMap>,
+    buf: Arc<std::sync::Mutex<Vec<u8>>>,
+) -> AnnotateSnippetEmitter {
+    let writer: Box<dyn std::io::Write + Send> = Box::new(SharedBufWriter(buf));
+    let destination: Destination = AutoStream::new(writer, ColorChoice::Never);
+    AnnotateSnippetEmitter::new(destination).sm(Some(sm))
+}
+
 /// Extract plain concatenated message text from a `DiagInner` for diagnostic
 /// classification.
 pub fn diag_plain_text(diag: &DiagInner) -> String {

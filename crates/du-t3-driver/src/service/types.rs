@@ -130,15 +130,20 @@ pub struct ProgramSummary {
 /// Alias for [`ProgramSummary`] representing one crate's DTT summary.
 pub type CrateSummary = ProgramSummary;
 
-/// The result of checking one crate with all Phase 2A/2B passes.
+/// The result of checking one crate with all Phase 2A/2B passes and rustc analysis.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CheckCrateResult {
-    /// Whether the crate passed every DTT check.
+    /// Whether the crate passed every DTT and rustc check.
     pub ok: bool,
     /// Local crate name.
     pub crate_name: String,
     /// Structured diagnostics collected during the pass.
     pub diagnostics: Vec<DttDiagnostic>,
+    /// Rendered rustc error messages when rustc reported errors not already
+    /// classified into `diagnostics` (for example plain Rust `E0308`/`E0311`
+    /// errors).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rustc_errors: Vec<String>,
 }
 
 /// The result of evaluating one type-level expression.

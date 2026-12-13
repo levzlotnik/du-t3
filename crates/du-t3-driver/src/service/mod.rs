@@ -11,6 +11,7 @@ mod context;
 mod extract;
 mod query;
 mod source;
+mod span_match;
 mod types;
 
 use std::collections::{BTreeMap, HashMap};
@@ -108,13 +109,19 @@ impl WorkspaceService {
         Ok(analysis.summary.holes.clone())
     }
 
-    /// Run every DTT check over `package`.
+    /// Run every DTT check and rustc analysis over `package`.
     pub fn check_crate(&self, package: Option<&str>) -> Result<CheckCrateResult, String> {
         let analysis = self.analysis(package)?;
+        let rustc_errors = if analysis.has_rustc_errors {
+            analysis.captured_errors.clone()
+        } else {
+            Vec::new()
+        };
         Ok(CheckCrateResult {
             ok: analysis.ok,
             crate_name: analysis.crate_name.clone(),
             diagnostics: analysis.diagnostics.clone(),
+            rustc_errors,
         })
     }
 

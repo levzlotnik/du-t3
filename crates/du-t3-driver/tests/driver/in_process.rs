@@ -563,3 +563,56 @@ pub mod BrokenDom {
         "expected MalformedDomain diagnostic mentioning HasElim, got: {diags:#?}"
     );
 }
+
+/// `WorkspaceService::check_crate` runs `rustc`'s full `analysis` pass when
+/// Phase 2A/2B reports zero DTT errors, catching plain Rust `E0308` / `E0311`
+/// and post-expansion trait-bound errors, while `eval` / `check_eq` accept
+/// imports named after the local crate (`use <crate_name>::...`).
+#[test]
+fn check_crate_runs_rustc_analysis_and_probe_aliases_crate_name() {
+    let svc = du_t3_driver::service::WorkspaceService::new(workspace_root());
+    let lib_rs = workspace_root().join("examples/registry/src/lib.rs");
+    let orig = fs::read_to_string(&lib_rs).expect("read registry lib.rs");
+
+    let eq = svc
+        .check_eq(
+            "ColKind::ByteWidth::Call<ColKind::Int>",
+            "du_t3::std::TNat::lit!(8)",
+            &["use du_t3_example_registry::ColKind;".to_string()],
+            Some("du-t3-example-registry"),
+        )
+        .expect("check_eq with crate-name import");
+    assert!(eq.ok && eq.equal, "expected crate-name alias to work: {eq:#?}");
+
+    let ev = svc
+        .eval(
+            "ColKind::ByteWidth::Call<ColKind::Float>",
+            &["use du_t3_example_registry::ColKind;".to_string()],
+            Some("du-t3-example-registry"),
+        )
+        .expect("eval with crate-name import");
+    assert!(ev.ok, "expected eval with crate-name alias to work: {ev:#?}");
+
+    let broken = format!("{orig}\npub fn __broken_rustc_body() -> usize {{ \"not_a_usize\" }}\n");
+    svc.with_overlay(lib_rs.clone(), broken);
+    let res = svc
+        .check_crate(Some("du-t3-example-registry"))
+        .expect("check_crate on broken rust body");
+    svc.clear_overlay(&lib_rs);
+
+    assert!(
+        !res.ok,
+        "check_crate must report ok=false when rustc analysis emits E0308: {res:#?}"
+    );
+    assert!(
+        !res.rustc_errors.is_empty(),
+        "check_crate must surface unclassified rustc analysis errors: {res:#?}"
+    );
+    assert!(
+        res.rustc_errors
+            .iter()
+            .any(|msg| msg.contains("mismatched types")),
+        "expected E0308 mismatched types in rustc_errors, got: {:#?}",
+        res.rustc_errors
+    );
+}

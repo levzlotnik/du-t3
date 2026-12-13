@@ -9,12 +9,12 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::panic::AssertUnwindSafe;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rustc_driver::Compilation;
-use rustc_errors::DiagInner;
 use rustc_errors::emitter::Emitter;
+use rustc_errors::{DiagInner, Level};
 use rustc_hir::def_id::{DefId, LOCAL_CRATE};
 use rustc_interface::interface;
 use rustc_middle::ty::{self, ParamEnv, Ty, TyCtxt, TypeVisitableExt};
@@ -31,6 +31,7 @@ use super::context::CrateContext;
 use super::extract::{
     build_definition_hovers, build_domains, build_goals, build_inlay_hints, build_summary,
 };
+pub(crate) use super::span_match::{diagnostics_at, goal_at, same_file, span_contains};
 use super::types::{
     AmbientBinding, CheckEqResult, EvalResult, HoleInfoView, HoverInfo, InlayHintInfo,
     ProgramSummary,
@@ -191,30 +192,53 @@ impl FileLoader for OverlayFileLoader {
     }
 }
 
-/// A silent emitter that records rendered message text for clean error returns.
+/// A silent emitter that records rendered error text for clean error returns.
 struct TextCaptureEmitter {
     inner: DttEmitter,
+    buf: Arc<Mutex<Vec<u8>>>,
     texts: Arc<Mutex<Vec<String>>>,
 }
 
 impl TextCaptureEmitter {
-    /// Wrap a silent `DttEmitter` and share `texts`.
-    fn new(inner: DttEmitter, texts: Arc<Mutex<Vec<String>>>) -> Self {
-        Self { inner, texts }
+    /// Wrap a capturing `DttEmitter` and share `buf` and `texts`.
+    fn new(
+        inner: DttEmitter,
+        buf: Arc<Mutex<Vec<u8>>>,
+        texts: Arc<Mutex<Vec<String>>>,
+    ) -> Self {
+        Self { inner, buf, texts }
     }
 }
 
 impl Emitter for TextCaptureEmitter {
     fn emit_diagnostic(&mut self, diag: DiagInner) {
-        let text = compat::diag_plain_text(&diag);
-        if !text.trim().is_empty() {
-            let mut texts = self
-                .texts
+        let is_error = matches!(diag.level(), Level::Error | Level::Fatal | Level::Bug);
+        {
+            let mut guard = self
+                .buf
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            texts.push(text);
+            guard.clear();
         }
         self.inner.emit_diagnostic(diag);
+        let rendered = {
+            let mut guard = self
+                .buf
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let bytes = std::mem::take(&mut *guard);
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        if is_error {
+            let trimmed = rendered.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with("error: aborting due to") {
+                let mut texts = self
+                    .texts
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                texts.push(trimmed.to_string());
+            }
+        }
     }
 
     fn supports_color(&self) -> bool {
@@ -279,11 +303,12 @@ impl rustc_driver::Callbacks for QueryCallbacks {
         let texts = self.texts.clone();
         config.psess_created = Some(Box::new(move |psess| {
             let sm = psess.clone_source_map();
-            let inner = compat::make_silent_snippet_emitter(sm);
+            let buf = Arc::new(Mutex::new(Vec::new()));
+            let inner = compat::make_capturing_snippet_emitter(sm, buf.clone());
             let dtt = DttEmitter::new(inner, sink.clone());
             psess
                 .dcx()
-                .set_emitter(Box::new(TextCaptureEmitter::new(dtt, texts.clone())));
+                .set_emitter(Box::new(TextCaptureEmitter::new(dtt, buf, texts.clone())));
         }));
     }
 
@@ -299,11 +324,15 @@ impl rustc_driver::Callbacks for QueryCallbacks {
         }));
         match computed {
             Ok(Some(output)) => {
+                let run_analysis = matches!(&output, QueryOutput::Analyze(a) if a.ok);
                 let mut slot = self
                     .output
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 *slot = Some(output);
+                if run_analysis {
+                    return Compilation::Continue;
+                }
             }
             Ok(None) => {}
             Err(_) => {
@@ -312,6 +341,31 @@ impl rustc_driver::Callbacks for QueryCallbacks {
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 texts.push("du-t3 query panicked inside the compiler pass".to_string());
+            }
+        }
+        Compilation::Stop
+    }
+
+    fn after_analysis<'tcx>(
+        &mut self,
+        _compiler: &interface::Compiler,
+        tcx: TyCtxt<'tcx>,
+    ) -> Compilation {
+        if matches!(self.mode, QueryMode::Analyze) {
+            let diagnostics = self.sink.snapshot();
+            let dtt_error_count = diagnostics
+                .iter()
+                .filter(|diag| diag.severity == Severity::Error)
+                .count();
+            let rustc_err_count = tcx.dcx().err_count();
+            let mut slot = self
+                .output
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(QueryOutput::Analyze(result)) = slot.as_mut() {
+                result.diagnostics = diagnostics;
+                result.has_rustc_errors = rustc_err_count > dtt_error_count;
+                result.ok = rustc_err_count == 0 && dtt_error_count == 0;
             }
         }
         Compilation::Stop
@@ -431,12 +485,13 @@ pub(crate) fn eval(
     imports: &[String],
 ) -> Result<EvalResult, String> {
     let mut overlays = overlays.clone();
+    let self_alias = format!("use crate as {};\n", ctx.crate_name);
     let probe = if is_surface_block(expr) {
         format!(
             "\n\n#[doc(hidden)]\n\
              #[allow(unused_imports, dead_code, non_snake_case, non_camel_case_types)]\n\
              mod __du_t3_query_probe {{\n\
-                 use super::*;\n{}\
+                 use super::*;\n{}{}\
                  du_t3::setup!();\n\
                  du_t3::program! {{\n\
                      zfn __Eval<__U: Unit::AsTrait>: Eval {{\n\
@@ -445,6 +500,7 @@ pub(crate) fn eval(
                  }}\n\
                  pub type __Probe = __Eval::Call<Unit::Tt>;\n\
              }}\n",
+            self_alias,
             import_lines(imports),
             expr
         )
@@ -453,9 +509,10 @@ pub(crate) fn eval(
             "\n\n#[doc(hidden)]\n\
              #[allow(unused_imports, dead_code, non_snake_case, non_camel_case_types)]\n\
              mod __du_t3_query_probe {{\n\
-                 use super::*;\n{}\
+                 use super::*;\n{}{}\
                  pub type __Probe = {};\n\
              }}\n",
+            self_alias,
             import_lines(imports),
             expr
         )
@@ -518,10 +575,12 @@ pub(crate) fn check_eq(
         "\n\n#[doc(hidden)]\n\
          #[allow(unused_imports, dead_code, non_snake_case, non_camel_case_types)]\n\
          mod __du_t3_query_probe {{\n\
-             use super::*;\n{}\
+             use super::*;\n\
+             use crate as {};\n{}\
              pub type __Lhs = {};\n\
              pub type __Rhs = {};\n\
          }}\n",
+        ctx.crate_name,
         import_lines(imports),
         lhs,
         rhs
@@ -850,138 +909,4 @@ fn check_eq_impl(tcx: TyCtxt<'_>, lhs: &str, rhs: &str, _imports: &[String]) -> 
     }
     result.ok = true;
     result
-}
-
-/// Whether two file strings refer to the same source file.
-///
-/// Absolute paths are compared by canonicalization, falling back to a
-/// component-normalized comparison. A relative path is resolved against the
-/// current directory first, and the component-wise `ends_with` fallback only
-/// applies while one side is relative. Two absolute paths are never matched on
-/// their bare `file_name()` alone, so `a/lib.rs` and `b/lib.rs` stay distinct.
-pub(crate) fn same_file(a: &str, b: &str) -> bool {
-    if a == b {
-        return true;
-    }
-    let a_path = Path::new(a);
-    let b_path = Path::new(b);
-    match (a_path.is_absolute(), b_path.is_absolute()) {
-        (true, true) => same_absolute(a_path, b_path),
-        (false, false) => normalize_components(a_path) == normalize_components(b_path),
-        (true, false) => same_absolute_relative(a_path, b_path),
-        (false, true) => same_absolute_relative(b_path, a_path),
-    }
-}
-
-/// Compare two absolute paths by canonical form, then by normalized form.
-fn same_absolute(a: &Path, b: &Path) -> bool {
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => normalize_components(a) == normalize_components(b),
-    }
-}
-
-/// Compare an absolute path with a relative one.
-fn same_absolute_relative(absolute: &Path, relative: &Path) -> bool {
-    if let Ok(dir) = std::env::current_dir() {
-        if same_absolute(absolute, &dir.join(relative)) {
-            return true;
-        }
-    }
-    let normalized_relative = normalize_components(relative);
-    normalized_relative.components().count() > 1
-        && normalize_components(absolute).ends_with(&normalized_relative)
-}
-
-/// Normalize `.` and `..` components without touching the filesystem.
-fn normalize_components(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
-/// Whether `(line, col)` lies inside a 1-based span.
-///
-/// A zero column means the caller only knows the line, so line containment is
-/// used instead.
-pub(crate) fn span_contains(
-    start_line: usize,
-    start_col: usize,
-    end_line: usize,
-    end_col: usize,
-    line: usize,
-    col: usize,
-) -> bool {
-    if col == 0 {
-        return start_line <= line && line <= end_line;
-    }
-    (line, col) >= (start_line, start_col) && (line, col) <= (end_line, end_col)
-}
-
-/// Find the innermost `zfn` / `_match_k` goal whose span contains the cursor.
-///
-/// Returns `None` when the cursor is outside every function, matching the
-/// `InspectGoalResult::enclosing_fn` docstring.
-pub(crate) fn goal_at<'a>(
-    goals: &'a [GoalEntry],
-    file: &str,
-    line: usize,
-    col: usize,
-) -> Option<&'a GoalEntry> {
-    let mut containing: Option<&GoalEntry> = None;
-    for goal in goals {
-        if !same_file(&goal.file, file) {
-            continue;
-        }
-        if !span_contains(
-            goal.start_line,
-            goal.start_col,
-            goal.end_line,
-            goal.end_col,
-            line,
-            col,
-        ) {
-            continue;
-        }
-        if containing.is_none_or(|current| {
-            (goal.start_line, goal.start_col) >= (current.start_line, current.start_col)
-        }) {
-            containing = Some(goal);
-        }
-    }
-    containing
-}
-
-/// Filter diagnostics whose span contains the cursor in `file`.
-pub(crate) fn diagnostics_at(
-    diagnostics: &[DttDiagnostic],
-    file: &str,
-    line: usize,
-    col: usize,
-) -> Vec<DttDiagnostic> {
-    diagnostics
-        .iter()
-        .filter(|diag| {
-            diag.span.as_ref().is_some_and(|span| {
-                same_file(&span.file, file)
-                    && span_contains(
-                        span.line,
-                        span.col,
-                        span.end_line.max(span.line),
-                        span.end_col.max(span.col),
-                        line,
-                        col,
-                    )
-            })
-        })
-        .cloned()
-        .collect()
 }
