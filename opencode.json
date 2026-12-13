@@ -1,5 +1,15 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "du-t3": {
+        "type": "local",
+        "command": ["cargo-du-t3", "mcp"],
+        "protocol": "legacy",
+        "codemode": false
+      }
+    }
+  },
   "permissions": [
     { "action": "shell", "resource": "echo *", "effect": "deny" },
     { "action": "shell", "resource": "sed *", "effect": "deny" },
