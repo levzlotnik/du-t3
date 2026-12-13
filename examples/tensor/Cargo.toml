@@ -5,7 +5,8 @@ edition.workspace = true
 publish = false
 
 # The showcase depends on the `du-t3` facade alone: `du_t3::setup!()` imports
-# the kernel prelude, `du_t3::std::*` provides `TList`, `TNat`, and `TBool`,
-# and `du_t3::program!` lowers the shape algebra and the `TensorBuf` record.
+# the kernel prelude, `du_t3::std::*` provides `TVec`, `TNat`, `TBool`, and
+# `TOrdering`, and `du_t3::program!` lowers the compile-time size, index, and
+# strided layout algebra protecting a raw-pointer `Buffer`.
 [dependencies]
 du-t3 = { path = "../../crates/du-t3" }
