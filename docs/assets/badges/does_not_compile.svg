@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40" role="img" aria-label="Does not compile (placeholder icon)">
+  <circle cx="20" cy="20" r="17" fill="#E4572E" fill-opacity="0.16" stroke="#E4572E" stroke-width="2.5" stroke-dasharray="4 2"/>
+  <path d="M14 14l12 12M26 14L14 26" fill="none" stroke="#E4572E" stroke-width="3" stroke-linecap="round"/>
+</svg>

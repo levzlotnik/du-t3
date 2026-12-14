@@ -70,7 +70,10 @@ replace-with = "du-t3-vendor"
 directory = "/opt/du-t3-vendor"
 EOF
 
-COPY docs/01-userspace /opt/du-t3-docs/01-userspace
+COPY docs/01-getting-started /opt/du-t3-docs/01-getting-started
+COPY docs/02-language /opt/du-t3-docs/02-language
+COPY docs/03-patterns-and-examples /opt/du-t3-docs/03-patterns-and-examples
+COPY docs/04-tooling /opt/du-t3-docs/04-tooling
 COPY README.md /opt/du-t3-docs/README.md
 RUN chmod -R a+rX /opt/du-t3-docs
 

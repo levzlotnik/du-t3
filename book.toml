@@ -11,6 +11,10 @@ build-dir = "target/book"
 [output.html]
 default-theme = "rust"
 preferred-dark-theme = "ayu"
-additional-js = ["docs/theme/mermaid-init.js"]
-git-repository-url = "https://github.com/levzlotnik/rust-as-theorem-prover"
-edit-url-template = "https://github.com/levzlotnik/rust-as-theorem-prover/edit/main/docs/{path}"
+additional-css = ["docs/theme/code-badges.css"]
+additional-js = ["docs/theme/mermaid-init.js", "docs/theme/code-badges.js"]
+git-repository-url = "https://github.com/levzlotnik/du-t3"
+edit-url-template = "https://github.com/levzlotnik/du-t3/edit/main/docs/{path}"
+
+[output.html.playground]
+runnable = false

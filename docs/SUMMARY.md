@@ -2,55 +2,38 @@
 
 [Introduction](README.md)
 
-# 01 — Userspace Guide
+# Part I — Getting Started
 
-- [Quickstart](01-userspace/README.md)
-  - [Inductive Types & Indexed Families (`zenum`)](01-userspace/zenum.md)
-  - [Dependent Records (`zstruct`)](01-userspace/zstruct.md)
-  - [Functions, Pi Signatures & Attachments (`zfn` / `decl zfn`)](01-userspace/zfn-and-pi.md)
-  - [Runtime Interop, Lifetimes & `AsDynTrait`](01-userspace/runtime-and-dyn.md)
-  - [Domain Macros & `du_t3::std`](01-userspace/macros-and-std.md)
-  - [Practical DTT Patterns](01-userspace/patterns.md)
-  - [Tooling: `cargo-du-t3`, Typed Holes, LSP & MCP](01-userspace/tooling.md)
+- [Installation & Project Setup](01-getting-started/installation.md)
+- [Your First `du_t3::program!`](01-getting-started/quickstart.md)
+- [Mental Model: Traits as Dependent Types](01-getting-started/mental-model.md)
 
-# 02 — Kernel & Trait-Solver Foundations
+# Part II — The `du_t3::program!` Language
 
-- [Minimal Kernel Philosophy](02-foundations/README.md)
-  - [Core Judgement Traits](02-foundations/judgements.md)
-  - [Trait-Solver Evaluation & Normalization](02-foundations/evaluation.md)
-  - [Uniform Module Convention, Domain ABI & Sealing](02-foundations/domain-abi.md)
-  - [Self-Hosted Reflection (`Dtt::ExprKind` & Global `Dtt::*` Markers)](02-foundations/reflection.md)
-  - [Solver Mechanics & `-Znext-solver`](02-foundations/solver-mechanics.md)
+- [Inductive Types, GADTs & Stateful `zenum`](02-language/zenum.md)
+- [Dependent Records (`zstruct`)](02-language/zstruct.md)
+- [Functions & Compute Blocks (`zfn`)](02-language/zfn.md)
+- [Higher-Order Functions & Pi Signatures (`decl zfn`)](02-language/pi-and-attachments.md)
+- [Runtime Interop, Lifetimes & `AsDynTrait`](02-language/runtime-and-dyn.md)
+- [Standard Library (`du_t3::std`) & Domain Macros](02-language/std-and-macros.md)
 
-# 03 — Macro & Builtins Compiler
+# Part III — Practical Patterns & Flagship Showcases
 
-- [Zero-`syn` Compiler Overview](03-macro/README.md)
-  - [End-to-End Compiler Pipeline](03-macro/pipeline.md)
-  - [Formal Surface Grammar](03-macro/surface-grammar.md)
-  - [Lowering & Desugarings](03-macro/lowering.md)
-  - [Exact Emitted Rust ABI](03-macro/emission.md)
-  - [Builtins & Domain-Attached Macros](03-macro/builtins.md)
+- [Practical DTT Design Patterns](03-patterns-and-examples/patterns.md)
+- [Showcase: Zero-Overhead Strided Tensors (`examples/tensor`)](03-patterns-and-examples/example-tensor.md)
+- [Showcase: Statically Typed Columnar Table (`examples/registry`)](03-patterns-and-examples/example-registry.md)
 
-# 04 — Driver & Interactive DX Stack
+# Part IV — Tooling & Interactive Workflows
 
-- [Why `du-t3-driver` Exists](04-driver/README.md)
-  - [Deep-Embedded `Program<'tcx>` IR](04-driver/program-ir.md)
-  - [Phase 2A & 2B Verification Checks](04-driver/phase2-checks.md)
-  - [Named `?name` Typed-Hole Engine](04-driver/typed-holes.md)
-  - [Pretty Printer & `DttEmitter` (Phase 3)](04-driver/diagnostics-and-pretty.md)
-  - [In-Process `WorkspaceService`, CLI, LSP & MCP](04-driver/service-lsp-mcp.md)
+- [`cargo-du-t3` CLI & Build Wrapper](04-tooling/cli.md)
+- [Typed-Hole Driven Development (`?name`)](04-tooling/typed-holes.md)
+- [Editor LSP & AI-Agent MCP Workflow](04-tooling/lsp-and-mcp.md)
+- [Reading Diagnostics & Troubleshooting](04-tooling/troubleshooting.md)
 
-# 05 — Type Theory & Error Maps
+# Part V — Internals & Architecture
 
-- [Guide for Lean 4 / Agda / Coq / Idris Readers](05-type-theory/README.md)
-  - [DTT Rosetta Stone](05-type-theory/rosetta-stone.md)
-  - [Stable `rustc` Error-Code Map](05-type-theory/rustc-error-map.md)
-  - [`[dtt]` Driver Diagnostics Map](05-type-theory/driver-diagnostics-map.md)
-
-# 06 — System Architecture
-
-- [End-to-End System Overview](06-architecture/README.md)
-  - [Workspace Crate Dependency Graph](06-architecture/crate-graph.md)
-  - [Full Compilation Lifecycle](06-architecture/compilation-lifecycle.md)
-  - [Toolchain Pinning & `compat.rs` Boundary](06-architecture/toolchain-and-compat.md)
-  - [Four-Layer Testing Strategy](06-architecture/testing-strategy.md)
+- [Kernel & Trait-Solver Foundations](05-internals/foundations.md)
+- [Macro & Builtins Compiler](05-internals/macro-compiler.md)
+- [Driver & Interactive DX Stack](05-internals/driver.md)
+- [Type Theory Rosetta Stone & Error Maps](05-internals/type-theory-and-errors.md)
+- [System Architecture & Testing](05-internals/architecture.md)

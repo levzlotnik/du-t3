@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40" role="img" aria-label="Rejected by cargo-du-t3 driver (placeholder icon)">
+  <circle cx="20" cy="20" r="17" fill="#F4A261" fill-opacity="0.2" stroke="#D97706" stroke-width="2.5" stroke-dasharray="4 2"/>
+  <path d="M20 11.5v10" fill="none" stroke="#D97706" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="20" cy="27" r="2" fill="#D97706"/>
+</svg>

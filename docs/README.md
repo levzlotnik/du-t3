@@ -1,43 +1,49 @@
-# `du-t3` Documentation
+<div align="center">
 
-Welcome to the documentation for **`du-t3`** (**Dependent Uniform Type Theory in Traits**) — a practical dependent-type layer embedded in stable Rust where `rustc`'s own trait solver is the sole soundness kernel, paired with `cargo-du-t3` for proactive verification and interactive development.
+<img src="assets/du-t3-mascot.png" alt="du-t3 mascot — a vacationing crustacean clearing compile-time customs with a DU-T³ duty-free bag" width="180" />
 
-> **Scope note:** Formal theorem proving (`Eq`, `Not`, `Decidable`) is an intentional non-goal (parked in [`../IDEAS.md`](../IDEAS.md)). `du-t3` is designed for practical compile-time computation, indexed structures, protocol/bytecode/tensor/schema invariants, zero-overhead runtime interop (`zstruct`, lifetimes, `AsDynTrait`), and ergonomic IDE/agent workflows.
+# `du-t3` — Dependent Uniform Type Theory in Traits
 
----
+*(pronounced **"duty-free"** — checked at compile time, zero runtime baggage)*
 
-## Reading Paths by Audience
+</div>
 
-### I want to write Rust with `du-t3`
-Start with **[01 — Userspace](01-userspace/README.md)**:
-1. [Quickstart](01-userspace/README.md) — `du_t3::setup!()`, `du_t3::program!`, and your first `cargo du-t3 check`.
-2. [Inductive Types & GADTs (`zenum`)](01-userspace/zenum.md) and [Dependent Records (`zstruct`)](01-userspace/zstruct.md).
-3. [Functions, Pi Signatures & Attachments](01-userspace/zfn-and-pi.md) and [Runtime Interop, Lifetimes & `AsDynTrait`](01-userspace/runtime-and-dyn.md).
-4. [Domain Macros & `du_t3::std`](01-userspace/macros-and-std.md), [Patterns](01-userspace/patterns.md), and [Tooling: `cargo-du-t3`, Holes, LSP & MCP](01-userspace/tooling.md).
+Welcome to the documentation for **`du-t3`**: a practical dependent-type layer embedded directly in stable Rust where **`rustc`'s own trait solver is the sole soundness kernel**, paired with **`cargo-du-t3`** for proactive verification, Size-Change Termination, named typed holes (`?name`), LSP, and MCP tooling.
 
-### I come from Lean 4, Agda, Coq/Rocq, or Idris
-Start with **[05 — Type Theory & Error Maps](05-type-theory/README.md)**:
-1. [DTT Rosetta Stone](05-type-theory/rosetta-stone.md) — direct translation table from Lean/Agda/Idris constructs to `du-t3`.
-2. [Stable `rustc` Error-Code Map](05-type-theory/rustc-error-map.md) — how `E0046`, `E0277`, `E0271`, `E0119`, `E0603`, `E0275` carry exact DTT meaning.
-3. [`[dtt]` Driver Diagnostics Map](05-type-theory/driver-diagnostics-map.md) — how `cargo-du-t3` preempts raw solver errors.
-
-### I want to understand how `rustc` acts as the kernel
-Read **[02 — Foundations](02-foundations/README.md)**:
-- [Core Judgement Traits](02-foundations/judgements.md) (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`)
-- [Trait-Solver Evaluation](02-foundations/evaluation.md) (`__DttEvalOut`, `HasElim::Elim`, `CanCall`/`Call`, `ReturnCheck`)
-- [Uniform Domain ABI & Sealing](02-foundations/domain-abi.md) (`{formation, intro, elim, conv}`, `Unit`, `Void::Absurd`)
-- [Self-Hosted Reflection (`Dtt::ExprKind`)](02-foundations/reflection.md) (17 relational constructors + sealed `IsDomainKind` & `IsHoleEnclosingKind`)
-- [Solver Mechanics & `-Znext-solver`](02-foundations/solver-mechanics.md)
-
-### I am contributing to `du-t3`
-Read **[03 — Macro Compiler](03-macro/README.md)**, **[04 — Driver & DX Stack](04-driver/README.md)**, and **[06 — System Architecture](06-architecture/README.md)**:
-- [Macro Pipeline, Grammar, Lowering & Emission](03-macro/README.md) — zero-`syn` 64-module proc-macro compiler
-- [Driver IR, Phase 2 Checks, Typed Holes & Service/LSP/MCP](04-driver/README.md) — single-binary `cargo-du-t3` & deep-embedded `Program<'tcx>`
-- [Crate Graph, Compilation Lifecycle, `compat.rs` & 4-Layer Tests](06-architecture/README.md)
+> **Scope note:** Formal theorem proving (`Eq`, `Not`, `Decidable`) is an intentional non-goal (sketches are parked in [`../IDEAS.md`](../IDEAS.md)). `du-t3` is built for practical Rust engineering: compile-time layout and schema computation, length- and index-verified containers, zero-bounds-check runtime buffers, stateful records, borrowed `'a` references, dyn-compatible dispatch (`AsDynTrait`), and interactive IDE/AI-agent workflows.
 
 ---
 
-## Building as an `mdBook`
+## How This Book Is Organized
+
+### I want to start writing Rust with `du-t3`
+1. **[Part I — Getting Started](01-getting-started/installation.md)**: install `du-t3` and `cargo-du-t3`, run your first `du_t3::program!`, and build a crisp userspace mental model (`AsType` vs. `AsTrait`, `App` vs. `Call`, `TypeCheck<T>`).
+2. **[Part II — The `du_t3::program!` Language](02-language/zenum.md)**: master `zenum` (including GADTs and stateful runtime constructors), `zstruct` (including GATs, default items, and inline literals), `zfn` and `{ let ...; ... }` compute blocks, `decl zfn` Pi signatures (and *why* they exist), runtime interop + `AsDynTrait`, and `du_t3::std`.
+3. **[Part III — Practical Patterns & Flagship Showcases](03-patterns-and-examples/patterns.md)**: learn reusable DTT idioms and walk through two complete multi-file flagship crates — [`examples/tensor`](03-patterns-and-examples/example-tensor.md) (pointer-sized strided tensors with quarantined `unsafe`) and [`examples/registry`](03-patterns-and-examples/example-registry.md) (`#![forbid(unsafe_code)]` statically typed columnar tables with static lenses).
+4. **[Part IV — Tooling & Interactive Workflows](04-tooling/cli.md)**: use `cargo-du-t3` CLI queries, iterative `?name` typed-hole refinement (`holes` / `fill-hole`), the LSP server, the 9-tool MCP server, and the troubleshooting guide.
+
+### I come from Lean 4, Agda, Coq/Rocq, or Idris — or I am contributing to `du-t3`
+Jump to **[Part V — Internals & Architecture](05-internals/foundations.md)**, five comprehensive reference chapters covering:
+1. **[Kernel & Trait-Solver Foundations](05-internals/foundations.md)** — the 6 judgement traits, `AsTrait` axiom, uniform `{formation, intro, elim, conv}` ABI, recursive module nesting, `Dtt::ExprKind`, and `-Znext-solver`.
+2. **[Macro & Builtins Compiler](05-internals/macro-compiler.md)** — zero-`syn` 7-stage compiler, formal grammar, lowering cascades, exact emitted Rust ABI, and `du-t3-builtins`.
+3. **[Driver & Interactive DX Stack](05-internals/driver.md)** — trait-system reflection into `Program<'tcx>`, Phase 2A/2B verification, the 7-file `holes/` engine, `pretty.rs` & `DttEmitter`, and in-process `WorkspaceService` / CLI / LSP / MCP.
+4. **[Type Theory Rosetta Stone & Error Maps](05-internals/type-theory-and-errors.md)** — Lean/Agda/Idris Rosetta Stone, exact stable `rustc` error-code map (backed by 58 UI fixtures), and `[dtt]` driver diagnostics map.
+5. **[System Architecture & Testing](05-internals/architecture.md)** — workspace crate graph, end-to-end compilation lifecycle, toolchain pinning & `compat.rs`, and the 4-layer testing pyramid.
+
+---
+
+## Code-Block Status Badges
+
+Throughout this book, Rust snippets carry a corner status badge indicating how they behave under `rustc` and `cargo-du-t3`:
+
+- **`compiles`** — compiles cleanly under both plain stable `rustc` and `cargo-du-t3`.
+- **`does not compile`** — rejected at compile time by `rustc` (the exact error code is explained alongside).
+- **`cargo-du-t3 error`** — caught proactively by `cargo-du-t3` (such as Size-Change Termination or missing ATB bindings).
+- **`typed hole`** — unfinished snippet containing a named `?hole` intended for interactive inspection and `fill-hole` refinement.
+
+---
+
+## Building This Book Locally
 
 This directory is simultaneously GitHub-browsable Markdown and a valid [`mdBook`](https://rust-lang.github.io/mdBook/) project configured by [`../book.toml`](../book.toml) and [`SUMMARY.md`](SUMMARY.md):
 

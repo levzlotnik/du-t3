@@ -228,6 +228,8 @@ du-t3 = "0.1"
 The library crates are 100% stable Rust. To run the proactive verification pass, typed-hole engine, LSP, and MCP server, install `cargo-du-t3` against the pinned `rustc 1.99.1` toolchain (with `rustc-dev` and `rust-src` components):
 
 ```bash
+rustup toolchain install 1.99.1 --component rustc-dev --component rust-src
+RUSTC_BOOTSTRAP=1 cargo +1.99.1 install du-t3-driver --features driver
 cargo du-t3 doctor
 cargo du-t3 init --with-mcp --with-skill   # optional: .mcp.json + Agent Skill
 ```
@@ -254,12 +256,11 @@ Full documentation lives in [`docs/`](docs/README.md) (also buildable as a searc
 
 | Section | Audience | Topics Covered |
 |---|---|---|
-| **[01 — Userspace](docs/01-userspace/README.md)** | Application & library authors | Quickstart, `zenum`, `zstruct`, `zfn` & `decl zfn` Pi attachments, runtime `'a`/`AsDynTrait`, custom macros & `du_t3::std`, patterns, `cargo-du-t3` CLI/LSP/MCP/holes |
-| **[02 — Foundations](docs/02-foundations/README.md)** | Type-system & Rust-trait readers | Minimal kernel (`du-t3-core`), 6 judgement traits, `Eval`/`HasElim`/`CanCall` mechanics, uniform domain ABI & sealing, self-hosted `Dtt::ExprKind`, default vs `-Znext-solver` |
-| **[03 — Macro Compiler](docs/03-macro/README.md)** | Macro & EDSL contributors | Zero-`syn` architecture, 7-stage pipeline, formal surface grammar, `_match_k`/`_block_k`/`_struct_k`/`holes`/`adapters` lowering, exact emitted Rust, `du-t3-builtins` |
-| **[04 — Driver & DX Stack](docs/04-driver/README.md)** | Compiler & tooling contributors | Deep-embedded `Program<'tcx>`, Phase 2A/2B checks (`exhaustiveness`, SCT, `def_eq`), 7-file `holes/` engine, `pretty.rs` & `DttEmitter`, `WorkspaceService`, CLI/LSP/MCP |
-| **[05 — Type Theory & Errors](docs/05-type-theory/README.md)** | Lean 4 / Agda / Coq / Idris users | DTT Rosetta Stone, complete `rustc` error-code map backed by 57 live UI fixtures, `[dtt]` driver diagnostics map |
-| **[06 — Architecture](docs/06-architecture/README.md)** | Maintainers & reviewers | Crate dependency DAG, full E2E compilation lifecycle, `rustc_private` `compat.rs` pinning, 4-layer testing pyramid |
+| **[Part I — Getting Started](docs/01-getting-started/installation.md)** | New users | Installation, `cargo-du-t3` setup, first `du_t3::program!`, userspace mental model (`AsType` vs `AsTrait`, `App` vs `Call`, `TypeCheck<T>`) |
+| **[Part II — The `du_t3::program!` Language](docs/02-language/zenum.md)** | Application & library authors | `zenum` (GADTs & stateful constructors), `zstruct` (GATs, defaults, inline literals), `zfn` & compute blocks, `decl zfn` Pi signatures & attachments, runtime `'a` / `AsDynTrait`, `du_t3::std` & domain macros |
+| **[Part III — Practical Patterns & Showcases](docs/03-patterns-and-examples/patterns.md)** | Rust engineers | Six reusable DTT design patterns + full multi-file walkthroughs of `examples/tensor` and `examples/registry` |
+| **[Part IV — Tooling & Interactive Workflows](docs/04-tooling/cli.md)** | Humans & AI agents | `cargo-du-t3` CLI wrapper & queries, `?name` typed-hole refinement (`holes` / `fill-hole`), LSP server, 9-tool MCP server, troubleshooting |
+| **[Part V — Internals & Architecture](docs/05-internals/foundations.md)** | Type theorists & contributors | Five consolidated reference chapters: Kernel & Foundations, Zero-`syn` Macro Compiler, `du-t3-driver` DX Stack, Lean/Agda Rosetta Stone & Error Maps (58 UI fixtures), and System Architecture & Testing |
 
 ---
 

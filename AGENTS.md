@@ -19,12 +19,11 @@ IDE/agent DX.
 
 Design canon (read before nontrivial work; also buildable as an `mdBook` via `book.toml` + `docs/SUMMARY.md`):
 - `README.md` & `docs/README.md` — front door and master reading guide by audience.
-- `docs/01-userspace/` — authoring & tooling (`zenum`, `zstruct`, `zfn-and-pi`, `runtime-and-dyn`, `macros-and-std`, `patterns`, `tooling`).
-- `docs/02-foundations/` — minimal kernel (`crates/du-t3-core`), 6 judgement traits (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`), evaluation, uniform `{formation, intro, elim, conv}` ABI, self-hosted `Dtt::ExprKind`, and solver mechanics (`default` + `-Znext-solver`).
-- `docs/03-macro/` — zero-`syn` `crates/du-t3-macros` & `crates/du-t3-builtins` compiler stages (`parse/` → `analyze/` → `lower/` → `ir/` → `emit/`), formal grammar, desugarings, and emitted ABI.
-- `docs/04-driver/` — `crates/du-t3-driver` proactive `rustc_driver` pass (`Program<'tcx>`, Phase 2A/2B checks, 7-file `holes/` engine, `pretty.rs` & `DttEmitter`, single-binary `cargo-du-t3`, in-process `WorkspaceService`, LSP, 9-tool `rmcp` MCP).
-- `docs/05-type-theory/` — Lean 4 / Agda / Coq / Idris Rosetta Stone, stable `rustc` error-code map backed by 57 live UI fixtures, and `[dtt]` driver diagnostics map.
-- `docs/06-architecture/` — workspace crate graph, full compilation lifecycle, `compat.rs` toolchain pinning, and 4-layer testing strategy.
+- `docs/01-getting-started/` — installation, quickstart walkthrough, and userspace mental model.
+- `docs/02-language/` — full `du_t3::program!` language reference (`zenum` + stateful ctors, `zstruct` + GATs/defaults, `zfn` + compute blocks, `decl zfn` Pi signatures & attachments, runtime/`AsDynTrait`, `du_t3::std` & macros).
+- `docs/03-patterns-and-examples/` — reusable DTT design patterns and flagship showcase walkthroughs (`examples/tensor`, `examples/registry`).
+- `docs/04-tooling/` — `cargo-du-t3` CLI wrapper/queries, `?name` typed-hole refinement, LSP, 9-tool MCP, and troubleshooting.
+- `docs/05-internals/` — 5 consolidated reference chapters (`foundations.md`, `macro-compiler.md`, `driver.md`, `type-theory-and-errors.md` backed by 58 UI fixtures, `architecture.md`).
 - `ROADMAP.md` & `IDEAS.md` — phased plan and parked `v0.2+` directions.
 
 ## Design discipline: consult Lean 4 / Agda
