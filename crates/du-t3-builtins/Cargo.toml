@@ -5,13 +5,14 @@ edition.workspace = true
 license.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "Builtin Peano literal proc-macros (`builtin_nat_lit!`, `builtin_fin_lit!`) for du-t3"
+description = "Builtin Peano and arbitrary-precision radix literal proc-macros for du-t3"
 
 # Builtin proc-macros for Peano literals (`builtin_nat_lit!`,
-# `builtin_fin_lit!`). Emitted tokens are ordinary paths, so the crate mints
-# them with no dependency on `du-t3`: the `du-t3` facade re-exports both
-# macros as `du_t3::builtin_nat_lit!` / `du_t3::builtin_fin_lit!`. Uses
-# `proc-macro2` and `quote` only — no `syn`.
+# `builtin_fin_lit!`) and arbitrary-precision unsigned/signed radix literals
+# (`builtin_{nn_,}{bin,oct,dec,hex}_lit!`). Emitted tokens are ordinary paths,
+# so the crate mints them with no dependency on `du-t3`: the `du-t3` facade
+# re-exports all ten macros directly under `du_t3::*`. Uses `proc-macro2` and
+# `quote` only — no `syn`.
 [lib]
 name = "du_t3_builtins"
 proc-macro = true

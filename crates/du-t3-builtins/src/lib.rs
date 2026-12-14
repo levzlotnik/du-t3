@@ -1,22 +1,22 @@
 //! `du-t3-builtins` — builtin proc-macros expanding Peano literals
-//! (`builtin_nat_lit!`, `builtin_fin_lit!`).
+//! (`builtin_nat_lit!`, `builtin_fin_lit!`) and arbitrary-precision unsigned /
+//! signed radix literals in binary, octal, decimal, and hexadecimal
+//! (`builtin_nn_bin_lit!`, `builtin_bin_lit!`, `builtin_nn_oct_lit!`,
+//! `builtin_oct_lit!`, `builtin_nn_dec_lit!`, `builtin_dec_lit!`,
+//! `builtin_nn_hex_lit!`, `builtin_hex_lit!`).
 //!
-//! Both macros are syntactic: they expand an integer literal written in the
-//! surface syntax into the corresponding nesting of constructor paths. The
-//! constructors are passed in as paths, so the macros need no dependency on
-//! `du-t3` and work with any `zenum` following the `du_t3::program!` ABI
-//! (`Nat { Zero, Succ<N: Nat::AsTrait> }` and `Fin: <N: Nat::AsTrait> -> Type
-//! { FZero<K>, FSucc<I> }`). Paths are resolved at the invocation site, so a
-//! `macro_rules!` wrapper (see `impl Dom { pub macro_rules! lit { ... } }`)
-//! stays usable from any crate that has the constructors in scope.
+//! Every macro is purely syntactic: it expands an integer literal written in
+//! the surface syntax into the corresponding nesting of constructor paths
+//! passed in as arguments, so this crate needs no dependency on `du-t3`. Paths
+//! resolve at the invocation site, so `macro_rules!` wrappers stay usable from
+//! any crate that has the constructors in scope.
 //!
-//! The `du-t3` facade re-exports both macros as `du_t3::builtin_nat_lit!` and
-//! `du_t3::builtin_fin_lit!`.
+//! The `du-t3` facade re-exports all ten macros directly under `du_t3::*`.
 //!
-//! # `builtin_nat_lit!(n, Zero, Succ)`
+//! # Peano literals: `builtin_nat_lit!` and `builtin_fin_lit!`
 //!
-//! `n` must be an unsuffixed non-negative integer literal (at most `256`). The expansion is `Zero` for `0` and `n` layers of `Succ`
-//! otherwise:
+//! `builtin_nat_lit!(n, Zero, Succ)` requires an unsuffixed non-negative
+//! integer literal at most `256`:
 //!
 //! ```
 //! use du_t3_builtins::builtin_nat_lit;
@@ -58,18 +58,7 @@
 //! type Bad = du_t3_builtins::builtin_nat_lit!(1, Zero);
 //! ```
 //!
-//! # `builtin_fin_lit!(i below n, FZero, FSucc, Zero, Succ)`
-//!
-//! `i` and `n` are unsuffixed non-negative integer literals separated by the
-//! identifier `below`, and `i` must be strictly below `n`. The expansion is
-//! `i` layers of `FSucc` around `FZero<` `n - i - 1` layers of `Succ` around
-//! `Zero` `>`, which inhabits `Fin<Succ^(n) Zero>`:
-//!
-//! ```text
-//! 0 below 1  =>  FZero<Zero>
-//! 0 below 3  =>  FZero<Succ<Succ<Zero>>>
-//! 2 below 5  =>  FSucc<FSucc<FZero<Succ<Succ<Zero>>>>>
-//! ```
+//! `builtin_fin_lit!(i below n, FZero, FSucc, Zero, Succ)` requires `i < n`:
 //!
 //! ```
 //! use du_t3_builtins::builtin_fin_lit;
@@ -94,9 +83,6 @@
 //! }
 //! ```
 //!
-//! An index that is not strictly below the bound (including any index below
-//! `0`) is rejected with a spanned `compile_error!`:
-//!
 //! ```compile_fail
 //! type Bad = du_t3_builtins::builtin_fin_lit!(5 below 5, FZero, FSucc, Zero, Succ);
 //! ```
@@ -105,8 +91,6 @@
 //! type Bad = du_t3_builtins::builtin_fin_lit!(0 below 0, FZero, FSucc, Zero, Succ);
 //! ```
 //!
-//! Malformed input is rejected too:
-//!
 //! ```compile_fail
 //! type Bad = du_t3_builtins::builtin_fin_lit!(2, FZero, FSucc, Zero, Succ);
 //! ```
@@ -114,38 +98,126 @@
 //! ```compile_fail
 //! type Bad = du_t3_builtins::builtin_fin_lit!(2 below 5, FZero, FSucc, Zero);
 //! ```
+//!
+//! # Arbitrary-precision radix literals
+//!
+//! All eight radix literal macros parse arbitrary-length unsuffixed integer
+//! literals in decimal, `0x`/`0X`, `0o`/`0O`, or `0b`/`0B` (with `_`
+//! separators) up to 4096 bits using pure-Rust arbitrary-precision arithmetic
+//! (no `u128` cap), converting into the target base in LSB-first constructor
+//! order. The signed variants accept an optional leading `-` and normalize `-0`
+//! canonically to `<Zero>`.
+//!
+//! ## Binary: `builtin_nn_bin_lit!` / `builtin_bin_lit!`
+//!
+//! ```
+//! use du_t3_builtins::{builtin_bin_lit, builtin_nn_bin_lit};
+//!
+//! struct Zero;
+//! struct Pos<P>(std::marker::PhantomData<P>);
+//! struct Neg<P>(std::marker::PhantomData<P>);
+//! struct One;
+//! struct X0<P>(std::marker::PhantomData<P>);
+//! struct X1<P>(std::marker::PhantomData<P>);
+//!
+//! trait Same<T> {}
+//! impl<T> Same<T> for T {}
+//! fn check<A: Same<B>, B>() {}
+//!
+//! type Ten = builtin_nn_bin_lit!(10, Zero, Pos, One, X0, X1);
+//! type NegTen = builtin_bin_lit!(-0b1010, Zero, Pos, Neg, One, X0, X1);
+//! type NegZero = builtin_bin_lit!(-0, Zero, Pos, Neg, One, X0, X1);
+//!
+//! fn main() {
+//!     check::<Ten, Pos<X0<X1<X0<One>>>>>();
+//!     check::<NegTen, Neg<X0<X1<X0<One>>>>>();
+//!     check::<NegZero, Zero>();
+//! }
+//! ```
+//!
+//! ## Positional radices: hex (`X`), oct (`O`), dec (`D`)
+//!
+//! ```
+//! use du_t3_builtins::{builtin_dec_lit, builtin_hex_lit, builtin_nn_hex_lit, builtin_oct_lit};
+//!
+//! struct Zero;
+//! struct Pos<P>(std::marker::PhantomData<P>);
+//! struct Neg<P>(std::marker::PhantomData<P>);
+//! struct Lead<D>(std::marker::PhantomData<D>);
+//! struct Step<D, H>(std::marker::PhantomData<(D, H)>);
+//!
+//! mod HNz { pub struct X1; pub struct XF; }
+//! mod HD { pub struct X0; pub struct X2; pub struct XA; pub struct XF; }
+//! mod ONz { pub struct O1; }
+//! mod OD { pub struct O2; }
+//! mod DNz { pub struct D2; }
+//! mod DD { pub struct D5; }
+//!
+//! trait Same<T> {}
+//! impl<T> Same<T> for T {}
+//! fn check<A: Same<B>, B>() {}
+//!
+//! type Hex1A2 = builtin_nn_hex_lit!(0x1A2, Zero, Pos, Lead, Step, HNz, HD);
+//! type NegFF = builtin_hex_lit!(-255, Zero, Pos, Neg, Lead, Step, HNz, HD);
+//! type Oct10 = builtin_oct_lit!(0b1010, Zero, Pos, Neg, Lead, Step, ONz, OD);
+//! type Dec255 = builtin_dec_lit!(0xFF, Zero, Pos, Neg, Lead, Step, DNz, DD);
+//!
+//! fn main() {
+//!     check::<Hex1A2, Pos<Step<HD::X2, Step<HD::XA, Lead<HNz::X1>>>>>();
+//!     check::<NegFF, Neg<Step<HD::XF, Lead<HNz::XF>>>>();
+//!     check::<Oct10, Pos<Step<OD::O2, Lead<ONz::O1>>>>();
+//!     check::<Dec255, Pos<Step<DD::D5, Step<DD::D5, Lead<DNz::D2>>>>>();
+//! }
+//! ```
+//!
+//! Invalid inputs — negative literals on `nn_*` macros, floats, type suffixes,
+//! and wrong argument counts — are rejected with spanned `compile_error!`s:
+//!
+//! ```compile_fail
+//! type Bad = du_t3_builtins::builtin_nn_hex_lit!(-1, Z, P, L, S, N, D);
+//! ```
+//!
+//! ```compile_fail
+//! type Bad = du_t3_builtins::builtin_nn_bin_lit!(-0, Z, P, O, X0, X1);
+//! ```
+//!
+//! ```compile_fail
+//! type Bad = du_t3_builtins::builtin_nn_oct_lit!(-7, Z, P, L, S, N, D);
+//! ```
+//!
+//! ```compile_fail
+//! type Bad = du_t3_builtins::builtin_nn_dec_lit!(-42, Z, P, L, S, N, D);
+//! ```
+//!
+//! ```compile_fail
+//! type Bad = du_t3_builtins::builtin_hex_lit!(1.5, Z, P, N, L, S, Nz, D);
+//! ```
+//!
+//! ```compile_fail
+//! type Bad = du_t3_builtins::builtin_dec_lit!(42u8, Z, P, N, L, S, Nz, D);
+//! ```
+//!
+//! ```compile_fail
+//! type Bad = du_t3_builtins::builtin_bin_lit!(42i64, Z, P, N, O, X0, X1);
+//! ```
+//!
+//! ```compile_fail
+//! type Bad = du_t3_builtins::builtin_oct_lit!(0o10, Z, P, N, L, S, Nz);
+//! ```
+
+mod bigint;
+mod parse;
+mod peano;
+mod radix;
 
 use proc_macro::TokenStream;
-use proc_macro2::{Delimiter, Span, TokenStream as TokenStream2, TokenTree};
-use quote::{quote, quote_spanned};
-
-/// The largest value the literal macros expand, bounding the nesting depth of
-/// the emitted constructor paths so a mistyped literal cannot produce a type
-/// that overflows the trait solver's recursion limit.
-const MAX_LITERAL: u64 = 256;
-
-/// A spanned diagnostic, lowered to a `compile_error!`.
-struct LitError {
-    /// Span of the offending token.
-    span: Span,
-    /// The message.
-    msg: String,
-}
-
-impl LitError {
-    /// Lower the diagnostic to a spanned `compile_error!` token stream.
-    fn into_compile_error(self) -> TokenStream2 {
-        let msg = self.msg;
-        quote_spanned! { self.span => compile_error!(#msg); }
-    }
-}
 
 /// Expand `builtin_nat_lit!(<uint_literal>, <ZeroPath>, <SuccPath>)` into
 /// `<ZeroPath>` (for `0`) or `<SuccPath><...<ZeroPath>...>` with one layer per
 /// unit.
 #[proc_macro]
 pub fn builtin_nat_lit(input: TokenStream) -> TokenStream {
-    match expand_nat(input.into()) {
+    match peano::expand_nat(input.into()) {
         Ok(ts) => ts.into(),
         Err(e) => e.into_compile_error().into(),
     }
@@ -156,240 +228,96 @@ pub fn builtin_nat_lit(input: TokenStream) -> TokenStream {
 /// `<FZeroPath><<bound - idx - 1> layers of <SuccPath> around <ZeroPath>>`.
 #[proc_macro]
 pub fn builtin_fin_lit(input: TokenStream) -> TokenStream {
-    match expand_fin(input.into()) {
+    match peano::expand_fin(input.into()) {
         Ok(ts) => ts.into(),
         Err(e) => e.into_compile_error().into(),
     }
 }
 
-/// Split a token stream at its top-level commas (angle-bracket-depth aware).
-fn split_top_level_commas(ts: TokenStream2) -> Vec<TokenStream2> {
-    let mut parts = Vec::new();
-    let mut current: Vec<TokenTree> = Vec::new();
-    let mut depth = 0usize;
-    for token in ts {
-        match &token {
-            TokenTree::Punct(p) if p.as_char() == '<' => {
-                depth += 1;
-                current.push(token);
-            }
-            TokenTree::Punct(p) if p.as_char() == '>' && depth > 0 => {
-                depth -= 1;
-                current.push(token);
-            }
-            TokenTree::Punct(p) if p.as_char() == ',' && depth == 0 => {
-                if !current.is_empty() {
-                    parts.push(current.drain(..).collect());
-                }
-            }
-            _ => current.push(token),
-        }
-    }
-    if !current.is_empty() {
-        parts.push(current.into_iter().collect());
-    }
-    parts
-}
-
-/// Unwrap a fragment substituted from a `macro_rules!` wrapper: a
-/// metavariable such as `$n:literal` reaches a proc-macro wrapped in an
-/// invisible-delimiter group, which is unwrapped down to its single token.
-fn unwrap_opaque(mut token: TokenTree) -> TokenTree {
-    while let TokenTree::Group(group) = &token {
-        if group.delimiter() != Delimiter::None {
-            break;
-        }
-        let mut inner: Vec<TokenTree> = group.stream().into_iter().collect();
-        if inner.len() != 1 {
-            break;
-        }
-        token = inner.pop().expect("checked single token");
-    }
-    token
-}
-
-/// Unwrap every token of a fragment (see `unwrap_opaque`).
-fn unwrap_opaque_all(frag: &TokenStream2) -> Vec<TokenTree> {
-    frag.clone().into_iter().map(unwrap_opaque).collect()
-}
-
-/// Parse an unsuffixed non-negative integer literal token (decimal, `0x`,
-/// `0o`, `0b`, or `_`-separated).
-fn parse_uint_literal(token: &TokenTree) -> Option<u64> {
-    let TokenTree::Literal(lit) = token else {
-        return None;
-    };
-    let digits = lit.to_string().replace('_', "");
-    let (radix, digits) = if let Some(rest) = digits.strip_prefix("0x") {
-        (16, rest.to_string())
-    } else if let Some(rest) = digits.strip_prefix("0o") {
-        (8, rest.to_string())
-    } else if let Some(rest) = digits.strip_prefix("0b") {
-        (2, rest.to_string())
-    } else {
-        (10, digits)
-    };
-    u64::from_str_radix(&digits, radix).ok()
-}
-
-/// Interpret one argument as a non-negative integer literal, returning its
-/// value and the span of its token.
-fn expect_uint(
-    token: &TokenTree,
-    role: &str,
-    macro_name: &str,
-) -> Result<(u64, Span), LitError> {
-    let token = unwrap_opaque(token.clone());
-    let span = token.span();
-    match parse_uint_literal(&token) {
-        Some(value) if value <= MAX_LITERAL => Ok((value, span)),
-        Some(_) => Err(LitError {
-            span,
-            msg: format!(
-                "du_t3::{macro_name}!: {role} `{token}` is too large; the supported maximum is `{MAX_LITERAL}`"
-            ),
-        }),
-        None => Err(LitError {
-            span,
-            msg: format!(
-                "du_t3::{macro_name}!: expected a non-negative integer literal for {role}, found `{token}`"
-            ),
-        }),
+/// Expand `builtin_nn_hex_lit!(<lit>, <Zero>, <Pos>, <Lead>, <Step>, <NzMod>,
+/// <DigitMod>)` for an arbitrary-precision non-negative integer literal into
+/// LSB-first base-16 constructors (`<NzMod>::X{1..F}`, `<DigitMod>::X{0..F}`).
+#[proc_macro]
+pub fn builtin_nn_hex_lit(input: TokenStream) -> TokenStream {
+    match radix::expand_nn_hex(input.into()) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.into_compile_error().into(),
     }
 }
 
-/// Interpret one argument as a non-empty constructor path.
-fn expect_path(
-    frag: &TokenStream2,
-    role: &str,
-    macro_name: &str,
-) -> Result<TokenStream2, LitError> {
-    if frag.is_empty() {
-        return Err(LitError {
-            span: Span::call_site(),
-            msg: format!("du_t3::{macro_name}!: expected the {role} path, found an empty argument"),
-        });
+/// Expand `builtin_hex_lit!(<lit>, <Zero>, <Pos>, <Neg>, <Lead>, <Step>,
+/// <NzMod>, <DigitMod>)` for an arbitrary-precision signed integer literal into
+/// LSB-first base-16 constructors (`-0` normalizes to `<Zero>`).
+#[proc_macro]
+pub fn builtin_hex_lit(input: TokenStream) -> TokenStream {
+    match radix::expand_hex(input.into()) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.into_compile_error().into(),
     }
-    Ok(frag.clone())
 }
 
-/// Wrap `inner` in `path<inner>`. The paths are emitted verbatim, so they
-/// resolve at the invocation site.
-fn apply_layer(path: &TokenStream2, inner: TokenStream2) -> TokenStream2 {
-    let mut out = path.clone();
-    out.extend(quote! { < #inner > });
-    out
+/// Expand `builtin_nn_bin_lit!(<lit>, <Zero>, <Pos>, <One>, <X0>, <X1>)` for an
+/// arbitrary-precision non-negative integer literal into canonical LSB-first
+/// Coq positive binary constructors (`One`, `X0<P>`, `X1<P>`).
+#[proc_macro]
+pub fn builtin_nn_bin_lit(input: TokenStream) -> TokenStream {
+    match radix::expand_nn_bin(input.into()) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.into_compile_error().into(),
+    }
 }
 
-/// Expand `n` Peano layers of `succ` around `zero`.
-fn peano(n: u64, zero: &TokenStream2, succ: &TokenStream2) -> TokenStream2 {
-    let mut acc = zero.clone();
-    for _ in 0..n {
-        acc = apply_layer(succ, acc);
+/// Expand `builtin_bin_lit!(<lit>, <Zero>, <Pos>, <Neg>, <One>, <X0>, <X1>)`
+/// for an arbitrary-precision signed integer literal into canonical LSB-first
+/// Coq positive binary constructors (`-0` normalizes to `<Zero>`).
+#[proc_macro]
+pub fn builtin_bin_lit(input: TokenStream) -> TokenStream {
+    match radix::expand_bin(input.into()) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.into_compile_error().into(),
     }
-    acc
 }
 
-/// The first argument of `builtin_fin_lit!`: `<idx>` and `<bound>` literals
-/// separated by the identifier `below`.
-struct Below {
-    /// The index.
-    idx: u64,
-    /// Span of the index literal.
-    idx_span: Span,
-    /// The bound.
-    bound: u64,
+/// Expand `builtin_nn_oct_lit!(<lit>, <Zero>, <Pos>, <Lead>, <Step>, <NzMod>,
+/// <DigitMod>)` for an arbitrary-precision non-negative integer literal into
+/// LSB-first base-8 constructors (`<NzMod>::O{1..7}`, `<DigitMod>::O{0..7}`).
+#[proc_macro]
+pub fn builtin_nn_oct_lit(input: TokenStream) -> TokenStream {
+    match radix::expand_nn_oct(input.into()) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.into_compile_error().into(),
+    }
 }
 
-/// Parse the leading `<idx> below <bound>` argument.
-fn parse_below(frag: &TokenStream2) -> Result<Below, LitError> {
-    const MACRO: &str = "builtin_fin_lit";
-    let tokens = unwrap_opaque_all(frag);
-    let tokens = tokens.as_slice();
-    let (idx_tok, bound_tok) = match tokens {
-        [idx, TokenTree::Ident(below), bound] if *below == "below" => (idx, bound),
-        _ => {
-            return Err(LitError {
-                span: tokens
-                    .first()
-                    .map(TokenTree::span)
-                    .unwrap_or_else(Span::call_site),
-                msg: format!("du_t3::{MACRO}!: expected `<idx> below <bound>`, found `{frag}`"),
-            });
-        }
-    };
-    let (idx, idx_span) = expect_uint(idx_tok, "the index", MACRO)?;
-    let (bound, _) = expect_uint(bound_tok, "the bound", MACRO)?;
-    Ok(Below {
-        idx,
-        idx_span,
-        bound,
-    })
+/// Expand `builtin_oct_lit!(<lit>, <Zero>, <Pos>, <Neg>, <Lead>, <Step>,
+/// <NzMod>, <DigitMod>)` for an arbitrary-precision signed integer literal into
+/// LSB-first base-8 constructors (`-0` normalizes to `<Zero>`).
+#[proc_macro]
+pub fn builtin_oct_lit(input: TokenStream) -> TokenStream {
+    match radix::expand_oct(input.into()) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.into_compile_error().into(),
+    }
 }
 
-/// The `builtin_nat_lit!` expansion.
-fn expand_nat(input: TokenStream2) -> Result<TokenStream2, LitError> {
-    const MACRO: &str = "builtin_nat_lit";
-    let args = split_top_level_commas(input);
-    if args.len() != 3 {
-        return Err(LitError {
-            span: Span::call_site(),
-            msg: format!(
-                "du_t3::{MACRO}!: expected `<uint_literal>, <ZeroPath>, <SuccPath>` (3 arguments, found {})",
-                args.len()
-            ),
-        });
+/// Expand `builtin_nn_dec_lit!(<lit>, <Zero>, <Pos>, <Lead>, <Step>, <NzMod>,
+/// <DigitMod>)` for an arbitrary-precision non-negative integer literal into
+/// LSB-first base-10 constructors (`<NzMod>::D{1..9}`, `<DigitMod>::D{0..9}`).
+#[proc_macro]
+pub fn builtin_nn_dec_lit(input: TokenStream) -> TokenStream {
+    match radix::expand_nn_dec(input.into()) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.into_compile_error().into(),
     }
-    let lit_tokens = unwrap_opaque_all(&args[0]);
-    let Some(lit_tok) = lit_tokens.as_slice().first() else {
-        return Err(LitError {
-            span: Span::call_site(),
-            msg: format!("du_t3::{MACRO}!: expected a non-negative integer literal for the literal"),
-        });
-    };
-    if lit_tokens.len() != 1 {
-        return Err(LitError {
-            span: lit_tok.span(),
-            msg: format!(
-                "du_t3::{MACRO}!: expected a single non-negative integer literal for the literal, found `{}`",
-                args[0]
-            ),
-        });
-    }
-    let (n, _) = expect_uint(lit_tok, "the literal", MACRO)?;
-    let zero = expect_path(&args[1], "`Zero`", MACRO)?;
-    let succ = expect_path(&args[2], "`Succ`", MACRO)?;
-    Ok(peano(n, &zero, &succ))
 }
 
-/// The `builtin_fin_lit!` expansion.
-fn expand_fin(input: TokenStream2) -> Result<TokenStream2, LitError> {
-    const MACRO: &str = "builtin_fin_lit";
-    let args = split_top_level_commas(input);
-    if args.len() != 5 {
-        return Err(LitError {
-            span: Span::call_site(),
-            msg: format!(
-                "du_t3::{MACRO}!: expected `<idx> below <bound>, <FZeroPath>, <FSuccPath>, <ZeroPath>, <SuccPath>` (5 arguments, found {})",
-                args.len()
-            ),
-        });
+/// Expand `builtin_dec_lit!(<lit>, <Zero>, <Pos>, <Neg>, <Lead>, <Step>,
+/// <NzMod>, <DigitMod>)` for an arbitrary-precision signed integer literal into
+/// LSB-first base-10 constructors (`-0` normalizes to `<Zero>`).
+#[proc_macro]
+pub fn builtin_dec_lit(input: TokenStream) -> TokenStream {
+    match radix::expand_dec(input.into()) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.into_compile_error().into(),
     }
-    let below = parse_below(&args[0])?;
-    if below.idx >= below.bound {
-        return Err(LitError {
-            span: below.idx_span,
-            msg: format!(
-                "du_t3::{MACRO}!: Fin literal index {} must be strictly below bound {}",
-                below.idx, below.bound
-            ),
-        });
-    }
-    let fzero = expect_path(&args[1], "`FZero`", MACRO)?;
-    let fsucc = expect_path(&args[2], "`FSucc`", MACRO)?;
-    let zero = expect_path(&args[3], "`Zero`", MACRO)?;
-    let succ = expect_path(&args[4], "`Succ`", MACRO)?;
-    let inner = peano(below.bound - below.idx - 1, &zero, &succ);
-    let fzero_at = apply_layer(&fzero, inner);
-    Ok(peano(below.idx, &fzero_at, &fsucc))
 }

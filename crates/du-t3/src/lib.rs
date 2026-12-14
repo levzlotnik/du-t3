@@ -96,12 +96,20 @@ pub use du_t3_core::*;
 #[cfg(feature = "std")]
 pub mod std;
 
-/// The builtin literal proc-macros, re-exported from `du-t3-builtins`:
-/// [`builtin_nat_lit!(n, Zero, Succ)`](macro@builtin_nat_lit) expands `n`
-/// Peano `Succ` layers, and
+/// The builtin literal proc-macros, re-exported wholesale from
+/// `du-t3-builtins`:
+/// [`builtin_nat_lit!(n, Zero, Succ)`](macro@builtin_nat_lit) and
 /// [`builtin_fin_lit!(i below n, FZero, FSucc, Zero, Succ)`](macro@builtin_fin_lit)
-/// expands the `Fin` literal `i` of bound `n` (rejecting `i >= n`).
-pub use du_t3_builtins::{builtin_fin_lit, builtin_nat_lit};
+/// for Peano literals, plus the eight arbitrary-precision radix literal macros
+/// ([`builtin_nn_bin_lit!`](macro@builtin_nn_bin_lit),
+/// [`builtin_bin_lit!`](macro@builtin_bin_lit),
+/// [`builtin_nn_oct_lit!`](macro@builtin_nn_oct_lit),
+/// [`builtin_oct_lit!`](macro@builtin_oct_lit),
+/// [`builtin_nn_dec_lit!`](macro@builtin_nn_dec_lit),
+/// [`builtin_dec_lit!`](macro@builtin_dec_lit),
+/// [`builtin_nn_hex_lit!`](macro@builtin_nn_hex_lit),
+/// [`builtin_hex_lit!`](macro@builtin_hex_lit)).
+pub use du_t3_builtins::*;
 
 /// The surface-syntax compiler, re-exported from `du-t3-macros` so users
 /// depend on `du-t3` alone and invoke `du_t3::program! { ... }`.
