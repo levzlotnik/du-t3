@@ -742,7 +742,7 @@ du_t3::program! {
     assert_eq!(
         direct_hole.goal,
         GoalView {
-            direct: vec!["du_t3::du_t3_std::TNat::AsTrait".into()],
+            direct: vec!["du_t3::std::TNat::AsTrait".into()],
             indirect: vec![],
         }
     );
@@ -751,7 +751,7 @@ du_t3::program! {
         direct_hole.context,
         vec![HoleContextEntry {
             name: "N".into(),
-            bounds: vec!["du_t3::du_t3_std::TNat::AsTrait".into()],
+            bounds: vec!["du_t3::std::TNat::AsTrait".into()],
         }]
     );
 
@@ -769,22 +769,22 @@ du_t3::program! {
     assert_eq!(
         summary.holes["OtherDirect::rhs"].goal,
         GoalView {
-            direct: vec!["du_t3::du_t3_std::TBool::AsTrait".into()],
+            direct: vec!["du_t3::std::TBool::AsTrait".into()],
             indirect: vec![],
         }
     );
     assert_eq!(
         summary.holes["PairHole::fst"].goal,
         GoalView {
-            direct: vec!["du_t3::TypeCheck<du_t3::du_t3_std::TNat::AsType>".into()],
+            direct: vec!["du_t3::TypeCheck<du_t3::std::TNat::AsType>".into()],
             indirect: vec![],
         }
     );
     assert_eq!(
         summary.holes["Step::lhs"].goal,
         GoalView {
-            direct: vec!["du_t3::du_t3_std::TNat::AsTrait".into()],
-            indirect: vec!["(): du_t3::du_t3_std::TNat::Add::CanCall<?lhs, B>".into()],
+            direct: vec!["du_t3::std::TNat::AsTrait".into()],
+            indirect: vec!["(): du_t3::std::TNat::Add::CanCall<?lhs, B>".into()],
         }
     );
     assert_eq!(
@@ -792,11 +792,11 @@ du_t3::program! {
         vec![
             HoleContextEntry {
                 name: "B".into(),
-                bounds: vec!["du_t3::du_t3_std::TNat::AsTrait".into()],
+                bounds: vec!["du_t3::std::TNat::AsTrait".into()],
             },
             HoleContextEntry {
                 name: "P".into(),
-                bounds: vec!["du_t3::du_t3_std::TNat::AsTrait".into()],
+                bounds: vec!["du_t3::std::TNat::AsTrait".into()],
             },
         ]
     );

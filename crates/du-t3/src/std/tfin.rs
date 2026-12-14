@@ -17,7 +17,7 @@ du_t3_macros::program! {
         /// any crate without `TFin` in scope.
         pub macro_rules! lit {
             ($i:literal below $b:literal) => {
-                $crate::__du_t3_builtins::builtin_fin_lit!($i below $b, $crate::TFin::FZero, $crate::TFin::FSucc, $crate::TNat::Zero, $crate::TNat::Succ)
+                $crate::builtin_fin_lit!($i below $b, $crate::std::TFin::FZero, $crate::std::TFin::FSucc, $crate::std::TNat::Zero, $crate::std::TNat::Succ)
             };
         }
 

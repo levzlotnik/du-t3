@@ -71,15 +71,14 @@ Plain `cargo`/`rustc` inside the repo resolve to 1.99.1 with no overrides.
 - `crates/du-t3-builtins` (lib `du_t3_builtins`) — proc-macro builtins
   (`builtin_nat_lit!`, `builtin_fin_lit!`; `proc-macro2` + `quote` only, no
   `syn`).
-- `crates/du-t3-std` (lib `du_t3_std`) — practical, computation-focused
-  standard library written in `du_t3::program!` (`TBool`, `TNat`, `TOrdering`,
-  `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn`, `$crate`-relative
-  `lit!` macros, const `Reify` helpers). Uniform `T*` prefix guarantees
-  `use du_t3::std::*;` never shadows Rust's prelude `Vec`/`Option`/`Result`.
-- `crates/du-t3` (lib `du_t3`) — the single user-facing facade. Re-exports
-  `du_t3_core::*`, `du_t3_macros::program`, `du_t3_builtins::*`, and
-  `du_t3_std` as `du_t3::std` (behind default `std` feature); defines
-  `du_t3::setup!()` and opt-in `require-driver` feature.
+- `crates/du-t3` (lib `du_t3`, `#![no_std]`) — the single user-facing facade.
+  Re-exports `du_t3_core::*`, `du_t3_macros::program`, `du_t3_builtins::*`,
+  and defines the practical computation-focused standard library directly in
+  `pub mod std` (`src/std/`, behind the default `std` feature: `TBool`, `TNat`,
+  `TOrdering`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn`,
+  `$crate`-relative `lit!` macros, const `Reify` helpers; uniform `T*` prefix
+  never shadows Rust's prelude `Vec`/`Option`/`Result`), plus `du_t3::setup!()`
+  and opt-in `require-driver` feature.
 - `crates/du-t3-corpus` (lib `du_t3_corpus`, `publish = false`) — validated
   end-to-end corpus of **passing** compilations (`src/lib.rs` split
   `du_t3::program!` blocks + cross-crate `tests/pass/*.rs`) and **failing**
@@ -138,7 +137,7 @@ lookup sees the default-features `libdu_t3.rlib`):
 - **Layer 1 (`crates/du-t3-core`, `crates/du-t3-macros`, `crates/du-t3`)**:
   compile-time assertions and negative teeth in `crates/du-t3-core/src/teeth.rs`,
   `du-t3-macros` doctests, and `du-t3` facade doctests (with and without `std`).
-- **Layer 2 (`crates/du-t3-corpus`, `crates/du-t3-std`, `examples/*`)**:
+- **Layer 2 (`crates/du-t3-corpus`, `crates/du-t3/tests/std_*.rs`, `examples/*`)**:
   passing corpus (`tests/pass/*.rs`), 57-fixture failing UI suite (`tests/fail.rs`
   + `tests/ui/*.rs`), stdlib integration tests (`std_{pass,collections_pass,interop_pass,reify_pass}.rs`),
   and the 4 flagship showcase crates (runtime tests + `compile_fail` doctests).

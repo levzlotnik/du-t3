@@ -11,6 +11,8 @@
 //! its own. Upstream constructors are imported by the qualified path
 //! `du_t3::std::TVec::intro::*` inside a top-level `zfn` body.
 
+#![cfg(feature = "std")]
+
 du_t3::setup!();
 
 use du_t3::std::{TBool, TFin, TList, TNat, TOption, TOrdering, TPair, TResult, TVec};

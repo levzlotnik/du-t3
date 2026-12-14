@@ -20,11 +20,11 @@ du_t3_macros::program! {
         /// vector of length three. Every path is `$crate`-relative, so the
         /// macro works from any crate without `TVec` in scope.
         pub macro_rules! lit {
-            ($T:ty) => { $crate::TVec::VNil<$T> };
-            ($T:ty;) => { $crate::TVec::VNil<$T> };
-            ($T:ty; $last:ty) => { $crate::TVec::VCons<$T, $last, $crate::TVec::VNil<$T>> };
+            ($T:ty) => { $crate::std::TVec::VNil<$T> };
+            ($T:ty;) => { $crate::std::TVec::VNil<$T> };
+            ($T:ty; $last:ty) => { $crate::std::TVec::VCons<$T, $last, $crate::std::TVec::VNil<$T>> };
             ($T:ty; $head:ty, $($tail:tt)*) => {
-                $crate::TVec::VCons<$T, $head, $crate::TVec::lit![$T; $($tail)*]>
+                $crate::std::TVec::VCons<$T, $head, $crate::std::TVec::lit![$T; $($tail)*]>
             };
         }
     }

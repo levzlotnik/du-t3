@@ -1,5 +1,5 @@
 //! Phase 1 bootstrap resolvers for fixed `du_t3_core` ([`KernelDefs`]) and
-//! `du_t3_std` ([`StdDefs`]) `DefId`s.
+//! `du_t3::std` ([`StdDefs`]) `DefId`s.
 
 use std::collections::HashMap;
 
@@ -109,17 +109,20 @@ fn resolve_kernel_defs(tcx: TyCtxt<'_>, kernel_crate: CrateNum, root: DefId) -> 
     })
 }
 
-/// Locate the canonical `du_t3_std` `DefId`s (`TNat`, `TFin`, `TList`, `TVec`)
+/// Locate the canonical `du_t3::std` `DefId`s (`TNat`, `TFin`, `TList`, `TVec`)
 /// once during Phase 1 so `pretty.rs` folds literals strictly by `DefId`.
 pub(super) fn discover_std_defs(
     tcx: TyCtxt<'_>,
     zenums: &HashMap<ZenumId, ZenumDef>,
 ) -> Option<StdDefs> {
-    let std_crate = compat::find_crate(tcx, "du_t3_std")?;
-    let std_root = std_crate.as_def_id();
+    let du_t3_crate = compat::find_crate(tcx, "du_t3")?;
+    let std_root = compat::find_child_mod(tcx, du_t3_crate.as_def_id(), "std")?;
 
-    let find_std_zenum = |mod_name: &str| -> Option<&ZenumDef> {
-        let mod_id = compat::find_child_mod(tcx, std_root, mod_name)?;
+    let find_std_zenum = |submod: &str, mod_name: &str| -> Option<&ZenumDef> {
+        let mod_id = compat::find_child_mod(tcx, std_root, mod_name).or_else(|| {
+            let sub = compat::find_child_mod(tcx, std_root, submod)?;
+            compat::find_child_mod(tcx, sub, mod_name)
+        })?;
         zenums.get(&ZenumId(mod_id))
     };
     let find_ctor = |z: &ZenumDef, ctor_name: &str| -> Option<DefId> {
@@ -129,10 +132,10 @@ pub(super) fn discover_std_defs(
             .map(|c| c.def_id)
     };
 
-    let tnat = find_std_zenum("TNat")?;
-    let tfin = find_std_zenum("TFin")?;
-    let tlist = find_std_zenum("TList")?;
-    let tvec = find_std_zenum("TVec")?;
+    let tnat = find_std_zenum("tnat", "TNat")?;
+    let tfin = find_std_zenum("tfin", "TFin")?;
+    let tlist = find_std_zenum("tlist", "TList")?;
+    let tvec = find_std_zenum("tvec", "TVec")?;
 
     Some(StdDefs {
         tnat: tnat.id,

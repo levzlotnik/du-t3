@@ -1,6 +1,6 @@
 # `cargo-du-t3` CLI & Build Wrapper
 
-While `du-t3`'s library crates (`du-t3-core`, `du-t3-macros`, `du-t3-builtins`, `du-t3-std`, `du-t3`) compile on 100% stable Rust, **`cargo-du-t3`** (Linux and macOS) is the unified companion binary that turns `du-t3` into a fast, interactive dependent-type environment.
+While `du-t3`'s library crates (`du-t3-core`, `du-t3-macros`, `du-t3-builtins`, `du-t3`) compile on 100% stable Rust, **`cargo-du-t3`** (Linux and macOS) is the unified companion binary that turns `du-t3` into a fast, interactive dependent-type environment.
 
 One single executable handles everything:
 1. **Cargo wrapper (`RUSTC_WORKSPACE_WRAPPER`)** — runs proactive DTT verification alongside `rustc` for `check`, `test`, `build`, `clippy`, `doc`, and `run`.

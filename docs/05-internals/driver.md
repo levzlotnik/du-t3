@@ -39,7 +39,7 @@ Phase 1 transforms `TyCtxt<'tcx>` into an eagerly collected, cross-linked, **zer
 
 ```mermaid
 flowchart LR
-    k["<code>collect/kernel.rs</code><br/><code>KernelDefs</code> (strictly <code>du_t3_core</code>)<br/>+ <code>StdDefs</code> (<code>du_t3_std</code>)"]
+    k["<code>collect/kernel.rs</code><br/><code>KernelDefs</code> (strictly <code>du_t3_core</code>)<br/>+ <code>StdDefs</code> (<code>du_t3::std</code>)"]
     t["Trait Layer: <code>collect/traits.rs</code><br/><code>GlobalTraitCollect</code> → 10 typed fields on <code>GlobalTraits</code>"]
     e["Expr Layer: <code>expr_kind.rs</code> + <code>expr_decode.rs</code><br/><code>ExprDecode</code> / <code>ExprView</code> → <code>ctx.exprs_of::&lt;E&gt;()</code>"]
     d["Entity Layer: <code>collect/{mod,domains,funcs}.rs</code><br/><code>DriverCollect&lt;'tcx&gt;</code> → 9 typed maps + <code>abi_errors</code>"]
@@ -52,7 +52,7 @@ flowchart LR
     d --> p
 ```
 
-1. **Kernel & Std bootstrap (`collect/kernel.rs`)**: `discover_kernel(tcx)` locates **`du_t3_core` strictly** (no fallback to `du_t3`) and resolves the 6 judgements, 10 global `Dtt::*` markers, and 17 `Dtt::ExprKind` tags. `discover_std_defs` resolves canonical `du_t3_std` `DefId`s for `TNat`, `TFin`, `TList`, and `TVec` so literal folding in `pretty.rs` never mis-folds unrelated user domains.
+1. **Kernel & Std bootstrap (`collect/kernel.rs`)**: `discover_kernel(tcx)` locates **`du_t3_core` strictly** (no fallback to `du_t3`) and resolves the 6 judgements, 10 global `Dtt::*` markers, and 17 `Dtt::ExprKind` tags. `discover_std_defs` resolves canonical `du_t3::std` `DefId`s for `TNat`, `TFin`, `TList`, and `TVec` so literal folding in `pretty.rs` never mis-folds unrelated user domains.
 2. **Trait layer (`collect/traits.rs`)**: scans `compat::all_traits_in_crate_graph(tcx)` once and classifies subtraits via `explicit_supertrait_def_ids` into 10 statically typed fields on `GlobalTraits` (`AsTraitDef`, `MotiveDef`, `MatcherDef`, `HasElimDef`, `InterfaceDef`, `CanCallDef`, `ComputeBlockDef`, `MatchInputDef`, `ArmCheckDef`, `ReturnCheckDef`). Missing mandatory items (`Elim<M>` GAT or `__Return`) produce `Err(AbiError)`.
 3. **Expr layer (`expr_kind.rs` + `expr_decode.rs`)**: all 17 `*Expr<'tcx>` structs implement `ExprDecode<'tcx>` and `ExprView<'tcx>`, decoding every `impl Dtt::Expr` entry directly from `raw_exprs` with zero trait-solver fallback.
 4. **Entity layer (`collect/{mod,domains,funcs}.rs`)**: 9 pure `DriverCollect<'tcx>` tables index `ZenumId`, `ZstructId`, `DeclZfnId`, `ZfnId`, `MatchId`, `BlockId`, `StructLitId`, `AttachmentId`, and `HoleId`. Every domain requires non-`Option` `as_trait`, `motive_trait`, `matcher_trait`, `has_elim`, and `elim_assoc` — omitting any emits `DiagKind::MalformedDomain`.
@@ -113,7 +113,7 @@ flowchart LR
 ### `pretty.rs`
 
 Translates `Ty<'tcx>` and `TraitRef<'tcx>` back into surface `du_t3::program!` syntax strictly via `Program<'tcx>` `DefId` tables, `ExprKind`, and `StdDefs` (never string-guessing user domain names):
-- Canonical `du_t3_std` `TNat`, `TFin`, `TList`, `TVec` chains fold into `TNat::lit!(n)`, `TFin::lit!(i below n)`, `TList::lit![...]`, `TVec::lit![...]`.
+- Canonical `du_t3::std` `TNat`, `TFin`, `TList`, `TVec` chains fold into `TNat::lit!(n)`, `TFin::lit!(i below n)`, `TList::lit![...]`, `TVec::lit![...]`.
 - `<() as Callee::CanCall<...>>::Out` and `<Callee::App<...> as Eval>::__DttEvalOut` fold into `Callee::Call<...>`.
 - `<V as HasElim>::Idx`, `<LocalCapture as ComputeBlock>::X`, `<Arm as Input>::P`, and `Hole<Caps...>` fold into `V::Idx`, `X`, `P` (`__Self` → `Self`), and `?name`.
 - `clean_def_path` strips `{formation, intro, elim, conv}` so paths print as `Dom::AsType` and `Dom::Ctor`.

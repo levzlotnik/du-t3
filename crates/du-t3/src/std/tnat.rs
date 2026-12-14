@@ -17,7 +17,7 @@ du_t3_macros::program! {
         /// without `TNat` in scope.
         pub macro_rules! lit {
             ($n:literal) => {
-                $crate::__du_t3_builtins::builtin_nat_lit!($n, $crate::TNat::Zero, $crate::TNat::Succ)
+                $crate::builtin_nat_lit!($n, $crate::std::TNat::Zero, $crate::std::TNat::Succ)
             };
         }
 

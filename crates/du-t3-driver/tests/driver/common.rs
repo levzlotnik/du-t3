@@ -6,13 +6,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::SystemTime;
 
-/// Anchor workspace crates so Cargo builds `du_t3`, `du_t3_macros`,
-/// `du_t3_corpus`, and the standard library `du_t3_std` into
-/// `target/debug/deps` before this test runs (which also builds the kernel
-/// `du_t3_core` and the `du_t3_builtins` proc-macro crate that the facade
-/// links). The re-exported `du_t3::program!` reaches the proc-macro crate
-/// through the facade, so this crate needs no direct dependency on
-/// `du-t3-macros`.
+/// Anchor workspace crates so Cargo builds `du_t3`, `du_t3_macros`, and
+/// `du_t3_corpus` into `target/debug/deps` before this test runs (which also
+/// builds the kernel `du_t3_core` and the `du_t3_builtins` proc-macro crate
+/// that the facade links). The re-exported `du_t3::program!` reaches the
+/// proc-macro crate through the facade, so this crate needs no direct
+/// dependency on `du-t3-macros`.
 fn anchor_deps() {
     du_t3::program! {};
     let _ = core::mem::size_of::<du_t3::Unit::AsType>();
@@ -53,9 +52,9 @@ pub(crate) struct Env {
     pub(crate) kernel_rlib: PathBuf,
     pub(crate) macros_lib: PathBuf,
     pub(crate) corpus_rlib: PathBuf,
-    /// The direct dependencies of the `du-t3-std` sources (the kernel rlib
-    /// and the two proc-macro libraries), used to compile the standard
-    /// library itself under the driver exactly as Cargo does.
+    /// The direct dependencies of the `du-t3` crate (the kernel rlib and the
+    /// two proc-macro libraries), used to compile `du_t3` (including
+    /// `du_t3::std`) under the driver exactly as Cargo does.
     pub(crate) core_rlib: PathBuf,
     pub(crate) builtins_lib: PathBuf,
     pub(crate) out_dir: PathBuf,
@@ -93,17 +92,21 @@ impl Env {
         }
     }
 
-    /// Compile the sources of `du-t3-std` under `du-t3-driver` against the
-    /// library's own direct dependencies, so every domain and operation of
-    /// the standard library passes the driver's Phase 2A/2B checks.
+    /// Compile the sources of `du-t3` (with `feature="std"`) under
+    /// `du-t3-driver` against the crate's own direct dependencies, so every
+    /// domain and operation of `du_t3::std` passes the driver's Phase 2A/2B
+    /// checks.
     pub(crate) fn compile_std(&self) -> Output {
-        let src = workspace_root().join("crates/du-t3-std/src/lib.rs");
+        let src = workspace_root().join("crates/du-t3/src/lib.rs");
         let out_file = self.out_dir.join("libdu_t3_std_driver_check.rmeta");
         Command::new(&self.driver)
             .arg("rustc")
             .arg("--edition=2024")
             .arg("--crate-type=lib")
-            .arg("--crate-name=du_t3_std")
+            .arg("--crate-name=du_t3")
+            .arg("--cfg")
+            .arg("feature=\"std\"")
+            .arg("--check-cfg=cfg(feature, values(\"std\", \"require-driver\"))")
             .arg("--emit=metadata")
             .arg("-o")
             .arg(&out_file)
@@ -117,7 +120,7 @@ impl Env {
             .arg(format!("du_t3_builtins={}", self.builtins_lib.display()))
             .arg(src)
             .output()
-            .expect("spawn du-t3-driver for du-t3-std")
+            .expect("spawn du-t3-driver for du-t3::std")
     }
 
     /// Build the plain `rustc` argument vector for `src_file`, linking

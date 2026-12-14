@@ -1,4 +1,4 @@
-//! Driver verification of `du-t3-std`, downstream stdlib usage, and all four
+//! Driver verification of `du_t3::std`, downstream stdlib usage, and all four
 //! flagship showcase crates (`tensor`, `protocol`, `bytecode`, `registry`).
 
 use crate::common::{Env, workspace_root};
@@ -16,11 +16,11 @@ fn std_compiles_cleanly_under_driver() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         out.status.success(),
-        "du-t3-std failed under du-t3-driver:\n{stderr}"
+        "du_t3::std failed under du-t3-driver:\n{stderr}"
     );
     assert!(
         !stderr.contains("warning") && !stderr.contains("[dtt]"),
-        "unexpected diagnostics for du-t3-std under du-t3-driver:\n{stderr}"
+        "unexpected diagnostics for du_t3::std under du-t3-driver:\n{stderr}"
     );
 }
 

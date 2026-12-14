@@ -13,6 +13,8 @@
 //! `zstruct` terms built from different witnesses are distinct types even when
 //! their fields agree.
 
+#![cfg(feature = "std")]
+
 du_t3::setup!();
 
 use du_t3::std::{TBool, TFin, TFn, TNat, TOption, TOrdering, TPair, TResult};

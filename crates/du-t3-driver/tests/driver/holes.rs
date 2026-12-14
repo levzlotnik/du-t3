@@ -215,75 +215,75 @@ fn holes_phase2_diagnostics_exact() {
 
     assert_eq!(
         by_key["DirectHole::rhs"].expected.as_deref(),
-        Some("du_t3::du_t3_std::TNat::AsTrait")
+        Some("du_t3::std::TNat::AsTrait")
     );
     assert_eq!(
         by_key["DirectHole::rhs"].notes,
         vec![
-            "in scope: `N: du_t3::du_t3_std::TNat::AsTrait`",
+            "in scope: `N: du_t3::std::TNat::AsTrait`",
             "matching in scope: N",
         ]
     );
 
     assert_eq!(
         by_key["SecondDirectHole::rhs"].expected.as_deref(),
-        Some("du_t3::du_t3_std::TBool::AsTrait")
+        Some("du_t3::std::TBool::AsTrait")
     );
     assert_eq!(
         by_key["SecondDirectHole::rhs"].notes,
         vec![
-            "in scope: `B: du_t3::du_t3_std::TBool::AsTrait`",
+            "in scope: `B: du_t3::std::TBool::AsTrait`",
             "matching in scope: B",
         ]
     );
 
     assert_eq!(
         by_key["MatchHoles::step"].expected.as_deref(),
-        Some("du_t3::du_t3_std::TNat::AsTrait")
+        Some("du_t3::std::TNat::AsTrait")
     );
     assert_eq!(
         by_key["MatchHoles::step"].notes,
         vec![
-            "in scope: `B: du_t3::du_t3_std::TNat::AsTrait`",
-            "in scope: `P: du_t3::du_t3_std::TNat::AsTrait`",
+            "in scope: `B: du_t3::std::TNat::AsTrait`",
+            "in scope: `P: du_t3::std::TNat::AsTrait`",
             "matching in scope: B, P",
         ]
     );
 
     assert_eq!(
         by_key["BlockHoles::tail"].expected.as_deref(),
-        Some("du_t3::du_t3_std::TNat::AsTrait")
+        Some("du_t3::std::TNat::AsTrait")
     );
     assert_eq!(
         by_key["BlockHoles::tail"].notes,
         vec![
-            "in scope: `N: du_t3::du_t3_std::TNat::AsTrait`",
-            "in scope: `First: du_t3::du_t3_std::TNat::AsTrait`",
+            "in scope: `N: du_t3::std::TNat::AsTrait`",
+            "in scope: `First: du_t3::std::TNat::AsTrait`",
             "matching in scope: N, First",
         ]
     );
 
     assert_eq!(
         by_key["CallArgHole::lhs"].expected.as_deref(),
-        Some("du_t3::du_t3_std::TNat::AsTrait")
+        Some("du_t3::std::TNat::AsTrait")
     );
     assert_eq!(
         by_key["CallArgHole::lhs"].notes,
         vec![
-            "additional obligation: `(): du_t3::du_t3_std::TNat::Add::CanCall<?lhs, B>`",
-            "in scope: `B: du_t3::du_t3_std::TNat::AsTrait`",
+            "additional obligation: `(): du_t3::std::TNat::Add::CanCall<?lhs, B>`",
+            "in scope: `B: du_t3::std::TNat::AsTrait`",
             "matching in scope: B",
         ]
     );
 
     assert_eq!(
         by_key["CtorArgHole::inner"].expected.as_deref(),
-        Some("du_t3::du_t3_std::TNat::AsTrait")
+        Some("du_t3::std::TNat::AsTrait")
     );
     assert_eq!(
         by_key["CtorArgHole::inner"].notes,
         vec![
-            "in scope: `N: du_t3::du_t3_std::TNat::AsTrait`",
+            "in scope: `N: du_t3::std::TNat::AsTrait`",
             "matching in scope: N",
         ]
     );
@@ -403,7 +403,7 @@ du_t3::program! {
         vec!["add_arg", "do_zero", "intermediate", "mul_arg", "the_other_arg"]
     );
 
-    let nat = "du_t3::du_t3_std::TNat::AsTrait";
+    let nat = "du_t3::std::TNat::AsTrait";
     assert_eq!(
         views["do_zero"].goal,
         GoalView {
@@ -430,7 +430,7 @@ du_t3::program! {
         views["add_arg"].goal,
         GoalView {
             direct: vec![nat.into()],
-            indirect: vec!["(): du_t3::du_t3_std::TNat::Add::CanCall<?add_arg, MPrev>".into()],
+            indirect: vec!["(): du_t3::std::TNat::Add::CanCall<?add_arg, MPrev>".into()],
         }
     );
     assert_eq!(
@@ -465,7 +465,7 @@ du_t3::program! {
         views["intermediate"]
             .suggestions
             .constructors
-            .contains(&"du_t3::du_t3_std::TNat::Zero".to_string())
+            .contains(&"du_t3::std::TNat::Zero".to_string())
     );
 }
 
@@ -538,7 +538,7 @@ du_t3::program! {
         views["both"].goal,
         GoalView {
             direct: vec![
-                "du_t3::du_t3_std::TNat::AsTrait".into(),
+                "du_t3::std::TNat::AsTrait".into(),
                 "MyUserspaceTrait".into(),
             ],
             indirect: vec![],
@@ -567,7 +567,7 @@ du_t3::program! {
             },
             HoleContextEntry {
                 name: "N".into(),
-                bounds: vec!["du_t3::du_t3_std::TNat::AsTrait".into()],
+                bounds: vec!["du_t3::std::TNat::AsTrait".into()],
             },
         ]
     );

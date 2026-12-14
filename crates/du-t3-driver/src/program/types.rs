@@ -97,33 +97,33 @@ pub struct KernelDefs {
     pub expr_kind_hole: DefId,
 }
 
-/// Fixed `DefId`s of `du_t3_std` domains and constructors for exact
+/// Fixed `DefId`s of `du_t3::std` domains and constructors for exact
 /// `DefId`-based literal pretty-printing (`TNat`, `TFin`, `TList`, `TVec`).
 #[derive(Clone, Debug)]
 pub struct StdDefs {
-    /// `du_t3_std::TNat` domain.
+    /// `du_t3::std::TNat` domain.
     pub tnat: ZenumId,
-    /// `du_t3_std::TNat::Zero`.
+    /// `du_t3::std::TNat::Zero`.
     pub tnat_zero: DefId,
-    /// `du_t3_std::TNat::Succ`.
+    /// `du_t3::std::TNat::Succ`.
     pub tnat_succ: DefId,
-    /// `du_t3_std::TFin` domain.
+    /// `du_t3::std::TFin` domain.
     pub tfin: ZenumId,
-    /// `du_t3_std::TFin::FZero`.
+    /// `du_t3::std::TFin::FZero`.
     pub tfin_fzero: DefId,
-    /// `du_t3_std::TFin::FSucc`.
+    /// `du_t3::std::TFin::FSucc`.
     pub tfin_fsucc: DefId,
-    /// `du_t3_std::TList` domain.
+    /// `du_t3::std::TList` domain.
     pub tlist: ZenumId,
-    /// `du_t3_std::TList::Nil`.
+    /// `du_t3::std::TList::Nil`.
     pub tlist_nil: DefId,
-    /// `du_t3_std::TList::Cons`.
+    /// `du_t3::std::TList::Cons`.
     pub tlist_cons: DefId,
-    /// `du_t3_std::TVec` domain.
+    /// `du_t3::std::TVec` domain.
     pub tvec: ZenumId,
-    /// `du_t3_std::TVec::VNil`.
+    /// `du_t3::std::TVec::VNil`.
     pub tvec_vnil: DefId,
-    /// `du_t3_std::TVec::VCons`.
+    /// `du_t3::std::TVec::VCons`.
     pub tvec_vcons: DefId,
 }
 

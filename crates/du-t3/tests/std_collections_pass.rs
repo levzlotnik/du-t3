@@ -13,6 +13,8 @@
 //! generic arguments, so `TVec<TVec::lit![T; a]>` does not parse while
 //! `type V = TVec::lit![T; a]; TVec<V>` does.
 
+#![cfg(feature = "std")]
+
 du_t3::setup!();
 
 use du_t3::std::{TBool, TFin, TFn, TList, TNat, TPair, TVec};

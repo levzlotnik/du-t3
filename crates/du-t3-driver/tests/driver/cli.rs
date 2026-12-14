@@ -376,7 +376,7 @@ du_t3::program! {
     assert_eq!(hole["owner"], "Todo");
     assert_eq!(
         hole["goal"]["direct"][0],
-        "du_t3::du_t3_std::TNat::AsTrait"
+        "du_t3::std::TNat::AsTrait"
     );
 
     let check_out = pkg.cargo_du_t3(&["du-t3", "check", "--json"]);
@@ -708,7 +708,7 @@ du_t3::program! {
     assert_eq!(refine_json["applied"], Value::Bool(false));
     assert_eq!(
         refine_json["remaining_holes"]["Todo::rest"]["goal"]["direct"][0],
-        "du_t3::du_t3_std::TNat::AsTrait"
+        "du_t3::std::TNat::AsTrait"
     );
 
     let good_fill = pkg.cargo_du_t3(&[

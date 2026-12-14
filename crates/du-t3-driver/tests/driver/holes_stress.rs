@@ -254,9 +254,9 @@ fn holes_heavy_stress_large_zfns_and_nested_zstructs_exact() {
         ]
     );
 
-    let tbool = "du_t3::du_t3_std::TBool::AsTrait";
-    let tnat = "du_t3::du_t3_std::TNat::AsTrait";
-    let tlist_nat = "du_t3::du_t3_std::TList::AsTrait<du_t3::du_t3_std::TNat::AsType>";
+    let tbool = "du_t3::std::TBool::AsTrait";
+    let tnat = "du_t3::std::TNat::AsTrait";
+    let tlist_nat = "du_t3::std::TList::AsTrait<du_t3::std::TNat::AsType>";
 
     assert_eq!(
         views["ShapeEqHoles::empty_eq"].goal,
@@ -270,8 +270,8 @@ fn holes_heavy_stress_large_zfns_and_nested_zstructs_exact() {
         GoalView {
             direct: vec![tnat.into()],
             indirect: vec![
-                "(): du_t3::du_t3_std::TBool::And::CanCall<du_t3::du_t3_std::TNat::EqNat::Call<?head_a, HeadB>, ShapeEqHoles::Call<TailA, ?tail_b>>".into(),
-                "(): du_t3::du_t3_std::TNat::EqNat::CanCall<?head_a, HeadB>".into(),
+                "(): du_t3::std::TBool::And::CanCall<du_t3::std::TNat::EqNat::Call<?head_a, HeadB>, ShapeEqHoles::Call<TailA, ?tail_b>>".into(),
+                "(): du_t3::std::TNat::EqNat::CanCall<?head_a, HeadB>".into(),
             ],
         }
     );
@@ -285,7 +285,7 @@ fn holes_heavy_stress_large_zfns_and_nested_zstructs_exact() {
         GoalView {
             direct: vec![tlist_nat.into()],
             indirect: vec![
-                "(): du_t3::du_t3_std::TBool::And::CanCall<du_t3::du_t3_std::TNat::EqNat::Call<?head_a, HeadB>, ShapeEqHoles::Call<TailA, ?tail_b>>".into(),
+                "(): du_t3::std::TBool::And::CanCall<du_t3::std::TNat::EqNat::Call<?head_a, HeadB>, ShapeEqHoles::Call<TailA, ?tail_b>>".into(),
                 "(): ShapeEqHoles::CanCall<TailA, ?tail_b>".into(),
             ],
         }
@@ -322,7 +322,7 @@ fn holes_heavy_stress_large_zfns_and_nested_zstructs_exact() {
         GoalView {
             direct: vec![tnat.into()],
             indirect: vec![
-                "(): du_t3::du_t3_std::TNat::Add::CanCall<LeftCost, ?right_cost>".into(),
+                "(): du_t3::std::TNat::Add::CanCall<LeftCost, ?right_cost>".into(),
             ],
         }
     );
@@ -335,7 +335,7 @@ fn holes_heavy_stress_large_zfns_and_nested_zstructs_exact() {
         views["VecZipHoles::nil_zip"].goal,
         GoalView {
             direct: vec![
-                "du_t3::du_t3_std::TVec::AsTrait<du_t3::du_t3_std::TPair::AsType<T1, T2>, N = du_t3::du_t3_std::TNat::Zero>"
+                "du_t3::std::TVec::AsTrait<du_t3::std::TPair::AsType<T1, T2>, N = du_t3::std::TNat::Zero>"
                     .into(),
             ],
             indirect: vec![],
@@ -343,7 +343,7 @@ fn holes_heavy_stress_large_zfns_and_nested_zstructs_exact() {
     );
     assert_eq!(
         views["VecZipHoles::nil_zip"].suggestions.constructors,
-        vec!["du_t3::du_t3_std::TVec::VNil<?t>"],
+        vec!["du_t3::std::TVec::VNil<?t>"],
         "GADT index `N = TNat::Zero` should filter out `VCons`"
     );
 
@@ -359,22 +359,22 @@ fn holes_heavy_stress_large_zfns_and_nested_zstructs_exact() {
     assert_eq!(
         views["VecZipHoles::head_vec"].goal.direct,
         vec![
-            "du_t3::du_t3_std::TVec::AsTrait<T2, N = du_t3::du_t3_std::TNat::Succ<T1s::N>>"
+            "du_t3::std::TVec::AsTrait<T2, N = du_t3::std::TNat::Succ<T1s::N>>"
                 .to_string(),
         ]
     );
     assert_eq!(
         views["VecZipHoles::head_vec"].goal.indirect,
-        vec!["(): du_t3::du_t3_std::TVec::Head::CanCall<T2, T1s::N, ?head_vec>".to_string()]
+        vec!["(): du_t3::std::TVec::Head::CanCall<T2, T1s::N, ?head_vec>".to_string()]
     );
     assert_eq!(views["VecZipHoles::head_vec"].suggestions.in_scope, vec!["V2"]);
 
     assert_eq!(
         views["VecZipHoles::tail_lhs"].goal,
         GoalView {
-            direct: vec!["du_t3::du_t3_std::TVec::AsTrait<T1>".into()],
+            direct: vec!["du_t3::std::TVec::AsTrait<T1>".into()],
             indirect: vec![
-                "(): VecZipHoles::CanCall<T1, T2, ?tail_lhs, du_t3::du_t3_std::TVec::Tail::Call<T2, T1s::N, V2>>".into(),
+                "(): VecZipHoles::CanCall<T1, T2, ?tail_lhs, du_t3::std::TVec::Tail::Call<T2, T1s::N, V2>>".into(),
             ],
         }
     );
@@ -400,7 +400,7 @@ fn holes_heavy_stress_large_zfns_and_nested_zstructs_exact() {
         views["BuildNestedConfigs::cfg_n"].goal,
         GoalView {
             direct: vec![tnat.into()],
-            indirect: vec!["(): du_t3::du_t3_std::TNat::Add::CanCall<?cfg_n, N>".into()],
+            indirect: vec!["(): du_t3::std::TNat::Add::CanCall<?cfg_n, N>".into()],
         }
     );
     assert_eq!(

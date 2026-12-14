@@ -3,6 +3,8 @@
 //! `usize` / `bool` / `core::cmp::Ordering` constants, including through
 //! normalized operation calls and a vector's length index.
 
+#![cfg(feature = "std")]
+
 du_t3::setup!();
 
 use du_t3::std::{TBool, TFin, TNat, TOrdering};

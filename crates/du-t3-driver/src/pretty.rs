@@ -5,7 +5,7 @@
 //!
 //! Folding rules:
 //! - Named typed holes (`ExprKind::Hole`) render as `?name`.
-//! - `du_t3_std::TNat` / `TFin` / `TList` / `TVec` chains (matched strictly by
+//! - `du_t3::std::TNat` / `TFin` / `TList` / `TVec` chains (matched strictly by
 //!   `StdDefs` `DefId`s) fold into `TNat::lit!(n)`, `TFin::lit!(i below n)`,
 //!   `TList::lit![T; ...]`, and `TVec::lit![T; ...]`.
 //! - `<() as Fn::CanCall<...>>::Out` projections (matched by
@@ -68,7 +68,7 @@ fn render_args<'tcx>(
     out
 }
 
-/// Fold a closed `du_t3_std::TNat` Peano chain strictly by `StdDefs` `DefId`s.
+/// Fold a closed `du_t3::std::TNat` Peano chain strictly by `StdDefs` `DefId`s.
 fn tnat_depth<'tcx>(std: &StdDefs, ty: Ty<'tcx>) -> Option<usize> {
     let TyKind::Adt(adt, args) = ty.kind() else {
         return None;
@@ -84,7 +84,7 @@ fn tnat_depth<'tcx>(std: &StdDefs, ty: Ty<'tcx>) -> Option<usize> {
     }
 }
 
-/// Fold a closed `du_t3_std::TFin` index into `(index, bound)` strictly by
+/// Fold a closed `du_t3::std::TFin` index into `(index, bound)` strictly by
 /// `StdDefs` `DefId`s.
 fn tfin_value<'tcx>(std: &StdDefs, ty: Ty<'tcx>) -> Option<(usize, usize)> {
     let TyKind::Adt(adt, args) = ty.kind() else {
@@ -103,7 +103,7 @@ fn tfin_value<'tcx>(std: &StdDefs, ty: Ty<'tcx>) -> Option<(usize, usize)> {
     }
 }
 
-/// Collect a closed `du_t3_std::TList` chain strictly by `StdDefs` `DefId`s.
+/// Collect a closed `du_t3::std::TList` chain strictly by `StdDefs` `DefId`s.
 fn tlist_chain<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -133,7 +133,7 @@ fn tlist_chain<'tcx>(
     }
 }
 
-/// Collect a closed `du_t3_std::TVec` chain strictly by `StdDefs` `DefId`s.
+/// Collect a closed `du_t3::std::TVec` chain strictly by `StdDefs` `DefId`s.
 fn tvec_chain<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,

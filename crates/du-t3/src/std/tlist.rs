@@ -19,11 +19,11 @@ du_t3_macros::program! {
         /// path is `$crate`-relative, so the macro works from any crate
         /// without `TList` in scope.
         pub macro_rules! lit {
-            ($T:ty) => { $crate::TList::Nil<$T> };
-            ($T:ty;) => { $crate::TList::Nil<$T> };
-            ($T:ty; $last:ty) => { $crate::TList::Cons<$T, $last, $crate::TList::Nil<$T>> };
+            ($T:ty) => { $crate::std::TList::Nil<$T> };
+            ($T:ty;) => { $crate::std::TList::Nil<$T> };
+            ($T:ty; $last:ty) => { $crate::std::TList::Cons<$T, $last, $crate::std::TList::Nil<$T>> };
             ($T:ty; $head:ty, $($tail:tt)*) => {
-                $crate::TList::Cons<$T, $head, $crate::TList::lit![$T; $($tail)*]>
+                $crate::std::TList::Cons<$T, $head, $crate::std::TList::lit![$T; $($tail)*]>
             };
         }
     }

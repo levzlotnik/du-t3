@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a minimal offline Cargo directory source containing ONLY the 5 public
+"""Build a minimal offline Cargo directory source containing ONLY the 4 public
 userspace `du-t3` crates and their 3 proc-macro dependencies (`proc-macro2`,
 `quote`, `unicode-ident`). `du-t3-driver` and `du-t3-corpus` are excluded."""
 
@@ -18,7 +18,6 @@ PUBLIC_CRATES = [
     "du-t3-core",
     "du-t3-builtins",
     "du-t3-macros",
-    "du-t3-std",
     "du-t3",
 ]
 

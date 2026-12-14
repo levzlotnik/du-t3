@@ -1,6 +1,5 @@
-//! `du_t3_std` — the practical, computation-focused standard library of
-//! `du-t3`, re-exported by the `du-t3` facade as `du_t3::std` (behind the
-//! default `std` feature).
+//! `du_t3::std` — the practical, computation-focused standard library of
+//! `du-t3` (enabled by the default `std` feature).
 //!
 //! Every domain here is written in `du_t3_macros::program!` over the
 //! hand-written kernel of `du-t3-core`, so rustc's trait solver checks all of
@@ -113,9 +112,6 @@
 //!   `TFn::Lambda<A, B, Name::AsTerm>`), or in plain Rust as `TFn::Lambda<A, B, Witness>` over a
 //!   witness implementing `TFn::Interface<A, B>` with an adapter implementing
 //!   `TFn::Input`, `Eval`, and `TFn::ReturnCheck`.
-
-#[doc(hidden)]
-pub use du_t3_builtins as __du_t3_builtins;
 
 mod tbool;
 mod tfin;

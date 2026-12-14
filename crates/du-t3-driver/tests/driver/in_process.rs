@@ -474,16 +474,16 @@ pub fn trigger_all() {
         mismatches,
         vec![
             (
-                Some("du_t3::du_t3_std::TNat::lit!(3)"),
-                Some("du_t3::du_t3_std::TNat::lit!(2)"),
+                Some("du_t3::std::TNat::lit!(3)"),
+                Some("du_t3::std::TNat::lit!(2)"),
             ),
             (
-                Some("du_t3::du_t3_std::TNat::lit!(5)"),
-                Some("du_t3::du_t3_std::TNat::lit!(4)"),
+                Some("du_t3::std::TNat::lit!(5)"),
+                Some("du_t3::std::TNat::lit!(4)"),
             ),
             (
-                Some("du_t3::du_t3_std::TNat::lit!(4)"),
-                Some("du_t3::du_t3_std::TNat::lit!(3)"),
+                Some("du_t3::std::TNat::lit!(4)"),
+                Some("du_t3::std::TNat::lit!(3)"),
             ),
         ],
         "expected exact 3 Phase 2B AssertEqMismatch diagnostics, got: {diags:#?}"

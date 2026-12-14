@@ -49,8 +49,8 @@ pub struct Program<'tcx> {
     /// Kernel `DefId`s (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`,
     /// the 10 global `Dtt::*` marker traits, and the 17 `ExprKind` tags).
     pub kernel: KernelDefs,
-    /// `du_t3_std` `DefId`s for exact literal pretty-printing (`None` only when
-    /// `du_t3_std` is not linked).
+    /// `du_t3::std` `DefId`s for exact literal pretty-printing (`None` only when
+    /// `du_t3::std` is not enabled).
     pub std_defs: Option<StdDefs>,
     /// Structural ABI errors discovered during Phase 1 collection (emitted as
     /// hard `[dtt]` diagnostics in Phase 2A).
