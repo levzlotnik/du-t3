@@ -613,6 +613,25 @@ du_t3::program! {
         .as_str()
         .is_some_and(|s| s.ends_with("TNat::AsType")));
 
+    let unbraced_let = pkg.cargo_du_t3(&[
+        "du-t3",
+        "eval",
+        "let A: TNat::AsTrait = TNat::lit!(2); TNat::Add::Call<A, A>",
+        "--json",
+    ]);
+    assert!(
+        unbraced_let.status.success(),
+        "unbraced let eval failed:\n{}\n{}",
+        String::from_utf8_lossy(&unbraced_let.stdout),
+        String::from_utf8_lossy(&unbraced_let.stderr)
+    );
+    let unbraced_json: Value =
+        serde_json::from_slice(&unbraced_let.stdout).expect("parse unbraced let json");
+    assert_eq!(unbraced_json["ok"], Value::Bool(true));
+    assert!(unbraced_json["normalized"]
+        .as_str()
+        .is_some_and(|s| s.ends_with("TNat::lit!(4)")));
+
     let block_match = pkg.cargo_du_t3(&[
         "du-t3",
         "eval",

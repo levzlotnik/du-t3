@@ -353,4 +353,61 @@ du_t3::program! {
             }
         }
     }
+
+    /// Top-level `let` bindings directly inside a standalone `zfn` (no extra
+    /// braces required), ending in a direct expression.
+    zfn TopLetExpr<A: Nat::AsTrait, B: Nat::AsTrait>: Nat::AsTrait {
+        let Sum: Nat::AsTrait = Add::Call<A, B>;
+        let Doubled: Nat::AsTrait = Double::Call<Sum>;
+        Nat::Succ<Doubled>
+    }
+
+    /// Leading `use` followed by top-level `let` followed by `match`, with a
+    /// nested braced `let` inside a match arm.
+    zfn TopLetUseMatch<N: Nat::AsTrait>: Nat::AsTrait {
+        use Nat::intro::*;
+        let PlusOne: Nat::AsTrait = Succ<N>;
+        match PlusOne {
+            Zero => Zero,
+            Succ<P: Nat::AsTrait> => {
+                let Twice: Nat::AsTrait = Double::Call<P>;
+                Succ<Twice>
+            },
+        }
+    }
+
+    /// Domain testing top-level `let` inside an associated `impl Dom { zfn ... }`.
+    zenum Counter {
+        Tick<N: Nat::AsTrait>,
+    }
+
+    impl Counter {
+        /// Project the inner count of `Counter`.
+        zfn Get<Self>: Nat::AsTrait {
+            use Counter::intro::*;
+            match Self {
+                Tick<N: Nat::AsTrait> => N,
+            }
+        }
+
+        /// Associated `zfn` using `Self` inside top-level `let` bindings.
+        zfn AdvanceTwice<Self>: Nat::AsTrait {
+            let Cur: Nat::AsTrait = Counter::Get::Call<Self>;
+            let Next: Nat::AsTrait = Nat::Succ<Cur>;
+            Nat::Succ<Next>
+        }
+
+        /// Associated `zfn` with leading `use`, top-level `let`, and `match`.
+        zfn DoubleIfNonZero<Self>: Nat::AsTrait {
+            use Nat::intro::*;
+            let Val: Nat::AsTrait = Counter::Get::Call<Self>;
+            match Val {
+                Zero => Zero,
+                Succ<P: Nat::AsTrait> => {
+                    let Step: Nat::AsTrait = Succ<P>;
+                    Double::Call<Step>
+                },
+            }
+        }
+    }
 }

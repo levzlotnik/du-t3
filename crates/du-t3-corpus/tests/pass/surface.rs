@@ -274,3 +274,17 @@ fn inline_struct_literal_with_type_arguments() {
     assert_defeq::<BoxedFst::Call<BoxedEmpty>, Zero>();
     assert_defeq::<BoxedSnd::Call<BoxedEmpty>, NilNat>();
 }
+
+#[test]
+fn top_level_let_in_zfn_bodies() {
+    type Seven = Nat::Succ<Six>;
+    assert_defeq::<TopLetExpr::Call<One, Two>, Seven>();
+    assert_defeq::<TopLetExpr::Call<Zero, One>, Three>();
+
+    assert_defeq::<TopLetUseMatch::Call<Zero>, One>();
+    assert_defeq::<TopLetUseMatch::Call<Two>, Five>();
+
+    assert_defeq::<Counter::AdvanceTwice::Call<Counter::Tick<One>>, Three>();
+    assert_defeq::<Counter::DoubleIfNonZero::Call<Counter::Tick<Zero>>, Zero>();
+    assert_defeq::<Counter::DoubleIfNonZero::Call<Counter::Tick<Three>>, Six>();
+}

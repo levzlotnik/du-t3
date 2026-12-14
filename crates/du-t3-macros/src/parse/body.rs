@@ -1,6 +1,7 @@
 //! Parsers for body forms: `match` expressions (with arbitrary scrutinee
 //! expressions and an optional `as Dom::AsTrait<...>` annotation), composable
-//! braced `let` compute blocks, and the direct-expression fallback.
+//! `let` compute blocks (both top-level inside `zfn` bodies and explicitly
+//! braced `{ let ...; ... }`), and the direct-expression fallback.
 
 use proc_macro2::TokenStream;
 
@@ -11,8 +12,9 @@ use crate::parse::struct_lit::try_struct_lit;
 use crate::syntax::{Arm, Body, Let, Match};
 use crate::tokens::split_commas;
 
-/// Parse a body form: `match`, braced `let` block, struct literal, impossible
-/// arm `!`, or direct expression.
+/// Parse a body form: `match`, top-level `let` bindings (when not at a match
+/// arm), braced `let` block, struct literal, impossible arm `!`, or direct
+/// expression.
 pub fn parse_body_form(b: &mut Cur, at_arm: bool) -> Result<Body, Error> {
     if at_arm && b.peek_punct('!') {
         let span = b.span();
@@ -21,6 +23,17 @@ pub fn parse_body_form(b: &mut Cur, at_arm: bool) -> Result<Body, Error> {
     }
     if b.peek_ident("match") {
         return Ok(Body::Match(parse_match(b)?));
+    }
+    if !at_arm && b.peek_ident("let") {
+        let lets = parse_let_bindings(b)?;
+        if b.eof() {
+            return Err(Error::new(
+                b.span(),
+                "a compute block must end in a result expression or `match`",
+            ));
+        }
+        let tail = parse_body_form(b, false)?;
+        return Ok(Body::Lets(lets, Box::new(tail)));
     }
     if b.peek_brace() {
         let inner = b.next_brace().expect("checked brace");
@@ -107,13 +120,10 @@ fn parse_match(c: &mut Cur) -> Result<Match, Error> {
     })
 }
 
-/// Parse a braced compute block: zero or more `let Name: Bound = Rhs;`
-/// bindings followed by the result form (an expression, a `match`, a struct
-/// literal, or a nested braced block). A `let` binding must declare its bound:
-/// `let X: = Y;` (nothing between `:` and `=`) is a spanned error, since the
-/// bound is what `ComputeBlock` checks the right-hand side against.
-fn parse_braced_body(inner: TokenStream) -> Result<Body, Error> {
-    let mut c = Cur::new(inner);
+/// Parse zero or more `let Name: Bound = Rhs;` bindings from `c`. Each binding
+/// must declare both its bound (`let X: = Y;` is rejected) and a non-empty
+/// right-hand side (`let X: B = ;` is rejected).
+fn parse_let_bindings(c: &mut Cur) -> Result<Vec<Let>, Error> {
     let mut lets = Vec::new();
     while c.peek_ident("let") {
         let let_span = c.span();
@@ -129,6 +139,12 @@ fn parse_braced_body(inner: TokenStream) -> Result<Body, Error> {
         }
         c.expect_punct('=', "after let binding bound")?;
         let rhs = c.take_until_punct(';');
+        if rhs.is_empty() {
+            return Err(Error::new(
+                c.span(),
+                "expected expression after `=` in `let` binding",
+            ));
+        }
         c.expect_punct(';', "after let binding value")?;
         lets.push(Let {
             span: let_span,
@@ -137,6 +153,15 @@ fn parse_braced_body(inner: TokenStream) -> Result<Body, Error> {
             rhs,
         });
     }
+    Ok(lets)
+}
+
+/// Parse a braced compute block: zero or more `let Name: Bound = Rhs;`
+/// bindings followed by the result form (an expression, a `match`, a struct
+/// literal, or a nested braced block).
+fn parse_braced_body(inner: TokenStream) -> Result<Body, Error> {
+    let mut c = Cur::new(inner);
+    let lets = parse_let_bindings(&mut c)?;
     if c.eof() {
         return Err(Error::new(
             c.span(),

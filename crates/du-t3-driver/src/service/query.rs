@@ -458,11 +458,15 @@ pub(crate) fn analyze_crate(
 }
 
 /// Whether `expr` uses `du_t3::program!` surface-block syntax (`{ let ...; ... }`,
-/// `match ...`, leading `use ...;`, or an inline `zstruct` literal containing `{`)
-/// and should therefore be lowered through a synthetic `zfn` inside `du_t3::program!`.
+/// unbraced `let ...; ...`, `match ...`, leading `use ...;`, or an inline
+/// `zstruct` literal containing `{`) and should therefore be lowered through a
+/// synthetic `zfn` inside `du_t3::program!`.
 fn is_surface_block(expr: &str) -> bool {
     let t = expr.trim();
     t.starts_with('{')
+        || t.starts_with("let ")
+        || t.starts_with("let\n")
+        || t.starts_with("let\t")
         || t.starts_with("match ")
         || t.starts_with("match\n")
         || t.starts_with("match\t")
