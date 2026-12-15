@@ -15,7 +15,7 @@ use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::service::WorkspaceService;
+use du_t3_driver::service::WorkspaceService;
 
 /// The DTT MCP server.
 #[derive(Clone)]

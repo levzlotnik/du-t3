@@ -2,7 +2,7 @@
 
 Plain stable `rustc` is already a sound kernel — **but** raw trait-solver errors can expose lowered `_match_k` / `Arm*` / `Eval` machinery, and plain `rustc` has no built-in termination checker or interactive typed-hole assistant.
 
-**`crates/du-t3-driver`** (shipping as the single unified **`cargo-du-t3`** binary behind `--features driver`, targeting Linux and macOS) sits cleanly above `rustc`:
+**`crates/du-t3-driver`** (core verifier library) together with **`crates/du-t3-lsp`**, **`crates/du-t3-mcp`**, and **`crates/cargo-du-t3`** (shipping as the single unified **`cargo-du-t3`** binary behind `--features driver`, targeting Linux and macOS) sits cleanly above `rustc`:
 1. Preempts raw `rustc` noise via proactive Phase 1 / 2A / 2B checks inside `rustc_driver::Callbacks::after_expansion`.
 2. Enforces totality (Lee–Jones–Ben-Amram SCT) and closed-world invariants.
 3. Powers CLI queries, named `?name` typed holes (`holes` / `fill-hole`), LSP, and the 9-tool MCP server **entirely in-process** with zero subprocess IPC and zero temp files.
@@ -122,7 +122,7 @@ Translates `Ty<'tcx>` and `TraitRef<'tcx>` back into surface `du_t3::program!` s
 
 - `diag.rs` defines the `rustc_private`-free wire model (19 `DiagKind` variants + in-memory `DiagSink`).
 - `DttEmitter` wraps `AnnotateSnippetEmitter` (or `make_capturing_snippet_emitter` during `WorkspaceService` queries): suppresses incidental cascades during Phase 2 probes, classifies residual `analysis` errors (`E0603` seal privacy, `E0275` solver overflow, external call mismatches), and appends concise `[dtt]` notes.
-- Five blessed `.stderr` snapshots under `crates/du-t3-driver/tests/snapshots/` lock down exact CLI rendering:
+- Five blessed `.stderr` snapshots under `crates/cargo-du-t3/tests/snapshots/` lock down exact CLI rendering:
   1. `missing_arm_vec.stderr` (missing arm + suggestion)
   2. `nonvacuity_wrong_assert_eq.stderr` (pretty `IsDefEq` diff)
   3. `sct_mutual_cycle.stderr` (mutual SCT cycle trace)
@@ -133,11 +133,11 @@ Translates `Ty<'tcx>` and `TraitRef<'tcx>` back into surface `du_t3::program!` s
 
 ## 6. Single-Binary `cargo-du-t3`, `WorkspaceService`, LSP & MCP
 
-- **Self-dispatching `cargo-du-t3` (`cli/`)**: acts as both user CLI (`check|test|build|clippy|doc|run`, 9 direct `--json` query commands, `init`, `doctor`, `lsp`, `mcp`) and `RUSTC_WORKSPACE_WRAPPER` (`exec`ing real `rustc` on probes/proc-macros/non-`du-t3` crates and calling `du_t3_driver::run` in-process with `--cfg du_t3_driver` on `du-t3` crates).
-- **In-process `WorkspaceService` (`service/`)**:
+- **Self-dispatching `cargo-du-t3` (`crates/cargo-du-t3/src/cli/`)**: acts as both user CLI (`check|test|build|clippy|doc|run`, 9 direct `--json` query commands, `init`, `doctor`, `lsp`, `mcp`) and `RUSTC_WORKSPACE_WRAPPER` (`exec`ing real `rustc` on probes/proc-macros/non-`du-t3` crates and calling `du_t3_driver::run` in-process with `--cfg du_t3_driver` on `du-t3` crates).
+- **In-process `WorkspaceService` (`crates/du-t3-driver/src/service/`)**:
   - `context.rs`: resolves Cargo metadata, builds dependencies into an isolated `<target>/du-t3-service` target dir, and tracks `manifest_stamp`, `lock_stamp`, workspace dep dirs, and `dep_stamps` for automatic cache invalidation.
   - `COMPILER_LOCK` + 16 MB worker threads + in-memory `FileLoader` overlays power live unsaved editor buffers, speculative `fill-hole` splices, and synthetic query probes.
   - `query.rs` (`QueryCallbacks`): when Phase 2A/2B reports zero DTT errors, returns `Compilation::Continue` from `after_expansion` and finalizes `ok`/`has_rustc_errors` in **`after_analysis`**, capturing full Fluent-rendered `rustc` errors via `compat::make_capturing_snippet_emitter` into `CheckCrateResult::rustc_errors` (so `check_crate` and `fill_hole` catch plain Rust `E0308`/`E0311` errors too). `eval` and `check_eq` query probes emit `use crate as <crate_name>;` so both `crate::...` and `<crate_name>::...` imports work cleanly.
   - `source.rs`: exact doc-comment + balanced-body extraction (`show_definition`) and exact span byte-splicing (`fill_hole`, writing to disk only when `apply == true && typechecks == true`).
-- **LSP (`lsp.rs`)**: built on `lsp-server` + `lsp-types` over stdio with UTF-16 ↔ char column conversion (`publishDiagnostics`, `hover`, `inlayHint`, `codeAction`).
-- **MCP (`mcp.rs`)**: built on `rmcp` v3 over stdio (`tokio::task::spawn_blocking` → `WorkspaceService`) exposing all 9 DTT tools.
+- **LSP (`crates/du-t3-lsp`)**: built on `lsp-server` + `lsp-types` over stdio with UTF-16 ↔ char column conversion (`publishDiagnostics`, `hover`, `inlayHint`, `codeAction`).
+- **MCP (`crates/du-t3-mcp`)**: built on `rmcp` v3 over stdio (`tokio::task::spawn_blocking` → `WorkspaceService`) exposing all 9 DTT tools.

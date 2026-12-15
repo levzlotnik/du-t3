@@ -1,13 +1,11 @@
 //! Typed, serializable results returned by the in-process analysis service.
 //!
 //! Every type here is plain Rust data (no `rustc_private` handles), so the MCP
-//! server, the Phase 3.4 language server, and direct library callers all share
-//! exactly one result model. The `schemars` derives feed the MCP tool input
-//! schemas; the `serde` derives feed the JSON text payloads.
+//! server, the language server, CLI queries, and direct library callers all
+//! share exactly one result model serialized via `serde`.
 
 use std::collections::BTreeMap;
 
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::diag::DttDiagnostic;
@@ -18,7 +16,7 @@ pub use crate::diag::{
 };
 
 /// One constructor of a `zenum` domain.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CtorSummary {
     /// Constructor name.
     pub name: String,
@@ -27,7 +25,7 @@ pub struct CtorSummary {
 }
 
 /// One discovered `zenum` domain.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ZenumSummary {
     /// Fully qualified domain name (for example `fixture::Nat`).
     pub name: String,
@@ -42,7 +40,7 @@ pub struct ZenumSummary {
 }
 
 /// One declared record item of a `zstruct`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StructItemSummary {
     /// Item kind: `"type"`, `"const"`, or `"fn"`.
     pub kind: String,
@@ -53,7 +51,7 @@ pub struct StructItemSummary {
 }
 
 /// One discovered `zstruct` domain.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ZstructSummary {
     /// Fully qualified domain name.
     pub name: String,
@@ -68,7 +66,7 @@ pub struct ZstructSummary {
 }
 
 /// One discovered `decl zfn` signature domain.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeclZfnSummary {
     /// Fully qualified signature name.
     pub name: String,
@@ -81,7 +79,7 @@ pub struct DeclZfnSummary {
 }
 
 /// One discovered `zfn`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ZfnSummary {
     /// Fully qualified function name.
     pub name: String,
@@ -110,7 +108,7 @@ pub struct ZfnSummary {
 }
 
 /// The complete DTT program discovered in one crate.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgramSummary {
     /// Local crate name.
     pub crate_name: String,
@@ -131,7 +129,7 @@ pub struct ProgramSummary {
 pub type CrateSummary = ProgramSummary;
 
 /// The result of checking one crate with all Phase 2A/2B passes and rustc analysis.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckCrateResult {
     /// Whether the crate passed every DTT and rustc check.
     pub ok: bool,
@@ -147,7 +145,7 @@ pub struct CheckCrateResult {
 }
 
 /// The result of evaluating one type-level expression.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvalResult {
     /// Whether the query ran successfully.
     pub ok: bool,
@@ -162,7 +160,7 @@ pub struct EvalResult {
 }
 
 /// The result of deciding definitional equality between two expressions.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckEqResult {
     /// Whether the query ran successfully.
     pub ok: bool,
@@ -181,7 +179,7 @@ pub struct CheckEqResult {
 }
 
 /// The result of asking for the arms of a domain.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SuggestArmsResult {
     /// The fully qualified domain name.
     pub domain: String,
@@ -196,7 +194,7 @@ pub struct SuggestArmsResult {
 }
 
 /// One ambient binding visible inside a function body.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AmbientBinding {
     /// The parameter name.
     pub name: String,
@@ -205,7 +203,7 @@ pub struct AmbientBinding {
 }
 
 /// Rich hover information for one cursor position.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HoverInfo {
     /// A short title, for example `zfn Double` or a quoted expression.
     pub title: String,
@@ -224,7 +222,7 @@ pub struct HoverInfo {
 }
 
 /// One inlay hint produced by the analysis pass.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InlayHintInfo {
     /// The source file of the hint.
     pub file: String,
@@ -242,7 +240,7 @@ pub struct InlayHintInfo {
 }
 
 /// The goal context around one cursor position.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InspectGoalResult {
     /// The queried file.
     pub file: String,
@@ -268,7 +266,7 @@ pub struct InspectGoalResult {
 }
 
 /// One resolved DTT item definition and its original surface source snippet.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DefinitionResult {
     /// Canonical qualified item name (e.g. `Shape`, `Instr::OpCount`, `Todo::inner`).
     pub name: String,
@@ -283,7 +281,7 @@ pub struct DefinitionResult {
 
 /// Result of speculatively testing (and optionally applying) a fill for a
 /// named typed hole (`?name`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FillHoleResult {
     /// Qualified hole key (`"{fn_name}::{hole_name}"`).
     pub hole: String,

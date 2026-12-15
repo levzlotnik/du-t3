@@ -40,16 +40,16 @@ implementing it in `crates/`.
 ## Commands
 
 - `cargo build` / `cargo test` at the workspace root (100% stable Rust).
-- `RUSTC_BOOTSTRAP=1 cargo test -p du-t3-driver --features driver` to build and
-  test the `rustc_private` driver and `cargo-du-t3` binary (pass
-  `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc` if your default
-  `cc` uses a different glibc than rustup's `librustc_driver.so`).
+- `RUSTC_BOOTSTRAP=1 cargo test -p du-t3-driver -p du-t3-lsp -p du-t3-mcp -p cargo-du-t3 --features driver`
+  to build and test the `rustc_private` driver, LSP, MCP, and `cargo-du-t3`
+  binary (pass `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc` if
+  your default `cc` uses a different glibc than rustup's `librustc_driver.so`).
 
 **Toolchain pin: rustc 1.99.1, edition 2024** — pinned by the repo-root
 `rust-toolchain.toml` (`channel = "1.99.1"`, `components = ["rustc-dev", "rust-src"]`).
 Plain `cargo`/`rustc` inside the repo resolve to 1.99.1 with no overrides.
-`rustc-dev` and `rust-src` are included for the `crates/du-t3-driver`
-(`rustc_private`) crate.
+`rustc-dev` and `rust-src` are included for the `rustc_private` driver DAG
+(`crates/du-t3-driver`, `crates/du-t3-lsp`, `crates/du-t3-mcp`, `crates/cargo-du-t3`).
 
 ## Crate layout (dependency order)
 
@@ -85,11 +85,10 @@ Plain `cargo`/`rustc` inside the repo resolve to 1.99.1 with no overrides.
   compilations (`tests/fail.rs` compiling every fixture in `tests/ui/*.rs`
   against freshly built workspace crates and asserting exact rustc error codes
   and diagnostic substrings). Depends on `du-t3` alone.
-- `crates/du-t3-driver` (lib `du_t3_driver`, single bin `cargo-du-t3` with
-  `required-features = ["driver"]`; Linux/macOS Unix target) — proactive
-  `rustc_driver` verification pass and interactive DX stack (`--features driver`
-  for `rustc_private` + `rmcp` + `lsp-server`, version-locked to 1.99.1 via
-  `src/compat.rs`):
+- `crates/du-t3-driver` (pure lib `du_t3_driver`; Linux/macOS Unix target when
+  `--features driver` is enabled; deps: `serde` and `serde_json` only) —
+  proactive `rustc_driver` verification pass and in-process `WorkspaceService`
+  (version-locked to 1.99.1 via `src/compat.rs`):
   - **Phase 1 (`program/`)**: single pass over `tcx.all_impls(du_t3_core::Expr)`
     building deep-embedded `ExprKind<'tcx>` trees and typed-ID `Program<'tcx>`
     (zero `String`s inside `Program<'tcx>`).
@@ -102,17 +101,26 @@ Plain `cargo`/`rustc` inside the repo resolve to 1.99.1 with no overrides.
     bounds, struct lits, closed-world, Size-Change Termination (skipping hole
     edges), named typed holes, targeted `InfCx` solver checks, and real
     `tcx`-level `IsDefEq` checks (`checks/def_eq.rs`).
-  - **In-process service (`service/`), MCP (`mcp.rs`), LSP (`lsp.rs`), & CLI (`cli/`)**:
-    `cargo-du-t3` self-dispatches as `RUSTC_WORKSPACE_WRAPPER` (`exec`ing plain
-    `rustc` on probes / proc-macros / non-`du-t3` crates and running
-    `du_t3_driver::run` in-process with `--cfg du_t3_driver` on `du-t3` crates),
-    forwards `check|test|build|clippy|doc|run` (injecting `RUSTDOCFLAGS` for
-    `test`/`doc`), serves direct `--json` CLI queries (`check --json`, `holes`,
-    `fill-hole`, `show-definition`, `list`, `eval` including full surface
-    blocks, `check-eq`, `suggest-arms`, `inspect-goal`, `init` with opt-in
-    `--with-mcp`/`--with-skill` from `assets/SKILL.md`, `doctor`), and hosts the
-    9-tool `rmcp` MCP server and `lsp-server` LSP (with UTF-16 columns and hole
-    quick-fix code actions) on 16 MB worker threads under `COMPILER_LOCK`.
+  - **In-process service (`service/`) & wire diagnostics (`diag.rs`)**:
+    `WorkspaceService` runs collector/checks/queries on 16 MB worker threads
+    under `COMPILER_LOCK` with in-memory `FileLoader` overlays.
+- `crates/du-t3-lsp` (lib `du_t3_lsp`; `--features driver` enables `du-t3-driver/driver`
+  + `lsp-server` + `lsp-types`) — stdio/in-memory Language Server over
+  `WorkspaceService` with UTF-16 columns and hole quick-fix code actions.
+- `crates/du-t3-mcp` (lib `du_t3_mcp`; `--features driver` enables `du-t3-driver/driver`
+  + `rmcp` + `tokio` + `schemars`) — 9-tool `rmcp` Model Context Protocol server
+  over `WorkspaceService`.
+- `crates/cargo-du-t3` (lib `cargo_du_t3`, single bin `cargo-du-t3` with
+  `required-features = ["driver"]`) — top-level CLI (`src/cli/`, `assets/SKILL.md`):
+  self-dispatches as `RUSTC_WORKSPACE_WRAPPER` (`exec`ing plain `rustc` on
+  probes / proc-macros / non-`du-t3` crates and running `du_t3_driver::run`
+  in-process with `--cfg du_t3_driver` on `du-t3` crates), forwards
+  `check|test|build|clippy|doc|run` (injecting `RUSTDOCFLAGS` for `test`/`doc`),
+  serves direct `--json` CLI queries (`check --json`, `holes`, `fill-hole`,
+  `show-definition`, `list`, `eval` including full surface blocks, `check-eq`,
+  `suggest-arms`, `inspect-goal`, `init` with opt-in `--with-mcp`/`--with-skill`
+  from `assets/SKILL.md`, `doctor`), and dispatches `lsp` -> `du_t3_lsp` and
+  `mcp` -> `du_t3_mcp`.
 - `examples/{tensor,protocol,bytecode,registry}` (`publish = false`) — four
   end-to-end flagship showcase crates depending solely on `du-t3`, verified
   under both plain stable `cargo test` and `cargo-du-t3`.
@@ -132,7 +140,7 @@ lookup sees the default-features `libdu_t3.rlib`):
 2. `cargo clean -p du-t3 && cargo test --workspace`
 3. `RUSTC_BOOTSTRAP=1 RUSTFLAGS="-Znext-solver" cargo test --workspace`
 4. `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace`
-5. `RUSTC_BOOTSTRAP=1 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc cargo test -p du-t3-driver --features driver`
+5. `RUSTC_BOOTSTRAP=1 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc cargo test -p du-t3-driver -p du-t3-lsp -p du-t3-mcp -p cargo-du-t3 --features driver`
 
 - **Layer 1 (`crates/du-t3-core`, `crates/du-t3-macros`, `crates/du-t3`)**:
   compile-time assertions and negative teeth in `crates/du-t3-core/src/teeth.rs`,
@@ -141,12 +149,11 @@ lookup sees the default-features `libdu_t3.rlib`):
   passing corpus (`tests/pass/*.rs`), 57-fixture failing UI suite (`tests/fail.rs`
   + `tests/ui/*.rs`), stdlib integration tests (`std_{pass,collections_pass,interop_pass,reify_pass}.rs`),
   and the 4 flagship showcase crates (runtime tests + `compile_fail` doctests).
-- **Layer 3 (`crates/du-t3-driver/tests/driver/*.rs`, `tests/snapshots/*.stderr`)**:
-  driver E2E tests, single-binary `cargo-du-t3` wrapper/CLI/init/doctor/query
-  tests, in-process `run_collecting` & `run_with_program` tests, typed-hole
-  exact + 13-hole stress tests, showcase driver checks, and 5 blessed `.stderr`
-  snapshots.
-- **Layer 4 (`crates/du-t3-driver/tests/{mcp,lsp}.rs`, `--features driver`)**:
+- **Layer 3 (`crates/du-t3-driver/tests/driver/*.rs`, `crates/cargo-du-t3/tests/driver/*.rs`, `crates/cargo-du-t3/tests/snapshots/*.stderr`)**:
+  in-process `run_collecting` & `run_with_program` tests, typed-hole exact +
+  13-hole stress tests, single-binary `cargo-du-t3` wrapper/CLI/init/doctor/query
+  tests, showcase driver checks, and 5 blessed `.stderr` snapshots.
+- **Layer 4 (`crates/du-t3-lsp/tests/lsp.rs`, `crates/du-t3-mcp/tests/mcp.rs`, `crates/cargo-du-t3/tests/{lsp,mcp}_stdio.rs`, `--features driver`)**:
   in-process (`tokio::io::duplex`, `lsp_server::Connection::memory()`) and
   black-box stdio child-process (`TokioChildProcess`, `Content-Length:`) tests
   against `cargo-du-t3 mcp` and `cargo-du-t3 lsp`.

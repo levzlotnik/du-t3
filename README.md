@@ -229,7 +229,7 @@ The library crates are 100% stable Rust. To run the proactive verification pass,
 
 ```bash
 rustup toolchain install 1.99.1 --component rustc-dev --component rust-src
-RUSTC_BOOTSTRAP=1 cargo +1.99.1 install du-t3-driver --features driver
+RUSTC_BOOTSTRAP=1 cargo +1.99.1 install cargo-du-t3 --features driver
 cargo du-t3 doctor
 cargo du-t3 init --with-mcp --with-skill   # optional: .mcp.json + Agent Skill
 ```

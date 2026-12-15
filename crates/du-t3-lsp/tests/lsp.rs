@@ -1,14 +1,10 @@
-//! Layer 4 LSP tests: the official `lsp-server` in-memory connection and a
-//! real `cargo-du-t3 lsp` child process speaking Content-Length framed
-//! JSON-RPC over stdio.
+//! Layer 4 in-process LSP tests over `lsp_server::Connection::memory()`.
 
 #![cfg(feature = "driver")]
 #![cfg_attr(feature = "driver", feature(rustc_private))]
 
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -122,14 +118,9 @@ impl LspFixture {
         self.root.join("src/lib.rs")
     }
 
-    /// The dedicated Cargo target directory.
-    fn target_dir(&self) -> PathBuf {
-        self.root.join("target")
-    }
-
     /// The `file://` URI of the fixture source.
     fn source_uri(&self) -> String {
-        du_t3_driver::lsp::path_to_uri(&self.source_path())
+        du_t3_lsp::path_to_uri(&self.source_path())
             .expect("source URI")
             .as_str()
             .to_string()
@@ -265,6 +256,26 @@ fn quickfix_texts(response: &Value, uri: &str) -> Vec<String> {
     texts
 }
 
+/// Send `initialize` over an in-memory connection and assert it succeeded.
+fn initialize_memory(client: &Connection, workspace_uri: Option<String>) {
+    let workspace_folders =
+        workspace_uri.map(|uri| json!([{ "uri": uri, "name": "lsp-fixture" }]));
+    send_request(
+        client,
+        1,
+        "initialize",
+        json!({
+            "processId": null,
+            "rootUri": null,
+            "capabilities": {},
+            "workspaceFolders": workspace_folders,
+        }),
+    );
+    let init = recv_response(client, 1);
+    assert!(init["capabilities"].is_object(), "missing capabilities");
+    send_notification(client, "initialized", json!({}));
+}
+
 /// The full in-process memory session: initialize, diagnostics, quick fix,
 /// an unsaved in-memory fix, hover, inlay hints, and a clean shutdown.
 #[test]
@@ -273,9 +284,9 @@ fn lsp_in_process_memory_full_flow() {
     let uri = fixture.source_uri();
     let (client, server) = Connection::memory();
     let project_dir = fixture.project_dir().to_path_buf();
-    let server_thread = thread::spawn(move || du_t3_driver::lsp::serve(server, Some(project_dir)));
+    let server_thread = thread::spawn(move || du_t3_lsp::serve(server, Some(project_dir)));
 
-    let workspace_uri = du_t3_driver::lsp::path_to_uri(fixture.project_dir())
+    let workspace_uri = du_t3_lsp::path_to_uri(fixture.project_dir())
         .expect("workspace URI")
         .as_str()
         .to_string();
@@ -431,261 +442,19 @@ fn lsp_in_process_memory_full_flow() {
         .expect("server exited cleanly");
 }
 
-/// A real child process speaking framed JSON-RPC over piped stdio.
-struct StdioClient {
-    child: Child,
-    reader: BufReader<std::process::ChildStdout>,
-    next_id: i32,
-}
-
-impl StdioClient {
-    /// Spawn `cargo-du-t3 lsp --project-dir <fixture>`.
-    fn spawn(fixture: &LspFixture) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_cargo-du-t3"))
-            .args(["du-t3", "lsp", "--project-dir"])
-            .arg(fixture.project_dir())
-            .env("CARGO_TARGET_DIR", fixture.target_dir())
-            .env_remove("RUSTC_WORKSPACE_WRAPPER")
-            .env_remove("DU_T3_DRIVER")
-            .env_remove("DU_T3_DRIVER_IMPL")
-            .env_remove("DU_T3_DRIVER_FORCE")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn cargo-du-t3 lsp");
-        let reader = BufReader::new(child.stdout.take().expect("child stdout"));
-        Self {
-            child,
-            reader,
-            next_id: 1,
-        }
-    }
-
-    /// Write one framed JSON message.
-    fn write_message(&mut self, value: &Value) {
-        let body = serde_json::to_string(value).expect("serialize message");
-        let stdin = self.child.stdin.as_mut().expect("child stdin");
-        write!(stdin, "Content-Length: {}\r\n\r\n{}", body.len(), body).expect("write frame");
-        stdin.flush().expect("flush frame");
-    }
-
-    /// Read one framed JSON message.
-    fn read_message(&mut self) -> Value {
-        let mut content_length = None;
-        loop {
-            let mut line = String::new();
-            let read = self.reader.read_line(&mut line).expect("read header");
-            assert!(read > 0, "child closed stdout unexpectedly");
-            let trimmed = line.trim_end_matches(['\r', '\n']);
-            if trimmed.is_empty() {
-                break;
-            }
-            if let Some(value) = trimmed.strip_prefix("Content-Length:") {
-                content_length = Some(value.trim().parse::<usize>().expect("content length"));
-            }
-        }
-        let length = content_length.expect("missing Content-Length header");
-        let mut body = vec![0u8; length];
-        self.reader.read_exact(&mut body).expect("read body");
-        serde_json::from_slice(&body).expect("decode JSON body")
-    }
-
-    /// Send one request and return the matching response.
-    fn request(&mut self, method: &str, params: Value) -> Value {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.write_message(&json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        }));
-        loop {
-            let message = self.read_message();
-            if message.get("id").and_then(Value::as_i64) == Some(id as i64) {
-                assert!(
-                    message.get("error").is_none(),
-                    "request `{method}` failed: {message:?}"
-                );
-                return message.get("result").cloned().unwrap_or(Value::Null);
-            }
-        }
-    }
-
-    /// Send one notification.
-    fn notify(&mut self, method: &str, params: Value) {
-        self.write_message(&json!({
-            "jsonrpc": "2.0",
-            "method": method,
-            "params": params,
-        }));
-    }
-
-    /// Read until the next `textDocument/publishDiagnostics` notification.
-    fn next_diagnostics(&mut self) -> Value {
-        loop {
-            let message = self.read_message();
-            if message.get("method").and_then(Value::as_str)
-                == Some("textDocument/publishDiagnostics")
-            {
-                return message.get("params").cloned().unwrap_or(Value::Null);
-            }
-        }
-    }
-}
-
-impl Drop for StdioClient {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// The full stdio child-process session: initialize, diagnostics, quick fix,
-/// an unsaved in-memory fix, hover, inlay hints, and a clean exit.
-#[test]
-fn lsp_stdio_child_process_e2e() {
-    let fixture = LspFixture::new("lsp-stdio");
-    let uri = fixture.source_uri();
-    let mut client = StdioClient::spawn(&fixture);
-
-    let init = client.request(
-        "initialize",
-        json!({
-            "processId": null,
-            "rootUri": null,
-            "capabilities": {},
-        }),
-    );
-    let caps = &init["capabilities"];
-    assert!(caps["hoverProvider"].as_bool().unwrap_or(false));
-    assert!(caps["inlayHintProvider"].as_bool().unwrap_or(false));
-    assert!(caps["codeActionProvider"].as_bool().unwrap_or(false));
-    assert!(caps["textDocumentSync"].is_object());
-    client.notify("initialized", json!({}));
-
-    client.notify(
-        "textDocument/didOpen",
-        json!({
-            "textDocument": {
-                "uri": uri,
-                "languageId": "rust",
-                "version": 1,
-                "text": BROKEN_SOURCE,
-            }
-        }),
-    );
-    let published = client.next_diagnostics();
-    let diagnostics = diagnostics_array(&published);
-    let error = diagnostics
-        .iter()
-        .find(|diag| diag["source"].as_str() == Some("du-t3"))
-        .unwrap_or_else(|| panic!("missing du-t3 diagnostic: {published:#?}"))
-        .clone();
-    let (function_line, _) = position_of(BROKEN_SOURCE, "zfn Double");
-    assert_eq!(
-        error["range"]["start"]["line"].as_u64(),
-        Some(function_line as u64)
-    );
-
-    let actions = client.request(
-        "textDocument/codeAction",
-        json!({
-            "textDocument": { "uri": uri },
-            "range": error["range"],
-            "context": { "diagnostics": [] },
-        }),
-    );
-    let texts = quickfix_texts(&actions, &uri);
-    assert!(
-        texts.iter().any(|text| text.contains("Succ")),
-        "quick fix should contain the missing `Succ` arm: {actions:#?}"
-    );
-
-    client.notify(
-        "textDocument/didChange",
-        json!({
-            "textDocument": { "uri": uri, "version": 2 },
-            "contentChanges": [{ "text": FIXED_SOURCE }],
-        }),
-    );
-    let published = client.next_diagnostics();
-    assert!(
-        diagnostics_array(&published).is_empty(),
-        "the in-memory fixed buffer should publish no diagnostics: {published:#?}"
-    );
-
-    let (line, character) = position_of(FIXED_SOURCE, REDUCING_EXPR);
-    let hover = client.request(
-        "textDocument/hover",
-        json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": line, "character": character },
-        }),
-    );
-    let hover_text = hover["contents"]["value"]
-        .as_str()
-        .unwrap_or_else(|| panic!("missing hover markdown: {hover:#?}"));
-    assert!(
-        hover_text.contains("TNat::lit!(5)"),
-        "hover should show the normal form: {hover_text}"
-    );
-
-    let hints = client.request(
-        "textDocument/inlayHint",
-        json!({
-            "textDocument": { "uri": uri },
-            "range": {
-                "start": { "line": 0, "character": 0 },
-                "end": { "line": line_count(FIXED_SOURCE), "character": 0 },
-            },
-        }),
-    );
-    assert!(
-        hints.as_array().is_some_and(|hints| !hints.is_empty()),
-        "expected non-empty inlay hints: {hints:#?}"
-    );
-
-    let _ = client.request("shutdown", json!(null));
-    client.notify("exit", json!(null));
-    let status = client.child.wait().expect("wait for child");
-    assert!(status.success(), "child exited with {status:?}");
-}
-
-/// Send `initialize` over an in-memory connection and assert it succeeded.
-fn initialize_memory(client: &Connection, workspace_uri: Option<String>) {
-    let workspace_folders =
-        workspace_uri.map(|uri| json!([{ "uri": uri, "name": "lsp-fixture" }]));
-    send_request(
-        client,
-        1,
-        "initialize",
-        json!({
-            "processId": null,
-            "rootUri": null,
-            "capabilities": {},
-            "workspaceFolders": workspace_folders,
-        }),
-    );
-    let init = recv_response(client, 1);
-    assert!(init["capabilities"].is_object(), "missing capabilities");
-    send_notification(client, "initialized", json!({}));
-}
-
 /// A malformed request is answered with `InvalidParams` and the server keeps
 /// serving subsequent requests instead of dying.
 #[test]
 fn lsp_malformed_request_stays_alive() {
     let fixture = LspFixture::new("lsp-malformed");
     let uri = fixture.source_uri();
-    let workspace_uri = du_t3_driver::lsp::path_to_uri(fixture.project_dir())
+    let workspace_uri = du_t3_lsp::path_to_uri(fixture.project_dir())
         .expect("workspace URI")
         .as_str()
         .to_string();
     let (client, server) = Connection::memory();
     let project_dir = fixture.project_dir().to_path_buf();
-    let server_thread = thread::spawn(move || du_t3_driver::lsp::serve(server, Some(project_dir)));
+    let server_thread = thread::spawn(move || du_t3_lsp::serve(server, Some(project_dir)));
 
     initialize_memory(&client, Some(workspace_uri));
 
@@ -753,7 +522,7 @@ fn lsp_broken_project_returns_internal_error() {
     let root = unique_temp_dir("lsp-broken-project");
     let project_dir = root.join("does-not-exist");
     let (client, server) = Connection::memory();
-    let server_thread = thread::spawn(move || du_t3_driver::lsp::serve(server, Some(project_dir)));
+    let server_thread = thread::spawn(move || du_t3_lsp::serve(server, Some(project_dir)));
 
     initialize_memory(&client, None);
 
@@ -800,13 +569,13 @@ fn lsp_broken_project_returns_internal_error() {
 fn lsp_did_save_and_did_close() {
     let fixture = LspFixture::new("lsp-save-close");
     let uri = fixture.source_uri();
-    let workspace_uri = du_t3_driver::lsp::path_to_uri(fixture.project_dir())
+    let workspace_uri = du_t3_lsp::path_to_uri(fixture.project_dir())
         .expect("workspace URI")
         .as_str()
         .to_string();
     let (client, server) = Connection::memory();
     let project_dir = fixture.project_dir().to_path_buf();
-    let server_thread = thread::spawn(move || du_t3_driver::lsp::serve(server, Some(project_dir)));
+    let server_thread = thread::spawn(move || du_t3_lsp::serve(server, Some(project_dir)));
 
     initialize_memory(&client, Some(workspace_uri));
 
@@ -890,13 +659,13 @@ du_t3::program! {
 "#;
     let fixture = LspFixture::new("lsp-holes");
     let uri = fixture.source_uri();
-    let workspace_uri = du_t3_driver::lsp::path_to_uri(fixture.project_dir())
+    let workspace_uri = du_t3_lsp::path_to_uri(fixture.project_dir())
         .expect("workspace URI")
         .as_str()
         .to_string();
     let (client, server) = Connection::memory();
     let project_dir = fixture.project_dir().to_path_buf();
-    let server_thread = thread::spawn(move || du_t3_driver::lsp::serve(server, Some(project_dir)));
+    let server_thread = thread::spawn(move || du_t3_lsp::serve(server, Some(project_dir)));
 
     initialize_memory(&client, Some(workspace_uri));
 

@@ -38,4 +38,4 @@ jobs:
       - name: Driver, CLI, MCP, and LSP tests (rustc_private)
         env:
           RUSTC_BOOTSTRAP: "1"
-        run: cargo test -p du-t3-driver --features driver
+        run: cargo test -p du-t3-driver -p du-t3-lsp -p du-t3-mcp -p cargo-du-t3 --features driver

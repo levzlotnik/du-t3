@@ -196,7 +196,7 @@ pub(crate) fn run_wrapper(rustc_bin: &OsStr, rustc_args: &[OsString]) -> ExitCod
     {
         args.push("--check-cfg=cfg(du_t3_driver)".to_string());
     }
-    crate::run(&args)
+    du_t3_driver::run(&args)
 }
 
 /// Forward `<subcmd> [rest...]` to Cargo with `RUSTC_WORKSPACE_WRAPPER` pointed

@@ -7,8 +7,8 @@
 //!
 //! Advertised capabilities: full-text document sync (open/change/save/close),
 //! hover, inlay hints, and quick-fix code actions. Diagnostics are published
-//! from the same structured [`crate::diag::DttDiagnostic`] model the MCP server
-//! and the driver emitter use.
+//! from the same structured [`du_t3_driver::diag::DttDiagnostic`] model the MCP
+//! server and the driver emitter use.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -33,8 +33,8 @@ use lsp_types::{
     WorkspaceEdit,
 };
 
-use crate::diag::{DiagKind, DttDiagnostic, Severity, SpanInfo, Suggestion};
-use crate::service::{same_file, HoverInfo, WorkspaceService};
+use du_t3_driver::diag::{DiagKind, DttDiagnostic, Severity, SpanInfo, Suggestion};
+use du_t3_driver::service::{same_file, HoverInfo, InlayHintInfo, WorkspaceService};
 
 /// The server capabilities advertised during initialization.
 fn server_capabilities() -> ServerCapabilities {
@@ -456,7 +456,7 @@ fn inlay_hint_response(
 }
 
 /// Convert one service inlay hint into its LSP form.
-fn to_lsp_inlay_hint(hint: &crate::service::InlayHintInfo, source: Option<&str>) -> InlayHint {
+fn to_lsp_inlay_hint(hint: &InlayHintInfo, source: Option<&str>) -> InlayHint {
     InlayHint {
         position: Position::new(
             hint.line.saturating_sub(1) as u32,

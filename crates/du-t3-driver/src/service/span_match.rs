@@ -13,7 +13,7 @@ use super::query::GoalEntry;
 /// current directory first, and the component-wise `ends_with` fallback only
 /// applies while one side is relative. Two absolute paths are never matched on
 /// their bare `file_name()` alone, so `a/lib.rs` and `b/lib.rs` stay distinct.
-pub(crate) fn same_file(a: &str, b: &str) -> bool {
+pub fn same_file(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }

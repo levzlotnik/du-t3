@@ -26,7 +26,7 @@ pub use types::{
     ZstructSummary,
 };
 
-pub(crate) use query::same_file;
+pub use span_match::same_file;
 
 use context::CrateContext;
 
@@ -496,7 +496,7 @@ impl WorkspaceService {
     }
 
     /// Read the active text of `file` (overlay first, then disk).
-    pub(crate) fn source_text(&self, file: &str) -> Option<String> {
+    pub fn source_text(&self, file: &str) -> Option<String> {
         let path = self.resolve_overlay_path(Path::new(file));
         let overlays = self.overlays();
         if let Some(text) = overlays.get(&path) {

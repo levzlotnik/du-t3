@@ -29,14 +29,10 @@
 //!   that resolves a Cargo package, runs the collector/checks on fresh worker
 //!   threads, caches analyses by source fingerprint, and returns typed Rust
 //!   values (including hover and inlay-hint data).
-//! - **`mcp`**: the official `rmcp` Model Context Protocol server wrapping the
-//!   service.
-//! - **`lsp`**: the official `lsp-server` + `lsp-types` language server
-//!   wrapping the service (diagnostics, hover, inlay hints, quick fixes).
 //!
 //! Three entry points exist for the `driver`-gated compiler pass:
 //! - `run` and `run_passthrough` are single-shot CLI entry points: they run
-//!   `rustc` on the current process (the `du-t3-driver-impl` CLI and the
+//!   `rustc` on the current process (the `cargo-du-t3` CLI and the
 //!   Cargo passthrough path) and must not be called concurrently with an
 //!   in-process service pass.
 //! - `run_collecting` runs `rustc_driver` on a fresh worker thread with a
@@ -77,17 +73,11 @@ mod callbacks;
 #[cfg(feature = "driver")]
 mod checks;
 #[cfg(feature = "driver")]
-pub mod cli;
-#[cfg(feature = "driver")]
 mod compat;
 #[cfg(feature = "driver")]
 mod emitter;
 #[cfg(feature = "driver")]
 pub mod holes;
-#[cfg(feature = "driver")]
-pub mod lsp;
-#[cfg(feature = "driver")]
-pub mod mcp;
 #[cfg(feature = "driver")]
 pub mod program;
 #[cfg(feature = "driver")]

@@ -54,11 +54,11 @@ When `require-driver` is enabled and someone runs plain `cargo check` instead of
 
 ## 2. Installing `cargo-du-t3`
 
-Because `cargo-du-t3` links `rustc_private` to inspect `TyCtxt<'tcx>` directly in-process (zero external parser, zero separate type checker), install the pinned Rust toolchain (`1.99.1`) along with its `rustc-dev` and `rust-src` components, then install `du-t3-driver`:
+Because `cargo-du-t3` links `rustc_private` to inspect `TyCtxt<'tcx>` directly in-process (zero external parser, zero separate type checker), install the pinned Rust toolchain (`1.99.1`) along with its `rustc-dev` and `rust-src` components, then install `cargo-du-t3`:
 
 ```bash
 rustup toolchain install 1.99.1 --component rustc-dev --component rust-src
-RUSTC_BOOTSTRAP=1 cargo +1.99.1 install du-t3-driver --features driver
+RUSTC_BOOTSTRAP=1 cargo +1.99.1 install cargo-du-t3 --features driver
 ```
 
 ### Platform-Specific Notes
@@ -68,7 +68,7 @@ RUSTC_BOOTSTRAP=1 cargo +1.99.1 install du-t3-driver --features driver
   ```bash
   RUSTC_BOOTSTRAP=1 \
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc \
-    cargo +1.99.1 install du-t3-driver --features driver
+    cargo +1.99.1 install cargo-du-t3 --features driver
   ```
 - **Windows**: The `du-t3` library crates compile on Windows without issue; `cargo-du-t3` currently targets Unix (Linux & macOS) or WSL2 on Windows.
 

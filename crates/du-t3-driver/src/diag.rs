@@ -17,7 +17,6 @@ use serde::{Deserialize, Serialize};
 
 /// Severity of a DTT diagnostic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
     /// A hard error that prevents the crate from compiling.
@@ -30,7 +29,6 @@ pub enum Severity {
 
 /// The DTT failure mode a diagnostic represents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DiagKind {
     /// A `match` is missing one or more constructor arms.
@@ -75,7 +73,6 @@ pub enum DiagKind {
 
 /// One local binding in scope at a named typed hole (`?name`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 pub struct HoleContextEntry {
     /// Variable or lifetime name (`N`, `P`, `Self`, `'a`, ...).
     pub name: String,
@@ -86,7 +83,6 @@ pub struct HoleContextEntry {
 /// Structural site where a named typed hole (`?name`) appears inside its
 /// enclosing `zfn`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 pub struct HoleSiteView {
     /// Structural role (`"zfn_body"`, `"match_arm"`, `"match_scrutinee"`,
     /// `"let_rhs"`, `"block_tail"`, `"struct_field"`, `"struct_type_arg"`).
@@ -99,7 +95,6 @@ pub struct HoleSiteView {
 /// direct maximal bounds on `?name` itself and residual indirect bounds on
 /// enclosing super-expressions.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 pub struct GoalView {
     /// Maximal elements of the trait-implication meet-semilattice on `?name`.
     pub direct: Vec<String>,
@@ -110,7 +105,6 @@ pub struct GoalView {
 
 /// Solver-validated fill suggestions for a named typed hole (`?name`).
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 pub struct SuggestionsView {
     /// In-scope bindings from `context` whose bounds satisfy `goal.direct`.
     pub in_scope: Vec<String>,
@@ -123,7 +117,6 @@ pub struct SuggestionsView {
 /// Complete serializable inspection view of one named typed hole (`?name`),
 /// projected from the deep-embedded `'tcx` `holes::HoleInfo`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 pub struct HoleInfoView {
     /// Hole identifier (`name` from `?name`).
     pub name: String,
@@ -145,7 +138,6 @@ pub struct HoleInfoView {
 
 /// A 1-based source span (both start and end positions are 1-based).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 pub struct SpanInfo {
     /// Source file path exactly as rustc reports it (remapped when configured).
     pub file: String,
@@ -161,7 +153,6 @@ pub struct SpanInfo {
 
 /// A paste-ready replacement the caller can apply at the diagnostic's span.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 pub struct Suggestion {
     /// Human-readable description of what the replacement does.
     pub label: String,
@@ -171,7 +162,6 @@ pub struct Suggestion {
 
 /// One structured DTT diagnostic.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "driver", derive(schemars::JsonSchema))]
 pub struct DttDiagnostic {
     /// The DTT failure mode.
     pub kind: DiagKind,

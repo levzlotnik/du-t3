@@ -4,35 +4,19 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 keywords.workspace = true
-categories = ["development-tools::cargo-plugins", "compilers", "rust-patterns"]
-description = "Proactive rustc_driver verifier, interactive typed-hole engine, CLI, LSP, and MCP server (`cargo-du-t3`) for du-t3"
+categories = ["compilers", "development-tools", "rust-patterns"]
+description = "Proactive rustc_driver verifier, interactive typed-hole engine, and in-process WorkspaceService for du-t3"
 
 [lib]
 name = "du_t3_driver"
 
 [features]
 default = []
-driver = [
-    "dep:rmcp",
-    "dep:tokio",
-    "dep:schemars",
-    "dep:lsp-server",
-    "dep:lsp-types",
-]
-
-[[bin]]
-name = "cargo-du-t3"
-path = "src/bin/cargo_du_t3.rs"
-required-features = ["driver"]
+driver = []
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rmcp = { version = "3", default-features = false, features = ["server", "macros", "transport-io", "schemars", "client", "transport-child-process", "transport-async-rw"], optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "sync", "process"], optional = true }
-schemars = { version = "1", optional = true }
-lsp-server = { version = "0.7", optional = true }
-lsp-types = { version = "0.97", optional = true }
 
 [dev-dependencies]
 du-t3 = { path = "../du-t3" }

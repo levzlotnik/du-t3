@@ -15,7 +15,7 @@ This chapter documents the workspace crate dependency graph, traces one user sou
 
 ## 2. Workspace Crate Dependency Graph
 
-The workspace (`resolver = "3"`, `edition = "2024"`, `MIT OR Apache-2.0`) keeps all library crates 100% stable pure Rust while isolating `rustc_private` strictly inside `du-t3-driver` behind `--features driver`:
+The workspace (`resolver = "3"`, `edition = "2024"`, `MIT OR Apache-2.0`) keeps all library crates 100% stable pure Rust while isolating `rustc_private` strictly behind `--features driver` across a clean 4-crate driver DAG (`du-t3-driver` → `du-t3-lsp` / `du-t3-mcp` → `cargo-du-t3`):
 
 ```mermaid
 flowchart TD
@@ -25,7 +25,10 @@ flowchart TD
     facade["<code>du-t3</code><br/>(single user-facing facade + <code>pub mod std</code>)"]
     corpus["<code>du-t3-corpus</code><br/>(pass + 58 UI fail fixtures, <code>publish=false</code>)"]
     examples["<code>examples/*</code><br/>(<code>tensor</code>, <code>registry</code>, <code>protocol</code>, <code>bytecode</code>)"]
-    driver["<code>du-t3-driver</code><br/>(bin: <code>cargo-du-t3</code>, <code>--features driver</code>)"]
+    driver["<code>du-t3-driver</code><br/>(pure lib: verifier, holes, <code>WorkspaceService</code>)"]
+    lsp["<code>du-t3-lsp</code><br/>(lib: LSP server over <code>WorkspaceService</code>)"]
+    mcp["<code>du-t3-mcp</code><br/>(lib: 9-tool MCP server over <code>WorkspaceService</code>)"]
+    cli["<code>cargo-du-t3</code><br/>(bin: <code>cargo-du-t3</code>, <code>--features driver</code>)"]
 
     core --> facade
     macros --> facade
@@ -33,7 +36,11 @@ flowchart TD
 
     facade --> corpus
     facade --> examples
-    facade --> driver
+    driver --> lsp
+    driver --> mcp
+    driver --> cli
+    lsp --> cli
+    mcp --> cli
 ```
 
 | Crate | Path | Published? | Stability | Role |
@@ -42,7 +49,10 @@ flowchart TD
 | `du-t3-macros` | `crates/du-t3-macros` | Yes | 100% stable (zero `syn`) | Modular `program!` proc-macro compiler |
 | `du-t3-builtins` | `crates/du-t3-builtins` | Yes | 100% stable (zero `syn`) | `builtin_nat_lit!`, `builtin_fin_lit!` proc-macros |
 | `du-t3` | `crates/du-t3` | Yes | 100% stable (`#![no_std]`) | User-facing facade re-exporting core, macros, builtins; defines `pub mod std` (`TBool`, `TNat`, `TOrdering`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn` + `lit!` + `Reify`, default `std` feature), `setup!()`, and opt-in `require-driver` |
-| `du-t3-driver` | `crates/du-t3-driver` | Yes | Library stable (`diag`); bin + analysis require `--features driver` (`rustc_private`, Unix) | Pure 3-layer `Program<'tcx>`, `holes/`, Phase 2A/2B, `DttEmitter`, `WorkspaceService`, single `cargo-du-t3` binary |
+| `du-t3-driver` | `crates/du-t3-driver` | Yes | Library stable (`diag`); analysis requires `--features driver` (`rustc_private`, Unix) | Pure library (`serde` + `serde_json` only): 3-layer `Program<'tcx>`, `holes/`, Phase 2A/2B, `DttEmitter`, `WorkspaceService` |
+| `du-t3-lsp` | `crates/du-t3-lsp` | Yes | Empty lib on stable; `--features driver` enables LSP | `lsp-server` + `lsp-types` Language Server over `WorkspaceService` |
+| `du-t3-mcp` | `crates/du-t3-mcp` | Yes | Empty lib on stable; `--features driver` enables MCP | 9-tool `rmcp` MCP server over `WorkspaceService` |
+| `cargo-du-t3` | `crates/cargo-du-t3` | Yes | Empty lib on stable; bin requires `--features driver` (`rustc_private`, Unix) | Single `cargo-du-t3` binary: `RUSTC_WORKSPACE_WRAPPER`, CLI queries, `init` (`assets/SKILL.md`), `doctor`, dispatching `lsp` / `mcp` |
 | `du-t3-corpus` | `crates/du-t3-corpus` | `false` | 100% stable | End-to-end passing corpus + 58-fixture failing UI test harness |
 | `du-t3-example-*` | `examples/{tensor,registry,protocol,bytecode}` | `false` | 100% stable | Flagship showcase crates depending solely on `du-t3` |
 
@@ -108,8 +118,8 @@ All other driver modules program strictly against `compat.rs`, so upgrading `rus
 |---|---|---|
 | **Layer 1** (stable) | `du-t3-core/src/teeth.rs`, `du-t3-macros` & `du-t3-builtins` doctests, `du-t3` doctests (with & without `std`) | Non-vacuity teeth, empty `program! {}`, parser/literal `compile_error!`s, facade re-exports |
 | **Layer 2** (stable) | `du-t3-corpus` (`tests/pass/*.rs` + **58** `tests/ui/*.rs` fixtures), `du-t3/tests/std_*.rs` integration tests, `examples/{tensor,registry,protocol,bytecode}` | Cross-crate GADTs/ATBs/Pi attachments, exact `EXPECT_ERROR`/`EXPECT_SUBSTRING`/`EXPECT_ABSENT` rustc codes, stdlib + `Reify`, flagship runtime & `compile_fail` tests |
-| **Layer 3** (`--features driver`) | `du-t3-driver/tests/driver/*.rs` + 5 blessed `tests/snapshots/*.stderr` | Single-binary wrapper/CLI/`init`/`doctor`/queries, `run_collecting` & `run_with_program`, `after_analysis` error capture, Phase 2A/2B checks, 13-hole stress suite, showcase driver checks, exact CLI snapshots |
-| **Layer 4** (`--features driver`) | `du-t3-driver/tests/{mcp,lsp}.rs` | All 9 MCP tools (`tokio::io::duplex` + `TokioChildProcess`) and full LSP lifecycle (`Connection::memory()` + black-box `Content-Length:` stdio) |
+| **Layer 3** (`--features driver`) | `du-t3-driver/tests/driver/*.rs`, `cargo-du-t3/tests/driver/*.rs` + 5 blessed `cargo-du-t3/tests/snapshots/*.stderr` | In-process `run_collecting` & `run_with_program`, `after_analysis` error capture, 13-hole stress suite, single-binary wrapper/CLI/`init`/`doctor`/queries, Phase 2A/2B checks, showcase driver checks, exact CLI snapshots |
+| **Layer 4** (`--features driver`) | `du-t3-lsp/tests/lsp.rs`, `du-t3-mcp/tests/mcp.rs`, `cargo-du-t3/tests/{lsp,mcp}_stdio.rs` | All 9 MCP tools (`tokio::io::duplex` + `TokioChildProcess`) and full LSP lifecycle (`Connection::memory()` + black-box `Content-Length:` stdio) |
 
 ### Standard Five-Check Verification Sequence
 
@@ -130,5 +140,5 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
 
 # 5. Full rustc_private driver, CLI, typed-hole, LSP, and MCP suite
 RUSTC_BOOTSTRAP=1 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc \
-  cargo test -p du-t3-driver --features driver
+  cargo test -p du-t3-driver -p du-t3-lsp -p du-t3-mcp -p cargo-du-t3 --features driver
 ```

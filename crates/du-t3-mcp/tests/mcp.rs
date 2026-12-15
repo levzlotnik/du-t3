@@ -1,6 +1,5 @@
-//! Layer 4 MCP tests: the official `rmcp` client against the in-process
-//! `DttMcpServer` over `tokio::io::duplex`, and against the real
-//! `cargo-du-t3` binary over stdio child-process pipes.
+//! Layer 4 in-process MCP tests: the official `rmcp` client against
+//! `du_t3_mcp::DttMcpServer` over `tokio::io::duplex`.
 
 #![cfg(feature = "driver")]
 #![cfg_attr(feature = "driver", feature(rustc_private))]
@@ -9,11 +8,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use du_t3_driver::mcp::new_server;
 use du_t3_driver::service::WorkspaceService;
+use du_t3_mcp::new_server;
 use rmcp::model::CallToolRequestParams;
 use rmcp::service::RunningService;
-use rmcp::transport::TokioChildProcess;
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{json, Value};
 
@@ -190,11 +188,6 @@ impl McpFixture {
         self.root.join("src/lib.rs")
     }
 
-    /// The dedicated Cargo target directory.
-    fn target_dir(&self) -> PathBuf {
-        self.root.join("target")
-    }
-
     /// Replace the fixture source.
     fn write_source(&self, source: &str) {
         fs::write(self.source_path(), source).expect("rewrite fixture source");
@@ -243,7 +236,7 @@ const TOOL_NAMES: [&str; 9] = [
     "fill_hole",
 ];
 
-/// Serve `DttMcpServer` over a duplex pipe and drive all six tools with the
+/// Serve `DttMcpServer` over a duplex pipe and drive all tools with the
 /// official `rmcp` client, including live on-disk edit persistence.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mcp_in_process_duplex_all_tools() {
@@ -502,74 +495,6 @@ async fn mcp_in_process_duplex_all_tools() {
 
     client.cancel().await.expect("cancel client");
     server_task.await.expect("join server task").expect("server ok");
-}
-
-/// Spawn the real `cargo-du-t3` binary and drive it over stdio with the
-/// official `rmcp` child-process transport.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn mcp_stdio_child_process_e2e() {
-    let fixture = McpFixture::new("mcp-stdio");
-
-    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_cargo-du-t3"));
-    command
-        .args(["du-t3", "mcp", "--project-dir"])
-        .arg(fixture.project_dir())
-        .env("CARGO_TARGET_DIR", fixture.target_dir())
-        .env_remove("RUSTC_WORKSPACE_WRAPPER")
-        .env_remove("DU_T3_DRIVER")
-        .env_remove("DU_T3_DRIVER_IMPL")
-        .env_remove("DU_T3_DRIVER_FORCE");
-
-    let transport = TokioChildProcess::new(command).expect("spawn cargo-du-t3");
-    let client = ().serve(transport).await.expect("connect child client");
-
-    let tools = client.list_tools(None).await.expect("list tools");
-    let names: Vec<String> = tools
-        .tools
-        .iter()
-        .map(|tool| tool.name.to_string())
-        .collect();
-    for expected in TOOL_NAMES {
-        assert!(
-            names.iter().any(|name| name == expected),
-            "child server is missing tool `{expected}` in {names:?}"
-        );
-    }
-
-    let program = call_json(&client, "list_program", json!({})).await;
-    assert!(
-        program["zfns"]
-            .as_array()
-            .is_some_and(|zfns| zfns.iter().any(|zfn| {
-                zfn["name"].as_str().is_some_and(|name| name.ends_with("Double"))
-            })),
-        "child server did not list Double: {program:#?}"
-    );
-
-    let checked = call_json(&client, "check_crate", json!({})).await;
-    assert_eq!(
-        checked["ok"],
-        Value::Bool(true),
-        "child server clean check failed: {checked:#?}"
-    );
-
-    let normalized = call_json(
-        &client,
-        "eval",
-        json!({
-            "expr": "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>",
-            "imports": ["use du_t3::std::TNat;"],
-        }),
-    )
-    .await;
-    assert!(
-        normalized["normalized"]
-            .as_str()
-            .is_some_and(|text| text.contains("TNat::lit!(5)")),
-        "child normalize did not reduce to 5: {normalized:#?}"
-    );
-
-    client.cancel().await.expect("cancel child client");
 }
 
 /// Parallel MCP tool calls on the live duplex server must serialize on the
@@ -843,123 +768,4 @@ du_t3::program! {
 
     client.cancel().await.expect("cancel client");
     server_task.await.expect("join server task").expect("server ok");
-}
-
-/// Regression test for `WorkspaceService` cache isolation and path-dep
-/// invalidation:
-///
-/// 1. Polluting the project's shared `target/debug/deps` with an external
-///    `RUSTFLAGS="-Znext-solver"` build must not corrupt or stale-cache
-///    `WorkspaceService` (which isolates artifacts in `target/du-t3-service`).
-/// 2. Editing a local path dependency's source must automatically invalidate
-///    the cached context so the updated upstream definition is visible without
-///    touching `Cargo.toml`.
-#[test]
-fn workspace_service_survives_next_solver_pollution_and_path_dep_edits() {
-    let root = unique_temp_dir("mcp-cache-isolation");
-    let dep_dir = root.join("up_dep");
-    let app_dir = root.join("app");
-    fs::create_dir_all(dep_dir.join("src")).expect("create up_dep src");
-    fs::create_dir_all(app_dir.join("src")).expect("create app src");
-
-    let du_t3_dir = workspace_root().join("crates/du-t3");
-    fs::write(
-        root.join("Cargo.toml"),
-        "[workspace]\nresolver = \"3\"\nmembers = [\"up_dep\", \"app\"]\n",
-    )
-    .expect("write workspace Cargo.toml");
-    fs::write(
-        dep_dir.join("Cargo.toml"),
-        format!(
-            "[package]\nname = \"up_dep\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-             [dependencies]\ndu-t3 = {{ path = \"{}\" }}\n",
-            du_t3_dir.display()
-        ),
-    )
-    .expect("write up_dep Cargo.toml");
-    fs::write(
-        app_dir.join("Cargo.toml"),
-        format!(
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-             [dependencies]\ndu-t3 = {{ path = \"{}\" }}\nup_dep = {{ path = \"../up_dep\" }}\n",
-            du_t3_dir.display()
-        ),
-    )
-    .expect("write app Cargo.toml");
-
-    fs::write(
-        dep_dir.join("src/lib.rs"),
-        "du_t3::setup!();\ndu_t3::program! { zenum Flag { Off, On } }\n",
-    )
-    .expect("write up_dep lib.rs");
-    fs::write(
-        app_dir.join("src/lib.rs"),
-        "du_t3::setup!();\nuse up_dep::Flag;\n\
-         du_t3::program! {\n\
-             zfn Flip<F: Flag::AsTrait>: Flag::AsTrait {\n\
-                 use Flag::intro::*;\n\
-                 match F { Off => On, On => Off }\n\
-             }\n\
-         }\n",
-    )
-    .expect("write app lib.rs");
-
-    let lock = workspace_root().join("Cargo.lock");
-    if lock.is_file() {
-        fs::copy(&lock, root.join("Cargo.lock")).expect("copy Cargo.lock");
-    }
-    let toolchain = workspace_root().join("rust-toolchain.toml");
-    if toolchain.is_file() {
-        fs::copy(&toolchain, root.join("rust-toolchain.toml")).expect("copy rust-toolchain.toml");
-    }
-
-    let service = WorkspaceService::new(root.clone());
-    let first = service
-        .check_crate(Some("app"))
-        .expect("initial check_crate succeeds");
-    assert!(first.ok, "expected clean check: {first:#?}");
-
-    let polluter = std::process::Command::new(
-        std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string()),
-    )
-        .args(["check", "-p", "app", "--offline"])
-        .current_dir(&root)
-        .env("RUSTC_BOOTSTRAP", "1")
-        .env("RUSTFLAGS", "-Znext-solver")
-        .output()
-        .expect("run -Znext-solver cargo check");
-    assert!(
-        polluter.status.success(),
-        "polluting check failed:\n{}",
-        String::from_utf8_lossy(&polluter.stderr)
-    );
-
-    let after_pollution = service
-        .check_crate(Some("app"))
-        .expect("check_crate after -Znext-solver pollution succeeds");
-    assert!(
-        after_pollution.ok,
-        "WorkspaceService became stale after -Znext-solver build: {after_pollution:#?}"
-    );
-
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    fs::write(
-        dep_dir.join("src/lib.rs"),
-        "du_t3::setup!();\ndu_t3::program! { zenum Flag { Off, On, Pending } }\n",
-    )
-    .expect("update up_dep lib.rs with new Pending constructor");
-
-    let after_dep_edit = service
-        .check_crate(Some("app"))
-        .expect("check_crate after path dep edit runs");
-    assert!(
-        !after_dep_edit.ok
-            && after_dep_edit
-                .diagnostics
-                .iter()
-                .any(|d| d.message.contains("Pending")),
-        "expected missing arm diagnostic for new `Pending` ctor after editing path dep: {after_dep_edit:#?}"
-    );
-
-    let _ = fs::remove_dir_all(&root);
 }

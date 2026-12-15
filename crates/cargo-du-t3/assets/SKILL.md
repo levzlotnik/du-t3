@@ -190,10 +190,12 @@ zstruct ColumnView {
   - Use **`du-t3_suggest_arms`** (or `cargo du-t3 suggest-arms <Dom>`) to get
     exact arm skeletons and ATB hints instead of guessing.
 
-### 5. Compute Blocks (`{ let ...; tail }`), Inline Struct Literals & Mixed Arms
+### 5. Compute Blocks (`let ...; tail`), Inline Struct Literals & Mixed Arms
 
 - **Compute blocks** bind intermediate DTT results and compose with `match` or
-  struct literals:
+  struct literals. Inside a `zfn` body, `let` bindings may appear directly at
+  the top level (after any `use ...;` items) with no extra outer braces; inside
+  a `match` arm, wrap them in `{ ... }`:
   ```rust
   Int => {
       let NullTy: NullableType::AsTrait = WrapType::Call<i64, Nullable>;

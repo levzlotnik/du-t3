@@ -1,0 +1,39 @@
+[package]
+name = "cargo-du-t3"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories = ["development-tools::cargo-plugins", "compilers", "rust-patterns"]
+description = "Unified CLI, Cargo wrapper, query runner, LSP, and MCP binary (`cargo-du-t3`) for du-t3"
+
+[lib]
+name = "cargo_du_t3"
+
+[[bin]]
+name = "cargo-du-t3"
+path = "src/main.rs"
+required-features = ["driver"]
+
+[features]
+default = []
+driver = [
+    "du-t3-driver/driver",
+    "du-t3-lsp/driver",
+    "du-t3-mcp/driver",
+    "dep:tokio",
+    "dep:rmcp",
+]
+
+[dependencies]
+du-t3-driver = { path = "../du-t3-driver" }
+du-t3-lsp = { path = "../du-t3-lsp" }
+du-t3-mcp = { path = "../du-t3-mcp" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process"], optional = true }
+rmcp = { version = "3", default-features = false, features = ["client", "transport-child-process"], optional = true }
+
+[dev-dependencies]
+du-t3 = { path = "../du-t3" }
+du-t3-corpus = { path = "../du-t3-corpus" }

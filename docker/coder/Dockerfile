@@ -39,7 +39,7 @@ COPY docker/coder/vendor.py ./docker/coder/vendor.py
 
 RUN mkdir -p /out \
     && RUSTC_BOOTSTRAP=1 cargo build --release \
-         -p du-t3-driver --features driver --bin cargo-du-t3 \
+         -p cargo-du-t3 --features driver --bin cargo-du-t3 \
     && cp target/release/cargo-du-t3 /out/cargo-du-t3 \
     && python3 docker/coder/vendor.py
 
@@ -80,7 +80,7 @@ RUN chmod -R a+rX /opt/du-t3-docs
 RUN mkdir -p /opt/du-t3-template/.agents/skills/du-t3 /work
 COPY rust-toolchain.toml /opt/du-t3-template/rust-toolchain.toml
 COPY docker/coder/opencode.json /opt/du-t3-template/opencode.json
-COPY crates/du-t3-driver/assets/SKILL.md /opt/du-t3-template/.agents/skills/du-t3/SKILL.md
+COPY crates/cargo-du-t3/assets/SKILL.md /opt/du-t3-template/.agents/skills/du-t3/SKILL.md
 COPY docker/coder/entrypoint.sh /usr/local/bin/du-t3-coder-entrypoint
 RUN chmod 0755 /usr/local/bin/du-t3-coder-entrypoint
 

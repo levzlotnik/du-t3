@@ -6,8 +6,10 @@ use std::fs;
 
 use du_t3_driver::diag::{DiagKind, DttDiagnostic, Severity};
 
-use crate::common::{Env, workspace_root};
-use crate::snapshots::{FN1_APPLY_FIXTURE, LITERAL_FOLD_FIXTURE, SCT_MUTUAL_CYCLE_FIXTURE};
+use crate::common::{
+    Env, FN1_APPLY_FIXTURE, LITERAL_FOLD_FIXTURE, SCT_MUTUAL_CYCLE_FIXTURE, unique_temp_dir,
+    workspace_root,
+};
 
 /// In-process structured diagnostics: repeated worker-thread `rustc_driver`
 /// runs, full-field `serde` round-tripping, and end-to-end `pretty_ty` folding
@@ -615,4 +617,123 @@ fn check_crate_runs_rustc_analysis_and_probe_aliases_crate_name() {
         "expected E0308 mismatched types in rustc_errors, got: {:#?}",
         res.rustc_errors
     );
+}
+
+/// Regression test for `WorkspaceService` cache isolation and path-dep
+/// invalidation:
+///
+/// 1. Polluting the project's shared `target/debug/deps` with an external
+///    `RUSTFLAGS="-Znext-solver"` build must not corrupt or stale-cache
+///    `WorkspaceService` (which isolates artifacts in `target/du-t3-service`).
+/// 2. Editing a local path dependency's source must automatically invalidate
+///    the cached context so the updated upstream definition is visible without
+///    touching `Cargo.toml`.
+#[test]
+fn workspace_service_survives_next_solver_pollution_and_path_dep_edits() {
+    let root = unique_temp_dir("driver-cache-isolation");
+    let dep_dir = root.join("up_dep");
+    let app_dir = root.join("app");
+    fs::create_dir_all(dep_dir.join("src")).expect("create up_dep src");
+    fs::create_dir_all(app_dir.join("src")).expect("create app src");
+
+    let du_t3_dir = workspace_root().join("crates/du-t3");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nresolver = \"3\"\nmembers = [\"up_dep\", \"app\"]\n",
+    )
+    .expect("write workspace Cargo.toml");
+    fs::write(
+        dep_dir.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"up_dep\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\ndu-t3 = {{ path = \"{}\" }}\n",
+            du_t3_dir.display()
+        ),
+    )
+    .expect("write up_dep Cargo.toml");
+    fs::write(
+        app_dir.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\ndu-t3 = {{ path = \"{}\" }}\nup_dep = {{ path = \"../up_dep\" }}\n",
+            du_t3_dir.display()
+        ),
+    )
+    .expect("write app Cargo.toml");
+
+    fs::write(
+        dep_dir.join("src/lib.rs"),
+        "du_t3::setup!();\ndu_t3::program! { zenum Flag { Off, On } }\n",
+    )
+    .expect("write up_dep lib.rs");
+    fs::write(
+        app_dir.join("src/lib.rs"),
+        "du_t3::setup!();\nuse up_dep::Flag;\n\
+         du_t3::program! {\n\
+             zfn Flip<F: Flag::AsTrait>: Flag::AsTrait {\n\
+                 use Flag::intro::*;\n\
+                 match F { Off => On, On => Off }\n\
+             }\n\
+         }\n",
+    )
+    .expect("write app lib.rs");
+
+    let lock = workspace_root().join("Cargo.lock");
+    if lock.is_file() {
+        fs::copy(&lock, root.join("Cargo.lock")).expect("copy Cargo.lock");
+    }
+    let toolchain = workspace_root().join("rust-toolchain.toml");
+    if toolchain.is_file() {
+        fs::copy(&toolchain, root.join("rust-toolchain.toml")).expect("copy rust-toolchain.toml");
+    }
+
+    let service = du_t3_driver::service::WorkspaceService::new(root.clone());
+    let first = service
+        .check_crate(Some("app"))
+        .expect("initial check_crate succeeds");
+    assert!(first.ok, "expected clean check: {first:#?}");
+
+    let polluter = std::process::Command::new(
+        std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string()),
+    )
+    .args(["check", "-p", "app", "--offline"])
+    .current_dir(&root)
+    .env("RUSTC_BOOTSTRAP", "1")
+    .env("RUSTFLAGS", "-Znext-solver")
+    .output()
+    .expect("run -Znext-solver cargo check");
+    assert!(
+        polluter.status.success(),
+        "polluting check failed:\n{}",
+        String::from_utf8_lossy(&polluter.stderr)
+    );
+
+    let after_pollution = service
+        .check_crate(Some("app"))
+        .expect("check_crate after -Znext-solver pollution succeeds");
+    assert!(
+        after_pollution.ok,
+        "WorkspaceService became stale after -Znext-solver build: {after_pollution:#?}"
+    );
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(
+        dep_dir.join("src/lib.rs"),
+        "du_t3::setup!();\ndu_t3::program! { zenum Flag { Off, On, Pending } }\n",
+    )
+    .expect("update up_dep lib.rs with new Pending constructor");
+
+    let after_dep_edit = service
+        .check_crate(Some("app"))
+        .expect("check_crate after path dep edit runs");
+    assert!(
+        !after_dep_edit.ok
+            && after_dep_edit
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("Pending")),
+        "expected missing arm diagnostic for new `Pending` ctor after editing path dep: {after_dep_edit:#?}"
+    );
+
+    let _ = fs::remove_dir_all(&root);
 }

@@ -1,6 +1,6 @@
-//! Direct CLI query subcommands backed by [`crate::service::WorkspaceService`]:
-//! `check --json`, `holes`, `list`, `eval`, `check-eq`, `suggest-arms`, and
-//! `inspect-goal`.
+//! Direct CLI query subcommands backed by [`du_t3_driver::service::WorkspaceService`]:
+//! `check --json`, `holes`, `fill-hole`, `show-definition`, `list`, `eval`,
+//! `check-eq`, `suggest-arms`, and `inspect-goal`.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -9,8 +9,8 @@ use std::process::ExitCode;
 
 use serde::Serialize;
 
-use crate::diag::HoleInfoView;
-use crate::service::WorkspaceService;
+use du_t3_driver::diag::HoleInfoView;
+use du_t3_driver::service::WorkspaceService;
 
 /// Shared query options parsed across CLI query subcommands.
 struct QueryArgs {

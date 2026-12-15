@@ -89,7 +89,7 @@ fn run_mcp(rest: &[OsString]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match crate::mcp::run_stdio_blocking(project_dir) {
+    match du_t3_mcp::run_stdio_blocking(project_dir) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("[dtt] MCP server error: {message}");
@@ -107,7 +107,7 @@ fn run_lsp(rest: &[OsString]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match crate::lsp::run_stdio(project_dir) {
+    match du_t3_lsp::run_stdio(project_dir) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("[dtt] LSP server error: {message}");

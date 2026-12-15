@@ -1,4 +1,4 @@
-//! Embedded Agent Skill asset (`crates/du-t3-driver/assets/SKILL.md`)
+//! Embedded Agent Skill asset (`crates/cargo-du-t3/assets/SKILL.md`)
 //! written to `.agents/skills/du-t3/SKILL.md` by `cargo du-t3 init --with-skill`.
 
 /// Tracked Agent Skill teaching coding agents how to write, inspect, and

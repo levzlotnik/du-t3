@@ -36,6 +36,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "cargo-du-t3"
+version = "0.1.0"
+dependencies = [
+ "du-t3",
+ "du-t3-corpus",
+ "du-t3-driver",
+ "du-t3-lsp",
+ "du-t3-mcp",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -165,13 +180,8 @@ version = "0.1.0"
 dependencies = [
  "du-t3",
  "du-t3-corpus",
- "lsp-server",
- "lsp-types",
- "rmcp",
- "schemars",
  "serde",
  "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -203,12 +213,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "du-t3-lsp"
+version = "0.1.0"
+dependencies = [
+ "du-t3-driver",
+ "lsp-server",
+ "lsp-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "du-t3-macros"
 version = "0.1.0"
 dependencies = [
  "du-t3",
  "proc-macro2",
  "quote",
+]
+
+[[package]]
+name = "du-t3-mcp"
+version = "0.1.0"
+dependencies = [
+ "du-t3-driver",
+ "rmcp",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
