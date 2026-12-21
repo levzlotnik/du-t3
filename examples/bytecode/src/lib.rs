@@ -90,63 +90,65 @@ pub enum Op {
 }
 
 du_t3::program! {
+    use zfn TNat::{Add as _, EqNat as _};
+
     /// Bytecode instructions indexed by the operand stack depth before (`In`)
     /// and after (`Out`) execution.
     ///
     /// `Seq<A, B>` only forms when `B` enters at `A`'s exit depth, so every
     /// composed program carries its own stack contract in its type.
-    zenum Instr: <In: TNat::AsTrait, Out: TNat::AsTrait> -> Type {
-        Nop<D: TNat::AsTrait> => Instr::AsTrait<In = D, Out = D>,
-        Push<D: TNat::AsTrait> => Instr::AsTrait<In = D, Out = TNat::Succ<D>>,
-        Pop<D: TNat::AsTrait> => Instr::AsTrait<In = TNat::Succ<D>, Out = D>,
-        Dup<D: TNat::AsTrait> => Instr::AsTrait<
+    zenum Instr: <In: TNat::Value, Out: TNat::Value> -> Type {
+        Nop<D: TNat::Value> => Instr::Value<In = D, Out = D>,
+        Push<D: TNat::Value> => Instr::Value<In = D, Out = TNat::Succ<D>>,
+        Pop<D: TNat::Value> => Instr::Value<In = TNat::Succ<D>, Out = D>,
+        Dup<D: TNat::Value> => Instr::Value<
             In = TNat::Succ<D>,
             Out = TNat::Succ<TNat::Succ<D>>,
         >,
-        Swap<D: TNat::AsTrait> => Instr::AsTrait<
+        Swap<D: TNat::Value> => Instr::Value<
             In = TNat::Succ<TNat::Succ<D>>,
             Out = TNat::Succ<TNat::Succ<D>>,
         >,
-        Add<D: TNat::AsTrait> => Instr::AsTrait<
+        Add<D: TNat::Value> => Instr::Value<
             In = TNat::Succ<TNat::Succ<D>>,
             Out = TNat::Succ<D>,
         >,
-        Mul<D: TNat::AsTrait> => Instr::AsTrait<
+        Mul<D: TNat::Value> => Instr::Value<
             In = TNat::Succ<TNat::Succ<D>>,
             Out = TNat::Succ<D>,
         >,
-        Seq<A: Instr::AsTrait, B: Instr::AsTrait<In = A::Out>> =>
-            Instr::AsTrait<In = A::In, Out = B::Out>,
+        Seq<A: Instr::Value, B: Instr::Value<In = A::Out>> =>
+            Instr::Value<In = A::In, Out = B::Out>,
     }
 
     impl Instr {
         /// The number of primitive instructions the receiver executes.
-        zfn OpCount<Self>: TNat::AsTrait {
+        zfn OpCount<Self>: TNat::Value {
             use Instr::intro::*;
-            match Self as Instr::AsTrait<
-                In: TNat::AsTrait = Self::In,
-                Out: TNat::AsTrait = Self::Out,
+            match Self as Instr::Value<
+                In: TNat::Value = Self::In,
+                Out: TNat::Value = Self::Out,
             > {
-                Nop<D: TNat::AsTrait> => TNat::Zero,
-                Push<D: TNat::AsTrait> => TNat::lit!(1),
-                Pop<D: TNat::AsTrait> => TNat::lit!(1),
-                Dup<D: TNat::AsTrait> => TNat::lit!(1),
-                Swap<D: TNat::AsTrait> => TNat::lit!(1),
-                Add<D: TNat::AsTrait> => TNat::lit!(1),
-                Mul<D: TNat::AsTrait> => TNat::lit!(1),
-                Seq<A: Instr::AsTrait, B: Instr::AsTrait<In = A::Out>> =>
-                    TNat::Add::Call<OpCount::Call<A>, OpCount::Call<B>>,
+                Nop<D: TNat::Value> => TNat::Zero,
+                Push<D: TNat::Value> => TNat::lit!(1),
+                Pop<D: TNat::Value> => TNat::lit!(1),
+                Dup<D: TNat::Value> => TNat::lit!(1),
+                Swap<D: TNat::Value> => TNat::lit!(1),
+                Add<D: TNat::Value> => TNat::lit!(1),
+                Mul<D: TNat::Value> => TNat::lit!(1),
+                Seq<A: Instr::Value, B: Instr::Value<In = A::Out>> =>
+                    TNat::Add<OpCount<A>, OpCount<B>>,
             }
         }
 
         /// Whether the receiver leaves the stack at its entry depth.
-        zfn IsBalanced<Self>: TBool::AsTrait {
-            TNat::EqNat::Call<Self::In, Self::Out>
+        zfn IsBalanced<Self>: TBool::Value {
+            TNat::EqNat<Self::In, Self::Out>
         }
     }
 
     /// A runnable program together with its compile-time stack contract.
-    zstruct Executable<Code: Instr::AsTrait> {
+    zstruct Executable<Code: Instr::Value> {
         /// The runtime operations in execution order.
         fn ops(&self) -> &[Op];
         /// A human-readable name for the program.
@@ -166,7 +168,7 @@ pub struct OpBuf {
     ops: Vec<Op>,
 }
 
-impl<Code: Instr::AsTrait> Executable::Interface<Code> for OpBuf {
+impl<Code: Instr::Value> Executable::Interface<Code> for OpBuf {
     fn ops(&self) -> &[Op] {
         self.ops.as_slice()
     }
@@ -192,7 +194,7 @@ impl AuditBuf {
     }
 }
 
-impl<Code: Instr::AsTrait> Executable::Interface<Code> for AuditBuf {
+impl<Code: Instr::Value> Executable::Interface<Code> for AuditBuf {
     fn ops(&self) -> &[Op] {
         self.ops.as_slice()
     }
@@ -207,7 +209,7 @@ impl<Code: Instr::AsTrait> Executable::Interface<Code> for AuditBuf {
 /// The type parameter `Code` is the [`Instr`] grammar term that records the
 /// chunk's stack contract, so only depth-compatible chunks attach through
 /// [`Chunk::then`].
-pub struct Chunk<Code: Instr::AsTrait>(Executable::Data<Code, OpBuf>);
+pub struct Chunk<Code: Instr::Value>(Executable::Data<Code, OpBuf>);
 
 /// The runtime instruction constructors.
 ///
@@ -216,7 +218,7 @@ pub struct Chunk<Code: Instr::AsTrait>(Executable::Data<Code, OpBuf>);
 /// grammar term that records its stack contract.
 impl Chunk<Instr::Nop<TNat::Zero>> {
     /// A no-op requiring and leaving `D` stack values.
-    pub fn nop<D: TNat::AsTrait>() -> Chunk<Instr::Nop<D>> {
+    pub fn nop<D: TNat::Value>() -> Chunk<Instr::Nop<D>> {
         Chunk(Executable::Data::new(OpBuf {
             name: "nop",
             ops: Vec::new(),
@@ -224,7 +226,7 @@ impl Chunk<Instr::Nop<TNat::Zero>> {
     }
 
     /// A push of `value` that grows the stack by one.
-    pub fn push<D: TNat::AsTrait>(value: i64) -> Chunk<Instr::Push<D>> {
+    pub fn push<D: TNat::Value>(value: i64) -> Chunk<Instr::Push<D>> {
         Chunk(Executable::Data::new(OpBuf {
             name: "push",
             ops: vec![Op::Push(value)],
@@ -232,7 +234,7 @@ impl Chunk<Instr::Nop<TNat::Zero>> {
     }
 
     /// A pop that discards one stack value.
-    pub fn pop<D: TNat::AsTrait>() -> Chunk<Instr::Pop<D>> {
+    pub fn pop<D: TNat::Value>() -> Chunk<Instr::Pop<D>> {
         Chunk(Executable::Data::new(OpBuf {
             name: "pop",
             ops: vec![Op::Pop],
@@ -240,7 +242,7 @@ impl Chunk<Instr::Nop<TNat::Zero>> {
     }
 
     /// A duplicate of the top stack value.
-    pub fn dup<D: TNat::AsTrait>() -> Chunk<Instr::Dup<D>> {
+    pub fn dup<D: TNat::Value>() -> Chunk<Instr::Dup<D>> {
         Chunk(Executable::Data::new(OpBuf {
             name: "dup",
             ops: vec![Op::Dup],
@@ -248,7 +250,7 @@ impl Chunk<Instr::Nop<TNat::Zero>> {
     }
 
     /// A swap of the top two stack values.
-    pub fn swap<D: TNat::AsTrait>() -> Chunk<Instr::Swap<D>> {
+    pub fn swap<D: TNat::Value>() -> Chunk<Instr::Swap<D>> {
         Chunk(Executable::Data::new(OpBuf {
             name: "swap",
             ops: vec![Op::Swap],
@@ -256,7 +258,7 @@ impl Chunk<Instr::Nop<TNat::Zero>> {
     }
 
     /// An addition of the top two stack values.
-    pub fn add<D: TNat::AsTrait>() -> Chunk<Instr::Add<D>> {
+    pub fn add<D: TNat::Value>() -> Chunk<Instr::Add<D>> {
         Chunk(Executable::Data::new(OpBuf {
             name: "add",
             ops: vec![Op::Add],
@@ -264,7 +266,7 @@ impl Chunk<Instr::Nop<TNat::Zero>> {
     }
 
     /// A multiplication of the top two stack values.
-    pub fn mul<D: TNat::AsTrait>() -> Chunk<Instr::Mul<D>> {
+    pub fn mul<D: TNat::Value>() -> Chunk<Instr::Mul<D>> {
         Chunk(Executable::Data::new(OpBuf {
             name: "mul",
             ops: vec![Op::Mul],
@@ -272,9 +274,9 @@ impl Chunk<Instr::Nop<TNat::Zero>> {
     }
 }
 
-impl<Code: Instr::AsTrait> Chunk<Code> {
+impl<Code: Instr::Value> Chunk<Code> {
     /// Appends `next`, which must enter at this chunk's exit depth.
-    pub fn then<B: Instr::AsTrait<In = Code::Out>>(
+    pub fn then<B: Instr::Value<__NF: Instr::Canonical<In: IsDefEq<Code::Out>>>>(
         self,
         next: Chunk<B>,
     ) -> Chunk<Instr::Seq<Code, B>> {
@@ -296,7 +298,7 @@ impl<Code: Instr::AsTrait> Chunk<Code> {
 
     /// The program name followed by its ops.
     pub fn disassembly(&self) -> String {
-        <Executable::Data<Code, OpBuf> as Executable::AsTrait<Code>>::disassembly(&self.0)
+        <Executable::Data<Code, OpBuf> as Executable::Canonical<Code>>::disassembly(&self.0)
     }
 
     /// A trait-object view over this chunk.
@@ -305,7 +307,7 @@ impl<Code: Instr::AsTrait> Chunk<Code> {
     }
 }
 
-impl<Code: Instr::AsTrait<In = TNat::Zero, Out = TNat::lit!(1)>> Chunk<Code> {
+impl<Code: Instr::Value<In = TNat::Zero, Out = TNat::lit!(1)>> Chunk<Code> {
     /// Executes a closed program and returns its single result.
     ///
     /// The type indices prove that the program starts from the empty stack and
@@ -325,10 +327,10 @@ impl<Code: Instr::AsTrait<In = TNat::Zero, Out = TNat::lit!(1)>> Chunk<Code> {
     }
 }
 
-impl<Code: Instr::AsTrait> Chunk<Code>
+impl<Code: Instr::Value> Chunk<Code>
 where
-    Code::In: TNat::Reify,
-    Code::Out: TNat::Reify,
+    Eval<Code::In>: TNat::Reify,
+    Eval<Code::Out>: TNat::Reify,
 {
     /// Executes the chunk from `init`, checking the runtime stack against the
     /// compile-time input and output depths.
@@ -353,7 +355,7 @@ where
 }
 
 /// Renders the disassembly of every executable in a heterogeneous slice.
-pub fn inspect_executables<Code: Instr::AsTrait>(
+pub fn inspect_executables<Code: Instr::Value>(
     items: &[&dyn Executable::AsDynTrait<Code>],
 ) -> Vec<String> {
     items.iter().map(|item| item.disassembly()).collect()

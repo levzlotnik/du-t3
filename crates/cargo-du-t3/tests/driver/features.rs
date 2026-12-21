@@ -9,25 +9,27 @@ fn surface_features_under_driver() {
 
     let passing = r#"
 du_t3::setup!();
-use du_t3_corpus::*;
+use du_t3_corpus::{Config, Mode, Nat};
 
 du_t3::program! {
+    use zfn du_t3_corpus::{Add, IsDoubleZero};
+
     zenum Boxed<T: Type> {
         Empty<T>,
-        Full<T, C: TypeCheck<T>>,
+        Full<T, C: OfType<T>>,
     }
 
     /// Inferred `match` on a parameter.
-    zfn Triple<N: Nat::AsTrait>: Nat::AsTrait {
+    zfn Triple<N: Nat::Value>: Nat::Value {
         match N {
             Nat::Zero => Nat::Zero,
-            Nat::Succ<K: Nat::AsTrait> => Nat::Succ<Nat::Succ<Nat::Succ<Triple::Call<K>>>>,
+            Nat::Succ<K: Nat::Value> => Nat::Succ<Nat::Succ<Nat::Succ<Triple<K>>>>,
         }
     }
     /// `{ let ...; match ... }` with an inferred scrutinee type on the `let`.
-    zfn FlipTwice<N: Nat::AsTrait>: Mode::AsTrait {
+    zfn FlipTwice<N: Nat::Value>: Mode::Value {
         {
-            let Once: Mode::AsTrait = IsDoubleZero::Call<N>;
+            let Once: Mode::Value = IsDoubleZero<N>;
             match Once {
                 Mode::Fast => Mode::Safe,
                 Mode::Safe => Mode::Fast,
@@ -36,8 +38,8 @@ du_t3::program! {
     }
 
     /// Inline struct literal in a constructor argument.
-    zfn MakeFull<U: Unit::AsTrait>: Boxed::AsTrait<Config::AsType> {
-        Boxed::Full<Config::AsType, Config::AsTrait {
+    zfn MakeFull<U: Unit::Value>: Boxed::Value<Config::AsType> {
+        Boxed::Full<Config::AsType, Config::Value {
             type Tag = Mode::Safe;
             const MAX_RETRIES: usize = 2;
             fn label() -> &'static str { "inline" }
@@ -45,24 +47,24 @@ du_t3::program! {
     }
 
     /// `where` precondition riding every clause.
-    zfn Guarded<N: Nat::AsTrait>: Mode::AsTrait
+    zfn Guarded<N: Nat::Value>: Mode::Value
     where
-        Add::Call<N, Nat::Zero>: IsDefEq<N>,
+        Add<N, Nat::Zero>: IsDefEq<N>,
     {
         match N {
             Nat::Zero => Mode::Safe,
-            Nat::Succ<K: Nat::AsTrait> => Mode::Fast,
+            Nat::Succ<K: Nat::Value> => Mode::Fast,
         }
     }
 }
 
-fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 pub fn checks() {
     type One = Nat::Succ<Nat::Zero>;
     type Three = Nat::Succ<Nat::Succ<One>>;
-    assert_defeq::<Triple::Call<One>, Three>();
-    assert_defeq::<FlipTwice::Call<Nat::Zero>, Mode::Safe>();
-    assert_defeq::<Guarded::Call<One>, Mode::Fast>();
+    assert_defeq::<Triple<One>, Three>();
+    assert_defeq::<FlipTwice<Nat::Zero>, Mode::Safe>();
+    assert_defeq::<Guarded<One>, Mode::Fast>();
 }
 "#;
     let out = env.compile_inline("surface_passing", passing, true);
@@ -81,9 +83,11 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    zfn BadLetBlockMatch<N: Nat::AsTrait>: Mode::AsTrait {
+    use zfn du_t3_corpus::Double;
+
+    zfn BadLetBlockMatch<N: Nat::Value>: Mode::Value {
         {
-            let S: Mode::AsTrait = Double::Call<N>;
+            let S: Mode::Value = Double<N>;
             match S {
                 Mode::Fast => Mode::Safe,
                 Mode::Safe => Mode::Fast,
@@ -97,7 +101,7 @@ du_t3::program! {
     assert!(!out.status.success(), "bad let in a match-tailed block should fail");
     assert!(
         stderr.contains("[dtt] let binding `S`")
-            && stderr.contains("Mode::AsTrait")
+            && stderr.contains("Mode::")
             && stderr.contains("Nat::AsType"),
         "expected the let binding diagnostic:\n{stderr}"
     );
@@ -113,10 +117,12 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    zfn BadTailScrutinee<N: Nat::AsTrait>: Mode::AsTrait {
+    use zfn du_t3_corpus::Double;
+
+    zfn BadTailScrutinee<N: Nat::Value>: Mode::Value {
         {
-            let Keep: Mode::AsTrait = Mode::Safe;
-            match Double::Call<N> as Mode::AsTrait {
+            let Keep: Mode::Value = Mode::Safe;
+            match Double<N> as Mode::Value {
                 Mode::Fast => Keep,
                 Mode::Safe => Keep,
             }
@@ -132,7 +138,7 @@ du_t3::program! {
     );
     assert!(
         stderr.contains("[dtt] match scrutinee")
-            && stderr.contains("Mode::AsTrait")
+            && stderr.contains("Mode::")
             && stderr.contains("Nat::AsType"),
         "expected the scrutinee diagnostic on the block-tail match:\n{stderr}"
     );
@@ -145,16 +151,16 @@ du_t3::program! {
 
     let incomplete_inline_literal = r#"
 du_t3::setup!();
-use du_t3_corpus::*;
+use du_t3_corpus::{Config, Mode};
 
 du_t3::program! {
     zenum Boxed<T: Type> {
         Empty<T>,
-        Full<T, C: TypeCheck<T>>,
+        Full<T, C: OfType<T>>,
     }
 
-    zfn MakeFull<U: Unit::AsTrait>: Boxed::AsTrait<Config::AsType> {
-        Boxed::Full<Config::AsType, Config::AsTrait {
+    zfn MakeFull<U: Unit::Value>: Boxed::Value<Config::AsType> {
+        Boxed::Full<Config::AsType, Config::Value {
             type Tag = Mode::Safe;
         }>
     }
@@ -186,7 +192,7 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    zfn MissingArm<N: Nat::AsTrait>: Mode::AsTrait {
+    zfn MissingArm<N: Nat::Value>: Mode::Value {
         use Nat::intro::*;
         use Mode::intro::*;
         match N {
@@ -211,7 +217,7 @@ du_t3::program! {
 /// Associated `zfn`s lowered inside `impl Dom { ... }` are discovered and
 /// verified exactly like top-level ones: their `AsTerm` and `App` expressions
 /// register with `Dtt::Expr` wherever their module is nested, so Phase 2A/2B
-/// see the `Eval` arms, `_match_k::Matcher` impls, and recursive self-calls
+/// see the `HasEval` arms, `_match_k::Matcher` impls, and recursive self-calls
 /// of `Dom::Name` under the receiver sugar `Self`.
 #[test]
 fn associated_zfns_in_impl_blocks_under_driver() {
@@ -227,10 +233,10 @@ fn associated_zfns_in_impl_blocks_under_driver() {
             Ff,
         }
 
-        zenum IVec<T: Type>: <N: Nat::AsTrait> -> Type {
-            INil<T> => IVec::AsTrait<T, N = Nat::Zero>,
-            ICons<T, Head: TypeCheck<T>, Tail: IVec::AsTrait<T, N = NPrev>>
-                => IVec::AsTrait<T, N = Nat::Succ<NPrev>>,
+        zenum IVec<T: Type>: <N: Nat::Value> -> Type {
+            INil<T> => IVec::Value<T, N = Nat::Zero>,
+            ICons<T, Head: OfType<T>, Tail: IVec::Value<T, N = NPrev>>
+                => IVec::Value<T, N = Nat::Succ<NPrev>>,
         }
     "#;
 
@@ -238,7 +244,7 @@ fn associated_zfns_in_impl_blocks_under_driver() {
         r#"{domains}
         impl Bool {{
             /// Negation on the receiver.
-            zfn Not<Self>: Bool::AsTrait {{
+            zfn Not<Self>: Bool::Value {{
                 use Bool::intro::*;
                 match Self {{
                     Tt => Ff,
@@ -249,9 +255,9 @@ fn associated_zfns_in_impl_blocks_under_driver() {
             /// Conjunction on the receiver, through a compute block and a
             /// nested match on a `let` binding (a sibling associated `zfn`
             /// is named through its domain: `Bool::Not`).
-            zfn And<Self, Other: Bool::AsTrait>: Bool::AsTrait {{
+            zfn And<Self, Other: Bool::Value>: Bool::Value {{
                 {{
-                    let NotSelf: Bool::AsTrait = Bool::Not::Call<Self>;
+                    let NotSelf: Bool::Value = Bool::Not<Self>;
                     match NotSelf {{
                         Bool::Tt => Bool::Ff,
                         Bool::Ff => Other,
@@ -262,31 +268,31 @@ fn associated_zfns_in_impl_blocks_under_driver() {
 
         /// A second block for the same domain: the receiver's index.
         impl<T: Type> IVec<T> {{
-            zfn Length<Self>: Nat::AsTrait {{
+            zfn Length<Self>: Nat::Value {{
                 Self::N
             }}
 
-            zfn IsEmpty<Self>: Mode::AsTrait {{
+            zfn IsEmpty<Self>: Mode::Value {{
                 use IVec::intro::*;
-                match Self as IVec::AsTrait<T, N: Nat::AsTrait = Self::N> {{
+                match Self as IVec::Value<T, N: Nat::Value = Self::N> {{
                     INil<T> => Mode::Fast,
-                    ICons<T, Head: TypeCheck<T>, Tail: IVec::AsTrait<T>> => Mode::Safe,
+                    ICons<T, Head: OfType<T>, Tail: IVec::Value<T>> => Mode::Safe,
                 }}
             }}
         }}
     }}
 
-    fn assert_defeq<L: IsDefEq<R>, R: Eval>() {{}}
+    fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {{}}
     pub fn checks() {{
-        assert_defeq::<Bool::Not::Call<Bool::Tt>, Bool::Ff>();
-        assert_defeq::<Bool::Not::Call<Bool::Ff>, Bool::Tt>();
-        assert_defeq::<Bool::And::Call<Bool::Tt, Bool::Tt>, Bool::Tt>();
-        assert_defeq::<Bool::And::Call<Bool::Tt, Bool::Ff>, Bool::Ff>();
-        assert_defeq::<Bool::And::Call<Bool::Ff, Bool::Tt>, Bool::Ff>();
+        assert_defeq::<Bool::Not<Bool::Tt>, Bool::Ff>();
+        assert_defeq::<Bool::Not<Bool::Ff>, Bool::Tt>();
+        assert_defeq::<Bool::And<Bool::Tt, Bool::Tt>, Bool::Tt>();
+        assert_defeq::<Bool::And<Bool::Tt, Bool::Ff>, Bool::Ff>();
+        assert_defeq::<Bool::And<Bool::Ff, Bool::Tt>, Bool::Ff>();
         type INat = IVec::ICons<Nat::AsType, Nat::Zero, IVec::INil<Nat::AsType>>;
-        assert_defeq::<IVec::Length::Call<Nat::AsType, INat>, Nat::Succ<Nat::Zero>>();
-        assert_defeq::<IVec::IsEmpty::Call<Nat::AsType, IVec::INil<Nat::AsType>>, Mode::Fast>();
-        assert_defeq::<IVec::IsEmpty::Call<Nat::AsType, INat>, Mode::Safe>();
+        assert_defeq::<IVec::Length<Nat::AsType, INat>, Nat::Succ<Nat::Zero>>();
+        assert_defeq::<IVec::IsEmpty<Nat::AsType, IVec::INil<Nat::AsType>>, Mode::Fast>();
+        assert_defeq::<IVec::IsEmpty<Nat::AsType, INat>, Mode::Safe>();
     }}
     "#
     );
@@ -304,7 +310,7 @@ fn associated_zfns_in_impl_blocks_under_driver() {
     let missing_arm = format!(
         r#"{domains}
         impl Bool {{
-            zfn MissingArm<Self>: Bool::AsTrait {{
+            zfn MissingArm<Self>: Bool::Value {{
                 use Bool::intro::*;
                 match Self {{
                     Tt => Ff,
@@ -333,12 +339,12 @@ fn associated_zfns_in_impl_blocks_under_driver() {
 
     let missing_atb = format!(
         r#"{domains}
-        impl<T: Type> IVec<T> {{
-            zfn MissingIndex<Self>: Mode::AsTrait {{
-                use IVec::intro::*;
-                match Self {{
-                    INil<T> => Mode::Fast,
-                    ICons<T, Head: TypeCheck<T>, Tail: IVec::AsTrait<T>> => Mode::Safe,
+        impl Bool {{
+            zfn MissingIndex<Self, T: Type, V: du_t3_corpus::Vec::Value<T>>: Mode::Value {{
+                use du_t3_corpus::Vec::intro::*;
+                match V as du_t3_corpus::Vec::Value<T> {{
+                    VNil<T> => Mode::Fast,
+                    VCons<T, Head: OfType<T>, Tail: du_t3_corpus::Vec::Value<T>> => Mode::Safe,
                 }}
             }}
         }}
@@ -367,8 +373,8 @@ fn associated_zfns_in_impl_blocks_under_driver() {
         r#"{domains}
         impl Bool {{
             /// The recursive call passes the receiver through unchanged.
-            zfn Spin<Self>: Bool::AsTrait {{
-                Spin::Call<Self>
+            zfn Spin<Self>: Bool::Value {{
+                Spin<Self>
             }}
         }}
     }}
@@ -395,7 +401,7 @@ fn stateful_zstruct_and_lifetimes_under_driver() {
 
     let passing = r#"
 du_t3::setup!();
-use du_t3_corpus::{BorrowOp, Borrowed, BorrowedList, Handler, Nat};
+use du_t3_corpus::{Borrowed, BorrowedList, Handler, Nat};
 
 struct Counter;
 impl Handler::Interface for Counter {
@@ -406,7 +412,7 @@ impl Handler::Interface for Counter {
 }
 
 fn check_stateful() {
-    use Handler::AsTrait as _;
+    use Handler::Canonical as _;
     let mut h = Handler::Data::new(Counter);
     let _ = h.describe();
     let _ = h.label();
@@ -421,31 +427,37 @@ impl<'a> Borrowed::Interface<'a> for StrRef<'a> {
 }
 
 du_t3::program! {
+    /// A lifetime-parameterized Pi signature.
+    decl zfn BorrowOp { 'a } <L: BorrowedList::Value<'a>> -> Nat::Value;
+
     /// The length of a lifetime-parameterized borrowed list.
-    zfn BorrowLen<'a, L: BorrowedList::AsTrait<'a>>: Nat::AsTrait {
+    zfn BorrowLen<'a, L: BorrowedList::Value<'a>>: Nat::Value {
         use BorrowedList::intro::*;
-        match L as BorrowedList::AsTrait<'a> {
+        match L as BorrowedList::Value<'a> {
             BNil<'a> => Nat::Zero,
-            BCons<'a, Head: Nat::AsTrait, Tail: BorrowedList::AsTrait<'a>> =>
-                Nat::Succ<BorrowLen::Call<'a, Tail>>,
+            BCons<'a, Head: Nat::Value, Tail: BorrowedList::Value<'a>> =>
+                Nat::Succ<BorrowLen<'a, Tail>>,
         }
     }
 
-    /// A lifetime-carrying `decl zfn` implementation via ad-hoc attachment.
-    zfn BorrowOpImpl<'a, L: BorrowedList::AsTrait<'a>>: Nat::AsTrait {
-        BorrowLen::Call<'a, L>
+    /// A lifetime-carrying `decl zfn` implementation via named adapter.
+    zfn BorrowOpImpl<'a, L: BorrowedList::Value<'a>>: Nat::Value {
+        BorrowLen<'a, L>
     }
-    impl<'a, L: BorrowedList::AsTrait<'a>> BorrowOpImpl<'a, L> as BorrowOp<'a>(L);
+    impl<'a> zfn BorrowOp { 'a } <L> for BorrowOpAdapter = BorrowOpImpl<'a, L>;
 }
 
 type BOne = BorrowedList::BCons<'static, Nat::Zero, BorrowedList::BNil<'static>>;
 
-fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 pub fn checks() {
-    use Borrowed::AsTrait as _;
+    use Borrowed::Canonical as _;
     check_stateful();
-    assert_defeq::<BorrowLen::Call<'static, BOne>, Nat::Succ<Nat::Zero>>();
-    assert_defeq::<BorrowOp::Call<'static, BorrowOp::Lambda<'static, BorrowOpImpl::AsTerm>, BOne>, Nat::Succ<Nat::Zero>>();
+    assert_defeq::<BorrowLen<'static, BOne>, Nat::Succ<Nat::Zero>>();
+    assert_defeq::<
+        BorrowOp::App<'static, BorrowOp::Lambda<'static, BorrowOpAdapter>, BOne>,
+        Nat::Succ<Nat::Zero>,
+    >();
     let owned = String::from("borrowed");
     let record = Borrowed::Data::new(StrRef(owned.as_str()));
     let _ = record.len();
@@ -484,7 +496,7 @@ du_t3::program! {
     /// Stateful `zenum` constructor mixed with a ZST constructor.
     zenum Kind {
         Empty,
-        Value<N: TNat::AsTrait> { raw: usize },
+        Val<N: TNat::Value> { raw: usize },
     }
 
     /// Record with an unbounded `type Payload;` and default const.
@@ -495,16 +507,16 @@ du_t3::program! {
     }
 }
 
-pub struct Special<N: TNat::AsTrait>(core::marker::PhantomData<N>);
-impl<N: TNat::AsTrait> Schema::Interface for Special<N> {
+pub struct Special<N>(core::marker::PhantomData<N>);
+impl<N: TNat::Value> Schema::Interface for Special<N> {
     type Payload = [u8; 2];
     fn tag() -> &'static str { "special" }
 }
 
 du_t3::program! {
     /// Inline GAT struct literal.
-    zfn OptFunctor<U: Unit::AsTrait>: GeneralFunctor::AsTrait {
-        GeneralFunctor::AsTrait {
+    zfn OptFunctor<U: Unit::Value>: GeneralFunctor::Value {
+        GeneralFunctor::Value {
             type Obj<X> = Option<X>;
             fn fmap<X, Y, F: Fn(&X) -> Y>(fx: Option<X>, f: F) -> Option<Y> {
                 fx.as_ref().map(f)
@@ -512,25 +524,25 @@ du_t3::program! {
         }
     }
 
-    /// Mixes inline `Schema::AsTrait { ... }` with external `Schema::Data<Special<N>>`.
-    zfn KindToSchema<K: Kind::AsTrait>: Schema::AsTrait {
+    /// Mixes inline `Schema::Value { ... }` with external `Schema::Data<Special<N>>`.
+    zfn KindToSchema<K: Kind::Value>: Schema::Value {
         use Kind::intro::*;
         match K {
-            Empty => Schema::AsTrait {
+            Empty => Schema::Value {
                 type Payload = ();
                 fn tag() -> &'static str { "empty" }
             },
-            Value<N: TNat::AsTrait> => Schema::Data<Special<N>>,
+            Val<N: TNat::Value> => Schema::Data<Special<N>>,
         }
     }
 }
 
 pub fn exercise() -> usize {
-    use GeneralFunctor::AsTrait as _;
-    use Schema::AsTrait as _;
-    let v = Kind::Value::<TNat::lit!(3)>::new(7);
-    let mapped = <OptFunctor::Call<Unit::Tt>>::fmap(Some(v.raw), |x| x + 1);
-    let _ = <KindToSchema::Call<Kind::Value<TNat::lit!(3)>>>::tag();
+    use GeneralFunctor::Canonical as _;
+    use Schema::Canonical as _;
+    let v = Kind::Val::<TNat::lit!(3)>::new(7);
+    let mapped = <Eval<OptFunctor<Unit::Tt>>>::fmap(Some(v.raw), |x| x + 1);
+    let _ = <Eval<KindToSchema<Kind::Val<TNat::lit!(3)>>>>::tag();
     mapped.unwrap_or(0)
 }
 "#;

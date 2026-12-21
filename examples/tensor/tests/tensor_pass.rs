@@ -12,10 +12,10 @@ use du_t3::std::{TBool, TNat, TOrdering, TVec};
 use du_t3_example_tensor::*;
 
 /// Definitional equality assertion helper.
-fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 /// Bound assertion helper: `I` is a bounded index of the dimension `B`.
-fn assert_bound<I: DimIdx::AsTrait<S = B>, B: Size::AsTrait>() {}
+fn assert_bound<I: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<B>>>, B: Size::Value>() {}
 
 type One = Size::lit!(1);
 type Two = Size::lit!(2);
@@ -24,8 +24,8 @@ type Four = Size::lit!(4);
 type Five = Size::lit!(5);
 type Six = Size::lit!(6);
 
-type L23 = Contiguous::Call<Shape2<Two, Three>>;
-type L23T = TensorLayout::Transpose::Call<TNat::lit!(2), L23>;
+type L23 = Contiguous<Shape2<Two, Three>>;
+type L23T = TensorLayout::Transpose<TNat::lit!(2), L23>;
 
 #[test]
 fn pointer_sized_runtime_representations() {
@@ -55,142 +55,142 @@ fn pointer_sized_runtime_representations() {
 
 #[test]
 fn type_level_size_index_and_layout_algebra() {
-    assert_defeq::<Size::ToNat::Call<One>, TNat::lit!(1)>();
-    assert_defeq::<Size::ToNat::Call<Four>, TNat::lit!(4)>();
-    assert_defeq::<Size::Pred::Call<One>, TNat::Zero>();
-    assert_defeq::<Size::Pred::Call<Four>, TNat::lit!(3)>();
-    assert_defeq::<Size::Add::Call<Two, Three>, Five>();
-    assert_defeq::<Size::Mul::Call<Two, Three>, Six>();
-    assert_defeq::<Size::Compare::Call<Two, Three>, TOrdering::Less>();
-    assert_defeq::<Size::Compare::Call<Three, Three>, TOrdering::Equal>();
-    assert_defeq::<Size::Compare::Call<Four, Three>, TOrdering::Greater>();
-    assert_defeq::<Size::EqSize::Call<Three, Three>, TBool::True>();
-    assert_defeq::<Size::EqSize::Call<Two, Three>, TBool::False>();
+    assert_defeq::<Size::ToNat<One>, TNat::lit!(1)>();
+    assert_defeq::<Size::ToNat<Four>, TNat::lit!(4)>();
+    assert_defeq::<Size::Pred<One>, TNat::Zero>();
+    assert_defeq::<Size::Pred<Four>, TNat::lit!(3)>();
+    assert_defeq::<Size::Add<Two, Three>, Five>();
+    assert_defeq::<Size::Mul<Two, Three>, Six>();
+    assert_defeq::<Size::Compare<Two, Three>, TOrdering::Less>();
+    assert_defeq::<Size::Compare<Three, Three>, TOrdering::Equal>();
+    assert_defeq::<Size::Compare<Four, Three>, TOrdering::Greater>();
+    assert_defeq::<Size::EqSize<Three, Three>, TBool::True>();
+    assert_defeq::<Size::EqSize<Two, Three>, TBool::False>();
 
-    assert_defeq::<Size::Le::Call<Two, Six>, TBool::True>();
-    assert_defeq::<Size::Le::Call<Six, Six>, TBool::True>();
-    assert_defeq::<Size::Le::Call<Six, Two>, TBool::False>();
-    assert_defeq::<Size::SubLe::Call<Six, Two>, TNat::lit!(4)>();
-    assert_defeq::<Size::SubLe::Call<Six, Six>, TNat::Zero>();
-    assert_defeq::<Size::SubLe::Call<Two, Six>, TNat::Zero>();
-    assert_defeq::<NatSuccToSize::Call<TNat::Zero>, One>();
-    assert_defeq::<NatSuccToSize::Call<TNat::lit!(5)>, Six>();
+    assert_defeq::<Size::Le<Two, Six>, TBool::True>();
+    assert_defeq::<Size::Le<Six, Six>, TBool::True>();
+    assert_defeq::<Size::Le<Six, Two>, TBool::False>();
+    assert_defeq::<Size::SubLe<Six, Two>, TNat::lit!(4)>();
+    assert_defeq::<Size::SubLe<Six, Six>, TNat::Zero>();
+    assert_defeq::<Size::SubLe<Two, Six>, TNat::Zero>();
+    assert_defeq::<NatSuccToSize<TNat::Zero>, One>();
+    assert_defeq::<NatSuccToSize<TNat::lit!(5)>, Six>();
 
-    assert_eq!(<Size::ToUSize::Call<Six> as USize::AsTrait>::SIZE, 6);
-    assert_eq!(<NatToUSize::Call<TNat::lit!(0)> as USize::AsTrait>::SIZE, 0);
-    assert_eq!(<NatToUSize::Call<TNat::lit!(7)> as USize::AsTrait>::SIZE, 7);
+    assert_eq!(<Size::ToUSize<Six> as USize::Value>::SIZE, 6);
+    assert_eq!(<NatToUSize<TNat::lit!(0)> as USize::Value>::SIZE, 0);
+    assert_eq!(<NatToUSize<TNat::lit!(7)> as USize::Value>::SIZE, 7);
     assert_eq!(len_of::<Six>(), 6);
     assert_eq!(len_of::<One>(), 1);
 
-    assert_defeq::<DimIdx::ToNat::Call<DimIdx::lit!(0 below 3)>, TNat::lit!(0)>();
-    assert_defeq::<DimIdx::ToNat::Call<DimIdx::lit!(2 below 3)>, TNat::lit!(2)>();
+    assert_defeq::<DimIdx::ToNat<DimIdx::lit!(0 below 3)>, TNat::lit!(0)>();
+    assert_defeq::<DimIdx::ToNat<DimIdx::lit!(2 below 3)>, TNat::lit!(2)>();
     assert_eq!(idx_of::<DimIdx::lit!(2 below 3)>(), 2);
     assert_eq!(idx_of::<DimIdx::lit!(0 below 3)>(), 0);
     assert_eq!(
-        <DimIdx::ToUSize::Call<DimIdx::lit!(2 below 3)> as USize::AsTrait>::SIZE,
+        <DimIdx::ToUSize<DimIdx::lit!(2 below 3)> as USize::Value>::SIZE,
         2
     );
 
     type S234 = Shape3<Two, Three, Four>;
-    assert_defeq::<ShapeNumel::Call<S234>, Size::lit!(24)>();
+    assert_defeq::<ShapeNumel<S234>, Size::lit!(24)>();
     assert_defeq::<
-        RowMajorStrides::Call<S234>,
+        RowMajorStrides<S234>,
         TVec::lit![TNat::AsType; TNat::lit!(12), TNat::lit!(4), TNat::lit!(1)],
     >();
 
-    type LRow1 = SliceAxis0::Call<TNat::lit!(1), L23, DimIdx::lit!(1 below 2)>;
-    type LBcast = TensorLayout::BroadcastPrepend::Call<
+    type LRow1 = SliceAxis0<TNat::lit!(1), L23, DimIdx::lit!(1 below 2)>;
+    type LBcast = TensorLayout::BroadcastPrepend<
         TNat::lit!(1),
-        Contiguous::Call<Shape1<Three>>,
+        Contiguous<Shape1<Three>>,
         Five,
     >;
 
-    assert_defeq::<TensorLayout::Numel::Call<TNat::lit!(2), L23>, Six>();
-    assert_defeq::<TensorLayout::Cosize::Call<TNat::lit!(2), L23>, Six>();
-    assert_defeq::<TensorLayout::IsContiguous::Call<TNat::lit!(2), L23>, TBool::True>();
+    assert_defeq::<TensorLayout::Numel<TNat::lit!(2), L23>, Six>();
+    assert_defeq::<TensorLayout::Cosize<TNat::lit!(2), L23>, Six>();
+    assert_defeq::<TensorLayout::IsContiguous<TNat::lit!(2), L23>, TBool::True>();
 
-    assert_defeq::<TensorLayout::Numel::Call<TNat::lit!(2), L23T>, Six>();
-    assert_defeq::<TensorLayout::Cosize::Call<TNat::lit!(2), L23T>, Six>();
-    assert_defeq::<TensorLayout::IsContiguous::Call<TNat::lit!(2), L23T>, TBool::False>();
+    assert_defeq::<TensorLayout::Numel<TNat::lit!(2), L23T>, Six>();
+    assert_defeq::<TensorLayout::Cosize<TNat::lit!(2), L23T>, Six>();
+    assert_defeq::<TensorLayout::IsContiguous<TNat::lit!(2), L23T>, TBool::False>();
 
-    assert_defeq::<TensorLayout::Numel::Call<TNat::lit!(1), LRow1>, Three>();
-    assert_defeq::<TensorLayout::Cosize::Call<TNat::lit!(1), LRow1>, Six>();
-    assert_defeq::<TensorLayout::IsContiguous::Call<TNat::lit!(1), LRow1>, TBool::False>();
+    assert_defeq::<TensorLayout::Numel<TNat::lit!(1), LRow1>, Three>();
+    assert_defeq::<TensorLayout::Cosize<TNat::lit!(1), LRow1>, Six>();
+    assert_defeq::<TensorLayout::IsContiguous<TNat::lit!(1), LRow1>, TBool::False>();
 
-    assert_defeq::<TensorLayout::Numel::Call<TNat::lit!(2), LBcast>, Size::lit!(15)>();
-    assert_defeq::<TensorLayout::Cosize::Call<TNat::lit!(2), LBcast>, Three>();
-    assert_defeq::<TensorLayout::IsContiguous::Call<TNat::lit!(2), LBcast>, TBool::False>();
+    assert_defeq::<TensorLayout::Numel<TNat::lit!(2), LBcast>, Size::lit!(15)>();
+    assert_defeq::<TensorLayout::Cosize<TNat::lit!(2), LBcast>, Three>();
+    assert_defeq::<TensorLayout::IsContiguous<TNat::lit!(2), LBcast>, TBool::False>();
 
-    assert_defeq::<RowExtent::Call<L23>, Two>();
-    assert_defeq::<RowExtent::Call<L23T>, Three>();
-    assert_defeq::<ColExtent::Call<L23>, Three>();
-    assert_defeq::<ColExtent::Call<L23T>, Two>();
+    assert_defeq::<RowExtent<L23>, Two>();
+    assert_defeq::<RowExtent<L23T>, Three>();
+    assert_defeq::<ColExtent<L23>, Three>();
+    assert_defeq::<ColExtent<L23T>, Two>();
 
     assert_defeq::<
-        CoordToFlat::Call<TNat::lit!(2), L23, Coord::lit![1 below 2, 2 below 3]>,
+        CoordToFlat<TNat::lit!(2), L23, Coord::lit![1 below 2, 2 below 3]>,
         TNat::lit!(5),
     >();
     assert_defeq::<
-        CoordToFlat::Call<TNat::lit!(2), L23T, Coord::lit![1 below 3, 1 below 2]>,
+        CoordToFlat<TNat::lit!(2), L23T, Coord::lit![1 below 3, 1 below 2]>,
         TNat::lit!(4),
     >();
     assert_defeq::<
-        CoordToFlat::Call<TNat::lit!(1), LRow1, Coord::lit![2 below 3]>,
+        CoordToFlat<TNat::lit!(1), LRow1, Coord::lit![2 below 3]>,
         TNat::lit!(5),
     >();
     assert_defeq::<
-        CoordToFlat::Call<TNat::lit!(2), LBcast, Coord::lit![4 below 5, 2 below 3]>,
+        CoordToFlat<TNat::lit!(2), LBcast, Coord::lit![4 below 5, 2 below 3]>,
         TNat::lit!(2),
     >();
 }
 
 #[test]
 fn constructive_flat_index_is_a_bounded_index_of_the_storage_length() {
-    type IdxContig = CoordToFlatIdx::Call<
+    type IdxContig = CoordToFlatIdx<
         TNat::lit!(2),
         L23,
         Six,
         Coord::lit![1 below 2, 2 below 3],
     >;
-    assert_defeq::<DimIdx::ToNat::Call<IdxContig>, TNat::lit!(5)>();
+    assert_defeq::<DimIdx::ToNat<IdxContig>, TNat::lit!(5)>();
     assert_defeq::<IdxContig, DimIdx::lit!(5 below 6)>();
     assert_bound::<IdxContig, Six>();
     assert_eq!(idx_of::<IdxContig>(), 5);
     assert_eq!(SafeIndex::<Six>::from_dim_idx::<IdxContig>().as_usize(), 5);
 
-    type IdxTransposed = CoordToFlatIdx::Call<
+    type IdxTransposed = CoordToFlatIdx<
         TNat::lit!(2),
         L23T,
         Six,
         Coord::lit![1 below 3, 1 below 2],
     >;
-    assert_defeq::<DimIdx::ToNat::Call<IdxTransposed>, TNat::lit!(4)>();
+    assert_defeq::<DimIdx::ToNat<IdxTransposed>, TNat::lit!(4)>();
     assert_bound::<IdxTransposed, Six>();
     assert_eq!(idx_of::<IdxTransposed>(), 4);
 
-    type LRow1 = SliceAxis0::Call<TNat::lit!(1), L23, DimIdx::lit!(1 below 2)>;
+    type LRow1 = SliceAxis0<TNat::lit!(1), L23, DimIdx::lit!(1 below 2)>;
     type IdxSliced =
-        CoordToFlatIdx::Call<TNat::lit!(1), LRow1, Six, Coord::lit![2 below 3]>;
-    assert_defeq::<DimIdx::ToNat::Call<IdxSliced>, TNat::lit!(5)>();
+        CoordToFlatIdx<TNat::lit!(1), LRow1, Six, Coord::lit![2 below 3]>;
+    assert_defeq::<DimIdx::ToNat<IdxSliced>, TNat::lit!(5)>();
     assert_bound::<IdxSliced, Six>();
 
-    type LBcast = TensorLayout::BroadcastPrepend::Call<
+    type LBcast = TensorLayout::BroadcastPrepend<
         TNat::lit!(1),
-        Contiguous::Call<Shape1<Three>>,
+        Contiguous<Shape1<Three>>,
         Five,
     >;
     type IdxBcast =
-        CoordToFlatIdx::Call<TNat::lit!(2), LBcast, Three, Coord::lit![4 below 5, 2 below 3]>;
-    assert_defeq::<DimIdx::ToNat::Call<IdxBcast>, TNat::lit!(2)>();
+        CoordToFlatIdx<TNat::lit!(2), LBcast, Three, Coord::lit![4 below 5, 2 below 3]>;
+    assert_defeq::<DimIdx::ToNat<IdxBcast>, TNat::lit!(2)>();
     assert_bound::<IdxBcast, Three>();
 
-    type Scalar = CoordToFlatIdx::Call<
+    type Scalar = CoordToFlatIdx<
         TNat::Zero,
-        SliceAxis0::Call<TNat::Zero, LRow1, DimIdx::lit!(2 below 3)>,
+        SliceAxis0<TNat::Zero, LRow1, DimIdx::lit!(2 below 3)>,
         Six,
         Coord::lit![],
     >;
-    assert_defeq::<DimIdx::ToNat::Call<Scalar>, TNat::lit!(5)>();
+    assert_defeq::<DimIdx::ToNat<Scalar>, TNat::lit!(5)>();
     assert_bound::<Scalar, Six>();
 }
 
@@ -451,7 +451,7 @@ fn heterogeneous_storage_dispatch() {
 fn tensor_storage_is_dyn_inspectable() {
     let t = ContiguousTensor::<Shape2<Two, Three>>::from_fn(|i| i as f32);
 
-    fn inspect<N: Size::AsTrait>(storage: &dyn BufferStorage::AsDynTrait<N>) -> (usize, f32) {
+    fn inspect<N: Size::Value>(storage: &dyn BufferStorage::AsDynTrait<N>) -> (usize, f32) {
         (storage.len(), storage.sum())
     }
 

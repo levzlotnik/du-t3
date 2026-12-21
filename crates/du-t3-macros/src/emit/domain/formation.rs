@@ -1,23 +1,20 @@
-//! The uniform `pub mod formation` shared by `zenum`, `zstruct`, and
-//! `decl zfn`: the seal, the gate, and the `Expr`/`Eval`-normalizing type
-//! former with its DTT registrations.
+//! The uniform `pub mod formation` shared by `zenum` and `zstruct`: the seal,
+//! the blanket-implemented gate, and the `Expr`/`NormalForm`-normalizing type
+//! former with its `Type` registration.
 
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{quote, quote_spanned};
 
-use crate::analyze::{is_type_bound, split_scrut_type};
+use crate::analyze::{BoundMode, bound_implies_has_eval, is_type_bound, translate_bound};
 use crate::emit::render::{decls_with_lifetimes, impl_head, life_names, phantom_tuple};
+use crate::ir::DomainIndexTable;
 use crate::syntax::LifetimeParam;
 use crate::tokens::app;
 
-/// Emit the uniform `pub mod formation` submodule shared by `zenum`,
-/// `zstruct`, and `decl zfn`, including `Expr`, `Eval` (normalizing `: Type`
-/// parameters and `AsTrait`-bounded indices while leaving non-DTT Rust params
-/// intact), and `Type` on `AsType`.
-///
-/// `struct AsType` keeps its type parameters unbounded so `AsType<T::__DttEvalOut, ...>`
-/// stays acyclic under `Eval`; the surface bounds and `where_clause` ride on
-/// `Eval` and `Type`.
+/// Emit the uniform `pub mod formation` submodule shared by `zenum` and
+/// `zstruct`, including `Expr`, `NormalForm` (normalizing `: Type` and
+/// `NormalForm`-implying parameters/indices while leaving plain Rust params and
+/// lifetimes intact), and `Type` on `AsType`.
 #[allow(clippy::too_many_arguments)]
 pub fn emit_formation_mod(
     dom_str: &str,
@@ -29,6 +26,7 @@ pub fn emit_formation_mod(
     indices: &[(Ident, TokenStream)],
     phantoms: &[TokenStream],
     where_clause: &TokenStream,
+    table: &DomainIndexTable,
 ) -> TokenStream {
     let mut all_unbounded: Vec<(Ident, TokenStream)> = Vec::new();
     let mut all_eval_pairs: Vec<(Ident, TokenStream)> = Vec::new();
@@ -37,11 +35,15 @@ pub fn emit_formation_mod(
 
     for (n, b) in params {
         all_unbounded.push((n.clone(), TokenStream::new()));
-        all_eval_pairs.push((n.clone(), b.clone()));
         all_names.push(quote! { #n });
         if is_type_bound(b) {
-            eval_out_args.push(quote! { <#n as Dtt::Eval>::__DttEvalOut });
+            all_eval_pairs.push((n.clone(), quote! { Type }));
+            eval_out_args.push(quote! { Eval<#n> });
+        } else if bound_implies_has_eval(b) {
+            all_eval_pairs.push((n.clone(), quote! { HasEval }));
+            eval_out_args.push(quote! { Eval<#n> });
         } else {
+            all_eval_pairs.push((n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))));
             eval_out_args.push(quote! { #n });
         }
     }
@@ -49,11 +51,11 @@ pub fn emit_formation_mod(
     for (n, b) in indices {
         all_unbounded.push((n.clone(), TokenStream::new()));
         all_names.push(quote! { #n });
-        if split_scrut_type(b).is_some() {
-            all_eval_pairs.push((n.clone(), quote! { Dtt::Eval }));
-            eval_out_args.push(quote! { <#n as Dtt::Eval>::__DttEvalOut });
+        if bound_implies_has_eval(b) {
+            all_eval_pairs.push((n.clone(), quote! { HasEval }));
+            eval_out_args.push(quote! { Eval<#n> });
         } else {
-            all_eval_pairs.push((n.clone(), b.clone()));
+            all_eval_pairs.push((n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))));
             eval_out_args.push(quote! { #n });
         }
     }
@@ -76,7 +78,7 @@ pub fn emit_formation_mod(
     } else {
         let tuple = phantom_tuple(phantoms);
         quote_spanned! { dom_span =>
-            #[doc = "The type former, parameterized by the domain type parameters."]
+            #[doc = "The type former, parameterized by the domain parameters and indices."]
             pub struct AsType<#struct_decl>(::core::marker::PhantomData<fn() -> #tuple>);
         }
     };
@@ -87,9 +89,9 @@ pub fn emit_formation_mod(
             type __DttExprKind = Dtt::ExprKind::#expr_kind_ident;
         }
 
-        #[doc = "The former normalizes its type and indexed arguments."]
-        #eval_head Dtt::Eval for #as_type #where_clause {
-            type __DttEvalOut = #as_type_eval_out;
+        #[doc = "The former normalizes its type and evaluable arguments."]
+        #eval_head Dtt::HasEval for #as_type #where_clause {
+            type __NF = #as_type_eval_out;
         }
 
         #[doc = "The former is a type."]
@@ -99,7 +101,7 @@ pub fn emit_formation_mod(
     let formation_doc = format!(
         "The formation position of {dom_str}: the seal, the gate, and the type former."
     );
-    let seal_mod_doc = format!("The domain seal — AsTrait points are exactly the {member_kind}.");
+    let seal_mod_doc = format!("The domain seal — canonical values are exactly the {member_kind}.");
     let seal_trait_doc =
         format!("The seal trait: implemented only by this domain's {member_kind}.");
     quote_spanned! { dom_span =>
@@ -115,6 +117,9 @@ pub fn emit_formation_mod(
 
             #[doc = "The pub+sealed gate: public to name, sealed to implement."]
             pub trait Gate: seal::Sealed {}
+
+            #[doc = "Every sealed constructor passes the gate."]
+            impl<__T: seal::Sealed> Gate for __T {}
 
             #as_type_struct
             #as_type_impl

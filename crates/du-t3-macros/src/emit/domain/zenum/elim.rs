@@ -1,37 +1,58 @@
-//! `zenum` elimination emitters: one inlined `Matcher` arm per constructor,
-//! carrying the constructor's fields first and its inductive hypotheses after.
+//! `zenum` elimination emitters: one inlined `Matcher` arm per constructor
+//! for both `elim::small::Matcher` (term-level `TypeCheck`) and
+//! `elim::large::Matcher` (universe-bumped `LargeInfer`).
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
-use crate::analyze::{apply_sigma, is_self_astrait, rewrite_self, CtorView};
+use crate::analyze::{
+    CtorView, apply_sigma, canonical_field_bound, is_self_value, rewrite_self,
+};
 use crate::diagnostics::compile_error;
 use crate::emit::render::life_names;
+use crate::ir::DomainIndexTable;
 use crate::syntax::{Ctor, Zenum};
 use crate::tokens::app;
 
-/// Emit one constructor's inlined arm on `Matcher`: fields first, then
-/// inductive hypotheses.
-pub fn emit_matcher_arm(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
+/// Emit one constructor's inlined arm on `elim::small::Matcher` or
+/// `elim::large::Matcher`: canonical fields first, then inductive hypotheses.
+fn emit_matcher_arm_kind(
+    z: &Zenum,
+    c: &Ctor,
+    view: &CtorView,
+    table: &DomainIndexTable,
+    is_large: bool,
+) -> TokenStream {
     let dom = z.name.to_string();
     let cname = &c.name;
-    let mut names: Vec<TokenStream> = life_names(&z.lifetimes);
-    names.extend(z.params.iter().map(|p| {
+    let mut param_names: Vec<TokenStream> = life_names(&z.lifetimes);
+    param_names.extend(z.params.iter().map(|p| {
         let n = &p.name;
         quote! { #n }
     }));
-    let motive = app(quote! { Motive }, &names);
+
+    let wrap_bound = |motive_app: TokenStream| -> TokenStream {
+        if is_large {
+            let mut args = param_names.clone();
+            args.push(motive_app);
+            app(quote! { LargeInfer }, &args)
+        } else {
+            quote! { InferType<Type: IsDefEq<#motive_app>> }
+        }
+    };
 
     let mut gat: Vec<TokenStream> = Vec::new();
     for (fname, raw_bound) in &view.fields {
         let rewritten = rewrite_self(raw_bound, &dom);
-        let b = apply_sigma(&rewritten, &view.sigma);
+        let sigma_b = apply_sigma(&rewritten, &view.sigma);
+        let b = canonical_field_bound(fname, &sigma_b, Some(table));
         gat.push(quote! { #fname: #b });
     }
     for (fname, raw_bound) in &view.fields {
-        if is_self_astrait(raw_bound, &dom) {
+        if is_self_value(raw_bound, &dom) {
             let ih = format_ident!("IH_{}", fname);
             let motive_app = if z.indices.is_empty() {
+                let motive = app(quote! { self::Motive }, &param_names);
                 quote! { <Self::Motive as #motive>::At<#fname> }
             } else {
                 let field_idxs: Vec<TokenStream> = z
@@ -42,9 +63,13 @@ pub fn emit_matcher_arm(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
                         quote! { #fname::#iname }
                     })
                     .collect();
+                let mut m_args = param_names.clone();
+                m_args.extend(field_idxs.iter().cloned());
+                let motive = app(quote! { self::Motive }, &m_args);
                 quote! { <Self::Motive<#(#field_idxs),*> as #motive>::At<#fname> }
             };
-            gat.push(quote! { #ih: TypeCheck<#motive_app> });
+            let ih_bound = wrap_bound(motive_app);
+            gat.push(quote! { #ih: #ih_bound });
         }
     }
     let gat_decl = if gat.is_empty() {
@@ -66,7 +91,7 @@ pub fn emit_matcher_arm(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
                 return compile_error(
                     coord.span(),
                     "du_t3::program!: constructor coordinate missing from result mapping",
-                )
+                );
             }
         }
     }
@@ -75,6 +100,7 @@ pub fn emit_matcher_arm(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
     }
     let ctor_app = app(quote! { #cname }, &ctor_args);
     let out_motive = if z.indices.is_empty() {
+        let motive = app(quote! { self::Motive }, &param_names);
         quote! { <Self::Motive as #motive>::At<#ctor_app> }
     } else {
         let ret_idxs: Vec<TokenStream> = view
@@ -82,12 +108,37 @@ pub fn emit_matcher_arm(z: &Zenum, c: &Ctor, view: &CtorView) -> TokenStream {
             .iter()
             .map(|(_, val)| apply_sigma(&rewrite_self(val, &dom), &view.sigma))
             .collect();
+        let mut m_args = param_names.clone();
+        m_args.extend(ret_idxs.iter().cloned());
+        let motive = app(quote! { self::Motive }, &m_args);
         quote! { <Self::Motive<#(#ret_idxs),*> as #motive>::At<#ctor_app> }
     };
-    let out_bound = quote! { TypeCheck<#out_motive> };
-    let arm_doc = format!("The {cname} arm: constructor fields first, then inductive hypotheses.");
+    let out_bound = wrap_bound(out_motive);
+    let arm_doc = format!(
+        "The {cname} arm: canonical constructor fields first, then inductive hypotheses."
+    );
     quote! {
         #[doc = #arm_doc]
         type #cname #gat_decl : #out_bound;
     }
+}
+
+/// Emit one constructor's inlined arm on `elim::small::Matcher`.
+pub fn emit_matcher_arm(
+    z: &Zenum,
+    c: &Ctor,
+    view: &CtorView,
+    table: &DomainIndexTable,
+) -> TokenStream {
+    emit_matcher_arm_kind(z, c, view, table, false)
+}
+
+/// Emit one constructor's inlined arm on `elim::large::Matcher`.
+pub fn emit_large_matcher_arm(
+    z: &Zenum,
+    c: &Ctor,
+    view: &CtorView,
+    table: &DomainIndexTable,
+) -> TokenStream {
+    emit_matcher_arm_kind(z, c, view, table, true)
 }

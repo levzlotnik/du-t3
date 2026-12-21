@@ -7,8 +7,8 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    zfn IncompleteConfig<M: Mode::AsTrait>: Config::AsTrait {
-        Config::AsTrait {
+    zfn IncompleteConfig<M: Mode::Value>: Config::Value {
+        Config::Value {
             type Tag = M;
             fn label() -> &'static str { "broken" }
         }

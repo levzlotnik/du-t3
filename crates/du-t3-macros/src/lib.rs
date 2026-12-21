@@ -1,12 +1,11 @@
 //! `du-t3-macros` — the proc-macro crate behind `du_t3::program!`.
 //!
-//! A hand-rolled, `syn`-free compiler lowering surface syntax (`zenum`,
-//! `zstruct`, `decl zfn`, `zfn`, ad-hoc `impl ... as Sig` attachments, and
-//! module-attached `impl Dom { ... }` blocks) into the uniform
-//! `{formation, intro, elim, conv}` Rust trait ABI checked directly by rustc's
-//! trait solver.
+//! A hand-rolled, `syn`-free 5-stage compiler lowering surface syntax (`zenum`,
+//! `zstruct`, `zfn`, and module-attached `impl Dom { ... }` blocks) into the
+//! MLTT + NbE `{formation, intro, elim, conv}` + `{Canonical, Term, Value}`
+//! Rust trait ABI checked directly by rustc's trait solver.
 //!
-//! Pipeline: `TokenStream ──parse──▶ syntax ──lower──▶ ir ──emit──▶ TokenStream`,
+//! Pipeline: `TokenStream ──parse──▶ syntax ──analyze/lower──▶ ir ──emit──▶ TokenStream`,
 //! with `convention.rs` pinning the ABI vocabulary and `diagnostics.rs`
 //! emitting spanned `compile_error!` items.
 //!
@@ -14,9 +13,9 @@
 //! `#[allow(non_snake_case, non_camel_case_types, type_alias_bounds)]`, so
 //! `program!` blocks compile warning-free without any crate-level
 //! `#![allow(...)]`. Emitted code resolves the kernel judgement traits
-//! (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`, `Dtt`, ...)
-//! through the enclosing scope, so callers keep `du_t3::setup!();` (or
-//! `use du_t3::prelude::*;`) in scope.
+//! (`Expr`, `NormalForm`, `Eval`, `IsDefEq`, `Type`, `InferType`, `OfType`,
+//! `Dtt`, ...) through the enclosing scope, so callers keep `du_t3::setup!();`
+//! (or `use du_t3::prelude::*;`) in scope.
 //!
 //! # Empty invocation
 //!
@@ -35,23 +34,23 @@
 //! program! {
 //!     zenum Nat {
 //!         Zero,
-//!         Succ<N: Nat::AsTrait>,
+//!         Succ<N: Nat::Value>,
 //!     }
 //!
-//!     zfn Double<N: Nat::AsTrait>: Nat::AsTrait {
+//!     zfn Double<N: Nat::Value>: Nat::Value {
 //!         use Nat::intro::*;
-//!         match N as Nat::AsTrait {
+//!         match N as Nat::Value {
 //!             Zero => Zero,
-//!             Succ<K: Nat::AsTrait> => Succ<Succ<Double::Call<K>>>,
+//!             Succ<K: Nat::Value> => Succ<Succ<Double<K>>>,
 //!         }
 //!     }
 //! }
 //!
-//! fn check<L: IsDefEq<R>, R: Eval>() {}
+//! fn check<L: IsDefEq<R>, R: HasEval>() {}
 //! fn main() {
 //!     type One = Nat::Succ<Nat::Zero>;
 //!     type Two = Nat::Succ<One>;
-//!     check::<Double::Call<One>, Two>();
+//!     check::<Double<One>, Two>();
 //! }
 //! ```
 //!
@@ -69,8 +68,8 @@
 //!
 //! ```compile_fail
 //! du_t3_macros::program! {
-//!     zfn Bad<N: Nat::AsTrait>: Nat::AsTrait {
-//!         match N as Nat::AsTrait {
+//!     zfn Bad<N: Nat::Value>: Nat::Value {
+//!         match N as Nat::Value {
 //!             Zero => Zero,
 //!         }
 //!         extra_junk
@@ -78,7 +77,7 @@
 //! }
 //! ```
 //!
-//! Compute blocks compose: `{ let ...; match ... }` lowers onto the block's
+//! Compute blocks compose: `{ let ...; match ... }` lowers onto a grouped
 //! `ComputeBlock`, and the tail `match` may infer its scrutinee type from the
 //! `let`-bound variable:
 //!
@@ -92,17 +91,17 @@
 //!         Safe,
 //!     }
 //!
-//!     zfn Flip<M: Mode::AsTrait>: Mode::AsTrait {
+//!     zfn Flip<M: Mode::Value>: Mode::Value {
 //!         use Mode::intro::*;
-//!         match M as Mode::AsTrait {
+//!         match M as Mode::Value {
 //!             Fast => Safe,
 //!             Safe => Fast,
 //!         }
 //!     }
 //!
-//!     zfn FlipTwice<M: Mode::AsTrait>: Mode::AsTrait {
+//!     zfn FlipTwice<M: Mode::Value>: Mode::Value {
 //!         {
-//!             let Once: Mode::AsTrait = Flip::Call<M>;
+//!             let Once: Mode::Value = Flip<M>;
 //!             match Once {
 //!                 Mode::Fast => Mode::Safe,
 //!                 Mode::Safe => Mode::Fast,
@@ -111,14 +110,14 @@
 //!     }
 //! }
 //!
-//! fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+//! fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 //! fn main() {
-//!     assert_defeq::<FlipTwice::Call<Mode::Fast>, Mode::Fast>();
+//!     assert_defeq::<FlipTwice<Mode::Fast>, Mode::Fast>();
 //! }
 //! ```
 //!
 //! A `match` on a compound expression must name its scrutinee type; omitting
-//! `as Dom::AsTrait<...>` is a spanned error:
+//! `as Dom::Value<...>` is a spanned error:
 //!
 //! ```compile_fail
 //! use du_t3::prelude::*;
@@ -130,7 +129,7 @@
 //!         Safe,
 //!     }
 //!
-//!     zfn Bad<M: Mode::AsTrait>: Mode::AsTrait {
+//!     zfn Bad<M: Mode::Value>: Mode::Value {
 //!         use Mode::intro::*;
 //!         match Mode::Safe {
 //!             Fast => Safe,
@@ -145,7 +144,7 @@
 //! An `impl Dom { ... }` block merges into the `zenum` or `zstruct` of the
 //! same name declared in the same `program!` block. It holds `[pub]
 //! macro_rules!` macros, associated `zfn`s (where `Self` is the receiver, an
-//! ordinary parameter `__Self: Dom::AsTrait<...>` after lowering), and ordinary
+//! ordinary parameter `__Self: Dom::Value<...>` after lowering), and ordinary
 //! Rust items that pass straight into the domain's module:
 //!
 //! ```
@@ -155,10 +154,8 @@
 //! program! {
 //!     zenum Nat {
 //!         Zero,
-//!         Succ<N: Nat::AsTrait>,
+//!         Succ<N: Nat::Value>,
 //!     }
-//!
-//!     decl zfn NatOp<N: Nat::AsTrait>: Nat::AsTrait;
 //!
 //!     impl Nat {
 //!         /// A literal macro, re-exported as `Nat::lit!`.
@@ -167,33 +164,31 @@
 //!         }
 //!
 //!         /// Addition with the receiver as the left operand.
-//!         zfn Add<Self, M: Nat::AsTrait>: Nat::AsTrait {
+//!         zfn Add<Self, M: Nat::Value>: Nat::Value {
 //!             use Nat::intro::*;
 //!             match Self {
 //!                 Zero => M,
-//!                 Succ<K: Nat::AsTrait> => Succ<Add::Call<K, M>>,
+//!                 Succ<K: Nat::Value> => Succ<Add<K, M>>,
 //!             }
 //!         }
 //!
-//!         /// An associated `zfn` can be attached to any `decl zfn`.
-//!         zfn Twice<Self>: Nat::AsTrait {
-//!             Nat::Add::Call<Self, Self>
+//!         /// Twice the receiver via `Nat::Add`.
+//!         zfn Twice<Self>: Nat::Value {
+//!             Nat::Add<Self, Self>
 //!         }
 //!
 //!         /// An ordinary Rust item, passed through verbatim.
 //!         pub const NAME: &'static str = "Nat";
 //!     }
-//!
-//!     impl<N: Nat::AsTrait> Nat::Twice<N> as NatOp(N);
 //! }
 //!
-//! fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+//! fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 //!
 //! fn main() {
 //!     type Two = Nat::lit!(2);
 //!     type Four = Nat::lit!(4);
-//!     assert_defeq::<Nat::Add::Call<Two, Two>, Four>();
-//!     assert_defeq::<NatOp::Call<NatOp::Lambda<Nat::Twice::AsTerm>, Two>, Four>();
+//!     assert_defeq::<Nat::Add<Two, Two>, Four>();
+//!     assert_defeq::<Nat::Twice<Two>, Four>();
 //!     assert_eq!(Nat::NAME, "Nat");
 //! }
 //! ```
@@ -212,12 +207,12 @@
 //!     }
 //!
 //!     zstruct Pair<A: Type, B: Type> {
-//!         type Fst: TypeCheck<A>;
-//!         type Snd: TypeCheck<B>;
+//!         type Fst: OfType<A>;
+//!         type Snd: OfType<B>;
 //!     }
 //!
-//!     zfn MkPair<U: Unit::AsTrait>: Pair::AsTrait<Bool::AsType, Unit::AsType> {
-//!         Pair::AsTrait<Bool::AsType, Unit::AsType> {
+//!     zfn MkPair<U: Unit::Value>: Pair::Value<Bool::AsType, Unit::AsType> {
+//!         Pair::Value<Bool::AsType, Unit::AsType> {
 //!             type Fst = Bool::Tt;
 //!             type Snd = Unit::Tt;
 //!         }
@@ -225,8 +220,8 @@
 //!
 //!     impl<A: Type, B: Type> Pair<A, B> {
 //!         /// Swap the components of the receiver.
-//!         zfn Swap<Self>: Pair::AsTrait<B, A> {
-//!             Pair::AsTrait<B, A> {
+//!         zfn Swap<Self>: Pair::Value<B, A> {
+//!             Pair::Value<B, A> {
 //!                 type Fst = Self::Snd;
 //!                 type Snd = Self::Fst;
 //!             }
@@ -234,10 +229,10 @@
 //!     }
 //! }
 //!
-//! fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+//! fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 //!
 //! fn main() {
-//!     type Swapped = Pair::Swap::Call<Bool::AsType, Unit::AsType, MkPair::Call<Unit::Tt>>;
+//!     type Swapped = Pair::Swap<Bool::AsType, Unit::AsType, MkPair<Unit::Tt>>;
 //!     assert_defeq::<Pair::Fst<Unit::AsType, Bool::AsType, Swapped>, Unit::Tt>();
 //!     assert_defeq::<Pair::Snd<Unit::AsType, Bool::AsType, Swapped>, Bool::Tt>();
 //! }
@@ -267,7 +262,7 @@
 //!     }
 //!
 //!     impl<T: Type> Wrap<T> {
-//!         zfn Identity<T: Type, Self>: Wrap::AsTrait<T> {
+//!         zfn Identity<T: Type, Self>: Wrap::Value<T> {
 //!             Self
 //!         }
 //!     }
@@ -283,10 +278,10 @@
 //! program! {
 //!     zenum Nat {
 //!         Zero,
-//!         Succ<N: Nat::AsTrait>,
+//!         Succ<N: Nat::Value>,
 //!     }
 //!
-//!     zfn Identity<Self>: Nat::AsTrait {
+//!     zfn Identity<Self>: Nat::Value {
 //!         Self
 //!     }
 //! }
@@ -306,7 +301,7 @@
 //! program! {
 //!     zenum Nat {
 //!         Zero,
-//!         Succ<N: Nat::AsTrait>,
+//!         Succ<N: Nat::Value>,
 //!     }
 //!
 //!     impl Nat {
@@ -354,9 +349,9 @@ mod tokens;
 
 use proc_macro::TokenStream;
 
-/// Lower `du_t3::program!` surface syntax (`zenum`, `zstruct`, `decl zfn`,
-/// `zfn`, ad-hoc `impl ... as Sig` attachments, and `impl Dom { ... }` blocks)
-/// into traits and impls checked by rustc's trait solver.
+/// Lower `du_t3::program!` surface syntax (`zenum`, `zstruct`, `zfn`, and
+/// `impl Dom { ... }` blocks) into traits and impls checked by rustc's trait
+/// solver.
 #[proc_macro]
 pub fn program(input: TokenStream) -> TokenStream {
     let stream: proc_macro2::TokenStream = input.into();

@@ -1,6 +1,6 @@
 //! A `zstruct` `type` item with an empty bound (`type Tag:;`) is rejected at
 //! parse time with a spanned `compile_error!`, so no dangling bound can
-//! reach the record's `Interface` or `AsTrait` traits.
+//! reach the record's `Interface` or `Value` traits.
 //! EXPECT_SUBSTRING: expected bound after `:` in zstruct item
 
 du_t3::setup!();

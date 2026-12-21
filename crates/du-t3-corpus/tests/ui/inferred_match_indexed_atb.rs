@@ -1,12 +1,6 @@
-//! `match V` on an indexed variable inherits its parameter bound's index
-//! binding verbatim. A binding written without `: Bound` bounds nothing: the
-//! `_match_0::Motive` declares its motive parameter unbounded, and
-//! `Vec::Motive`'s own `type N: Nat::AsTrait` checks it — here with `E0277`,
-//! since the inherited `N = Nat::Succ<K>` carries no bound (supplying it
-//! requires the explicit form `match V as Vec::AsTrait<T, N: Nat::AsTrait =
-//! Nat::Succ<K>>`).
-//! EXPECT_ERROR: E0277
-//! EXPECT_SUBSTRING: Nat::AsTrait
+//! `match V` on an external indexed variable without an explicit `: Bound` on
+//! its index is rejected at macro-expansion time with a spanned `compile_error!`.
+//! EXPECT_SUBSTRING: missing index bound metadata
 
 du_t3::setup!();
 use du_t3_corpus::*;
@@ -14,13 +8,13 @@ use du_t3_corpus::*;
 du_t3::program! {
     zfn TailOfNonEmpty<
         T: Type,
-        K: Nat::AsTrait,
-        V: du_t3_corpus::Vec::AsTrait<T, N = Nat::Succ<K>>,
-    >: Nat::AsTrait {
+        K: Nat::Value,
+        V: du_t3_corpus::Vec::Value<T, N = Nat::Succ<K>>,
+    >: Nat::Value {
         use super::Vec::intro::*;
         match V {
             VNil<T> => Nat::Zero,
-            VCons<T, Head: TypeCheck<T>, Tail: du_t3_corpus::Vec::AsTrait<T>> => Nat::Succ<K>,
+            VCons<T, Head: OfType<T>, Tail: du_t3_corpus::Vec::Value<T>> => Nat::Succ<K>,
         }
     }
 }

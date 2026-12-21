@@ -11,8 +11,9 @@ use crate::program::ids::ZenumId;
 use crate::program::types::{KernelDefs, StdDefs, ZenumDef};
 
 /// Locate the kernel crate (`du_t3_core` strictly — zero fallback to `du_t3`)
-/// and resolve all fixed judgement traits, the 10 global `Dtt::*` marker
-/// traits, and all 17 `Dtt::ExprKind` tags.
+/// and resolve all fixed judgement traits, `Dtt::Evaluator`, the 27 global
+/// `Dtt::*` marker traits, `Dtt::BelowPairProj`, and all 31 `Dtt::ExprKind`
+/// tags.
 pub(super) fn discover_kernel(tcx: TyCtxt<'_>) -> Option<KernelDefs> {
     let Some(kernel_crate) = compat::find_crate(tcx, "du_t3_core") else {
         if compat::find_crate(tcx, "du_t3").is_some() {
@@ -44,25 +45,51 @@ fn resolve_kernel_defs(tcx: TyCtxt<'_>, kernel_crate: CrateNum, root: DefId) -> 
 
     let expr_trait = compat::find_child(tcx, root, "Expr")?.0;
     let expr_kind_assoc = single_assoc_type(expr_trait)?;
-    let eval_trait = compat::find_child(tcx, root, "Eval")?.0;
-    let eval_out_assoc = single_assoc_type(eval_trait)?;
+    let has_eval_trait = compat::find_child(tcx, root, "HasEval")?.0;
+    let nf_assoc = single_assoc_type(has_eval_trait)?;
+    let normal_form_trait = compat::find_child(tcx, root, "NormalForm")?.0;
     let is_def_eq = compat::find_child(tcx, root, "IsDefEq")?.0;
     let type_trait = compat::find_child(tcx, root, "Type")?.0;
     let infer_type = compat::find_child(tcx, root, "InferType")?.0;
     let infer_type_assoc = single_assoc_type(infer_type)?;
-    let type_check = compat::find_child(tcx, root, "TypeCheck")?.0;
+    let type_check = compat::find_child(tcx, root, "OfType")?.0;
 
     let dtt_mod = compat::find_child_mod(tcx, root, "Dtt")?;
-    let dtt_as_trait = compat::find_child(tcx, dtt_mod, "AsTrait")?.0;
+    let dtt_evaluator = compat::find_child(tcx, dtt_mod, "Evaluator")?.0;
+    let dtt_can_compute = compat::find_child(tcx, dtt_mod, "CanCompute")?.0;
+    let dtt_intro = compat::find_child(tcx, dtt_mod, "Intro")?.0;
+    let dtt_elim = compat::find_child(tcx, dtt_mod, "Elim")?.0;
+    let dtt_small_elim = compat::find_child(tcx, dtt_mod, "SmallEliminator")?.0;
+    let dtt_large_elim = compat::find_child(tcx, dtt_mod, "LargeEliminator")?.0;
+    let dtt_canonical = compat::find_child(tcx, dtt_mod, "Canonical")?.0;
+    let dtt_term = compat::find_child(tcx, dtt_mod, "Term")?.0;
+    let dtt_value = compat::find_child(tcx, dtt_mod, "Value")?.0;
     let dtt_motive = compat::find_child(tcx, dtt_mod, "Motive")?.0;
+    let dtt_small_motive = compat::find_child(tcx, dtt_mod, "SmallMotive")?.0;
+    let dtt_large_motive = compat::find_child(tcx, dtt_mod, "LargeMotive")?.0;
     let dtt_matcher = compat::find_child(tcx, dtt_mod, "Matcher")?.0;
-    let dtt_has_elim = compat::find_child(tcx, dtt_mod, "HasElim")?.0;
+    let dtt_small_matcher = compat::find_child(tcx, dtt_mod, "SmallMatcher")?.0;
+    let dtt_large_matcher = compat::find_child(tcx, dtt_mod, "LargeMatcher")?.0;
+    let dtt_larger_type = compat::find_child(tcx, dtt_mod, "LargerType")?.0;
+    let dtt_large_infer = compat::find_child(tcx, dtt_mod, "LargeInfer")?.0;
     let dtt_interface = compat::find_child(tcx, dtt_mod, "Interface")?.0;
-    let dtt_can_call = compat::find_child(tcx, dtt_mod, "CanCall")?.0;
+    let dtt_pi_interface = compat::find_child(tcx, dtt_mod, "PiInterface")?.0;
+    let dtt_pi_arg = compat::find_child(tcx, dtt_mod, "PiArg")?.0;
+    let dtt_pi_apply_where = compat::find_child(tcx, dtt_mod, "PiApplyWhere")?.0;
     let dtt_compute_block = compat::find_child(tcx, dtt_mod, "ComputeBlock")?.0;
+    let dtt_compute_block_layer = compat::find_child(tcx, dtt_mod, "ComputeBlockLayer")?.0;
     let dtt_match_input = compat::find_child(tcx, dtt_mod, "MatchInput")?.0;
     let dtt_arm_check = compat::find_child(tcx, dtt_mod, "ArmCheck")?.0;
     let dtt_return_check = compat::find_child(tcx, dtt_mod, "ReturnCheck")?.0;
+    let dtt_below_motive_family = compat::find_child(tcx, dtt_mod, "BelowMotiveFamily")?.0;
+    let dtt_brec_step = compat::find_child(tcx, dtt_mod, "BRecStep")?.0;
+
+    let below_pair_proj = compat::find_child(tcx, dtt_mod, "BelowPairProj")?.0;
+    let below_pair_fst_assoc = compat::assoc_items(tcx, below_pair_proj)
+        .into_iter()
+        .find(|(n, _, kind)| n.as_str() == "Fst" && matches!(kind, ty::AssocKind::Type { .. }))
+        .map(|(_, d, _)| d)?;
+    let below_lookup = compat::find_child(tcx, dtt_mod, "BelowLookup")?.0;
 
     let expr_kind_mod = compat::find_child_mod(tcx, dtt_mod, "ExprKind")?;
     let ek_intro = compat::find_child_mod(tcx, expr_kind_mod, "intro")?;
@@ -71,23 +98,45 @@ fn resolve_kernel_defs(tcx: TyCtxt<'_>, kernel_crate: CrateNum, root: DefId) -> 
         kernel_crate,
         expr_trait,
         expr_kind_assoc,
-        eval_trait,
-        eval_out_assoc,
+        has_eval_trait,
+        nf_assoc,
+        normal_form_trait,
         is_def_eq,
         type_trait,
         infer_type,
         infer_type_assoc,
         type_check,
-        dtt_as_trait,
+        dtt_evaluator,
+        dtt_can_compute,
+        dtt_intro,
+        dtt_elim,
+        dtt_small_elim,
+        dtt_large_elim,
+        dtt_canonical,
+        dtt_term,
+        dtt_value,
         dtt_motive,
+        dtt_small_motive,
+        dtt_large_motive,
         dtt_matcher,
-        dtt_has_elim,
+        dtt_small_matcher,
+        dtt_large_matcher,
+        dtt_larger_type,
+        dtt_large_infer,
         dtt_interface,
-        dtt_can_call,
+        dtt_pi_interface,
+        dtt_pi_arg,
+        dtt_pi_apply_where,
         dtt_compute_block,
+        dtt_compute_block_layer,
         dtt_match_input,
         dtt_arm_check,
         dtt_return_check,
+        dtt_below_motive_family,
+        dtt_brec_step,
+        below_pair_proj,
+        below_pair_fst_assoc,
+        below_lookup,
         expr_kind_mod,
         expr_kind_zenum: compat::find_child(tcx, ek_intro, "Zenum")?.0,
         expr_kind_zenum_ctor: compat::find_child(tcx, ek_intro, "ZenumCtor")?.0,
@@ -104,8 +153,22 @@ fn resolve_kernel_defs(tcx: TyCtxt<'_>, kernel_crate: CrateNum, root: DefId) -> 
         expr_kind_match_arm: compat::find_child(tcx, ek_intro, "MatchArm")?.0,
         expr_kind_struct_carrier: compat::find_child(tcx, ek_intro, "StructCarrier")?.0,
         expr_kind_block: compat::find_child(tcx, ek_intro, "Block")?.0,
+        expr_kind_match: compat::find_child(tcx, ek_intro, "Match")?.0,
+        expr_kind_pi_motive_step: compat::find_child(tcx, ek_intro, "PiMotiveStep")?.0,
+        expr_kind_pi_motive_lam: compat::find_child(tcx, ek_intro, "PiMotiveLam")?.0,
         expr_kind_internal_type: compat::find_child(tcx, ek_intro, "InternalType")?.0,
         expr_kind_hole: compat::find_child(tcx, ek_intro, "Hole")?.0,
+        expr_kind_sort_bump: compat::find_child(tcx, ek_intro, "SortBump")?.0,
+        expr_kind_sort_wrap: compat::find_child(tcx, ek_intro, "SortWrap")?.0,
+        expr_kind_default_motive: compat::find_child(tcx, ek_intro, "DefaultMotive")?.0,
+        expr_kind_below_large_matcher: compat::find_child(tcx, ek_intro, "BelowLargeMatcher")?.0,
+        expr_kind_brec_motive: compat::find_child(tcx, ek_intro, "BRecMotive")?.0,
+        expr_kind_brec_matcher: compat::find_child(tcx, ek_intro, "BRecMatcher")?.0,
+        expr_kind_below_motive_family: compat::find_child(tcx, ek_intro, "BelowMotiveFamily")?.0,
+        expr_kind_brec_step_impl: compat::find_child(tcx, ek_intro, "BRecStepImpl")?.0,
+        expr_kind_below_pair_type: compat::find_child(tcx, ek_intro, "BelowPairType")?.0,
+        expr_kind_below_pair: compat::find_child(tcx, ek_intro, "BelowPair")?.0,
+        expr_kind_below_entry: compat::find_child(tcx, ek_intro, "BelowEntry")?.0,
     })
 }
 

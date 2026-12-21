@@ -1,17 +1,17 @@
 //! Determinism violation: duplicate `Zero` arms produce conflicting
-//! `Dtt::Eval` / `ArmCheck` impls rejected by coherence (`E0119`).
+//! `HasEval` / `ArmCheck` impls rejected by coherence (`E0119`).
 //! EXPECT_ERROR: E0119
 
 du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    zfn Overlap<N: Nat::AsTrait>: Nat::AsTrait {
+    zfn Overlap<N: Nat::Value>: Nat::Value {
         use Nat::intro::*;
-        match N as Nat::AsTrait {
+        match N as Nat::Value {
             Zero => Zero,
             Zero => Succ<Zero>,
-            Succ<K: Nat::AsTrait> => K,
+            Succ<K: Nat::Value> => K,
         }
     }
 }

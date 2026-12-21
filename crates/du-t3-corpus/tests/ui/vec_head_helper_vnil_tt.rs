@@ -7,6 +7,6 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 pub fn trigger() {
-    fn force<T>() {}
-    force::<VecHeadHelper::Call<Nat::AsType, du_t3_corpus::Vec::VNil<Nat::AsType>, Unit::Tt>>();
+    fn force<T: HasEval>() {}
+    force::<VecHeadHelper<Nat::AsType, du_t3_corpus::Vec::VNil<Nat::AsType>, Unit::Tt>>();
 }

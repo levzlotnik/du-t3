@@ -10,12 +10,14 @@ use du_t3::std::*;
 use du_t3_example_registry::*;
 
 /// Definitional equality assertion helper.
-fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 /// A concrete index witness for the `TFin` point `I` below `Len`.
 pub struct FinIx<I>(core::marker::PhantomData<I>);
 
-impl<Len: TNat::AsTrait, I: TFin::AsTrait<N = Len>> ColIndex::Interface<Len> for FinIx<I> {
+impl<Len: TNat::Value, I: TFin::Value<__NF: TFin::Canonical<N: IsDefEq<Len>>>> ColIndex::Interface<Len>
+    for FinIx<I>
+{
     type Ix = I;
 }
 
@@ -44,31 +46,31 @@ pub type AllIndices = TVec::lit![
 
 #[test]
 fn type_level_column_kinds() {
-    assert_defeq::<ColKind::ByteWidth::Call<ColKind::Int>, TNat::lit!(8)>();
-    assert_defeq::<ColKind::ByteWidth::Call<ColKind::Float>, TNat::lit!(4)>();
-    assert_defeq::<ColKind::ByteWidth::Call<ColKind::Text>, TNat::lit!(16)>();
-    assert_defeq::<ColKind::ByteWidth::Call<ColKind::Flag>, TNat::lit!(1)>();
+    assert_defeq::<ColKind::ByteWidth<ColKind::Int>, TNat::lit!(8)>();
+    assert_defeq::<ColKind::ByteWidth<ColKind::Float>, TNat::lit!(4)>();
+    assert_defeq::<ColKind::ByteWidth<ColKind::Text>, TNat::lit!(16)>();
+    assert_defeq::<ColKind::ByteWidth<ColKind::Flag>, TNat::lit!(1)>();
 
-    assert_defeq::<ColKind::EqKind::Call<ColKind::Int, ColKind::Int>, TBool::True>();
-    assert_defeq::<ColKind::EqKind::Call<ColKind::Float, ColKind::Float>, TBool::True>();
-    assert_defeq::<ColKind::EqKind::Call<ColKind::Text, ColKind::Text>, TBool::True>();
-    assert_defeq::<ColKind::EqKind::Call<ColKind::Flag, ColKind::Flag>, TBool::True>();
-    assert_defeq::<ColKind::EqKind::Call<ColKind::Int, ColKind::Float>, TBool::False>();
-    assert_defeq::<ColKind::EqKind::Call<ColKind::Text, ColKind::Flag>, TBool::False>();
-    assert_defeq::<ColKind::EqKind::Call<ColKind::Flag, ColKind::Int>, TBool::False>();
+    assert_defeq::<ColKind::EqKind<ColKind::Int, ColKind::Int>, TBool::True>();
+    assert_defeq::<ColKind::EqKind<ColKind::Float, ColKind::Float>, TBool::True>();
+    assert_defeq::<ColKind::EqKind<ColKind::Text, ColKind::Text>, TBool::True>();
+    assert_defeq::<ColKind::EqKind<ColKind::Flag, ColKind::Flag>, TBool::True>();
+    assert_defeq::<ColKind::EqKind<ColKind::Int, ColKind::Float>, TBool::False>();
+    assert_defeq::<ColKind::EqKind<ColKind::Text, ColKind::Flag>, TBool::False>();
+    assert_defeq::<ColKind::EqKind<ColKind::Flag, ColKind::Int>, TBool::False>();
 }
 
 #[test]
 fn type_level_schema_measures() {
-    assert_defeq::<RowWidth::Call<FourColumnSchema>, TNat::lit!(29)>();
-    assert_defeq::<RowWidth::Call<ThreeColumnSchema>, TNat::lit!(28)>();
-    assert_defeq::<RowWidth::Call<IdOnlySchema>, TNat::lit!(8)>();
-    assert_defeq::<RowWidth::Call<TVec::VNil<ColSpec::AsType>>, TNat::Zero>();
+    assert_defeq::<RowWidth<FourColumnSchema>, TNat::lit!(29)>();
+    assert_defeq::<RowWidth<ThreeColumnSchema>, TNat::lit!(28)>();
+    assert_defeq::<RowWidth<IdOnlySchema>, TNat::lit!(8)>();
+    assert_defeq::<RowWidth<TVec::VNil<ColSpec::AsType>>, TNat::Zero>();
 
-    assert_defeq::<NullableCount::Call<FourColumnSchema>, TNat::lit!(1)>();
-    assert_defeq::<NullableCount::Call<ThreeColumnSchema>, TNat::lit!(1)>();
-    assert_defeq::<NullableCount::Call<IdOnlySchema>, TNat::Zero>();
-    assert_defeq::<NullableCount::Call<TVec::VNil<ColSpec::AsType>>, TNat::Zero>();
+    assert_defeq::<NullableCount<FourColumnSchema>, TNat::lit!(1)>();
+    assert_defeq::<NullableCount<ThreeColumnSchema>, TNat::lit!(1)>();
+    assert_defeq::<NullableCount<IdOnlySchema>, TNat::Zero>();
+    assert_defeq::<NullableCount<TVec::VNil<ColSpec::AsType>>, TNat::Zero>();
 
     assert_defeq::<SchemaLen<FourColumnSchema>, TNat::lit!(4)>();
     assert_defeq::<SchemaLen<IdOnlySchema>, TNat::lit!(1)>();
@@ -76,10 +78,10 @@ fn type_level_schema_measures() {
 
 #[test]
 fn type_level_column_projection() {
-    type IdAt0 = TVec::Index::Call<ColSpec::AsType, FourColumnSchema, TFin::lit!(0 below 4)>;
-    type ScoreAt1 = TVec::Index::Call<ColSpec::AsType, FourColumnSchema, TFin::lit!(1 below 4)>;
-    type NameAt2 = TVec::Index::Call<ColSpec::AsType, FourColumnSchema, TFin::lit!(2 below 4)>;
-    type ActiveAt3 = TVec::Index::Call<ColSpec::AsType, FourColumnSchema, TFin::lit!(3 below 4)>;
+    type IdAt0 = TVec::Index<ColSpec::AsType, FourColumnSchema, TFin::lit!(0 below 4)>;
+    type ScoreAt1 = TVec::Index<ColSpec::AsType, FourColumnSchema, TFin::lit!(1 below 4)>;
+    type NameAt2 = TVec::Index<ColSpec::AsType, FourColumnSchema, TFin::lit!(2 below 4)>;
+    type ActiveAt3 = TVec::Index<ColSpec::AsType, FourColumnSchema, TFin::lit!(3 below 4)>;
 
     assert_defeq::<IdAt0, ColSpec::Data<IdCol>>();
     assert_defeq::<ScoreAt1, ColSpec::Data<ScoreCol>>();
@@ -89,7 +91,7 @@ fn type_level_column_projection() {
 
 #[test]
 fn type_level_schema_selection() {
-    type Projected = Select::Call<TNat::lit!(4), FourColumnSchema, AllIndices>;
+    type Projected = Select<TNat::lit!(4), FourColumnSchema, AllIndices>;
     type Expected = TVec::lit![
         ColSpec::AsType;
         ColSpec::Data<IdCol>,
@@ -99,7 +101,7 @@ fn type_level_schema_selection() {
     ];
     assert_defeq::<Projected, Expected>();
 
-    type Swapped = Select::Call<
+    type Swapped = Select<
         TNat::lit!(4),
         FourColumnSchema,
         TVec::lit![ColIndex::AsType<TNat::lit!(4)>; ColIx2, ColIx0],
@@ -133,10 +135,10 @@ fn type_level_cell_types() {
 
 #[test]
 fn type_level_lens_projection() {
-    type L0 = Focus::Call<FourColumnSchema, TFin::lit!(0 below 4)>;
-    type L1 = Focus::Call<FourColumnSchema, TFin::lit!(1 below 4)>;
-    type L2 = Focus::Call<FourColumnSchema, TFin::lit!(2 below 4)>;
-    type L3 = Focus::Call<FourColumnSchema, TFin::lit!(3 below 4)>;
+    type L0 = Focus<FourColumnSchema, TFin::lit!(0 below 4)>;
+    type L1 = Focus<FourColumnSchema, TFin::lit!(1 below 4)>;
+    type L2 = Focus<FourColumnSchema, TFin::lit!(2 below 4)>;
+    type L3 = Focus<FourColumnSchema, TFin::lit!(3 below 4)>;
 
     assert_defeq::<ColLens::Spec<FourColumnSchema, L0>, ColSpec::Data<IdCol>>();
     assert_defeq::<ColLens::Spec<FourColumnSchema, L1>, ColSpec::Data<ScoreCol>>();
@@ -267,14 +269,14 @@ fn runtime_custom_column() {
     struct Score64Col;
 
     impl ColSpec::Interface for Score64Col {
-        type Repr = ColKind::Repr::Call<ColKind::Int, TBool::True>;
+        type Repr = ColKind::Repr<ColKind::Int, TBool::True>;
         const NAME: &'static str = "score64";
     }
 
     type CustomSchema = TVec::lit![ColSpec::AsType; ColSpec::Data<Score64Col>];
 
-    assert_defeq::<RowWidth::Call<CustomSchema>, TNat::lit!(8)>();
-    assert_defeq::<NullableCount::Call<CustomSchema>, TNat::lit!(1)>();
+    assert_defeq::<RowWidth<CustomSchema>, TNat::lit!(8)>();
+    assert_defeq::<NullableCount<CustomSchema>, TNat::lit!(1)>();
 
     let mut table = TableRegistry::<CustomSchema>::new();
     table.insert_row(row![Some(11_i64)]);

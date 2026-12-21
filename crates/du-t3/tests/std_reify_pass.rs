@@ -17,9 +17,9 @@ fn nat_reification() {
     assert_eq!(FOUR, 4);
     assert_eq!(TNat::to_usize::<TNat::Zero>(), 0);
     assert_eq!(TNat::to_usize::<TNat::lit!(7)>(), 7);
-    assert_eq!(TNat::to_usize::<TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>>(), 5);
-    assert_eq!(TNat::to_usize::<TNat::Mul::Call<TNat::lit!(3), TNat::lit!(4)>>(), 12);
-    assert_eq!(TNat::to_usize::<TNat::Sub::Call<TNat::lit!(9), TNat::lit!(4)>>(), 5);
+    assert_eq!(TNat::to_usize::<TNat::Add<TNat::lit!(2), TNat::lit!(3)>>(), 5);
+    assert_eq!(TNat::to_usize::<TNat::Mul<TNat::lit!(3), TNat::lit!(4)>>(), 12);
+    assert_eq!(TNat::to_usize::<TNat::Sub<TNat::lit!(9), TNat::lit!(4)>>(), 5);
 
     const TWO: usize = TNat::to_usize::<TNat::lit!(2)>();
     assert_eq!(TWO + 2, 4);
@@ -29,8 +29,8 @@ fn nat_reification() {
 fn bool_reification() {
     assert!(TBool::to_bool::<TBool::True>());
     assert!(!TBool::to_bool::<TBool::False>());
-    assert!(!TBool::to_bool::<TBool::Not::Call<TBool::True>>());
-    assert!(TBool::to_bool::<TBool::And::Call<TBool::True, TBool::True>>());
+    assert!(!TBool::to_bool::<TBool::Not<TBool::True>>());
+    assert!(TBool::to_bool::<TBool::And<TBool::True, TBool::True>>());
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn ordering_reification() {
         core::cmp::Ordering::Greater
     );
     assert_eq!(
-        TOrdering::to_ordering::<TNat::Cmp::Call<TNat::lit!(1), TNat::lit!(3)>>(),
+        TOrdering::to_ordering::<TNat::Cmp<TNat::lit!(1), TNat::lit!(3)>>(),
         core::cmp::Ordering::Less
     );
 }
@@ -69,10 +69,10 @@ fn fin_reification() {
 #[test]
 fn vector_length_reification() {
     type V = du_t3::std::TVec::lit![TNat::AsType; TNat::lit!(9), TNat::lit!(8), TNat::lit!(7)];
-    type VN = <V as du_t3::std::TVec::HasElim<TNat::AsType>>::N;
+    type VN = <V as du_t3::std::TVec::Intro<TNat::AsType>>::N;
     assert_eq!(TNat::to_usize::<VN>(), 3);
 
     type Empty = du_t3::std::TVec::VNil<TNat::AsType>;
-    type EmptyN = <Empty as du_t3::std::TVec::HasElim<TNat::AsType>>::N;
+    type EmptyN = <Empty as du_t3::std::TVec::Intro<TNat::AsType>>::N;
     assert_eq!(TNat::to_usize::<EmptyN>(), 0);
 }

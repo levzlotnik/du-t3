@@ -7,10 +7,10 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    zfn RawDupHole<N: TNat::AsTrait>: TNat::AsTrait {
+    zfn RawDupHole<N: TNat::Value>: TNat::Value {
         match N {
             TNat::Zero => ?x,
-            TNat::Succ<K: TNat::AsTrait> => ?r#x,
+            TNat::Succ<K: TNat::Value> => ?r#x,
         }
     }
 }

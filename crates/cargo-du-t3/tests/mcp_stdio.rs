@@ -46,12 +46,12 @@ du_t3::program! {
     /// A small local inductive domain.
     zenum Shape {
         Dot,
-        Line<N: TNat::AsTrait>,
+        Line<N: TNat::Value>,
     }
 
     /// A stateful local record with a type-level tag, a const, and methods.
     zstruct Config {
-        type Tag: TBool::AsTrait;
+        type Tag: TBool::Value;
         const LIMIT: usize;
         fn label() -> &'static str;
         fn bump(&mut self, by: usize) -> usize {
@@ -60,30 +60,30 @@ du_t3::program! {
     }
 
     /// A first-class unary signature.
-    decl zfn Step<N: TNat::AsTrait>: TNat::AsTrait;
+    decl zfn Step {} <N: TNat::Value> -> TNat::Value;
 
     /// Doubling on Peano numerals.
-    zfn Double<N: TNat::AsTrait>: TNat::AsTrait {
+    zfn Double<N: TNat::Value>: TNat::Value {
         use TNat::intro::*;
         match N {
             TNat::Zero => TNat::Zero,
-            TNat::Succ<K: TNat::AsTrait> => TNat::Succ<TNat::Succ<Double::Call<K>>>,
+            TNat::Succ<K: TNat::Value> => TNat::Succ<TNat::Succ<Double<K>>>,
         }
     }
 
     /// An implementation of the `Step` signature via ad-hoc attachment.
-    zfn StepImpl<N: TNat::AsTrait>: TNat::AsTrait {
+    zfn StepImpl<N: TNat::Value>: TNat::Value {
         TNat::Succ<N>
     }
-    impl<N: TNat::AsTrait> StepImpl<N> as Step(N);
+    impl zfn Step {} <N> for StepAdapter = StepImpl<N>;
 
     /// The length of a `du_t3::std::TVec`, matching an indexed upstream domain.
-    zfn VLen<T: Type, V: TVec::AsTrait<T>>: TNat::AsTrait {
+    zfn VLen<T: Type, V: TVec::Value<T>>: TNat::Value {
         use du_t3::std::TVec::intro::*;
-        match V as TVec::AsTrait<T, N: TNat::AsTrait = V::N> {
+        match V as TVec::Value<T, N: TNat::Value = V::N> {
             VNil<T> => TNat::Zero,
-            VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T>> =>
-                TNat::Succ<VLen::Call<T, Tail>>,
+            VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> =>
+                TNat::Succ<VLen<T, Tail>>,
         }
     }
 }
@@ -250,7 +250,7 @@ async fn mcp_stdio_child_process_e2e() {
         &client,
         "eval",
         json!({
-            "expr": "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>",
+            "expr": "TNat::Add<TNat::lit!(2), TNat::lit!(3)>",
             "imports": ["use du_t3::std::TNat;"],
         }),
     )

@@ -7,7 +7,7 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    zfn TopLetMissingTail<N: Nat::AsTrait>: Nat::AsTrait {
-        let X: Nat::AsTrait = N;
+    zfn TopLetMissingTail<N: Nat::Value>: Nat::Value {
+        let X: Nat::Value = N;
     }
 }

@@ -5,11 +5,11 @@
 use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 
+use crate::analyze::bounds::{parse_value_bound, render_value_path};
 use crate::analyze::rewrite::{rewrite_self, subst_idents};
-use crate::analyze::scrut::split_scrut_type;
 use crate::analyze::telescope::is_type_bound;
 use crate::syntax::{Arg, Ctor, Zenum};
-use crate::tokens::{app, is_lifetime, path_ts, single_ident};
+use crate::tokens::{is_lifetime, single_ident};
 
 /// Emit-facing view of a `zenum` constructor.
 pub struct CtorView {
@@ -18,7 +18,7 @@ pub struct CtorView {
     pub generics: Vec<(Ident, TokenStream)>,
     /// Uniform domain-parameter coordinate names, in order.
     pub coords: Vec<Ident>,
-    /// Coordinate expressions written in the result type (`HasElim` param args).
+    /// Coordinate expressions written in the result type (`Intro`/`Elim` param args).
     pub ret_coords: Vec<TokenStream>,
     /// Index expressions in `z.indices` declaration order (`(idx_name, expr)`).
     pub ret_indices: Vec<(Ident, TokenStream)>,
@@ -29,7 +29,7 @@ pub struct CtorView {
 }
 
 /// Strip fresh index-binder ATBs (`Idx = FreshIdent`) from a constructor field
-/// bound `Dom::AsTrait<Params..., Idx = Val, ...>`, recording
+/// bound `Dom::Value<Params..., Idx = Val, ...>`, recording
 /// `FreshIdent ↦ field::Idx` in `binder_map`.
 fn desugar_field_binders(
     field_name: &Ident,
@@ -37,20 +37,15 @@ fn desugar_field_binders(
     declared_names: &[String],
     binder_map: &mut Vec<(String, TokenStream)>,
 ) -> TokenStream {
-    let Some(st) = split_scrut_type(bound) else {
+    let Some(vp) = parse_value_bound(bound) else {
         return subst_idents(bound, binder_map);
     };
-    if st.atbs.is_empty() {
+    if vp.indices.is_empty() {
         return subst_idents(bound, binder_map);
     }
-    let dom = path_ts(&st.dom);
-    let mut kept_args: Vec<TokenStream> = st
-        .params
-        .iter()
-        .map(|p| subst_idents(p, binder_map))
-        .collect();
-    for a in &st.atbs {
-        let is_fresh_binder = a.bound.is_none()
+    let mut kept_indices = Vec::new();
+    for a in &vp.indices {
+        let is_fresh_binder = a.explicit_bound.is_none()
             && single_ident(&a.value).is_some_and(|id| {
                 let s = id.to_string();
                 !declared_names.contains(&s) && !binder_map.iter().any(|(k, _)| *k == s)
@@ -60,12 +55,19 @@ fn desugar_field_binders(
             let idx_name = &a.name;
             binder_map.push((fresh.to_string(), quote! { #field_name::#idx_name }));
         } else {
-            let idx_name = &a.name;
-            let val = subst_idents(&a.value, binder_map);
-            kept_args.push(quote! { #idx_name = #val });
+            let mut kept = a.clone();
+            kept.value = subst_idents(&a.value, binder_map);
+            kept_indices.push(kept);
         }
     }
-    app(quote! { #dom::AsTrait }, &kept_args)
+    let mut out_vp = vp;
+    out_vp.positional = out_vp
+        .positional
+        .iter()
+        .map(|p| subst_idents(p, binder_map))
+        .collect();
+    out_vp.indices = kept_indices;
+    render_value_path(&out_vp, out_vp.last.as_str(), None)
 }
 
 /// Build the emit-facing view of a `zenum` constructor.
@@ -85,19 +87,19 @@ pub fn ctor_view(z: &Zenum, c: &Ctor) -> Option<CtorView> {
 
     let ret_parsed = match &c.ret {
         Some(ret) => {
-            let st = split_scrut_type(ret)?;
-            if st.dom.len() != 1 || st.dom[0] != dom {
+            let vp = parse_value_bound(ret)?;
+            if vp.dom_segs.len() != 1 || vp.dom_segs[0] != dom {
                 return None;
             }
-            Some(st)
+            Some(vp)
         }
         None => None,
     };
 
     let ret_param_idents: Vec<String> = ret_parsed
         .as_ref()
-        .map(|st| {
-            st.params
+        .map(|vp| {
+            vp.positional
                 .iter()
                 .filter_map(|p| single_ident(p).map(|id| id.to_string()))
                 .collect()
@@ -155,9 +157,9 @@ pub fn ctor_view(z: &Zenum, c: &Ctor) -> Option<CtorView> {
     let mut ret_indices: Vec<(Ident, TokenStream)> = Vec::new();
 
     match ret_parsed {
-        Some(st) => {
+        Some(vp) => {
             let (ret_lifetimes, ret_params): (Vec<TokenStream>, Vec<TokenStream>) =
-                st.params.iter().cloned().partition(|p| is_lifetime(p));
+                vp.positional.iter().cloned().partition(|p| is_lifetime(p));
             if ret_params.len() != z.params.len() {
                 return None;
             }
@@ -169,18 +171,14 @@ pub fn ctor_view(z: &Zenum, c: &Ctor) -> Option<CtorView> {
                     .map(|p| subst_idents(p, &binder_map))
                     .collect()
             };
-            coords_out.extend(
-                ret_params
-                    .iter()
-                    .map(|p| subst_idents(p, &binder_map)),
-            );
+            coords_out.extend(ret_params.iter().map(|p| subst_idents(p, &binder_map)));
             ret_coords = coords_out;
             for (arg, param) in ret_params.iter().zip(z.params.iter()) {
                 let k = single_ident(arg)?.to_string();
                 sigma.push((k, param.name.clone()));
             }
             for idx_param in &z.indices {
-                let matching = st.atbs.iter().find(|a| a.name == idx_param.name)?;
+                let matching = vp.indices.iter().find(|a| a.name == idx_param.name)?;
                 let val = subst_idents(&matching.value, &binder_map);
                 ret_indices.push((idx_param.name.clone(), val));
             }

@@ -1,10 +1,10 @@
 error: [dtt] definitional equality failed: expected `du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Zero, du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Zero>, du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Zero>>, du_t3_corpus::List::Nil<du_t3_corpus::Nat::AsType>>>>`, found `du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Zero, du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Zero>>, du_t3_corpus::List::Cons<du_t3_corpus::Nat::AsType, du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Succ<du_t3_corpus::Nat::Zero>>>>, du_t3_corpus::List::Nil<du_t3_corpus::Nat::AsType>>>>`
   --> <WORKSPACE>/crates/du-t3-corpus/tests/ui/nonvacuity_wrong_assert_eq.rs:21:5
    |
-21 |     assert_defeq::<MapNat::Call<NatOp::Lambda<Double::AsTerm>, List012>, List012>();
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+21 |     assert_defeq::<DoubleAll<List012>, List012>();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = note: the normalized LHS and RHS under `Eval::__DttEvalOut` are not equal
+   = note: the normalized LHS and RHS under `HasEval::__NF` are not equal
 
 error: aborting due to 1 previous error
 

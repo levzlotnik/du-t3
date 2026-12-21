@@ -8,7 +8,7 @@
 //!   [`Program::holes`] (zero `String`s).
 //! - [`context`] translates `<zfn>::holes::<name>::Hole<Caps...>` generics and
 //!   predicates into typed [`HoleBinding`] entries (comparing `ty::Region`
-//!   directly, filtering internal `IH_*` captures).
+//!   directly, filtering internal `IH_*` and `below` captures).
 //! - [`infer`] uses `HoleExpr::enclosing` (`IsHoleEnclosingKind`) in O(1) to
 //!   locate the hole's exact enclosing carrier, walks super-expressions and
 //!   impl `where`-clauses, and back-chains unique concrete impls into
@@ -43,7 +43,7 @@ use crate::program::{
 pub enum HoleSite<'tcx> {
     /// Direct body of `owner_fn`: `impl _ReturnCheck { type _Ret = E; }`.
     ZfnBody {
-        /// The `_ReturnCheck` (or `Eval`) impl `LocalDefId`.
+        /// The `_ReturnCheck` (or `HasEval`) impl `LocalDefId`.
         impl_def_id: LocalDefId,
         /// The enclosing body expression containing the hole.
         enclosing_expr: Ty<'tcx>,
@@ -54,34 +54,34 @@ pub enum HoleSite<'tcx> {
         match_id: MatchId,
         /// Index of the arm in `MatchDef::arms`.
         arm_index: usize,
-        /// The `ArmCheck` (or `Eval`) impl `LocalDefId`.
+        /// The `ArmCheck` (or `HasEval`) impl `LocalDefId`.
         impl_def_id: LocalDefId,
         /// The enclosing arm RHS expression containing the hole.
         enclosing_expr: Ty<'tcx>,
     },
-    /// Match scrutinee expression: `match E as Dom::AsTrait { ... }`.
+    /// Match scrutinee expression: `match E as Dom::Value { ... }`.
     MatchScrutinee {
         /// The `_match_k` module whose scrutinee contains the hole.
         match_id: MatchId,
         /// The enclosing scrutinee expression containing the hole.
         enclosing_expr: Ty<'tcx>,
     },
-    /// Compute-block `let` RHS: `impl ComputeBlock { type LetName = E; }`.
+    /// Compute-block `let` RHS: `impl _Let_d / Block__CanCall { type LetName = E; }`.
     LetRhs {
         /// Enclosing `_block_k` module ID.
         block_id: BlockId,
         /// Name of the `let` binding.
         let_name: Symbol,
-        /// The `ComputeBlock` impl `LocalDefId`.
+        /// The `_Let_d` or `Block__CanCall` impl `LocalDefId`.
         impl_def_id: LocalDefId,
         /// The enclosing `let` RHS expression containing the hole.
         enclosing_expr: Ty<'tcx>,
     },
-    /// Compute-block tail expression: `impl ComputeBlock { type __Return = E; }`.
+    /// Compute-block tail expression: `impl Block__CanCall { type __Dtt_Block_Out = E; }`.
     BlockTail {
         /// Enclosing `_block_k` module ID.
         block_id: BlockId,
-        /// The `ComputeBlock` impl `LocalDefId`.
+        /// The `Block__CanCall` impl `LocalDefId`.
         impl_def_id: LocalDefId,
         /// The enclosing tail expression containing the hole.
         enclosing_expr: Ty<'tcx>,
@@ -150,10 +150,10 @@ pub enum DirectObligation<'tcx> {
     Trait {
         /// Full instantiated `TraitRef<'tcx>` (with `self_ty == Target`).
         trait_ref: ty::TraitRef<'tcx>,
-        /// Typed [`DomainId`] when `trait_ref.def_id` is a `Dom::AsTrait`.
+        /// Typed [`DomainId`] when `trait_ref.def_id` is a `Dom::{Value, Canonical, Term}`.
         domain: Option<DomainId>,
-        /// Attached ATB / associated-type equalities (`<Target as Trait>::Idx = Val`).
-        assoc_eqs: Vec<(DefId, Symbol, Ty<'tcx>)>,
+        /// Attached ATB / associated-type constraints `(assoc_did, name, val_ty, is_def_eq)`.
+        assoc_eqs: Vec<(DefId, Symbol, Ty<'tcx>, bool)>,
     },
     /// `Target: 'r`.
     Outlives(ty::Region<'tcx>),
@@ -162,12 +162,12 @@ pub enum DirectObligation<'tcx> {
 /// One residual indirect obligation on a super-expression containing the hole.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IndirectObligation<'tcx> {
-    /// `(): Callee::CanCall<..., Hole, ...>` (standalone `zfn` or `decl zfn` call).
-    CanCall {
-        /// The `CanCall` trait `DefId`.
-        callee_trait: DefId,
-        /// Full instantiated `TraitRef<'tcx>` (`(): Callee::CanCall<...>`).
-        trait_ref: ty::TraitRef<'tcx>,
+    /// Enclosing `zfn` application `Callee<..., ?hole, ...>: NormalForm`.
+    Call {
+        /// Target standalone `zfn` ID.
+        callee: ZfnId,
+        /// Full instantiated `Callee<...>` application type.
+        call_ty: Ty<'tcx>,
     },
     /// `Lhs: IsDefEq<Rhs>` mentioning the hole.
     DefEq {
@@ -200,7 +200,7 @@ pub struct HoleSuggestions<'tcx> {
     pub zstructs: Vec<ZstructId>,
     /// Compatible attached `zfn`s when `goal.direct` asks for a `decl zfn` Pi domain.
     pub attachments: Vec<AttachmentId>,
-    /// Callable `zfn`s in `Program<'tcx>` whose return bound matches `goal.direct`.
+    /// Callable `zfn`s in `Program<'tcx>` whose return type matches `goal.direct`.
     pub functions: Vec<ZfnId>,
 }
 
@@ -243,10 +243,18 @@ pub(crate) fn analyze_program_holes<'tcx>(tcx: TyCtxt<'tcx>, prog: &mut Program<
         let Some(hole) = prog.holes.get(&hid) else {
             continue;
         };
-        let context = context::extract_context(tcx, prog, hole.hole_struct);
-        let (site, goal) = infer::infer_hole_goal(tcx, prog, hole);
-        let suggestions =
-            suggest::compute_suggestions(tcx, prog, hole.hole_struct, &context, &goal);
+        let resolved = site::resolve_site(tcx, prog, hole);
+        let (context, context_preds) = context::extract_context(tcx, prog, hole, resolved.as_ref());
+        let (site, goal) = infer::infer_hole_goal(tcx, prog, hole, resolved);
+        let suggestions = suggest::compute_suggestions(
+            tcx,
+            prog,
+            hole.hole_struct,
+            site.as_ref(),
+            &context,
+            &context_preds,
+            &goal,
+        );
         results.push((hid, site, context, goal, suggestions));
     }
     for (hid, site, context, goal, suggestions) in results {

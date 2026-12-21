@@ -1,4 +1,4 @@
-//! Pure, zero-`&mut` decoders (`ExprDecode`, `ExprView`) for all 17
+//! Pure, zero-`&mut` decoders (`ExprDecode`, `ExprView`) for all 31
 //! `du_t3_core::Dtt::ExprKind` constructors.
 
 use std::collections::HashMap;
@@ -11,11 +11,14 @@ use rustc_span::Symbol;
 use crate::compat;
 
 use super::expr_kind::{
-    BlockExpr, ExprKind, HoleExpr, InternalTypeExpr, MatchArmExpr, MatcherExpr, MotiveExpr,
-    PiAdapterExpr, PiAppExpr, PiLambdaExpr, PiTypeExpr, StructCarrierExpr, ZenumCtorExpr,
-    ZenumTypeExpr, ZfnAppExpr, ZfnTermExpr, ZstructDataExpr, ZstructTypeExpr,
+    BRecMatcherExpr, BRecMotiveExpr, BRecStepImplExpr, BelowEntryExpr, BelowLargeMatcherExpr,
+    BelowMotiveFamilyExpr, BelowPairExpr, BelowPairTypeExpr, BlockExpr, DefaultMotiveExpr,
+    ExprKind, HoleExpr, InternalTypeExpr, MatchArmExpr, MatchExpr, MatcherExpr, MotiveExpr,
+    PiAdapterExpr, PiAppExpr, PiLambdaExpr, PiMotiveLamExpr, PiMotiveStepExpr, PiTypeExpr,
+    SortBumpExpr, SortWrapExpr, StructCarrierExpr, ZenumCtorExpr, ZenumTypeExpr, ZfnAppExpr,
+    ZfnTermExpr, ZstructDataExpr, ZstructTypeExpr,
 };
-use super::ids::{DeclZfnId, ZenumId, ZfnId, ZfnTarget, ZstructId};
+use super::ids::{DeclZfnId, DomainId, ZenumId, ZfnId, ZfnTarget, ZstructId};
 use super::types::KernelDefs;
 
 /// Raw `impl Dtt::Expr` entry indexed by `self_adt.did()` for Phase 1 decoding.
@@ -44,7 +47,7 @@ fn hole_name_of(tcx: TyCtxt<'_>, hole_def_id: DefId) -> Symbol {
     tcx.item_name(tcx.parent(hole_def_id))
 }
 
-/// Uniform decoder for one of the 17 `Dtt::ExprKind` constructors (pure `&` inputs).
+/// Uniform decoder for one of the 31 `Dtt::ExprKind` constructors (pure `&` inputs).
 pub(super) trait ExprDecode<'tcx>: Sized {
     /// The `Dtt::ExprKind::*` constructor `DefId` in [`KernelDefs`].
     fn kind_tag(kernel: &KernelDefs) -> DefId;
@@ -96,8 +99,22 @@ impl_expr_views!(
     (MatchArmExpr, MatchArm),
     (StructCarrierExpr, StructCarrier),
     (BlockExpr, Block),
+    (MatchExpr, Match),
+    (PiMotiveStepExpr, PiMotiveStep),
+    (PiMotiveLamExpr, PiMotiveLam),
     (InternalTypeExpr, InternalType),
     (HoleExpr, Hole),
+    (SortBumpExpr, SortBump),
+    (SortWrapExpr, SortWrap),
+    (DefaultMotiveExpr, DefaultMotive),
+    (BelowLargeMatcherExpr, BelowLargeMatcher),
+    (BRecMotiveExpr, BRecMotive),
+    (BRecMatcherExpr, BRecMatcher),
+    (BelowMotiveFamilyExpr, BelowMotiveFamily),
+    (BRecStepImplExpr, BRecStepImpl),
+    (BelowPairTypeExpr, BelowPairType),
+    (BelowPairExpr, BelowPair),
+    (BelowEntryExpr, BelowEntry),
 );
 
 impl<'tcx> ExprDecode<'tcx> for ZenumTypeExpr<'tcx> {
@@ -334,8 +351,8 @@ impl<'tcx> ExprDecode<'tcx> for MatcherExpr<'tcx> {
     ) -> Option<Self> {
         let &[dom_ty, motive_ty] = kind_args else { return None; };
         let dom = classify_child(dom_ty)?.into_domain()?;
-        let motive = classify_child(motive_ty)?.into_motive()?;
-        if dom.domain_id() != motive.dom.domain_id() || dom.def_id() != motive.dom.def_id() {
+        let motive = classify_child(motive_ty)?.into_motive_like()?;
+        if dom.domain_id() != motive.domain_id() || dom.def_id() != motive.dom_def_id() {
             return None;
         }
         Some(Self {
@@ -359,11 +376,11 @@ impl<'tcx> ExprDecode<'tcx> for MatchArmExpr<'tcx> {
     ) -> Option<Self> {
         let &[dom_ty, motive_ty, matcher_ty] = kind_args else { return None; };
         let dom = classify_child(dom_ty)?.into_domain()?;
-        let motive = classify_child(motive_ty)?.into_motive()?;
-        let matcher = classify_child(matcher_ty)?.into_matcher()?;
-        if dom.domain_id() != motive.dom.domain_id()
-            || dom.domain_id() != matcher.motive.dom.domain_id()
-            || motive.def_id != matcher.motive.def_id
+        let motive = classify_child(motive_ty)?.into_motive_like()?;
+        let matcher = classify_child(matcher_ty)?.into_matcher_like()?;
+        if dom.domain_id() != motive.domain_id()
+            || dom.domain_id() != matcher.domain_id()
+            || motive.def_id() != matcher.motive_def_id()
         {
             return None;
         }
@@ -415,6 +432,76 @@ impl<'tcx> ExprDecode<'tcx> for BlockExpr<'tcx> {
     }
 }
 
+impl<'tcx> ExprDecode<'tcx> for MatchExpr<'tcx> {
+    fn kind_tag(kernel: &KernelDefs) -> DefId {
+        kernel.expr_kind_match
+    }
+    fn decode(
+        _tcx: TyCtxt<'tcx>,
+        def_id: DefId,
+        self_ty: Ty<'tcx>,
+        kind_args: &[Ty<'tcx>],
+        classify_child: &impl Fn(Ty<'tcx>) -> Option<ExprKind<'tcx>>,
+    ) -> Option<Self> {
+        let &[owner_ty] = kind_args else { return None; };
+        Some(Self {
+            ty: self_ty,
+            def_id,
+            owner: classify_child(owner_ty)?.into_zfn_term()?,
+        })
+    }
+}
+
+impl<'tcx> ExprDecode<'tcx> for PiMotiveStepExpr<'tcx> {
+    fn kind_tag(kernel: &KernelDefs) -> DefId {
+        kernel.expr_kind_pi_motive_step
+    }
+    fn decode(
+        _tcx: TyCtxt<'tcx>,
+        def_id: DefId,
+        self_ty: Ty<'tcx>,
+        kind_args: &[Ty<'tcx>],
+        classify_child: &impl Fn(Ty<'tcx>) -> Option<ExprKind<'tcx>>,
+    ) -> Option<Self> {
+        let &[dom_ty, motive_ty, matcher_ty] = kind_args else { return None; };
+        let dom = classify_child(dom_ty)?.into_domain()?;
+        let motive = classify_child(motive_ty)?.into_motive_like()?;
+        let matcher = classify_child(matcher_ty)?.into_matcher_like()?;
+        if dom.domain_id() != motive.domain_id()
+            || dom.domain_id() != matcher.domain_id()
+            || motive.def_id() != matcher.motive_def_id()
+        {
+            return None;
+        }
+        Some(Self {
+            ty: self_ty,
+            def_id,
+            matcher,
+        })
+    }
+}
+
+impl<'tcx> ExprDecode<'tcx> for PiMotiveLamExpr<'tcx> {
+    fn kind_tag(kernel: &KernelDefs) -> DefId {
+        kernel.expr_kind_pi_motive_lam
+    }
+    fn decode(
+        _tcx: TyCtxt<'tcx>,
+        def_id: DefId,
+        self_ty: Ty<'tcx>,
+        kind_args: &[Ty<'tcx>],
+        classify_child: &impl Fn(Ty<'tcx>) -> Option<ExprKind<'tcx>>,
+    ) -> Option<Self> {
+        let &[sig_ty, fn_ty] = kind_args else { return None; };
+        Some(Self {
+            ty: self_ty,
+            def_id,
+            sig: classify_child(sig_ty)?.into_pi()?,
+            owner: classify_child(fn_ty)?.into_zfn_term()?,
+        })
+    }
+}
+
 impl<'tcx> ExprDecode<'tcx> for InternalTypeExpr<'tcx> {
     fn kind_tag(kernel: &KernelDefs) -> DefId {
         kernel.expr_kind_internal_type
@@ -455,6 +542,120 @@ impl<'tcx> ExprDecode<'tcx> for HoleExpr<'tcx> {
         })
     }
 }
+
+macro_rules! impl_domain_unary_decode {
+    ($ty:ident, $tag:ident) => {
+        impl<'tcx> ExprDecode<'tcx> for $ty<'tcx> {
+            fn kind_tag(kernel: &KernelDefs) -> DefId {
+                kernel.$tag
+            }
+            fn decode(
+                _tcx: TyCtxt<'tcx>,
+                def_id: DefId,
+                self_ty: Ty<'tcx>,
+                kind_args: &[Ty<'tcx>],
+                classify_child: &impl Fn(Ty<'tcx>) -> Option<ExprKind<'tcx>>,
+            ) -> Option<Self> {
+                let &[dom_ty] = kind_args else { return None; };
+                Some(Self {
+                    ty: self_ty,
+                    def_id,
+                    dom: classify_child(dom_ty)?.into_domain()?,
+                })
+            }
+        }
+    };
+}
+
+macro_rules! impl_zenum_unary_decode {
+    ($ty:ident, $tag:ident) => {
+        impl<'tcx> ExprDecode<'tcx> for $ty<'tcx> {
+            fn kind_tag(kernel: &KernelDefs) -> DefId {
+                kernel.$tag
+            }
+            fn decode(
+                _tcx: TyCtxt<'tcx>,
+                def_id: DefId,
+                self_ty: Ty<'tcx>,
+                kind_args: &[Ty<'tcx>],
+                classify_child: &impl Fn(Ty<'tcx>) -> Option<ExprKind<'tcx>>,
+            ) -> Option<Self> {
+                let &[dom_ty] = kind_args else { return None; };
+                Some(Self {
+                    ty: self_ty,
+                    def_id,
+                    dom: classify_child(dom_ty)?.into_zenum()?,
+                })
+            }
+        }
+    };
+}
+
+macro_rules! impl_below_motive_binary_decode {
+    ($ty:ident, $tag:ident) => {
+        impl<'tcx> ExprDecode<'tcx> for $ty<'tcx> {
+            fn kind_tag(kernel: &KernelDefs) -> DefId {
+                kernel.$tag
+            }
+            fn decode(
+                _tcx: TyCtxt<'tcx>,
+                def_id: DefId,
+                self_ty: Ty<'tcx>,
+                kind_args: &[Ty<'tcx>],
+                classify_child: &impl Fn(Ty<'tcx>) -> Option<ExprKind<'tcx>>,
+            ) -> Option<Self> {
+                let &[dom_ty, motive_ty] = kind_args else { return None; };
+                let dom = classify_child(dom_ty)?.into_zenum()?;
+                let motive = classify_child(motive_ty)?.into_motive()?;
+                if DomainId::Zenum(dom.mod_id) != motive.dom.domain_id()
+                    || dom.def_id != motive.dom.def_id()
+                {
+                    return None;
+                }
+                Some(Self {
+                    ty: self_ty,
+                    def_id,
+                    motive,
+                })
+            }
+        }
+    };
+}
+
+macro_rules! impl_unit_decode {
+    ($ty:ident, $tag:ident) => {
+        impl<'tcx> ExprDecode<'tcx> for $ty<'tcx> {
+            fn kind_tag(kernel: &KernelDefs) -> DefId {
+                kernel.$tag
+            }
+            fn decode(
+                _tcx: TyCtxt<'tcx>,
+                def_id: DefId,
+                self_ty: Ty<'tcx>,
+                kind_args: &[Ty<'tcx>],
+                _classify_child: &impl Fn(Ty<'tcx>) -> Option<ExprKind<'tcx>>,
+            ) -> Option<Self> {
+                let &[] = kind_args else { return None; };
+                Some(Self {
+                    ty: self_ty,
+                    def_id,
+                })
+            }
+        }
+    };
+}
+
+impl_domain_unary_decode!(SortBumpExpr, expr_kind_sort_bump);
+impl_domain_unary_decode!(SortWrapExpr, expr_kind_sort_wrap);
+impl_domain_unary_decode!(DefaultMotiveExpr, expr_kind_default_motive);
+impl_zenum_unary_decode!(BelowLargeMatcherExpr, expr_kind_below_large_matcher);
+impl_zenum_unary_decode!(BRecMotiveExpr, expr_kind_brec_motive);
+impl_zenum_unary_decode!(BRecMatcherExpr, expr_kind_brec_matcher);
+impl_below_motive_binary_decode!(BelowMotiveFamilyExpr, expr_kind_below_motive_family);
+impl_below_motive_binary_decode!(BRecStepImplExpr, expr_kind_brec_step_impl);
+impl_unit_decode!(BelowPairTypeExpr, expr_kind_below_pair_type);
+impl_unit_decode!(BelowPairExpr, expr_kind_below_pair);
+impl_unit_decode!(BelowEntryExpr, expr_kind_below_entry);
 
 /// Dispatch one `(self_ty, kind_ty)` pair to the matching [`ExprDecode`]
 /// implementation (pure immutable inputs).
@@ -504,8 +705,22 @@ fn decode_tree<'tcx>(
         (MatchArmExpr, MatchArm),
         (StructCarrierExpr, StructCarrier),
         (BlockExpr, Block),
+        (MatchExpr, Match),
+        (PiMotiveStepExpr, PiMotiveStep),
+        (PiMotiveLamExpr, PiMotiveLam),
         (InternalTypeExpr, InternalType),
         (HoleExpr, Hole),
+        (SortBumpExpr, SortBump),
+        (SortWrapExpr, SortWrap),
+        (DefaultMotiveExpr, DefaultMotive),
+        (BelowLargeMatcherExpr, BelowLargeMatcher),
+        (BRecMotiveExpr, BRecMotive),
+        (BRecMatcherExpr, BRecMatcher),
+        (BelowMotiveFamilyExpr, BelowMotiveFamily),
+        (BRecStepImplExpr, BRecStepImpl),
+        (BelowPairTypeExpr, BelowPairType),
+        (BelowPairExpr, BelowPair),
+        (BelowEntryExpr, BelowEntry),
     );
     None
 }

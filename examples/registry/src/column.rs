@@ -43,11 +43,11 @@ du_t3::program! {
 }
 
 /// A homogeneous column buffer for the column spec `C`.
-pub struct ColumnBuf<C: ColSpec::AsTrait> {
+pub struct ColumnBuf<C: ColSpec::Value> {
     cells: Vec<CellOf<C>>,
 }
 
-impl<C: ColSpec::AsTrait> ColumnBuf<C> {
+impl<C: ColSpec::Value> ColumnBuf<C> {
     /// Creates an empty column buffer.
     pub fn new() -> Self {
         Self { cells: Vec::new() }
@@ -79,23 +79,23 @@ impl<C: ColSpec::AsTrait> ColumnBuf<C> {
     }
 }
 
-impl<C: ColSpec::AsTrait> Default for ColumnBuf<C> {
+impl<C: ColSpec::Value> Default for ColumnBuf<C> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<C: ColSpec::AsTrait> ColumnView::Interface for ColumnBuf<C> {
+impl<C: ColSpec::Value> ColumnView::Interface for ColumnBuf<C> {
     fn col_name(&self) -> &'static str {
-        <C as ColSpec::AsTrait>::NAME
+        <C as ColSpec::Value>::NAME
     }
 
     fn kind_tag(&self) -> &'static str {
-        <ColSpec::Repr<C> as ColRepr::AsTrait>::KIND_TAG
+        <ColSpec::Repr<C> as ColRepr::Value>::KIND_TAG
     }
 
     fn is_nullable(&self) -> bool {
-        <ColSpec::Repr<C> as ColRepr::AsTrait>::IS_NULLABLE
+        <ColSpec::Repr<C> as ColRepr::Value>::IS_NULLABLE
     }
 
     fn row_count(&self) -> usize {
@@ -104,6 +104,6 @@ impl<C: ColSpec::AsTrait> ColumnView::Interface for ColumnBuf<C> {
 
     fn format_cell(&self, row: usize) -> Option<String> {
         self.get(row)
-            .map(|cell| <ColSpec::Repr<C> as ColRepr::AsTrait>::format_value(cell))
+            .map(|cell| <ColSpec::Repr<C> as ColRepr::Value>::format_value(cell))
     }
 }

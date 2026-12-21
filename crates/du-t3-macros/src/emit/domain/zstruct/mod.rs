@@ -1,7 +1,8 @@
-//! Emission for `zstruct` record domains: uniform `{formation, intro, elim,
-//! conv}` contract, `Interface`, the stateful `Data` carrier, item-forwarding
-//! `AsTrait`, the object-safe `AsDynTrait`, and top-level type-field
-//! projections.
+//! Emission for `zstruct` record domains in the MLTT + NbE hierarchy:
+//! `formation`, `intro::{Interface, Intro, Data}`, `elim::{Motive, Matcher, Elim}`,
+//! `conv`, `Canonical`, `Term`, `Value`, `AsDynTrait`, nominal projection
+//! structs for DTT `::Value` fields, and type-alias projections for generic /
+//! non-`Value` fields.
 
 mod data;
 mod dyn_trait;
@@ -11,7 +12,10 @@ mod items;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{quote, quote_spanned};
 
-use crate::analyze::Oblig;
+use crate::analyze::{
+    BoundMode, Oblig, ValuePath, parse_value_bound, split_generic_params, subst_idents,
+    translate_bound,
+};
 use crate::convention::names as abi;
 use crate::emit::domain::formation::emit_formation_mod;
 use crate::emit::oblig::user_where_obligs;
@@ -19,40 +23,97 @@ use crate::emit::render::{
     angle, decls_with_lifetimes, impl_head, life_names, life_phantoms, module_allow, phantom_tuple,
     where_ts,
 };
-use crate::syntax::{StructItem, Zstruct};
+use crate::ir::DomainIndexTable;
+use crate::syntax::{LifetimeParam, StructItem, Zstruct};
 use crate::tokens::app;
 
 /// Emit one `zstruct` module, followed by the lowered items of the
-/// `impl Dom { ... }` blocks attached to it (`attached`). An explicit `where`
-/// clause is a well-formedness precondition on the domain's parameters, so it
-/// rides on every parameterized item of the domain (formation, `Interface`,
-/// `Data`, `elim`, `AsTrait`, the impls, and the projections) and is checked
-/// at every use site.
-pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
+/// `impl Dom { ... }` blocks attached to it (`attached`).
+pub fn emit_zstruct(
+    s: &Zstruct,
+    attached: &TokenStream,
+    table: &DomainIndexTable,
+) -> TokenStream {
     let dom = &s.name;
     let dom_str = dom.to_string();
     let lifetimes = &s.lifetimes;
-    let params = crate::syntax::Param::telescope(&s.params);
+    let params: Vec<(Ident, TokenStream)> = s
+        .params
+        .iter()
+        .map(|p| {
+            (
+                p.name.clone(),
+                translate_bound(&p.bound, BoundMode::Verbatim, Some(table)),
+            )
+        })
+        .collect();
     let decl = decls_with_lifetimes(lifetimes, &params);
     let mut names: Vec<TokenStream> = life_names(lifetimes);
     names.extend(params.iter().map(|(n, _)| quote! { #n }));
     let generics = angle(&decl);
+
     let as_type = app(quote! { AsType }, &names);
     let motive = app(quote! { Motive }, &names);
     let matcher = app(quote! { Matcher }, &names);
-    let has_elim = app(quote! { HasElim }, &names);
-    let as_trait = app(quote! { AsTrait }, &names);
+    let intro_trait = app(quote! { Intro }, &names);
+    let elim_trait = app(quote! { Elim }, &names);
+    let canonical_trait = app(quote! { Canonical }, &names);
+    let term_trait = app(quote! { Term }, &names);
+    let value_trait = app(quote! { Value }, &names);
     let iface_ref = app(quote! { Interface }, &names);
-    let user_obligs: Vec<Oblig> = match user_where_obligs(&params, &s.where_preds) {
-        Ok(obligs) => obligs,
-        Err(e) => return e.into_compile_error(),
-    };
+
+    let user_obligs: Vec<Oblig> =
+        match user_where_obligs(&s.where_preds, BoundMode::Verbatim, Some(table)) {
+            Ok(obligs) => obligs,
+            Err(e) => return e.into_compile_error(),
+        };
     let user_where = where_ts(&user_obligs);
 
     let i_ident = Ident::new("I", Span::call_site());
-    let mut data_generics: Vec<(Ident, TokenStream)> = params.clone();
-    data_generics.push((i_ident.clone(), iface_ref.clone()));
-    let data_decl = decls_with_lifetimes(lifetimes, &data_generics);
+    let mut data_unbounded_pairs: Vec<(Ident, TokenStream)> = params
+        .iter()
+        .map(|(n, _)| (n.clone(), TokenStream::new()))
+        .collect();
+    data_unbounded_pairs.push((i_ident.clone(), TokenStream::new()));
+    let data_unbounded_decl = decls_with_lifetimes(lifetimes, &data_unbounded_pairs);
+    let data_unbounded_head = impl_head(&data_unbounded_decl);
+
+    let mut data_unbounded_i_pairs = params.clone();
+    data_unbounded_i_pairs.push((i_ident.clone(), TokenStream::new()));
+    let data_unbounded_i_decl = decls_with_lifetimes(lifetimes, &data_unbounded_i_pairs);
+    let data_unbounded_i_head = impl_head(&data_unbounded_i_decl);
+
+    let mut iface_value_args: Vec<TokenStream> = names.clone();
+    for item in &s.items {
+        if let StructItem::Type {
+            name: iname,
+            generics: igen,
+            bound,
+            ..
+        } = item
+        {
+            if igen.is_empty()
+                && !bound.is_empty()
+                && (crate::analyze::has_value_conjunct(bound)
+                    || crate::analyze::has_typecheck_conjunct(bound))
+            {
+                let strong_b = translate_bound(bound, BoundMode::Verbatim, Some(table));
+                iface_value_args.push(quote! { #iname: #strong_b });
+            }
+        }
+    }
+    let iface_value_ref = app(quote! { Interface }, &iface_value_args);
+
+    let mut data_weak_iface_pairs = params.clone();
+    data_weak_iface_pairs.push((i_ident.clone(), iface_ref.clone()));
+    let data_weak_iface_decl = decls_with_lifetimes(lifetimes, &data_weak_iface_pairs);
+    let data_weak_iface_head = impl_head(&data_weak_iface_decl);
+
+    let mut data_iface_pairs = params.clone();
+    data_iface_pairs.push((i_ident.clone(), iface_value_ref));
+    let data_iface_decl = decls_with_lifetimes(lifetimes, &data_iface_pairs);
+    let data_iface_head = impl_head(&data_iface_decl);
+
     let mut data_names: Vec<TokenStream> = names.clone();
     data_names.push(quote! { #i_ident });
     let data_app = app(quote! { Data }, &data_names);
@@ -65,7 +126,6 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
         let tuple = phantom_tuple(&phantom_names);
         quote! { , ::core::marker::PhantomData<fn() -> #tuple> }
     };
-    let data_head = impl_head(&data_decl);
 
     let mut formation_phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
     formation_phantoms.extend(params.iter().map(|(n, _)| quote! { #n }));
@@ -79,6 +139,7 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
         &[],
         &formation_phantoms,
         &user_where,
+        table,
     );
 
     let config = data::DataConfig {
@@ -86,112 +147,123 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
         generics: &generics,
         decl: &decl,
         names: &names,
-        data_decl: &data_decl,
+        data_unbounded_decl: &data_unbounded_decl,
         data_app: &data_app,
         data_phantom: &data_phantom,
-        data_head: &data_head,
+        data_unbounded_head: &data_unbounded_head,
+        data_unbounded_i_head: &data_unbounded_i_head,
+        data_weak_iface_head: &data_weak_iface_head,
+        data_iface_head: &data_iface_head,
         as_type: &as_type,
-        as_trait: &as_trait,
-        has_elim: &has_elim,
-        matcher: &matcher,
+        intro_trait: &intro_trait,
+        canonical_trait: &canonical_trait,
         user_where: &user_where,
         items: &s.items,
+        table,
     };
     let intro = data::emit_intro_mod(&config);
     let elim = elim::emit_elim_mod(&elim::ElimConfig {
+        lifetimes,
+        params: &params,
         generics: &generics,
         motive: &motive,
         matcher: &matcher,
-        has_elim: &has_elim,
+        intro_trait: &intro_trait,
+        elim_trait: &elim_trait,
         iface_ref: &iface_ref,
         data_app: &data_app,
+        as_type: &as_type,
         user_where: &user_where,
     });
-
-    let as_trait_items: Vec<TokenStream> = s.items.iter().map(items::struct_item_decl).collect();
-    let as_trait_decl = quote_spanned! { dom.span() =>
-        #[doc = "The point judgement: gate, checking judgement, eliminator, normal-form evaluation, and the items together."]
-        pub trait AsTrait #generics : Dtt::AsTrait + formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::Eval #user_where {
-            #(#as_trait_items)*
-        }
-    };
-
-    let forward = data::emit_forward_impl(&config);
-    let as_dyn = dyn_trait::emit_dyn_trait(&config);
     let conv = data::emit_conv_mod(&config);
 
-    let d_ident = Ident::new("D", Span::call_site());
-    let mut proj_generics: Vec<(Ident, TokenStream)> = params.clone();
-    proj_generics.push((d_ident.clone(), as_trait.clone()));
-    let proj_decl = decls_with_lifetimes(lifetimes, &proj_generics);
-    let mut projections: Vec<TokenStream> = Vec::new();
-    for i in &s.items {
-        if let StructItem::Type {
-            name,
-            generics: gat_generics,
-            generic_args: gat_args,
-            where_clause: gat_where,
-            ..
-        } = i
+    let canon_items: Vec<TokenStream> = s
+        .items
+        .iter()
+        .map(|i| items::struct_item_decl(i, table))
+        .collect();
+    let canonical_decl = quote_spanned! { dom.span() =>
+        #[doc = "Canonical normal-form records, carrying all record items and runtime methods."]
+        pub trait Canonical #generics :
+            Dtt::Canonical + #elim_trait + HasEval<__NF = Self> + formation::Gate #user_where
         {
-            let proj_doc = format!("The {name} projection.");
-            if gat_args.is_empty() && gat_where.is_empty() {
-                projections.push(quote! {
-                    #[doc = #proj_doc]
-                    pub type #name<#proj_decl> #user_where = <#d_ident as #as_trait>::#name;
-                });
-            } else {
-                let (gat_lives, gat_others) = crate::analyze::split_generic_params(gat_generics);
-                let dom_lives: Vec<TokenStream> = lifetimes
-                    .iter()
-                    .map(|l| {
-                        let lt = &l.name;
-                        match &l.bound {
-                            None => quote! { #lt },
-                            Some(b) => quote! { #lt: #b },
-                        }
-                    })
-                    .collect();
-                let dom_tys: Vec<TokenStream> = proj_generics
-                    .iter()
-                    .map(|(n, b)| quote! { #n: #b })
-                    .collect();
-                let d_ts = quote! { #d_ident };
-                let self_map = [("Self".to_string(), d_ts)];
-                let gat_others: Vec<TokenStream> = gat_others
-                    .into_iter()
-                    .map(|p| crate::analyze::subst_idents(&p, &self_map))
-                    .collect();
-                let mut all_params: Vec<TokenStream> = Vec::new();
-                all_params.extend(dom_lives);
-                all_params.extend(gat_lives);
-                all_params.extend(dom_tys);
-                all_params.extend(gat_others);
-                let gat_arg_angle = if gat_args.is_empty() {
-                    TokenStream::new()
-                } else {
-                    quote! { <#(#gat_args),*> }
-                };
-                let gat_where_rw = crate::analyze::subst_idents(gat_where, &self_map);
-                let merged_where = if gat_where_rw.is_empty() {
-                    user_where.clone()
-                } else if user_where.is_empty() {
-                    gat_where_rw
-                } else {
-                    let gat_preds: TokenStream = gat_where_rw.into_iter().skip(1).collect();
-                    quote! { #user_where, #gat_preds }
-                };
-                projections.push(quote! {
-                    #[doc = #proj_doc]
-                    pub type #name<#(#all_params),*> #merged_where = <#d_ident as #as_trait>::#name #gat_arg_angle;
-                });
-            }
+            #(#canon_items)*
+        }
+    };
+    let forward = data::emit_forward_impl(&config);
+
+    let term_id = Ident::new("__Term", Span::call_site());
+    let term_blanket_entries: Vec<(Ident, TokenStream)> = params
+        .iter()
+        .cloned()
+        .chain(std::iter::once((
+            term_id.clone(),
+            quote! { InferType<Type: IsDefEq<#as_type>> },
+        )))
+        .collect();
+    let term_blanket_decl = decls_with_lifetimes(lifetimes, &term_blanket_entries);
+
+    let value_items: Vec<TokenStream> = s
+        .items
+        .iter()
+        .filter(|i| items::is_value_item(i))
+        .map(|i| items::struct_item_decl(i, table))
+        .collect();
+    let mut value_forward_items: Vec<TokenStream> = Vec::new();
+    for i in &s.items {
+        match items::struct_item_value_forward(i, &canonical_trait) {
+            Ok(t) => value_forward_items.push(t),
+            Err((span, msg)) => return crate::diagnostics::compile_error(span, &msg),
         }
     }
 
+    let value_blanket_entries: Vec<(Ident, TokenStream)> = params
+        .iter()
+        .cloned()
+        .chain(std::iter::once((
+            term_id.clone(),
+            quote! { #term_trait + HasEval<__NF: #canonical_trait> },
+        )))
+        .collect();
+    let value_blanket_decl = decls_with_lifetimes(lifetimes, &value_blanket_entries);
+
+    let term_value = quote_spanned! { dom.span() =>
+        #[doc = "Pure syntactic well-typed record terms (no evaluation bound on `Self`)."]
+        pub trait Term #generics : Dtt::Term + InferType<Type: IsDefEq<#as_type>> #user_where {}
+
+        #[doc = "The blanket witness of the syntactic record term judgement."]
+        impl<#term_blanket_decl> #term_trait for #term_id #user_where {}
+
+        #[doc = "Computable record terms (forwarding items through the canonical normal form)."]
+        pub trait Value #generics :
+            Dtt::Value + #term_trait + HasEval<__NF: #canonical_trait> #user_where
+        {
+            #(#value_items)*
+        }
+
+        #[doc = "The blanket witness of the computable record value judgement."]
+        impl<#value_blanket_decl> #value_trait for #term_id #user_where {
+            #(#value_forward_items)*
+        }
+    };
+
+    let as_dyn = dyn_trait::emit_dyn_trait(&config);
+
+    let projections = emit_projections(
+        s,
+        lifetimes,
+        &params,
+        &names,
+        &as_type,
+        &term_trait,
+        &value_trait,
+        &canonical_trait,
+        &user_where,
+    );
+
     let module_allow = module_allow();
     let zstruct_doc = format!(
-        "The {dom_str} domain: formation, introduction, elimination, conversion, the point judgement with items, the object-safe runtime view, and top-level projections."
+        "The {dom_str} record domain: formation, introduction, elimination, conversion, `Canonical`/`Term`/`Value`, `AsDynTrait`, and field projections."
     );
     quote! {
         #[doc = #zstruct_doc]
@@ -205,23 +277,207 @@ pub fn emit_zstruct(s: &Zstruct, attached: &TokenStream) -> TokenStream {
 
             #intro
 
-            pub use intro::{Data, Interface};
+            pub use intro::{Data, Data__CanCall, Interface, Intro};
 
             #elim
 
-            pub use elim::{HasElim, Matcher, Motive};
+            pub use elim::{Elim, Matcher, Motive};
 
-            #as_trait_decl
+            #conv
+
+            #canonical_decl
 
             #forward
 
-            #as_dyn
+            #term_value
 
-            #conv
+            #as_dyn
 
             #(#projections)*
 
             #attached
+        }
+    }
+}
+
+/// Emit field projections for every `type` item of `s`:
+/// - Non-GAT, non-`where`, non-indexed `Path::Value<...>` items get nominal
+///   unbounded projection structs (`struct Field<..., R>`) implementing `Expr`,
+///   `InferType` (weak on `R: Term`), and `NormalForm` (on `R: Value`).
+/// - All other `type` items (unbounded, `TypeCheck<T>`, Rust-trait-bounded, or
+///   GATs) get top-level projection type aliases `pub type Field<..., D: Value, ...>`.
+#[allow(clippy::too_many_arguments)]
+fn emit_projections(
+    s: &Zstruct,
+    lifetimes: &[LifetimeParam],
+    params: &[(Ident, TokenStream)],
+    names: &[TokenStream],
+    as_type: &TokenStream,
+    term_trait: &TokenStream,
+    value_trait: &TokenStream,
+    canonical_trait: &TokenStream,
+    user_where: &TokenStream,
+) -> Vec<TokenStream> {
+    let mut projections: Vec<TokenStream> = Vec::new();
+    for i in &s.items {
+        let StructItem::Type {
+            name,
+            generics: gat_generics,
+            generic_args: gat_args,
+            bound,
+            where_clause: gat_where,
+            ..
+        } = i
+        else {
+            continue;
+        };
+        if gat_args.is_empty() && gat_where.is_empty() {
+            if let Some(vp) = parse_value_bound(bound) {
+                if vp.indices.is_empty() {
+                    projections.push(emit_nominal_projection(
+                        name,
+                        &vp,
+                        lifetimes,
+                        params,
+                        names,
+                        as_type,
+                        term_trait,
+                        value_trait,
+                        canonical_trait,
+                        user_where,
+                    ));
+                    continue;
+                }
+            }
+        }
+        let d_ident = Ident::new("D", Span::call_site());
+        let mut proj_generics: Vec<(Ident, TokenStream)> = params.to_vec();
+        proj_generics.push((d_ident.clone(), value_trait.clone()));
+        let proj_doc = format!("The {name} projection.");
+        if gat_args.is_empty() && gat_where.is_empty() {
+            let proj_decl = decls_with_lifetimes(lifetimes, &proj_generics);
+            projections.push(quote! {
+                #[doc = #proj_doc]
+                pub type #name<#proj_decl> #user_where = <#d_ident as #value_trait>::#name;
+            });
+        } else {
+            let (gat_lives, gat_others) = split_generic_params(gat_generics);
+            let dom_lives: Vec<TokenStream> = lifetimes
+                .iter()
+                .map(|l| {
+                    let lt = &l.name;
+                    match &l.bound {
+                        None => quote! { #lt },
+                        Some(b) => quote! { #lt: #b },
+                    }
+                })
+                .collect();
+            let dom_tys: Vec<TokenStream> = proj_generics
+                .iter()
+                .map(|(n, b)| {
+                    if b.is_empty() {
+                        quote! { #n }
+                    } else {
+                        quote! { #n: #b }
+                    }
+                })
+                .collect();
+            let d_ts = quote! { #d_ident };
+            let self_map = [("Self".to_string(), d_ts)];
+            let gat_others: Vec<TokenStream> = gat_others
+                .into_iter()
+                .map(|p| subst_idents(&p, &self_map))
+                .collect();
+            let mut all_params: Vec<TokenStream> = Vec::new();
+            all_params.extend(dom_lives);
+            all_params.extend(gat_lives);
+            all_params.extend(dom_tys);
+            all_params.extend(gat_others);
+            let gat_arg_angle = if gat_args.is_empty() {
+                TokenStream::new()
+            } else {
+                quote! { <#(#gat_args),*> }
+            };
+            let gat_where_rw = subst_idents(gat_where, &self_map);
+            let merged_where = if gat_where_rw.is_empty() {
+                user_where.clone()
+            } else if user_where.is_empty() {
+                gat_where_rw
+            } else {
+                let gat_preds: TokenStream = gat_where_rw.into_iter().skip(1).collect();
+                quote! { #user_where, #gat_preds }
+            };
+            projections.push(quote! {
+                #[doc = #proj_doc]
+                pub type #name<#(#all_params),*> #merged_where = <#d_ident as #value_trait>::#name #gat_arg_angle;
+            });
+        }
+    }
+    projections
+}
+
+/// Emit one nominal unbounded field projection struct for a DTT `::Value` field.
+#[allow(clippy::too_many_arguments)]
+fn emit_nominal_projection(
+    field: &Ident,
+    vp: &ValuePath,
+    lifetimes: &[LifetimeParam],
+    params: &[(Ident, TokenStream)],
+    names: &[TokenStream],
+    as_type: &TokenStream,
+    term_trait: &TokenStream,
+    value_trait: &TokenStream,
+    canonical_trait: &TokenStream,
+    user_where: &TokenStream,
+) -> TokenStream {
+    let r_ident = Ident::new("R", Span::call_site());
+    let mut unb_pairs: Vec<(Ident, TokenStream)> = params
+        .iter()
+        .map(|(n, _)| (n.clone(), TokenStream::new()))
+        .collect();
+    unb_pairs.push((r_ident.clone(), TokenStream::new()));
+    let unb_decl = decls_with_lifetimes(lifetimes, &unb_pairs);
+    let unb_head = impl_head(&unb_decl);
+
+    let mut gen_names: Vec<TokenStream> = names.to_vec();
+    gen_names.push(quote! { #r_ident });
+    let mut phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
+    phantoms.extend(params.iter().map(|(n, _)| quote! { #n }));
+    phantoms.push(quote! { #r_ident });
+    let tuple = phantom_tuple(&phantoms);
+    let applied = app(quote! { #field }, &gen_names);
+
+    let mut infer_pairs = params.to_vec();
+    infer_pairs.push((r_ident.clone(), term_trait.clone()));
+    let infer_decl = decls_with_lifetimes(lifetimes, &infer_pairs);
+    let infer_head = impl_head(&infer_decl);
+
+    let mut eval_pairs = params.to_vec();
+    eval_pairs.push((r_ident.clone(), value_trait.clone()));
+    let eval_decl = decls_with_lifetimes(lifetimes, &eval_pairs);
+    let eval_head = impl_head(&eval_decl);
+
+    let field_dom = &vp.dom_path;
+    let field_as_type = app(quote! { #field_dom::AsType }, &vp.positional);
+    let proj_doc = format!("Nominal field projection `{field}`.");
+
+    quote! {
+        #[doc = #proj_doc]
+        pub struct #field<#unb_decl>(::core::marker::PhantomData<fn() -> #tuple>);
+
+        #[doc = "The nominal projection is an expression."]
+        #unb_head Dtt::Expr for #applied {
+            type __DttExprKind = Dtt::ExprKind::ZstructData<#as_type>;
+        }
+
+        #[doc = "Syntactic type inference on the nominal projection (no evaluation on `R`)."]
+        #infer_head InferType for #applied #user_where {
+            type Type = #field_as_type;
+        }
+
+        #[doc = "Unconditional deep NbE evaluation of the nominal projection."]
+        #eval_head HasEval for #applied #user_where {
+            type __NF = Eval<<Eval<#r_ident> as #canonical_trait>::#field>;
         }
     }
 }

@@ -1,12 +1,13 @@
-//! `zstruct` data-carrier emission: the `Interface` trait, the stateful
-//! `Data` carrier (a `pub I` newtype that is zero-sized when `I` is), its
-//! inherent accessors and derefs, the item-forwarding `AsTrait` impl, and the
-//! conversion-position eliminator.
+//! `zstruct` data-carrier emission: `Interface`, `Intro`, the stateful
+//! unbounded `Data` carrier (a `pub I` newtype that is zero-sized when `I` is),
+//! its inherent accessors and derefs, the item-forwarding `Canonical` impl, and
+//! the conversion-position `Elim` impl.
 
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{quote, quote_spanned};
 
 use crate::emit::domain::zstruct::items::{struct_item_forward, struct_item_iface};
+use crate::ir::DomainIndexTable;
 use crate::syntax::StructItem;
 
 /// The token inputs of the `zstruct` data-carrier items.
@@ -15,32 +16,36 @@ pub struct DataConfig<'a> {
     pub dom_span: Span,
     /// The domain's generic parameter list (`<'a, Params...>` or empty).
     pub generics: &'a TokenStream,
-    /// The domain's generic declaration list without the carrier witness
-    /// (`'a, Params...` or empty).
+    /// The domain's generic declaration list without `I` (`'a, Params...` or empty).
     pub decl: &'a TokenStream,
     /// The domain's generic application arguments (`'a, Params...`).
     pub names: &'a [TokenStream],
-    /// The `Data<...>` generic declaration (`<Lifetimes..., Params..., I: Interface<...>>`).
-    pub data_decl: &'a TokenStream,
+    /// Unbounded `Data` generic declaration (`'a, Params..., I`).
+    pub data_unbounded_decl: &'a TokenStream,
     /// `Data<Lifetimes..., Params..., I>`.
     pub data_app: &'a TokenStream,
-    /// The optional second tuple field (` , PhantomData<fn() -> ...>`), empty
-    /// when the carrier has no lifetime or domain parameters.
+    /// Optional second tuple field (`, PhantomData<fn() -> ...>`).
     pub data_phantom: &'a TokenStream,
-    /// `impl` / `impl<...>` head for the carrier declaration.
-    pub data_head: &'a TokenStream,
+    /// `impl<...>` head with completely unbounded generics.
+    pub data_unbounded_head: &'a TokenStream,
+    /// `impl<...>` head with domain param bounds and unbounded `I`.
+    pub data_unbounded_i_head: &'a TokenStream,
+    /// `impl<...>` head with domain param bounds and weak `I: Interface<...>`.
+    pub data_weak_iface_head: &'a TokenStream,
+    /// `impl<...>` head with domain param bounds and value-strengthened `I: Interface<..., Field: Value>`.
+    pub data_iface_head: &'a TokenStream,
     /// `AsType<Lifetimes..., Params...>`.
     pub as_type: &'a TokenStream,
-    /// `AsTrait<Lifetimes..., Params...>`.
-    pub as_trait: &'a TokenStream,
-    /// `HasElim<Lifetimes..., Params...>`.
-    pub has_elim: &'a TokenStream,
-    /// `Matcher<Lifetimes..., Params...>`.
-    pub matcher: &'a TokenStream,
+    /// `Intro<Lifetimes..., Params...>`.
+    pub intro_trait: &'a TokenStream,
+    /// `Canonical<Lifetimes..., Params...>`.
+    pub canonical_trait: &'a TokenStream,
     /// The explicit `where` clause (empty or `where ...`).
     pub user_where: &'a TokenStream,
     /// The record items.
     pub items: &'a [StructItem],
+    /// Same-block domain table.
+    pub table: &'a DomainIndexTable,
 }
 
 /// Emit the `intro` submodule of a `zstruct`.
@@ -48,25 +53,38 @@ pub fn emit_intro_mod(c: &DataConfig<'_>) -> TokenStream {
     let DataConfig {
         dom_span,
         generics,
-        data_decl,
+        names,
+        data_unbounded_decl,
         data_app,
         data_phantom,
-        data_head,
+        data_unbounded_head,
+        data_unbounded_i_head,
+        data_iface_head,
         as_type,
+        intro_trait,
         user_where,
         items,
+        table,
         ..
     } = c;
-    let iface_decl_items: Vec<TokenStream> = items.iter().map(struct_item_iface).collect();
+    let mut cc_args: Vec<TokenStream> = names.to_vec();
+    cc_args.push(quote! { I });
+    let data_cc_app = crate::tokens::app(quote! { Data__CanCall }, &cc_args);
+    let iface_decl_items: Vec<TokenStream> =
+        items.iter().map(|i| struct_item_iface(i, table)).collect();
     let new_value = if data_phantom.is_empty() {
         quote! { Self(inner) }
     } else {
         quote! { Self(inner, ::core::marker::PhantomData) }
     };
+    let data_cc_generics = {
+        let inner: TokenStream = (*data_iface_head).clone().into_iter().skip(1).collect();
+        inner
+    };
     quote_spanned! { *dom_span =>
-        #[doc = "The introduction position: the record interface and the data carrier."]
+        #[doc = "The introduction position: the record interface, `Intro`, and the data carrier."]
         pub mod intro {
-            use super::formation::{seal, Gate};
+            use super::formation::seal;
             use super::*;
 
             #[doc = "The record interface: the items, as a trait. A method with a default body may be inherited by an impl."]
@@ -74,33 +92,41 @@ pub fn emit_intro_mod(c: &DataConfig<'_>) -> TokenStream {
                 #(#iface_decl_items)*
             }
 
+            #[doc = "The introduction judgement for records."]
+            pub trait Intro #generics : Dtt::Intro + InferType<Type = #as_type> #user_where {}
+
             #[doc = "The stateful data carrier of a record substitution: the stored runtime value and a phantom seal over the domain parameters. It is zero-sized whenever the stored value is."]
             #[repr(transparent)]
-            pub struct Data<#data_decl>(pub I #data_phantom) #user_where;
+            pub struct Data<#data_unbounded_decl>(pub I #data_phantom);
 
-            #[doc = "The carrier is sealed."]
-            #data_head seal::Sealed for #data_app #user_where {}
+            #[doc = "Uniform no-op call judgement for `Data` (data carriers evaluate unconditionally)."]
+            pub trait Data__CanCall #data_cc_generics : Dtt::CanCompute #user_where {}
 
-            #[doc = "The carrier passes the gate."]
-            #data_head Gate for #data_app #user_where {}
+            #data_iface_head #data_cc_app for Dtt::Evaluator #user_where {}
 
             #[doc = "The carrier is an expression."]
-            #data_head Dtt::Expr for #data_app #user_where {
+            #data_unbounded_head Dtt::Expr for #data_app {
                 type __DttExprKind = Dtt::ExprKind::ZstructData<#as_type>;
             }
 
-            #[doc = "The carrier is already in normal form."]
-            #data_head Dtt::Eval for #data_app #user_where {
-                type __DttEvalOut = Self;
-            }
-
-            #[doc = "The carrier of a substitution infers the domain type."]
-            #data_head InferType for #data_app #user_where {
+            #[doc = "The carrier infers the domain type."]
+            #data_unbounded_i_head InferType for #data_app #user_where {
                 type Type = #as_type;
             }
 
+            #[doc = "The carrier satisfies the introduction judgement."]
+            #data_unbounded_i_head #intro_trait for #data_app #user_where {}
+
+            #[doc = "The carrier is already in normal form when its witness implements `Interface`."]
+            #data_iface_head HasEval for #data_app #user_where {
+                type __NF = #data_app;
+            }
+
+            #[doc = "The carrier is sealed when its witness implements `Interface`."]
+            #data_iface_head seal::Sealed for #data_app #user_where {}
+
             #[doc = "The carrier's inherent accessors wrap and unwrap the stored value without any type-level overhead."]
-            #data_head #data_app #user_where {
+            #data_iface_head #data_app #user_where {
                 #[doc = "Wraps `inner` into a carrier."]
                 pub const fn new(inner: I) -> Self {
                     #new_value
@@ -123,7 +149,7 @@ pub fn emit_intro_mod(c: &DataConfig<'_>) -> TokenStream {
             }
 
             #[doc = "A carrier dereferences to its stored value."]
-            #data_head ::core::ops::Deref for #data_app #user_where {
+            #data_iface_head ::core::ops::Deref for #data_app #user_where {
                 type Target = I;
 
                 fn deref(&self) -> &I {
@@ -132,7 +158,7 @@ pub fn emit_intro_mod(c: &DataConfig<'_>) -> TokenStream {
             }
 
             #[doc = "A carrier mutably dereferences to its stored value."]
-            #data_head ::core::ops::DerefMut for #data_app #user_where {
+            #data_iface_head ::core::ops::DerefMut for #data_app #user_where {
                 fn deref_mut(&mut self) -> &mut I {
                     &mut self.0
                 }
@@ -141,14 +167,13 @@ pub fn emit_intro_mod(c: &DataConfig<'_>) -> TokenStream {
     }
 }
 
-/// Emit the carrier's `AsTrait` implementation, forwarding every item through
-/// the interface witness. A record item whose runtime `fn` parameters cannot
-/// be forwarded lowers to a spanned `compile_error!`.
+/// Emit the carrier's `Canonical` implementation, forwarding every item through
+/// the interface witness.
 pub fn emit_forward_impl(c: &DataConfig<'_>) -> TokenStream {
     let DataConfig {
         data_app,
-        data_head,
-        as_trait,
+        data_iface_head,
+        canonical_trait,
         user_where,
         items,
         ..
@@ -161,8 +186,8 @@ pub fn emit_forward_impl(c: &DataConfig<'_>) -> TokenStream {
         }
     }
     quote! {
-        #[doc = "The carrier of a substitution is the point, and the items project through the interface witness."]
-        #data_head #as_trait for #data_app #user_where {
+        #[doc = "The canonical data carrier forwards all record items through its interface witness."]
+        #data_iface_head #canonical_trait for #data_app #user_where {
             #(#forward_items)*
         }
     }
@@ -172,22 +197,29 @@ pub fn emit_forward_impl(c: &DataConfig<'_>) -> TokenStream {
 pub fn emit_conv_mod(c: &DataConfig<'_>) -> TokenStream {
     let DataConfig {
         data_app,
-        data_head,
-        has_elim,
-        matcher,
+        data_weak_iface_head: data_iface_head,
         user_where,
         ..
     } = c;
     let i_ident = Ident::new("I", Span::call_site());
     let elim_m_ident = Ident::new("__M", Span::call_site());
+    let large_elim = crate::tokens::app(quote! { elim::large::Elim }, c.names);
+    let large_matcher = crate::tokens::app(quote! { elim::large::Matcher }, c.names);
+    let small_elim = crate::tokens::app(quote! { elim::small::Elim }, c.names);
+    let small_matcher = crate::tokens::app(quote! { elim::small::Matcher }, c.names);
     quote! {
-        #[doc = "The conversion position: the eliminator on the carrier."]
+        #[doc = "The conversion position: the small and large eliminators on the carrier."]
         pub mod conv {
             use super::*;
 
-            #[doc = "The carrier eliminates to its arm at the interface witness."]
-            #data_head #has_elim for #data_app #user_where {
-                type Elim<#elim_m_ident: #matcher> = #elim_m_ident::Data<#i_ident>;
+            #[doc = "The carrier large-eliminates to its arm at the interface witness."]
+            #data_iface_head #large_elim for #data_app #user_where {
+                type Rec<#elim_m_ident: #large_matcher> = #elim_m_ident::Data<#i_ident>;
+            }
+
+            #[doc = "The carrier small-eliminates to its arm at the interface witness."]
+            #data_iface_head #small_elim for #data_app #user_where {
+                type Rec<#elim_m_ident: #small_matcher> = #elim_m_ident::Data<#i_ident>;
             }
         }
     }

@@ -6,6 +6,8 @@ du_t3::setup!();
 use du_t3::std::{TBool, TNat, TOrdering};
 
 du_t3::program! {
+    use zfn TOrdering::IsEqual as _;
+
     /// Strictly positive Peano natural numbers (`>= 1`).
     ///
     /// Using `Size` instead of `TNat` for tensor extents makes zero-sized
@@ -15,7 +17,7 @@ du_t3::program! {
         /// Dimension of extent `1`.
         One,
         /// Successor of a positive dimension (`S + 1`).
-        Succ<S: Size::AsTrait>,
+        Succ<S: Size::Value>,
     }
 
     /// Compile-time `usize` carrier used to project DTT lengths and flattened
@@ -26,16 +28,16 @@ du_t3::program! {
     }
 
     /// Bridges any Peano natural `N: TNat` (`>= 0`) into a [`USize`] carrier.
-    zfn NatToUSize<N: TNat::AsTrait>: USize::AsTrait {
+    zfn NatToUSize<N: TNat::Value>: USize::Value {
         use TNat::intro::*;
         match N {
-            Zero => USize::AsTrait {
+            Zero => USize::Value {
                 const SIZE: usize = 0;
             },
-            Succ<K: TNat::AsTrait> => {
-                let Prev: USize::AsTrait = NatToUSize::Call<K>;
-                USize::AsTrait {
-                    const SIZE: usize = 1 + Prev::SIZE;
+            Succ<K: TNat::Value> => {
+                let Prev: USize::Value = NatToUSize<K>;
+                USize::Value {
+                    const SIZE: usize = 1 + <Prev as USize::Value>::SIZE;
                 }
             },
         }
@@ -46,11 +48,11 @@ du_t3::program! {
     /// This is the bridge that turns bounded index algebra expressed in `TNat`
     /// (offsets, slack, cosizes) back into the strictly positive `Size` world
     /// where zero extents are unrepresentable.
-    zfn NatSuccToSize<N: TNat::AsTrait>: Size::AsTrait {
+    zfn NatSuccToSize<N: TNat::Value>: Size::Value {
         use TNat::intro::*;
         match N {
             Zero => Size::One,
-            Succ<K: TNat::AsTrait> => Size::Succ<NatSuccToSize::Call<K>>,
+            Succ<K: TNat::Value> => Size::Succ<NatSuccToSize<K>>,
         }
     }
 
@@ -97,75 +99,75 @@ du_t3::program! {
         }
 
         /// Converts a positive [`Size`] into the corresponding [`TNat`] (`>= 1`).
-        zfn ToNat<Self>: TNat::AsTrait {
+        zfn ToNat<Self>: TNat::Value {
             use Size::intro::*;
             match Self {
                 One => TNat::lit!(1),
-                Succ<S: Size::AsTrait> => TNat::Succ<ToNat::Call<S>>,
+                Succ<S: Size::Value> => TNat::Succ<ToNat<S>>,
             }
         }
 
         /// Returns `Self - 1` as a [`TNat`] (`>= 0`).
-        zfn Pred<Self>: TNat::AsTrait {
+        zfn Pred<Self>: TNat::Value {
             use Size::intro::*;
             match Self {
                 One => TNat::Zero,
-                Succ<S: Size::AsTrait> => Size::ToNat::Call<S>,
+                Succ<S: Size::Value> => Size::ToNat<S>,
             }
         }
 
         /// Projects a positive [`Size`] directly into a [`USize`] carrier.
-        zfn ToUSize<Self>: USize::AsTrait {
+        zfn ToUSize<Self>: USize::Value {
             use Size::intro::*;
             match Self {
-                One => USize::AsTrait {
+                One => USize::Value {
                     const SIZE: usize = 1;
                 },
-                Succ<S: Size::AsTrait> => {
-                    let Prev: USize::AsTrait = ToUSize::Call<S>;
-                    USize::AsTrait {
-                        const SIZE: usize = 1 + Prev::SIZE;
+                Succ<S: Size::Value> => {
+                    let Prev: USize::Value = ToUSize<S>;
+                    USize::Value {
+                        const SIZE: usize = 1 + <Prev as USize::Value>::SIZE;
                     }
                 },
             }
         }
 
         /// Addition of two positive dimensions: `Self + Other >= 2`.
-        zfn Add<Self, Other: Size::AsTrait>: Size::AsTrait {
+        zfn Add<Self, Other: Size::Value>: Size::Value {
             use Size::intro::*;
             match Self {
                 One => Succ<Other>,
-                Succ<S: Size::AsTrait> => Succ<Add::Call<S, Other>>,
+                Succ<S: Size::Value> => Succ<Add<S, Other>>,
             }
         }
 
         /// Multiplication of two positive dimensions: `Self * Other >= 1`.
-        zfn Mul<Self, Other: Size::AsTrait>: Size::AsTrait {
+        zfn Mul<Self, Other: Size::Value>: Size::Value {
             use Size::intro::*;
             match Self {
                 One => Other,
-                Succ<S: Size::AsTrait> => Size::Add::Call<Other, Mul::Call<S, Other>>,
+                Succ<S: Size::Value> => Size::Add<Other, Mul<S, Other>>,
             }
         }
 
         /// Three-way comparison of `Self` against `Other`.
-        zfn Compare<Self, Other: Size::AsTrait>: TOrdering::AsTrait {
+        zfn Compare<Self, Other: Size::Value>: TOrdering::Value {
             use Size::intro::*;
             match Self {
                 One => match Other {
                     One => TOrdering::Equal,
-                    Succ<K: Size::AsTrait> => TOrdering::Less,
+                    Succ<K: Size::Value> => TOrdering::Less,
                 },
-                Succ<S: Size::AsTrait> => match Other {
+                Succ<S: Size::Value> => match Other {
                     One => TOrdering::Greater,
-                    Succ<K: Size::AsTrait> => Compare::Call<S, K>,
+                    Succ<K: Size::Value> => Compare<S, K>,
                 },
             }
         }
 
         /// Boolean equality of two positive dimensions.
-        zfn EqSize<Self, Other: Size::AsTrait>: TBool::AsTrait {
-            TOrdering::IsEqual::Call<Size::Compare::Call<Self, Other>>
+        zfn EqSize<Self, Other: Size::Value>: TBool::Value {
+            TOrdering::IsEqual<Size::Compare<Self, Other>>
         }
 
         /// Boolean `Self <= Other`.
@@ -173,12 +175,12 @@ du_t3::program! {
         /// `Cosize(L)` only describes a *reachable* span; a tensor whose
         /// `BufLen` is smaller than that span cannot be addressed safely. Every
         /// kernel therefore carries
-        /// `Size::Le::Call<Cosize, BufLen>: IsDefEq<TBool::True>` in its
+        /// `Size::Le<Cosize, BufLen>: IsDefEq<TBool::True>` in its
         /// `where` clause, so the `Cosize <= BufLen` side condition is decided
         /// by `rustc`'s trait solver instead of at runtime.
-        zfn Le<Self, Other: Size::AsTrait>: TBool::AsTrait {
+        zfn Le<Self, Other: Size::Value>: TBool::Value {
             use TOrdering::intro::*;
-            match Size::Compare::Call<Self, Other> as TOrdering::AsTrait {
+            match Size::Compare<Self, Other> as TOrdering::Value {
                 Less => TBool::True,
                 Equal => TBool::True,
                 Greater => TBool::False,
@@ -194,20 +196,19 @@ du_t3::program! {
         /// and it saturates to `0` the moment `Off` reaches or passes
         /// `BufLen`, which makes an out-of-bounds flat coordinate fail to
         /// normalize into `DimIdx<BufLen>`.
-        zfn SubLe<Self, Small: Size::AsTrait>: TNat::AsTrait {
+        zfn SubLe<Self, Small: Size::Value>: TNat::Value {
             use Size::intro::*;
             match Self {
                 One => match Small {
                     One => TNat::Zero,
-                    Succ<K: Size::AsTrait> => TNat::Zero,
+                    Succ<K: Size::Value> => TNat::Zero,
                 },
-                Succ<S: Size::AsTrait> => match Small {
-                    One => Size::ToNat::Call<S>,
-                    Succ<K: Size::AsTrait> => SubLe::Call<S, K>,
+                Succ<S: Size::Value> => match Small {
+                    One => Size::ToNat<S>,
+                    Succ<K: Size::Value> => SubLe<S, K>,
                 },
             }
         }
-
     }
 }
 
@@ -218,8 +219,8 @@ du_t3::program! {
 #[inline]
 pub fn len_of<N>() -> usize
 where
-    N: Size::AsTrait,
-    (): Size::ToUSize::CanCall<N>,
+    N: Size::Value,
+    Size::ToUSize<N>: USize::Value,
 {
-    <Size::ToUSize::Call<N> as USize::AsTrait>::SIZE
+    <Size::ToUSize<N> as USize::Value>::SIZE
 }

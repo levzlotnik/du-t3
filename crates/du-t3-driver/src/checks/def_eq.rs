@@ -4,7 +4,7 @@
 //! without triggering body `typeck` diagnostics or rustc `.long-type-*.txt`
 //! disk dumps) for concrete `L: IsDefEq<R>` call-site obligations on free
 //! functions, trait associated functions, and inherent associated functions;
-//! normalizes both sides directly through `du_t3_core::Eval::__DttEvalOut` in
+//! normalizes both sides directly through `du_t3_core::HasEval::__NF` in
 //! `tcx`, compares the resulting `Ty<'tcx>` values, and emits a structured
 //! [`DiagKind::AssertEqMismatch`] carrying the exact untruncated
 //! `pretty_ty(tcx, norm)` `expected` and `found` terms.
@@ -256,7 +256,7 @@ fn has_unresolved_alias<'tcx>(ty: Ty<'tcx>) -> bool {
     }
 }
 
-/// Normalize `lhs` and `rhs` via `Eval::__DttEvalOut` in `tcx` and report a
+/// Normalize `lhs` and `rhs` via `HasEval::__NF` in `tcx` and report a
 /// structured [`DiagKind::AssertEqMismatch`] whenever both reduce to distinct
 /// concrete normal forms.
 fn check_def_eq_pair<'tcx>(
@@ -271,10 +271,10 @@ fn check_def_eq_pair<'tcx>(
     if lhs.has_param() || rhs.has_param() || lhs.references_error() || rhs.references_error() {
         return;
     }
-    let Some(lhs_norm) = compat::eval_normalize(tcx, prog.kernel.eval_out_assoc, env, lhs) else {
+    let Some(lhs_norm) = compat::eval_normalize(tcx, prog.kernel.nf_assoc, env, lhs) else {
         return;
     };
-    let Some(rhs_norm) = compat::eval_normalize(tcx, prog.kernel.eval_out_assoc, env, rhs) else {
+    let Some(rhs_norm) = compat::eval_normalize(tcx, prog.kernel.nf_assoc, env, rhs) else {
         return;
     };
     if has_unresolved_alias(lhs_norm) || has_unresolved_alias(rhs_norm) {
@@ -289,7 +289,7 @@ fn check_def_eq_pair<'tcx>(
     let message = format!(
         "[dtt] definitional equality failed: expected `{expected}`, found `{found}`"
     );
-    let note = "the normalized LHS and RHS under `Eval::__DttEvalOut` are not equal";
+    let note = "the normalized LHS and RHS under `HasEval::__NF` are not equal";
 
     let mut err = tcx.dcx().struct_span_err(span, message.clone());
     err.note(note);

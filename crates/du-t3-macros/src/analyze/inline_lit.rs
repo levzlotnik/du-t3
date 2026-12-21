@@ -1,4 +1,4 @@
-//! Recognition of inline struct literals `Path::AsTrait [<TArgs>]? { items }`
+//! Recognition of inline struct literals `Path::Value [<TArgs>]? { items }`
 //! inside expression token streams.
 
 use proc_macro2::{Delimiter, Ident, Span, TokenStream, TokenTree};
@@ -6,12 +6,12 @@ use proc_macro2::{Delimiter, Ident, Span, TokenStream, TokenTree};
 use crate::convention::names;
 use crate::tokens::{angle_end, leading_path, split_commas};
 
-/// An inline struct literal `Path::AsTrait [<TArgs>]? { items }` recognized
+/// An inline struct literal `Path::Value [<TArgs>]? { items }` recognized
 /// inside an expression token stream.
 pub struct InlineStructLit {
     /// Span of the leading domain path identifier.
     pub span: Span,
-    /// Domain path segments preceding `AsTrait`.
+    /// Domain path segments preceding `Value`.
     pub dom: Vec<Ident>,
     /// Type arguments, in order.
     pub targs: Vec<TokenStream>,
@@ -21,12 +21,12 @@ pub struct InlineStructLit {
     pub end: usize,
 }
 
-/// Recognize an inline struct literal `Path::AsTrait [<TArgs>]? { items }`
+/// Recognize an inline struct literal `Path::Value [<TArgs>]? { items }`
 /// starting at `toks[i]`, without consuming anything.
 pub fn recognize_inline_struct_lit(toks: &[TokenTree], i: usize) -> Option<InlineStructLit> {
     let (mut segs, mut idx) = leading_path(&toks[i..])?;
     let last = segs.last()?.to_string();
-    if last != names::AS_TRAIT || segs.len() < 2 {
+    if last != names::VALUE || segs.len() < 2 {
         return None;
     }
     let span = segs[0].span();

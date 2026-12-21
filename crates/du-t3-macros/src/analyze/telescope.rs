@@ -7,28 +7,12 @@ use quote::quote;
 
 use crate::analyze::capture::token_occurs;
 use crate::convention::names;
-use crate::syntax::{Arg, Telescope};
+use crate::syntax::Arg;
 use crate::tokens::{angle_end, single_ident, split_commas};
 
 /// Whether a parameter bound is the kernel sort `Type`.
 pub fn is_type_bound(bound: &TokenStream) -> bool {
     single_ident(bound).is_some_and(|id| id == names::TYPE)
-}
-
-/// Split a telescope into its `Type`-bound parameter names and the remaining
-/// `(name, bound)` entries, in declaration order.
-pub fn partition_telescope(telescope: &Telescope) -> (Vec<Ident>, Telescope) {
-    let type_params = telescope
-        .iter()
-        .filter(|(_, bound)| is_type_bound(bound))
-        .map(|(name, _)| name.clone())
-        .collect();
-    let others = telescope
-        .iter()
-        .filter(|(_, bound)| !is_type_bound(bound))
-        .cloned()
-        .collect();
-    (type_params, others)
 }
 
 /// Split pattern arguments into bare token expressions and typed `(name,

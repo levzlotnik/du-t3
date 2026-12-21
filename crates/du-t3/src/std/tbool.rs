@@ -12,7 +12,7 @@ du_t3_macros::program! {
 
     impl TBool {
         /// Negation of the receiver.
-        zfn Not<Self>: TBool::AsTrait {
+        zfn Not<Self>: TBool::Value {
             use TBool::intro::*;
             match Self {
                 True => False,
@@ -21,7 +21,7 @@ du_t3_macros::program! {
         }
 
         /// Conjunction with the receiver as the left operand.
-        zfn And<Self, Other: TBool::AsTrait>: TBool::AsTrait {
+        zfn And<Self, Other: TBool::Value>: TBool::Value {
             use TBool::intro::*;
             match Self {
                 False => False,
@@ -30,7 +30,7 @@ du_t3_macros::program! {
         }
 
         /// Disjunction with the receiver as the left operand.
-        zfn Or<Self, Other: TBool::AsTrait>: TBool::AsTrait {
+        zfn Or<Self, Other: TBool::Value>: TBool::Value {
             use TBool::intro::*;
             match Self {
                 True => True,
@@ -41,7 +41,7 @@ du_t3_macros::program! {
         /// The type-level conditional: `Then` when the receiver is `True`,
         /// `Else` when it is `False`. Both branches check against the same
         /// type `T`, and so does the result.
-        zfn If<T: Type, Self, Then: TypeCheck<T>, Else: TypeCheck<T>>: TypeCheck<T> {
+        zfn If<T: Type, Self, Then: OfType<T>, Else: OfType<T>>: OfType<T> {
             use TBool::intro::*;
             match Self {
                 True => Then,
@@ -74,8 +74,11 @@ du_t3_macros::program! {
         }
 
         /// Reifies `B` as a `bool` at compile time.
-        pub const fn to_bool<B: Reify>() -> bool {
-            B::VALUE
+        pub const fn to_bool<B: TBool::Value>() -> bool
+        where
+            Eval<B>: Reify,
+        {
+            <Eval<B> as Reify>::VALUE
         }
     }
 }

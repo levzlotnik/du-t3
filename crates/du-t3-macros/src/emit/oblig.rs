@@ -1,12 +1,11 @@
 //! Obligation rendering: explicit `where` predicates validated as standard
-//! `Subject: Bound` form and extended with the callee obligations of the calls
-//! they mention, plus the shared `where_obligs` / `user_where_obligs` entry
-//! points used by every domain and clause-function emitter.
+//! `Subject: Bound` form.
 
-use proc_macro2::{Ident, Span, TokenStream, TokenTree};
+use proc_macro2::{Span, TokenStream, TokenTree};
 
-use crate::analyze::{Oblig, collect_calls, dedup_obligs};
+use crate::analyze::{BoundMode, Oblig, dedup_obligs, translate_where_pred};
 use crate::diagnostics::Error;
+use crate::ir::DomainIndexTable;
 
 /// Whether a predicate has a top-level (depth-zero) single `:` subject
 /// separator, i.e. is in `Subject: Bound` form.
@@ -42,28 +41,18 @@ pub fn normalize_where_pred(pred: &TokenStream) -> Result<TokenStream, Error> {
     ))
 }
 
-/// Render explicit `where` predicates as validated obligations.
-pub fn where_obligs(preds: &[TokenStream]) -> Result<Vec<Oblig>, Error> {
-    let mut out = Vec::new();
-    for p in preds {
-        out.push(Oblig {
-            pred: normalize_where_pred(p)?,
-        });
-    }
-    Ok(dedup_obligs(out))
-}
-
-/// The explicit `where` obligations of a domain or clause-function: the
-/// validated predicates plus the callee obligations of every `Callee::Call<...>`
-/// they mention, so a predicate naming a `zfn` call stays well-formed on each
-/// parameterized item it rides.
+/// Render explicit `where` predicates as validated obligations translated under `mode`.
 pub fn user_where_obligs(
-    telescope: &[(Ident, TokenStream)],
     where_preds: &[TokenStream],
+    mode: BoundMode,
+    table: Option<&DomainIndexTable>,
 ) -> Result<Vec<Oblig>, Error> {
-    let mut out = where_obligs(where_preds)?;
+    let mut out = Vec::new();
     for p in where_preds {
-        out.extend(collect_calls(p, telescope));
+        let norm = normalize_where_pred(p)?;
+        out.push(Oblig {
+            pred: translate_where_pred(&norm, mode, table),
+        });
     }
     Ok(dedup_obligs(out))
 }

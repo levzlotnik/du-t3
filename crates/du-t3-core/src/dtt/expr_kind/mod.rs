@@ -1,0 +1,317 @@
+//! `Dtt::ExprKind` — the 28-constructor relational syntactic kinds of every `Expr`.
+
+use crate::{Dtt, Expr, HasEval, InferType, IsDefEq, Type};
+
+/// The formation position: the seal, the gate, and the type former.
+pub mod formation {
+    use super::*;
+
+    /// The domain seal — canonical values are exactly the constructors.
+    pub(super) mod seal {
+        /// The seal trait: implemented only by `ExprKind`'s constructors.
+        pub trait Sealed {}
+    }
+
+    /// The pub+sealed gate: public to name, sealed to implement.
+    pub trait Gate: seal::Sealed {}
+
+    /// Every sealed constructor passes the gate.
+    impl<T: seal::Sealed> Gate for T {}
+
+    /// The `ExprKind` type former.
+    pub struct AsType;
+
+    /// `ExprKind::AsType` is a `Zenum` type former expression.
+    impl Expr for AsType {
+        type __DttExprKind = intro::Zenum;
+    }
+
+    /// `ExprKind::AsType` is already in normal form.
+    impl HasEval for AsType {
+        type __NF = Self;
+    }
+
+    /// `ExprKind::AsType` is a type.
+    impl Type for AsType {}
+}
+
+pub use formation::AsType;
+
+/// The introduction position: the `Intro` judgement and the 28 relational
+/// syntactic expression kinds.
+pub mod intro;
+
+pub use intro::{
+    BRecMatcher, BRecMotive, BRecStepImpl, BelowEntry, BelowLargeMatcher, BelowMotiveFamily,
+    BelowPair, BelowPairType, Block, DefaultMotive, Hole, InternalType, Intro, Match, MatchArm,
+    Matcher, Motive, Pi, PiAdapter, PiApp, PiLambda, PiMotiveLam, PiMotiveStep, SortBump,
+    SortWrap, StructCarrier, Zenum, ZenumCtor, Zfn, ZfnApp, Zstruct, ZstructData,
+};
+
+/// The elimination position: the motive, the exhaustive 28-arm matcher, and
+/// the eliminator.
+pub mod elim;
+
+pub use elim::Elim;
+
+/// Canonical normal-form `ExprKind` values (sealed).
+pub trait Canonical:
+    Dtt::Canonical + Elim + HasEval<__NF = Self> + formation::Gate
+{
+}
+
+/// The blanket witness of `ExprKind::Canonical`.
+impl<__Term: Elim + HasEval<__NF = Self> + formation::Gate> Canonical for __Term {}
+
+/// Pure syntactic well-typed `ExprKind` terms.
+pub trait Term: Dtt::Term + Intro + InferType<Type: IsDefEq<AsType>> {}
+
+/// The blanket witness of `ExprKind::Term`.
+impl<__Term: Intro + InferType<Type: IsDefEq<AsType>>> Term for __Term {}
+
+/// Computable `ExprKind` values (normalization by evaluation).
+pub trait Value: Dtt::Value + Term + HasEval<__NF: Canonical> {}
+
+/// The blanket witness of `ExprKind::Value`.
+impl<__Term: Term + HasEval<__NF: Canonical>> Value for __Term {}
+
+/// Sealed marker trait for the three domain type-former kinds: `Zenum`,
+/// `Zstruct`, and `Pi`.
+pub trait IsDomainKind: formation::seal::Sealed + Canonical {}
+
+impl IsDomainKind for intro::Zenum {}
+impl IsDomainKind for intro::Zstruct {}
+impl IsDomainKind for intro::Pi {}
+
+/// Sealed marker trait for the three motive kinds for domain `Dom`:
+/// `Motive<Dom>`, `DefaultMotive<Dom>`, and `BRecMotive<Dom>`.
+pub trait IsMotiveKind<Dom: Expr<__DttExprKind: IsDomainKind>>:
+    formation::seal::Sealed + Canonical
+{
+}
+
+impl<Dom: Expr<__DttExprKind: IsDomainKind>> IsMotiveKind<Dom> for intro::Motive<Dom> {}
+impl<Dom: Expr<__DttExprKind: IsDomainKind>> IsMotiveKind<Dom> for intro::DefaultMotive<Dom> {}
+impl<Dom: Expr<__DttExprKind = intro::Zenum>> IsMotiveKind<Dom> for intro::BRecMotive<Dom> {}
+
+/// Sealed marker trait for the two matcher/step kinds for `(Dom, M)`:
+/// `Matcher<Dom, M>` and `BRecStepImpl<Dom, M>`.
+pub trait IsMatcherKind<
+    Dom: Expr<__DttExprKind: IsDomainKind>,
+    M: Expr<__DttExprKind: IsMotiveKind<Dom>>,
+>: formation::seal::Sealed + Canonical
+{
+}
+
+impl<
+    Dom: Expr<__DttExprKind: IsDomainKind>,
+    M: Expr<__DttExprKind: IsMotiveKind<Dom>>,
+> IsMatcherKind<Dom, M> for intro::Matcher<Dom, M>
+{
+}
+impl<
+    Dom: Expr<__DttExprKind = intro::Zenum>,
+    M: Expr<__DttExprKind = intro::Motive<Dom>>,
+> IsMatcherKind<Dom, M> for intro::BRecStepImpl<Dom, M>
+{
+}
+
+/// Sealed marker trait for the six expression kinds that can directly enclose
+/// a named typed hole: `ZfnApp`, `MatchArm`, `Matcher`, `BRecStepImpl`,
+/// `Block`, and `StructCarrier`.
+pub trait IsHoleEnclosingKind: formation::seal::Sealed + Canonical {}
+
+impl<Fn: Expr<__DttExprKind = intro::Zfn>> IsHoleEnclosingKind for intro::ZfnApp<Fn> {}
+impl<
+    Dom: Expr<__DttExprKind: IsDomainKind>,
+    M: Expr<__DttExprKind: IsMotiveKind<Dom>>,
+    Of: Expr<__DttExprKind: IsMatcherKind<Dom, M>>,
+> IsHoleEnclosingKind for intro::MatchArm<Dom, M, Of>
+{
+}
+impl<
+    Dom: Expr<__DttExprKind: IsDomainKind>,
+    Of: Expr<__DttExprKind: IsMotiveKind<Dom>>,
+> IsHoleEnclosingKind for intro::Matcher<Dom, Of>
+{
+}
+impl<
+    Dom: Expr<__DttExprKind = intro::Zenum>,
+    M: Expr<__DttExprKind = intro::Motive<Dom>>,
+> IsHoleEnclosingKind for intro::BRecStepImpl<Dom, M>
+{
+}
+impl<In: Expr<__DttExprKind = intro::Zfn>> IsHoleEnclosingKind for intro::Block<In> {}
+impl<In: Expr<__DttExprKind = intro::Zfn>> IsHoleEnclosingKind for intro::Match<In> {}
+impl<
+    Dom: Expr<__DttExprKind: IsDomainKind>,
+    M: Expr<__DttExprKind: IsMotiveKind<Dom>>,
+    Of: Expr<__DttExprKind: IsMatcherKind<Dom, M>>,
+> IsHoleEnclosingKind for intro::PiMotiveStep<Dom, M, Of>
+{
+}
+impl<Of: Expr<__DttExprKind = intro::Zstruct>> IsHoleEnclosingKind for intro::StructCarrier<Of> {}
+
+/// The conversion position: the eliminator on each of the 28 constructors.
+pub mod conv {
+    use super::elim::Matcher as ElimMatcher;
+    use super::intro;
+    use super::*;
+
+    /// `Zenum` eliminates to its arm.
+    impl Elim for intro::Zenum {
+        type Rec<M: ElimMatcher> = M::Zenum;
+    }
+    /// `ZenumCtor` eliminates to its arm.
+    impl<Of: Expr<__DttExprKind = intro::Zenum>> Elim for intro::ZenumCtor<Of> {
+        type Rec<M: ElimMatcher> = M::ZenumCtor<Of>;
+    }
+    /// `Zstruct` eliminates to its arm.
+    impl Elim for intro::Zstruct {
+        type Rec<M: ElimMatcher> = M::Zstruct;
+    }
+    /// `ZstructData` eliminates to its arm.
+    impl<Of: Expr<__DttExprKind = intro::Zstruct>> Elim for intro::ZstructData<Of> {
+        type Rec<M: ElimMatcher> = M::ZstructData<Of>;
+    }
+    /// `Pi` eliminates to its arm.
+    impl Elim for intro::Pi {
+        type Rec<M: ElimMatcher> = M::Pi;
+    }
+    /// `PiLambda` eliminates to its arm.
+    impl<Of: Expr<__DttExprKind = intro::Pi>> Elim for intro::PiLambda<Of> {
+        type Rec<M: ElimMatcher> = M::PiLambda<Of>;
+    }
+    /// `Zfn` eliminates to its arm.
+    impl Elim for intro::Zfn {
+        type Rec<M: ElimMatcher> = M::Zfn;
+    }
+    /// `ZfnApp` eliminates to its arm.
+    impl<Fn: Expr<__DttExprKind = intro::Zfn>> Elim for intro::ZfnApp<Fn> {
+        type Rec<M: ElimMatcher> = M::ZfnApp<Fn>;
+    }
+    /// `PiApp` eliminates to its arm.
+    impl<Sig: Expr<__DttExprKind = intro::Pi>> Elim for intro::PiApp<Sig> {
+        type Rec<M: ElimMatcher> = M::PiApp<Sig>;
+    }
+    /// `PiAdapter` eliminates to its arm.
+    impl<Sig: Expr<__DttExprKind = intro::Pi>, Fn: Expr<__DttExprKind = intro::Zfn>> Elim
+        for intro::PiAdapter<Sig, Fn>
+    {
+        type Rec<M: ElimMatcher> = M::PiAdapter<Sig, Fn>;
+    }
+    /// `Motive` eliminates to its arm.
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>> Elim for intro::Motive<Dom> {
+        type Rec<M: ElimMatcher> = M::Motive<Dom>;
+    }
+    /// `Matcher` eliminates to its arm.
+    impl<
+        Dom: Expr<__DttExprKind: IsDomainKind>,
+        Of: Expr<__DttExprKind: IsMotiveKind<Dom>>,
+    > Elim for intro::Matcher<Dom, Of>
+    {
+        type Rec<M: ElimMatcher> = M::Matcher<Dom, Of>;
+    }
+    /// `MatchArm` eliminates to its arm.
+    impl<
+        Dom: Expr<__DttExprKind: IsDomainKind>,
+        M: Expr<__DttExprKind: IsMotiveKind<Dom>>,
+        Of: Expr<__DttExprKind: IsMatcherKind<Dom, M>>,
+    > Elim for intro::MatchArm<Dom, M, Of>
+    {
+        type Rec<Mt: ElimMatcher> = Mt::MatchArm<Dom, M, Of>;
+    }
+    /// `StructCarrier` eliminates to its arm.
+    impl<Of: Expr<__DttExprKind = intro::Zstruct>> Elim for intro::StructCarrier<Of> {
+        type Rec<M: ElimMatcher> = M::StructCarrier<Of>;
+    }
+    /// `Block` eliminates to its arm.
+    impl<In: Expr<__DttExprKind = intro::Zfn>> Elim for intro::Block<In> {
+        type Rec<M: ElimMatcher> = M::Block<In>;
+    }
+    /// `Match` eliminates to its arm.
+    impl<In: Expr<__DttExprKind = intro::Zfn>> Elim for intro::Match<In> {
+        type Rec<M: ElimMatcher> = M::Match<In>;
+    }
+    /// `PiMotiveStep` eliminates to its arm.
+    impl<
+        Dom: Expr<__DttExprKind: IsDomainKind>,
+        M: Expr<__DttExprKind: IsMotiveKind<Dom>>,
+        Of: Expr<__DttExprKind: IsMatcherKind<Dom, M>>,
+    > Elim for intro::PiMotiveStep<Dom, M, Of>
+    {
+        type Rec<Mt: ElimMatcher> = Mt::PiMotiveStep<Dom, M, Of>;
+    }
+    /// `PiMotiveLam` eliminates to its arm.
+    impl<
+        Sig: Expr<__DttExprKind = intro::Pi>,
+        Fn: Expr<__DttExprKind = intro::Zfn>,
+    > Elim for intro::PiMotiveLam<Sig, Fn>
+    {
+        type Rec<M: ElimMatcher> = M::PiMotiveLam<Sig, Fn>;
+    }
+    /// `InternalType` eliminates to its arm.
+    impl Elim for intro::InternalType {
+        type Rec<M: ElimMatcher> = M::InternalType;
+    }
+    /// `Hole` eliminates to its arm.
+    impl<
+        In: Expr<__DttExprKind = intro::Zfn>,
+        Enclosing: Expr<__DttExprKind: IsHoleEnclosingKind>,
+    > Elim for intro::Hole<In, Enclosing>
+    {
+        type Rec<M: ElimMatcher> = M::Hole<In, Enclosing>;
+    }
+    /// `SortBump` eliminates to its arm.
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>> Elim for intro::SortBump<Dom> {
+        type Rec<M: ElimMatcher> = M::SortBump<Dom>;
+    }
+    /// `SortWrap` eliminates to its arm.
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>> Elim for intro::SortWrap<Dom> {
+        type Rec<M: ElimMatcher> = M::SortWrap<Dom>;
+    }
+    /// `DefaultMotive` eliminates to its arm.
+    impl<Dom: Expr<__DttExprKind: IsDomainKind>> Elim for intro::DefaultMotive<Dom> {
+        type Rec<M: ElimMatcher> = M::DefaultMotive<Dom>;
+    }
+    /// `BelowLargeMatcher` eliminates to its arm.
+    impl<Dom: Expr<__DttExprKind = intro::Zenum>> Elim for intro::BelowLargeMatcher<Dom> {
+        type Rec<M: ElimMatcher> = M::BelowLargeMatcher<Dom>;
+    }
+    /// `BRecMotive` eliminates to its arm.
+    impl<Dom: Expr<__DttExprKind = intro::Zenum>> Elim for intro::BRecMotive<Dom> {
+        type Rec<M: ElimMatcher> = M::BRecMotive<Dom>;
+    }
+    /// `BRecMatcher` eliminates to its arm.
+    impl<Dom: Expr<__DttExprKind = intro::Zenum>> Elim for intro::BRecMatcher<Dom> {
+        type Rec<M: ElimMatcher> = M::BRecMatcher<Dom>;
+    }
+    /// `BelowMotiveFamily` eliminates to its arm.
+    impl<
+        Dom: Expr<__DttExprKind = intro::Zenum>,
+        M: Expr<__DttExprKind = intro::Motive<Dom>>,
+    > Elim for intro::BelowMotiveFamily<Dom, M>
+    {
+        type Rec<Mt: ElimMatcher> = Mt::BelowMotiveFamily<Dom, M>;
+    }
+    /// `BRecStepImpl` eliminates to its arm.
+    impl<
+        Dom: Expr<__DttExprKind = intro::Zenum>,
+        M: Expr<__DttExprKind = intro::Motive<Dom>>,
+    > Elim for intro::BRecStepImpl<Dom, M>
+    {
+        type Rec<Mt: ElimMatcher> = Mt::BRecStepImpl<Dom, M>;
+    }
+    /// `BelowPairType` eliminates to its arm.
+    impl Elim for intro::BelowPairType {
+        type Rec<M: ElimMatcher> = M::BelowPairType;
+    }
+    /// `BelowPair` eliminates to its arm.
+    impl Elim for intro::BelowPair {
+        type Rec<M: ElimMatcher> = M::BelowPair;
+    }
+    /// `BelowEntry` eliminates to its arm.
+    impl Elim for intro::BelowEntry {
+        type Rec<M: ElimMatcher> = M::BelowEntry;
+    }
+}

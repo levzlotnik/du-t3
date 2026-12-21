@@ -44,7 +44,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
         let Some(zs) = prog.zstructs.get(&sl.target_dom) else {
             continue;
         };
-        let fn_name = compat::clean_def_path(tcx, sl.owner_fn.0);
+        let fn_name = compat::clean_def_path(tcx, prog.zfn_display_def_id(sl.owner_fn));
 
         let provided: HashSet<Symbol> = compat::assoc_items(tcx, sl.impl_def_id.to_def_id())
             .into_iter()

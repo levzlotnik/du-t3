@@ -46,12 +46,12 @@
 //!
 //! * `Size = One | Succ<S>` makes `BufLen >= 1` unrepresentable otherwise, so
 //!   allocations never need a positivity check.
-//! * `Buffer::get<I: DimIdx::AsTrait<S = N>>` needs no bounds check because a
+//! * `Buffer::get<I: DimIdx::Value<...>>` needs no bounds check because a
 //!   `DimIdx` is `0 .. S` by construction and `S = N` ties it to that buffer.
 //! * [`CoordToFlatIdx`] turns a coordinate into a genuine `DimIdx` of bound
 //!   `BufLen`, and [`SafeIndex`] can only be minted from such an index or from
 //!   a span iterator, so `Tensor::get` is `&self[self.index_of::<C>()]`.
-//! * `Size::Le::Call<Cosize, BufLen>: IsDefEq<TBool::True>` turns the
+//! * `Size::Le<Cosize, BufLen>: IsDefEq<TBool::True>` turns the
 //!   `Cosize(L) <= BufLen` side condition of every span and kernel in [`ops`]
 //!   into a `rustc`-checked obligation.
 //!
@@ -77,8 +77,8 @@
 //! assert_eq!(tail.map(|idx| buf[idx]).collect::<Vec<_>>(), vec![4.0, 5.0, 6.0]);
 //! assert_eq!(DimSpan::<Two>::new().count(), 2);
 //!
-//! type L23 = Contiguous::Call<Shape2<Two, Three>>;
-//! type L23T = TensorLayout::Transpose::Call<TNat::lit!(2), L23>;
+//! type L23 = Contiguous<Shape2<Two, Three>>;
+//! type L23T = TensorLayout::Transpose<TNat::lit!(2), L23>;
 //!
 //! let a = ContiguousTensor::<Shape2<Two, Three>>::from_vec(vec![
 //!     1.0, 2.0, 3.0,
@@ -91,7 +91,7 @@
 //! assert_eq!(*a.get::<Coord::lit![1 below 2, 2 below 3]>(), 6.0);
 //! assert_eq!(a[a.index_of::<Coord::lit![0 below 2, 1 below 3]>()], 2.0);
 //!
-//! fn storage_at<N: Size::AsTrait>(
+//! fn storage_at<N: Size::Value>(
 //!     storage: &dyn BufferStorage::AsDynTrait<N>,
 //!     idx: du_t3_example_tensor::SafeIndex<N>,
 //! ) -> f32 {

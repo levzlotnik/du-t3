@@ -17,34 +17,39 @@ use du_t3::std::{TBool, TFin, TNat, TVec};
 du_t3::setup!();
 
 du_t3::program! {
+    use zfn TNat::Add as _;
+    use zfn ColKind::ByteWidth as _;
+    use zfn TVec::Index as _;
+
     /// One column of a table schema.
     zstruct ColSpec {
         /// The resolved representation of the column.
-        type Repr: ColRepr::AsTrait;
+        type Repr: ColRepr::Value;
         /// The column's schema name.
         const NAME: &'static str;
     }
 
     /// The sum of the fixed byte widths of every column in the schema `S`.
-    zfn RowWidth<S: TVec::AsTrait<ColSpec::AsType>>: TNat::AsTrait {
-        match S as TVec::AsTrait<ColSpec::AsType, N: TNat::AsTrait = S::N> {
+    zfn RowWidth<S: TVec::Value<ColSpec::AsType>>: TNat::Value {
+        match S as TVec::Value<ColSpec::AsType, N: TNat::Value = S::N> {
             TVec::VNil<ColSpec::AsType> => TNat::Zero,
-            TVec::VCons<ColSpec::AsType, Head: ColSpec::AsTrait, Tail: TVec::AsTrait<ColSpec::AsType>> =>
-                TNat::Add::Call<
-                    ColKind::ByteWidth::Call<ColRepr::Kind<ColSpec::Repr<Head>>>,
-                    RowWidth::Call<Tail>,
-                >,
+            TVec::VCons<ColSpec::AsType, Head: ColSpec::Value, Tail: TVec::Value<ColSpec::AsType>> => {
+                let K: ColKind::Value = ColRepr::Kind<ColSpec::Repr<Head>>;
+                let W: TNat::Value = ColKind::ByteWidth<K>;
+                let Rest: TNat::Value = RowWidth<Tail>;
+                TNat::Add<W, Rest>
+            },
         }
     }
 
     /// The number of nullable columns in the schema `S`.
-    zfn NullableCount<S: TVec::AsTrait<ColSpec::AsType>>: TNat::AsTrait {
-        match S as TVec::AsTrait<ColSpec::AsType, N: TNat::AsTrait = S::N> {
+    zfn NullableCount<S: TVec::Value<ColSpec::AsType>>: TNat::Value {
+        match S as TVec::Value<ColSpec::AsType, N: TNat::Value = S::N> {
             TVec::VNil<ColSpec::AsType> => TNat::Zero,
-            TVec::VCons<ColSpec::AsType, Head: ColSpec::AsTrait, Tail: TVec::AsTrait<ColSpec::AsType>> =>
-                match ColRepr::Nullable<ColSpec::Repr<Head>> as TBool::AsTrait {
-                    TBool::True => TNat::Succ<NullableCount::Call<Tail>>,
-                    TBool::False => NullableCount::Call<Tail>,
+            TVec::VCons<ColSpec::AsType, Head: ColSpec::Value, Tail: TVec::Value<ColSpec::AsType>> =>
+                match ColRepr::Nullable<ColSpec::Repr<Head>> as TBool::Value {
+                    TBool::True => TNat::Succ<NullableCount<Tail>>,
+                    TBool::False => NullableCount<Tail>,
                 },
         }
     }
@@ -53,48 +58,48 @@ du_t3::program! {
     ///
     /// `Select` consumes a vector of these witnesses rather than a bare
     /// `TVec` of `TFin` terms: an element of a `TVec` only carries the
-    /// `TypeCheck` bound of its element family, and a `zstruct` witness is
+    /// `OfType` bound of its element family, and a `zstruct` witness is
     /// what re-exposes the index point itself (`ColIndex::Ix`) to the schema
     /// projection.
-    zstruct ColIndex<Bound: TNat::AsTrait> {
+    zstruct ColIndex<Bound: TNat::Value> {
         /// The index point itself, bounded by the parameter `Bound`.
-        type Ix: TFin::AsTrait<N = Bound>;
+        type Ix: TFin::Value<N = Bound>;
     }
 
     /// The columns of the schema `S` selected by the bounded indices
     /// `Indices`.
     zfn Select<
-        Len: TNat::AsTrait,
-        S: TVec::AsTrait<ColSpec::AsType, N = Len>,
-        Indices: TVec::AsTrait<ColIndex::AsType<Len>>,
-    >: TVec::AsTrait<ColSpec::AsType, N = Indices::N> {
-        match Indices as TVec::AsTrait<ColIndex::AsType<Len>, N: TNat::AsTrait = Indices::N> {
+        Len: TNat::Canonical,
+        S: TVec::Value<ColSpec::AsType, N = Len>,
+        Indices: TVec::Value<ColIndex::AsType<Len>>,
+    >: TVec::Value<ColSpec::AsType, N = Indices::N> {
+        match Indices as TVec::Value<ColIndex::AsType<Len>, N: TNat::Value = Indices::N> {
             TVec::VNil<ColIndex::AsType<Len>> => TVec::VNil<ColSpec::AsType>,
             TVec::VCons<
                 ColIndex::AsType<Len>,
-                Head: ColIndex::AsTrait<Len>,
-                Tail: TVec::AsTrait<ColIndex::AsType<Len>>,
-            > => TVec::VCons::<
+                Head: ColIndex::Value<Len>,
+                Tail: TVec::Value<ColIndex::AsType<Len>>,
+            > => TVec::VCons<
                 ColSpec::AsType,
-                TVec::Index::Call<ColSpec::AsType, S, ColIndex::Ix<Len, Head>>,
-                Select::Call<Len, S, Tail>,
+                TVec::Index<ColSpec::AsType, S, ColIndex::Ix<Len, Head>>,
+                Select<Len, S, Tail>,
             >,
         }
     }
 }
 
 /// The Rust cell type stored by the column `C`.
-pub type CellOf<C> = <<C as ColSpec::AsTrait>::Repr as ColRepr::AsTrait>::CellTy;
+pub type CellOf<C> = <ColSpec::Repr<C> as ColRepr::Value>::CellTy;
 
 /// The number of columns in the schema `S`.
-pub type SchemaLen<S> = <S as TVec::HasElim<ColSpec::AsType>>::N;
+pub type SchemaLen<S> = <S as TVec::Intro<ColSpec::AsType>>::N;
 
 /// A non-nullable `Int` column named `id`.
 #[derive(Debug, Default)]
 pub struct IdCol;
 
 impl ColSpec::Interface for IdCol {
-    type Repr = ColKind::Repr::Call<ColKind::Int, TBool::False>;
+    type Repr = ColKind::Repr<ColKind::Int, TBool::False>;
     const NAME: &'static str = "id";
 }
 
@@ -103,7 +108,7 @@ impl ColSpec::Interface for IdCol {
 pub struct ScoreCol;
 
 impl ColSpec::Interface for ScoreCol {
-    type Repr = ColKind::Repr::Call<ColKind::Float, TBool::True>;
+    type Repr = ColKind::Repr<ColKind::Float, TBool::True>;
     const NAME: &'static str = "score";
 }
 
@@ -112,7 +117,7 @@ impl ColSpec::Interface for ScoreCol {
 pub struct NameCol;
 
 impl ColSpec::Interface for NameCol {
-    type Repr = ColKind::Repr::Call<ColKind::Text, TBool::False>;
+    type Repr = ColKind::Repr<ColKind::Text, TBool::False>;
     const NAME: &'static str = "name";
 }
 
@@ -121,7 +126,7 @@ impl ColSpec::Interface for NameCol {
 pub struct ActiveCol;
 
 impl ColSpec::Interface for ActiveCol {
-    type Repr = ColKind::Repr::Call<ColKind::Flag, TBool::False>;
+    type Repr = ColKind::Repr<ColKind::Flag, TBool::False>;
     const NAME: &'static str = "active";
 }
 

@@ -1,6 +1,12 @@
 //! Phase 2A, Check 5 — Structural termination via Lee–Jones–Ben-Amram
 //! Size-Change Termination (SCT) over the unified call graph of local `zfn`,
 //! `_match_k`, `_block_k`, and `_struct_k` modules.
+//!
+//! Recursor-first functions (`PureIh` / `BelowBRec` / `Large` / `LargeBelow` /
+//! `PiMotive`) emit zero self-calls and terminate trivially by construction;
+//! `Direct` functions and mutual-recursion cycles are verified via full SCT
+//! closure over both RHS type trees (expanding `__LocalEval`) and explicit
+//! `where`-clauses.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -10,7 +16,7 @@ use rustc_span::Span;
 
 use crate::compat;
 use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
-use crate::program::{ExprKind, MatchDef, ModuleRef, Program, ZfnBody, ZfnDef};
+use crate::program::{ExprKind, MatchDef, ModuleRef, Program, ZfnBody, ZfnDef, ZfnId};
 
 /// Size-change ordering between a caller parameter slot and a callee argument
 /// slot.
@@ -177,7 +183,7 @@ fn ty_mentions_hole<'tcx>(prog: &Program<'tcx>, ty: Ty<'tcx>) -> bool {
         TyKind::Adt(adt, args) => {
             if matches!(
                 prog.exprs.get(&adt.did()).map(|e| &e.kind),
-                Some(crate::program::ExprKind::Hole(_))
+                Some(ExprKind::Hole(_))
             ) {
                 return true;
             }
@@ -189,8 +195,122 @@ fn ty_mentions_hole<'tcx>(prog: &Program<'tcx>, ty: Ty<'tcx>) -> bool {
     }
 }
 
-/// Extract all outgoing size-change edges from `impl_def_id`'s `where`-clauses
-/// to known local call-graph nodes.
+/// Walk a `Ty<'tcx>` tree (expanding `__LocalEval` aliases) and record every
+/// call-graph target `(to_node, callee_args)`.
+fn collect_ty_targets<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    from_node: DefId,
+    ty: Ty<'tcx>,
+    node_arity: &HashMap<DefId, usize>,
+    match_nodes: &HashSet<DefId>,
+    depth: usize,
+    out: &mut Vec<(DefId, Vec<GenericArg<'tcx>>)>,
+) {
+    if depth > 16 {
+        return;
+    }
+    match ty.kind() {
+        TyKind::Adt(adt, args) => {
+            let did = adt.did();
+            if let Some(&callee_zid) = prog.app_struct_to_zfn.get(&did) {
+                if node_arity.contains_key(&callee_zid.0) {
+                    out.push((callee_zid.0, compat::term_args(args.as_slice()).to_vec()));
+                }
+            } else if let Some(entry) = prog.exprs.get(&did) {
+                match &entry.kind {
+                    ExprKind::Block(_) | ExprKind::StructCarrier(_) => {
+                        let m = entry.mod_id;
+                        if m != from_node && node_arity.contains_key(&m) {
+                            out.push((m, compat::term_args(args.as_slice()).to_vec()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for child in args.types() {
+                collect_ty_targets(
+                    tcx,
+                    prog,
+                    from_node,
+                    child,
+                    node_arity,
+                    match_nodes,
+                    depth + 1,
+                    out,
+                );
+            }
+        }
+        TyKind::Alias(_, alias) => {
+            match alias.kind {
+                ty::AliasTyKind::Free { def_id } if prog.step_alias_to_zfn.contains_key(&def_id) => {
+                    let callee_zid = prog.step_alias_to_zfn[&def_id];
+                    let raw_args = compat::term_args(alias.args.as_slice());
+                    if node_arity.contains_key(&callee_zid.0) && raw_args.len() > 1 {
+                        out.push((callee_zid.0, raw_args[1..].to_vec()));
+                    }
+                    for child in alias.args.types().skip(1) {
+                        collect_ty_targets(
+                            tcx,
+                            prog,
+                            from_node,
+                            child,
+                            node_arity,
+                            match_nodes,
+                            depth + 1,
+                            out,
+                        );
+                    }
+                    return;
+                }
+                ty::AliasTyKind::Projection { def_id } => {
+                    let tr_did = tcx.parent(def_id);
+                    let parent_mod = tcx.parent(tr_did);
+                    if parent_mod != from_node && node_arity.contains_key(&parent_mod) {
+                        let raw_args = compat::term_args(alias.args.as_slice());
+                        if raw_args.len() > 1 {
+                            out.push((parent_mod, raw_args[1..].to_vec()));
+                        }
+                    }
+                    if let Some(target) = match_elim_edge_target(prog, ty, match_nodes) {
+                        out.push(target);
+                    }
+                }
+                _ => {}
+            }
+            for child in alias.args.types() {
+                collect_ty_targets(
+                    tcx,
+                    prog,
+                    from_node,
+                    child,
+                    node_arity,
+                    match_nodes,
+                    depth + 1,
+                    out,
+                );
+            }
+        }
+        TyKind::Tuple(tys) => {
+            for child in tys.iter() {
+                collect_ty_targets(
+                    tcx,
+                    prog,
+                    from_node,
+                    child,
+                    node_arity,
+                    match_nodes,
+                    depth + 1,
+                    out,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Extract all outgoing size-change edges from `impl_def_id`'s associated-type
+/// RHSs and explicit `where`-clauses to known local call-graph nodes.
 fn extract_edges<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -202,68 +322,59 @@ fn extract_edges<'tcx>(
 ) -> Vec<EdgeKey> {
     let caller_rows = caller_args.len();
     let param_rels = map_caller_params(tcx, prog.kernel.type_trait, impl_def_id, caller_args);
-    let mut edges = Vec::new();
+    let mut raw_targets: Vec<(DefId, Vec<GenericArg<'tcx>>)> = Vec::new();
+
+    for (_, item_did, kind) in compat::assoc_items(tcx, impl_def_id.to_def_id()) {
+        if !matches!(kind, ty::AssocKind::Type { .. }) {
+            continue;
+        }
+        let rhs_ty = compat::type_of(tcx, item_did);
+        collect_ty_targets(
+            tcx,
+            prog,
+            from_node,
+            rhs_ty,
+            node_arity,
+            match_nodes,
+            0,
+            &mut raw_targets,
+        );
+    }
 
     for (clause, _) in compat::explicit_predicates_of(tcx, impl_def_id.to_def_id()) {
         let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() else {
             continue;
         };
         let tr_did = tp.def_id();
+        let tr_mod = tcx.parent(tr_did);
+        if tr_mod != from_node && node_arity.contains_key(&tr_mod) {
+            let args = compat::term_args(&tp.trait_ref.args.as_slice()[1..]);
+            raw_targets.push((tr_mod, args.to_vec()));
+        }
+        if prog.compute_block_to_block.contains_key(&tr_did)
+            || prog.iface_to_domain.contains_key(&tr_did)
+            || tr_did == prog.kernel.has_eval_trait
+            || tr_did == prog.kernel.normal_form_trait
+            || prog
+                .arm_check_to_match
+                .get(&tr_did)
+                .is_some_and(|mid| match_nodes.contains(&mid.0))
+        {
+            collect_ty_targets(
+                tcx,
+                prog,
+                from_node,
+                tp.self_ty(),
+                node_arity,
+                match_nodes,
+                0,
+                &mut raw_targets,
+            );
+        }
+    }
 
-        let target: Option<(DefId, Vec<GenericArg<'tcx>>)> =
-            if let Some(&owner) = prog.can_call_to_owner.get(&tr_did) {
-                let owner_mod = owner.mod_id();
-                if node_arity.contains_key(&owner_mod) && tp.trait_ref.args.len() > 1 {
-                    Some((
-                        owner_mod,
-                        compat::term_args(&tp.trait_ref.args.as_slice()[1..]).to_vec(),
-                    ))
-                } else {
-                    None
-                }
-            } else if let Some(&bid) = prog.compute_block_to_block.get(&tr_did) {
-                if node_arity.contains_key(&bid.0) {
-                    match tp.self_ty().kind() {
-                        TyKind::Adt(_, args) => {
-                            Some((bid.0, compat::term_args(args.as_slice()).to_vec()))
-                        }
-                        _ => None,
-                    }
-                } else {
-                    None
-                }
-            } else if prog.iface_to_domain.contains_key(&tr_did) {
-                if let TyKind::Adt(carrier_adt, args) = tp.self_ty().kind() {
-                    if matches!(
-                        prog.exprs.get(&carrier_adt.did()).map(|e| &e.kind),
-                        Some(ExprKind::StructCarrier(_))
-                    ) {
-                        let struct_mod = tcx.parent(carrier_adt.did());
-                        if node_arity.contains_key(&struct_mod) {
-                            Some((struct_mod, compat::term_args(args.as_slice()).to_vec()))
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else if tr_did == prog.kernel.eval_trait
-                || prog
-                    .arm_check_to_match
-                    .get(&tr_did)
-                    .is_some_and(|mid| match_nodes.contains(&mid.0))
-            {
-                match_elim_edge_target(prog, tp.self_ty(), match_nodes)
-            } else {
-                None
-            };
-
-        let Some((to_node, callee_args)) = target else {
-            continue;
-        };
+    let mut edges = Vec::new();
+    for (to_node, callee_args) in raw_targets {
         let Some(&callee_cols) = node_arity.get(&to_node) else {
             continue;
         };
@@ -282,6 +393,10 @@ fn extract_edges<'tcx>(
         for (col, arg) in callee_args.iter().enumerate() {
             let Some(ty) = arg.as_type() else {
                 continue;
+            };
+            let ty = match compat::as_projection(ty) {
+                Some((did, inner)) if did == prog.kernel.nf_assoc => inner,
+                _ => ty,
             };
             if let TyKind::Param(p) = ty.kind() {
                 if let Some(rels) = param_rels.get(&p.index) {
@@ -305,7 +420,8 @@ fn extract_edges<'tcx>(
 }
 
 /// Reconstruct a call-graph edge target `(_match_k, callee_args)` from an
-/// eliminator projection `<Scrut as Dom::HasElim<...>>::Elim<_match_k::Matcher<Caps...>>`
+/// eliminator projection `<Eval<Scrut> as Dom::Elim<...>>::Rec<Matcher<Caps...>>`
+/// or `<Eval<Scrut> as Dom::Elim<...>>::Rec<BRecMatcher<StepImpl<Caps...>>>`
 /// strictly by `Program` `DefId` lookup.
 fn match_elim_edge_target<'tcx>(
     prog: &Program<'tcx>,
@@ -321,7 +437,12 @@ fn match_elim_edge_target<'tcx>(
     if !prog.elim_assoc_to_domain.contains_key(&elim_assoc) {
         return None;
     }
-    let matcher_ty = alias.args.types().last()?;
+    let mut matcher_ty = alias.args.types().last()?;
+    if let TyKind::Adt(adt, args) = matcher_ty.kind() {
+        if prog.brec_matcher_to_zenum.contains_key(&adt.did()) {
+            matcher_ty = args.types().next()?;
+        }
+    }
     let TyKind::Adt(matcher_adt, matcher_args) = matcher_ty.kind() else {
         return None;
     };
@@ -336,13 +457,17 @@ fn match_elim_edge_target<'tcx>(
     if scrut_slot > args.len() {
         return None;
     }
-    args.insert(scrut_slot, GenericArg::from(alias.self_ty()));
+    let scrut_ty = match compat::as_projection(alias.self_ty()) {
+        Some((did, inner)) if did == prog.kernel.nf_assoc => inner,
+        _ => alias.self_ty(),
+    };
+    args.insert(scrut_slot, GenericArg::from(scrut_ty));
     Some((match_mod, args))
 }
 
 /// Non-lifetime parameter arity of a standalone `zfn`.
 fn zfn_arity(tcx: TyCtxt<'_>, zfn: &ZfnDef) -> Option<usize> {
-    let def_id = zfn.call_alias.or(zfn.app_struct)?;
+    let def_id = zfn.app_struct?;
     Some(
         tcx.generics_of(def_id)
             .own_params
@@ -457,14 +582,44 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
         let Some(zfn) = prog.zfns.get(&zid) else {
             continue;
         };
-        let eval_impl = match zfn.body {
-            ZfnBody::Direct { eval_impl, .. } | ZfnBody::Match { eval_impl, .. } => eval_impl,
+        let (eval_impl, return_check_impl) = match zfn.body {
+            ZfnBody::Direct {
+                eval_impl,
+                return_check_impl,
+            } => (eval_impl, return_check_impl),
+            ZfnBody::Match { eval_impl, .. } => (eval_impl, None),
         };
+        if let Some(rc) = return_check_impl {
+            let args = identity_args(tcx, rc);
+            for e in extract_edges(tcx, prog, zid.0, rc, &args, &node_arity, &match_nodes) {
+                direct_edges.push((e.from, e.to));
+                push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
+            }
+        }
         if let Some(im) = eval_impl {
             let args = identity_args(tcx, im);
             for e in extract_edges(tcx, prog, zid.0, im, &args, &node_arity, &match_nodes) {
                 direct_edges.push((e.from, e.to));
                 push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
+            }
+        }
+        if let Some(local_mod) = zid.0.as_local() {
+            for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
+                if !tcx.impl_is_of_trait(impl_local) {
+                    continue;
+                }
+                let tr = compat::impl_trait_ref(tcx, impl_local.to_def_id());
+                if matches!(tr.self_ty().kind(), TyKind::Adt(adt, _) if adt.did() == prog.kernel.dtt_evaluator)
+                    && tcx.opt_parent(tr.def_id) == Some(zid.0)
+                {
+                    let args = identity_args(tcx, impl_local);
+                    for e in
+                        extract_edges(tcx, prog, zid.0, impl_local, &args, &node_arity, &match_nodes)
+                    {
+                        direct_edges.push((e.from, e.to));
+                        push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
+                    }
+                }
             }
         }
     }
@@ -473,11 +628,50 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
             continue;
         };
         for arm in &m.arms {
-            if let Some(im) = arm.eval_impl {
-                let args = arm_slot_args(tcx, arm.input_impl);
+            if let (Some(im), Some(inp)) = (arm.eval_impl, arm.input_impl) {
+                let args = arm_slot_args(tcx, inp);
                 for e in extract_edges(tcx, prog, mid.0, im, &args, &node_arity, &match_nodes) {
                     direct_edges.push((e.from, e.to));
                     push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
+                }
+            }
+        }
+        if let Some(local_mod) = mid.0.as_local() {
+            for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
+                if !tcx.impl_is_of_trait(impl_local) {
+                    continue;
+                }
+                let tr = compat::impl_trait_ref(tcx, impl_local.to_def_id());
+                if matches!(tr.self_ty().kind(), TyKind::Adt(adt, _) if adt.did() == prog.kernel.dtt_evaluator)
+                    && tcx.opt_parent(tr.def_id) == Some(mid.0)
+                {
+                    let Some(arm) = m.arms.iter().find(|arm| {
+                        arm.eval_impl.is_some_and(|ev| {
+                            compat::predicates_of(tcx, ev.to_def_id()).iter().any(|(clause, _)| {
+                                matches!(
+                                    clause.kind().skip_binder(),
+                                    ty::ClauseKind::Trait(tp) if tp.def_id() == tr.def_id
+                                )
+                            })
+                        })
+                    }) else {
+                        continue;
+                    };
+                    if let Some(inp) = arm.input_impl {
+                        let args = arm_slot_args(tcx, inp);
+                        for e in extract_edges(
+                            tcx,
+                            prog,
+                            mid.0,
+                            impl_local,
+                            &args,
+                            &node_arity,
+                            &match_nodes,
+                        ) {
+                            direct_edges.push((e.from, e.to));
+                            push_edge(e, &mut seen, &mut queue, &mut by_from, &mut by_to);
+                        }
+                    }
                 }
             }
         }
@@ -563,7 +757,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
             .or_else(|| node_span.get(&node))
             .copied()
             .unwrap_or_else(|| tcx.def_span(root));
-        let fn_name = compat::clean_def_path(tcx, root);
+        let fn_name = compat::clean_def_path(tcx, prog.zfn_display_def_id(ZfnId(root)));
         let cycle = shortest_cycle(tcx, prog, root, &direct_edges);
         let cycle_note = format!("cycle: {cycle}");
         let message = format!(
@@ -662,7 +856,7 @@ fn shortest_cycle<'tcx>(
         .unwrap_or_else(|| vec![root, root]);
     cycle
         .iter()
-        .map(|&node| compat::clean_def_path(tcx, node))
+        .map(|&node| compat::clean_def_path(tcx, prog.zfn_display_def_id(ZfnId(node))))
         .collect::<Vec<_>>()
         .join(" -> ")
 }

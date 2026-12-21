@@ -1,4 +1,4 @@
-//! Lifetime-parameterized `zstruct`, `zenum`, `decl zfn`, and `zfn` tests.
+//! Lifetime-parameterized `zstruct`, `zenum`, and `zfn` tests.
 
 du_t3::setup!();
 use du_t3_corpus::*;
@@ -15,7 +15,7 @@ impl<'a> Borrowed::Interface<'a> for StrRef<'a> {
 
 #[test]
 fn lifetime_parameterized_zstruct() {
-    use Borrowed::AsTrait as _;
+    use Borrowed::Canonical as _;
 
     let owned = String::from("hello");
     let h = Borrowed::Data::new(StrRef(owned.as_str()));
@@ -45,19 +45,14 @@ fn lifetime_parameterized_zenum_and_zfn() {
     type BOne = BorrowedList::BCons<'static, Nat::Zero, BNilStatic>;
     type BTwo = BorrowedList::BCons<'static, Nat::Succ<Nat::Zero>, BOne>;
 
-    assert_defeq::<BorrowedLen::Call<'static, BNilStatic>, Nat::Zero>();
-    assert_defeq::<BorrowedLen::Call<'static, BOne>, Nat::Succ<Nat::Zero>>();
-    assert_defeq::<BorrowedLen::Call<'static, BTwo>, Nat::Succ<Nat::Succ<Nat::Zero>>>();
+    assert_defeq::<BorrowedLen<'static, BNilStatic>, Nat::Zero>();
+    assert_defeq::<BorrowedLen<'static, BOne>, Nat::Succ<Nat::Zero>>();
+    assert_defeq::<BorrowedLen<'static, BTwo>, Nat::Succ<Nat::Succ<Nat::Zero>>>();
 
-    assert_defeq::<
-        BorrowOp::Call<'static, BorrowOp::Lambda<'static, BorrowOpImpl::AsTerm>, BTwo>,
-        Nat::Succ<Nat::Succ<Nat::Zero>>,
-    >();
+    fn assert_borrowed<'a, B: Borrowed::Value<'a>>() {}
+    assert_borrowed::<'static, MakeEmptyBorrowed<'static, Unit::Tt>>();
 
-    fn assert_borrowed<'a, B: Borrowed::AsTrait<'a>>() {}
-    assert_borrowed::<'static, MakeEmptyBorrowed::Call<'static, Unit::Tt>>();
-
-    assert_defeq::<BlockBorrowedLen::Call<'static, BTwo>, Nat::Succ<Nat::Succ<Nat::Zero>>>();
+    assert_defeq::<BlockBorrowedLen<'static, BTwo>, Nat::Succ<Nat::Succ<Nat::Zero>>>();
 }
 
 /// A borrowed record witness generic in both its lifetime and its type
@@ -74,7 +69,7 @@ impl<'a> BorrowedBox::Interface<'a, Nat::AsType> for BorrowedBoxW<'a> {
 
 #[test]
 fn lifetime_and_type_parameterized_zstruct() {
-    use BorrowedBox::AsTrait as _;
+    use BorrowedBox::Canonical as _;
 
     type DStatic = BorrowedBox::Data<'static, Nat::AsType, BorrowedBoxW<'static>>;
     assert_defeq::<BorrowedBox::Item<'static, Nat::AsType, DStatic>, Nat::Zero>();
@@ -85,5 +80,5 @@ fn lifetime_and_type_parameterized_zstruct() {
     assert_eq!(d.as_inner().0, "mixed");
 
     type BorrowedStatic = Borrowed::Data<'static, StrRef<'static>>;
-    assert_defeq::<Borrowed::Constant::Call<'static, BorrowedStatic>, Nat::Zero>();
+    assert_defeq::<Borrowed::Constant<'static, BorrowedStatic>, Nat::Zero>();
 }

@@ -6,9 +6,9 @@ use super::TNat;
 
 du_t3_macros::program! {
     /// The bounded naturals `0 .. N`: `TFin<N>` has exactly `N` inhabitants.
-    zenum TFin: <N: TNat::AsTrait> -> Type {
-        FZero<K: TNat::AsTrait> => TFin::AsTrait<N = TNat::Succ<K>>,
-        FSucc<I: TFin::AsTrait<N = K>> => TFin::AsTrait<N = TNat::Succ<K>>,
+    zenum TFin: <N: TNat::Value> -> Type {
+        FZero<K: TNat::Value> => TFin::Value<N = TNat::Succ<K>>,
+        FSucc<I: TFin::Value<N = K>> => TFin::Value<N = TNat::Succ<K>>,
     }
 
     impl TFin {
@@ -30,24 +30,30 @@ du_t3_macros::program! {
             const BOUND: usize;
         }
 
-        impl<K: TNat::AsTrait + TNat::Reify> Reify for FZero<K> {
+        impl<K: TNat::Value + TNat::Reify> Reify for FZero<K> {
             const INDEX: usize = 0;
             const BOUND: usize = K::VALUE + 1;
         }
 
-        impl<I: TFin::AsTrait + Reify> Reify for FSucc<I> {
+        impl<I: TFin::Value + Reify> Reify for FSucc<I> {
             const INDEX: usize = I::INDEX + 1;
             const BOUND: usize = I::BOUND + 1;
         }
 
         /// Reifies `I` as its numeric index at compile time.
-        pub const fn to_usize<I: Reify>() -> usize {
-            I::INDEX
+        pub const fn to_usize<I: TFin::Value>() -> usize
+        where
+            Eval<I>: Reify,
+        {
+            <Eval<I> as Reify>::INDEX
         }
 
         /// Reifies `I` as its exclusive upper bound at compile time.
-        pub const fn bound<I: Reify>() -> usize {
-            I::BOUND
+        pub const fn bound<I: TFin::Value>() -> usize
+        where
+            Eval<I>: Reify,
+        {
+            <Eval<I> as Reify>::BOUND
         }
     }
 }

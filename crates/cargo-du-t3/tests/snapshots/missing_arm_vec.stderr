@@ -1,7 +1,7 @@
 error: [dtt] non-exhaustive match on `du_t3_corpus::Vec` in `BadVec`: missing `VNil`
   --> <WORKSPACE>/crates/du-t3-corpus/tests/ui/missing_arm_vec.rs:10:9
    |
-10 |     zfn BadVec<T: Type, V: du_t3_corpus::Vec::AsTrait<T>>: Nat::AsTrait {
+10 |     zfn BadVec<T: Type, V: du_t3_corpus::Vec::Value<T>>: Nat::Value {
    |         ^^^^^^
    |
    = help: add the missing arm(s):

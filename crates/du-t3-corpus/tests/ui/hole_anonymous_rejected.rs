@@ -7,7 +7,7 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    zfn Bad<N: TNat::AsTrait>: TNat::AsTrait {
+    zfn Bad<N: TNat::Value>: TNat::Value {
         ?
     }
 }

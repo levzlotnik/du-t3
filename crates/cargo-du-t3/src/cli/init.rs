@@ -86,9 +86,11 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
+    use zfn TNat::Add as _;
+
     /// Double a type-level natural number: `Double<n> = n + n`.
-    zfn Double<N: TNat::AsTrait>: TNat::AsTrait {
-        TNat::Add::Call<N, N>
+    zfn Double<N: TNat::Value>: TNat::Value {
+        TNat::Add<N, N>
     }
 }
 
@@ -96,11 +98,11 @@ du_t3::program! {
 mod tests {
     use super::*;
 
-    fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+    fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
     #[test]
     fn double_two_equals_four() {
-        assert_defeq::<Double::Call<TNat::lit!(2)>, TNat::lit!(4)>();
+        assert_defeq::<Double<TNat::lit!(2)>, TNat::lit!(4)>();
     }
 }
 "#

@@ -14,209 +14,273 @@ du_t3::setup!();
 use du_t3::std::{TBool, TNat, TVec};
 
 use crate::index::{Coord, DimIdx};
-use crate::size::{NatSuccToSize, NatToUSize, Size, USize};
+use crate::size::{Size, USize};
 
 du_t3::program! {
+    use zfn TNat::{Add as _, Mul as _, EqNat as _};
+    use zfn TBool::And as _;
+    use zfn TVec::{Tail as _, Reverse as _};
+    use zfn Size::{Pred as _, Mul as _, ToNat as _, ToUSize as _, SubLe as _};
+    use zfn DimIdx::ToNat as _;
+    use zfn crate::size::{NatSuccToSize, NatToUSize};
+
     /// A compile-time strided layout for a rank-`NDims` tensor:
     /// `flat_offset(c) = Offset + Σ c_i * Strides_i`.
-    zstruct TensorLayout<NDims: TNat::AsTrait> {
+    zstruct TensorLayout<NDims: TNat::Value> {
         /// Positive dimension extents along each axis.
-        type Shape: TVec::AsTrait<Size::AsType, N = NDims>;
+        type Shape: TVec::Value<Size::AsType, N = NDims>;
         /// Non-negative strides (in elements) along each axis; stride `0`
         /// encodes broadcasting.
-        type Strides: TVec::AsTrait<TNat::AsType, N = NDims>;
+        type Strides: TVec::Value<TNat::AsType, N = NDims>;
         /// Base offset (in elements) into the underlying flat buffer.
-        type Offset: TNat::AsTrait;
+        type Offset: TNat::Value;
+    }
+
+    /// Monomorphic list of positive [`Size`] extents used internally for
+    /// pairwise layout reductions.
+    zenum SizeList {
+        /// Empty extent list.
+        SNil,
+        /// Head extent followed by the remaining extents.
+        SCons<Head: Size::Value, Tail: SizeList::Value>,
+    }
+
+    /// Monomorphic list of [`TNat`] values used internally for pairwise stride
+    /// and coordinate reductions.
+    zenum NatList {
+        /// Empty natural list.
+        NNil,
+        /// Head natural followed by the remaining naturals.
+        NCons<Head: TNat::Value, Tail: NatList::Value>,
+    }
+
+    /// Converts a shape vector into a monomorphic [`SizeList`].
+    zfn ShapeToList<S: TVec::Value<Size::AsType>>: SizeList::Value {
+        use TVec::intro::*;
+        match S as TVec::Value<Size::AsType, N: TNat::Value = S::N> {
+            VNil<Size::AsType> => SizeList::SNil,
+            VCons<Size::AsType, Head: Size::Value, Tail: TVec::Value<Size::AsType>> =>
+                SizeList::SCons<Head, ShapeToList<Tail>>,
+        }
+    }
+
+    /// Converts a `TNat` vector into a monomorphic [`NatList`].
+    zfn NatVecToList<S: TVec::Value<TNat::AsType>>: NatList::Value {
+        use TVec::intro::*;
+        match S as TVec::Value<TNat::AsType, N: TNat::Value = S::N> {
+            VNil<TNat::AsType> => NatList::NNil,
+            VCons<TNat::AsType, Head: TNat::Value, Tail: TVec::Value<TNat::AsType>> =>
+                NatList::NCons<Head, NatVecToList<Tail>>,
+        }
+    }
+
+    /// Converts a bounded multi-dimensional coordinate into a [`NatList`] of
+    /// its axis offsets.
+    zfn CoordToList<C: Coord::Value>: NatList::Value {
+        use Coord::intro::*;
+        match C as Coord::Value<
+            N: TNat::Value = C::N,
+            Shape: TVec::Value<Size::AsType> = C::Shape,
+        > {
+            CNil => NatList::NNil,
+            CCons<
+                K: TNat::Value,
+                D: Size::Value,
+                Rest: TVec::Value<Size::AsType, N = K>,
+                Idx: DimIdx::Value<S = D>,
+                Tail: Coord::Value<N = K, Shape = Rest>,
+            > => NatList::NCons<DimIdx::ToNat<Idx>, CoordToList<Tail>>,
+        }
     }
 
     /// Extracts the leading [`Size`] from a non-empty shape vector as a full
-    /// `Size::AsTrait` term (stronger than polymorphic `TVec::Head`'s
-    /// `TypeCheck<Size::AsType>`).
+    /// `Size::Value` term (stronger than polymorphic `TVec::Head`'s
+    /// `OfType<Size::AsType>`).
     zfn SizeHead<
-        K: TNat::AsTrait,
-        V: TVec::AsTrait<Size::AsType, N = TNat::Succ<K>>,
-    >: Size::AsTrait {
+        K: TNat::Value,
+        V: TVec::Value<Size::AsType, N = TNat::Succ<K>>,
+    >: Size::Value {
         use TVec::intro::*;
-        match V as TVec::AsTrait<Size::AsType, N: TNat::AsTrait = TNat::Succ<K>> {
+        match V as TVec::Value<Size::AsType, N: TNat::Value = TNat::Succ<K>> {
             VNil<Size::AsType> => !,
-            VCons<Size::AsType, Head: Size::AsTrait, Tail: TVec::AsTrait<Size::AsType>> => Head,
+            VCons<Size::AsType, Head: Size::Value, Tail: TVec::Value<Size::AsType>> => Head,
         }
     }
 
     /// Extracts the leading [`TNat`] from a non-empty stride vector as a full
-    /// `TNat::AsTrait` term.
+    /// `TNat::Value` term.
     zfn NatHead<
-        K: TNat::AsTrait,
-        V: TVec::AsTrait<TNat::AsType, N = TNat::Succ<K>>,
-    >: TNat::AsTrait {
+        K: TNat::Value,
+        V: TVec::Value<TNat::AsType, N = TNat::Succ<K>>,
+    >: TNat::Value {
         use TVec::intro::*;
-        match V as TVec::AsTrait<TNat::AsType, N: TNat::AsTrait = TNat::Succ<K>> {
+        match V as TVec::Value<TNat::AsType, N: TNat::Value = TNat::Succ<K>> {
             VNil<TNat::AsType> => !,
-            VCons<TNat::AsType, Head: TNat::AsTrait, Tail: TVec::AsTrait<TNat::AsType>> => Head,
+            VCons<TNat::AsType, Head: TNat::Value, Tail: TVec::Value<TNat::AsType>> => Head,
         }
     }
 
     /// Total number of logical elements in shape `S` (product of extents).
-    zfn ShapeNumel<S: TVec::AsTrait<Size::AsType>>: Size::AsTrait {
+    zfn ShapeNumel<S: TVec::Value<Size::AsType>>: Size::Value {
         use TVec::intro::*;
-        match S as TVec::AsTrait<Size::AsType, N: TNat::AsTrait = S::N> {
+        match S as TVec::Value<Size::AsType, N: TNat::Value = S::N> {
             VNil<Size::AsType> => Size::One,
-            VCons<Size::AsType, Head: Size::AsTrait, Tail: TVec::AsTrait<Size::AsType>> =>
-                Size::Mul::Call<Head, ShapeNumel::Call<Tail>>,
+            VCons<Size::AsType, Head: Size::Value, Tail: TVec::Value<Size::AsType>> => {
+                let RestNumel: Size::Value = ShapeNumel<Tail>;
+                Size::Mul<Head, RestNumel>
+            },
         }
     }
 
     /// Standard C-order (row-major) strides for shape `S`
     /// (for example `[2, 3, 4] -> [12, 4, 1]`).
-    zfn RowMajorStrides<S: TVec::AsTrait<Size::AsType>>:
-        TVec::AsTrait<TNat::AsType, N = S::N>
+    zfn RowMajorStrides<S: TVec::Value<Size::AsType>>:
+        TVec::Value<TNat::AsType, N = S::N>
     {
         use TVec::intro::*;
-        match S as TVec::AsTrait<Size::AsType, N: TNat::AsTrait = S::N> {
+        match S as TVec::Value<Size::AsType, N: TNat::Value = S::N> {
             VNil<Size::AsType> => VNil<TNat::AsType>,
-            VCons<Size::AsType, Head: Size::AsTrait, Tail: TVec::AsTrait<Size::AsType>> =>
-                VCons<
-                    TNat::AsType,
-                    Size::ToNat::Call<ShapeNumel::Call<Tail>>,
-                    RowMajorStrides::Call<Tail>,
-                >,
+            VCons<Size::AsType, Head: Size::Value, Tail: TVec::Value<Size::AsType>> => {
+                let TailNumel: Size::Value = ShapeNumel<Tail>;
+                let HeadStride: TNat::Value = Size::ToNat<TailNumel>;
+                let TailStrides: TVec::Value<TNat::AsType, N = Tail::N> = RowMajorStrides<Tail>;
+                VCons<TNat::AsType, HeadStride, TailStrides>
+            },
         }
     }
 
-    /// Constructs the canonical zero-offset row-major contiguous layout for
-    /// shape `S`.
-    zfn Contiguous<S: TVec::AsTrait<Size::AsType>>: TensorLayout::AsTrait<S::N> {
-        TensorLayout::AsTrait<S::N> {
-            type Shape = S;
-            type Strides = RowMajorStrides::Call<S>;
-            type Offset = TNat::Zero;
+    /// Pairwise helper for [`MaxSpan`] over monomorphic lists.
+    zfn MaxSpanList<S: SizeList::Value, St: NatList::Value>: TNat::Value {
+        use SizeList::intro::*;
+        match S {
+            SNil => TNat::Zero,
+            SCons<D: Size::Value, Rest: SizeList::Value> => match St {
+                NatList::NNil => TNat::Zero,
+                NatList::NCons<Stride: TNat::Value, RestSt: NatList::Value> => {
+                    let MaxCoord: TNat::Value = Size::Pred<D>;
+                    let AxisSpan: TNat::Value = TNat::Mul<MaxCoord, Stride>;
+                    let RestSpan: TNat::Value = MaxSpanList<Rest, RestSt>;
+                    TNat::Add<AxisSpan, RestSpan>
+                },
+            },
         }
     }
 
     /// Maximum relative element offset reachable by any in-bounds coordinate:
     /// `Σ (shape_i - 1) * stride_i`.
     zfn MaxSpan<
-        Shape: TVec::AsTrait<Size::AsType>,
-        Strides: TVec::AsTrait<TNat::AsType, N = Shape::N>,
-    >: TNat::AsTrait {
-        use TVec::intro::*;
-        match Shape as TVec::AsTrait<Size::AsType, N: TNat::AsTrait = Shape::N> {
-            VNil<Size::AsType> => TNat::Zero,
-            VCons<Size::AsType, D: Size::AsTrait, Rest: TVec::AsTrait<Size::AsType>> =>
-                TNat::Add::Call<
-                    TNat::Mul::Call<
-                        Size::Pred::Call<D>,
-                        NatHead::Call<Rest::N, Strides>,
-                    >,
-                    MaxSpan::Call<
-                        Rest,
-                        TVec::Tail::Call<TNat::AsType, Rest::N, Strides>,
-                    >,
-                >,
-        }
+        Shape: TVec::Value<Size::AsType>,
+        Strides: TVec::Value<TNat::AsType>,
+    >: TNat::Value {
+        let SL: SizeList::Value = ShapeToList<Shape>;
+        let StL: NatList::Value = NatVecToList<Strides>;
+        MaxSpanList<SL, StL>
     }
 
-    /// Structural helper for [`DotCoord`], binding `Strides` directly to
-    /// `C`'s rank index so matching on `C` refines `Strides`'s length in the
-    /// `CCons` arm.
-    zfn DotCoordByCoord<
-        C: Coord::AsTrait,
-        Strides: TVec::AsTrait<TNat::AsType, N = <C as Coord::HasElim>::N>,
-    >: TNat::AsTrait {
-        use Coord::intro::*;
-        match C as Coord::AsTrait<
-            N: TNat::AsTrait = C::N,
-            Shape: TVec::AsTrait<Size::AsType> = C::Shape,
-        > {
-            CNil => TNat::Zero,
-            CCons<
-                K: TNat::AsTrait,
-                D: Size::AsTrait,
-                Rest: TVec::AsTrait<Size::AsType, N = K>,
-                Idx: DimIdx::AsTrait<S = D>,
-                Tail: Coord::AsTrait<N = K, Shape = Rest>,
-            > => TNat::Add::Call<
-                TNat::Mul::Call<
-                    DimIdx::ToNat::Call<Idx>,
-                    NatHead::Call<K, Strides>,
-                >,
-                DotCoordByCoord::Call<
-                    Tail,
-                    TVec::Tail::Call<TNat::AsType, K, Strides>,
-                >,
-            >,
+    /// Pairwise inner product of two monomorphic [`NatList`]s.
+    zfn DotNatList<A: NatList::Value, B: NatList::Value>: TNat::Value {
+        use NatList::intro::*;
+        match A {
+            NNil => TNat::Zero,
+            NCons<H1: TNat::Value, T1: NatList::Value> => match B {
+                NNil => TNat::Zero,
+                NCons<H2: TNat::Value, T2: NatList::Value> => {
+                    let Prod: TNat::Value = TNat::Mul<H1, H2>;
+                    let Rest: TNat::Value = DotNatList<T1, T2>;
+                    TNat::Add<Prod, Rest>
+                },
+            },
         }
     }
 
     /// Inner product of a statically bounded coordinate `C` with `Strides`.
     zfn DotCoord<
-        N: TNat::AsTrait,
-        Shape: TVec::AsTrait<Size::AsType, N = N>,
-        Strides: TVec::AsTrait<TNat::AsType, N = N>,
-        C: Coord::AsTrait<N = N, Shape = Shape>,
-    >: TNat::AsTrait {
-        DotCoordByCoord::Call<C, Strides>
+        Len: TNat::Value,
+        Shape: TVec::Value<Size::AsType>,
+        Strides: TVec::Value<TNat::AsType>,
+        C: Coord::Value,
+    >: TNat::Value {
+        let CL: NatList::Value = CoordToList<C>;
+        let StL: NatList::Value = NatVecToList<Strides>;
+        DotNatList<CL, StL>
+    }
+
+    /// Elementwise equality of two monomorphic [`NatList`]s.
+    zfn NatListEq<A: NatList::Value, B: NatList::Value>: TBool::Value {
+        use NatList::intro::*;
+        match A {
+            NNil => match B {
+                NNil => TBool::True,
+                NCons<H2: TNat::Value, T2: NatList::Value> => TBool::False,
+            },
+            NCons<H1: TNat::Value, T1: NatList::Value> => match B {
+                NNil => TBool::False,
+                NCons<H2: TNat::Value, T2: NatList::Value> => {
+                    let HeadEq: TBool::Value = TNat::EqNat<H1, H2>;
+                    let TailEq: TBool::Value = NatListEq<T1, T2>;
+                    TBool::And<HeadEq, TailEq>
+                },
+            },
+        }
     }
 
     /// Elementwise equality of two equal-length `TNat` vectors.
     zfn NatVecEq<
-        A: TVec::AsTrait<TNat::AsType>,
-        B: TVec::AsTrait<TNat::AsType, N = A::N>,
-    >: TBool::AsTrait {
-        use TVec::intro::*;
-        match A as TVec::AsTrait<TNat::AsType, N: TNat::AsTrait = A::N> {
-            VNil<TNat::AsType> => TBool::True,
-            VCons<TNat::AsType, H1: TNat::AsTrait, T1: TVec::AsTrait<TNat::AsType>> =>
-                TBool::And::Call<
-                    TNat::EqNat::Call<H1, NatHead::Call<T1::N, B>>,
-                    NatVecEq::Call<T1, TVec::Tail::Call<TNat::AsType, T1::N, B>>,
-                >,
-        }
+        A: TVec::Value<TNat::AsType>,
+        B: TVec::Value<TNat::AsType>,
+    >: TBool::Value {
+        let AL: NatList::Value = NatVecToList<A>;
+        let BL: NatList::Value = NatVecToList<B>;
+        NatListEq<AL, BL>
     }
 
-    impl<NDims: TNat::AsTrait> TensorLayout<NDims> {
+    impl<NDims: TNat::Canonical> TensorLayout<NDims> {
         /// Number of logical elements described by this layout.
-        zfn Numel<Self>: Size::AsTrait {
-            ShapeNumel::Call<TensorLayout::Shape<NDims, Self>>
+        zfn Numel<Self>: Size::Value {
+            let Sh: TVec::Value<Size::AsType, N = NDims> = TensorLayout::Shape<NDims, Self>;
+            ShapeNumel<Sh>
         }
 
         /// Minimum flat buffer length needed to safely address every in-bounds
         /// coordinate: `1 + Offset + MaxSpan<Shape, Strides>`.
-        zfn Cosize<Self>: Size::AsTrait {
-            NatSuccToSize::Call<
-                TNat::Add::Call<
-                    TensorLayout::Offset<NDims, Self>,
-                    MaxSpan::Call<
-                        TensorLayout::Shape<NDims, Self>,
-                        TensorLayout::Strides<NDims, Self>,
-                    >,
-                >,
-            >
+        zfn Cosize<Self>: Size::Value {
+            let SL: SizeList::Value = ShapeToList<TensorLayout::Shape<NDims, Self>>;
+            let StL: NatList::Value = NatVecToList<TensorLayout::Strides<NDims, Self>>;
+            let Span: TNat::Value = MaxSpanList<SL, StL>;
+            let MaxOff: TNat::Value = TNat::Add<TensorLayout::Offset<NDims, Self>, Span>;
+            NatSuccToSize<MaxOff>
         }
 
         /// Whether the layout is zero-offset and matches row-major strides.
-        zfn IsContiguous<Self>: TBool::AsTrait {
-            TBool::And::Call<
-                TNat::EqNat::Call<TensorLayout::Offset<NDims, Self>, TNat::Zero>,
-                NatVecEq::Call<
-                    TensorLayout::Strides<NDims, Self>,
-                    RowMajorStrides::Call<TensorLayout::Shape<NDims, Self>>,
-                >,
-            >
+        zfn IsContiguous<Self>: TBool::Value {
+            match TensorLayout::Offset<NDims, Self> as TNat::Value {
+                TNat::Zero => {
+                    let ExpectedStrides: TVec::Value<TNat::AsType, N = NDims> =
+                        RowMajorStrides<TensorLayout::Shape<NDims, Self>>;
+                    let ActualL: NatList::Value = NatVecToList<TensorLayout::Strides<NDims, Self>>;
+                    let ExpectedL: NatList::Value = NatVecToList<ExpectedStrides>;
+                    NatListEq<ActualL, ExpectedL>
+                },
+                TNat::Succ<K: TNat::Value> => TBool::False,
+            }
         }
 
         /// Reverses the axes and strides while preserving `Offset` (zero-copy).
-        zfn Transpose<Self>: TensorLayout::AsTrait<NDims> {
-            TensorLayout::AsTrait<NDims> {
-                type Shape = TVec::Reverse::Call<Size::AsType, TensorLayout::Shape<NDims, Self>>;
-                type Strides = TVec::Reverse::Call<TNat::AsType, TensorLayout::Strides<NDims, Self>>;
+        zfn Transpose<Self>: TensorLayout::Value<NDims> {
+            let RevShape: TVec::Value<Size::AsType, N = NDims> =
+                TVec::Reverse<Size::AsType, TensorLayout::Shape<NDims, Self>>;
+            let RevStrides: TVec::Value<TNat::AsType, N = NDims> =
+                TVec::Reverse<TNat::AsType, TensorLayout::Strides<NDims, Self>>;
+            TensorLayout::Value<NDims> {
+                type Shape = RevShape;
+                type Strides = RevStrides;
                 type Offset = TensorLayout::Offset<NDims, Self>;
             }
         }
 
         /// Prepends a new leading broadcast axis of extent `D` and stride `0`.
-        zfn BroadcastPrepend<Self, D: Size::AsTrait>: TensorLayout::AsTrait<TNat::Succ<NDims>> {
-            TensorLayout::AsTrait<TNat::Succ<NDims>> {
+        zfn BroadcastPrepend<Self, D: Size::Value>: TensorLayout::Value<TNat::Succ<NDims>> {
+            TensorLayout::Value<TNat::Succ<NDims>> {
                 type Shape = TVec::VCons<Size::AsType, D, TensorLayout::Shape<NDims, Self>>;
                 type Strides = TVec::VCons<TNat::AsType, TNat::Zero, TensorLayout::Strides<NDims, Self>>;
                 type Offset = TensorLayout::Offset<NDims, Self>;
@@ -225,106 +289,64 @@ du_t3::program! {
     }
 
     /// Internal builder for [`SliceAxis0`], keeping the inline struct literal
-    /// free of the outer `SizeHead::CanCall` bound on `Idx`.
+    /// free of any `DimIdx` bound on `Idx`.
     zfn SliceAxis0Raw<
-        K: TNat::AsTrait,
-        L: TensorLayout::AsTrait<TNat::Succ<K>>,
-        IdxNat: TNat::AsTrait,
-    >: TensorLayout::AsTrait<K> {
-        TensorLayout::AsTrait<K> {
-            type Shape = TVec::Tail::Call<Size::AsType, K, TensorLayout::Shape<TNat::Succ<K>, L>>;
-            type Strides = TVec::Tail::Call<TNat::AsType, K, TensorLayout::Strides<TNat::Succ<K>, L>>;
-            type Offset = TNat::Add::Call<
-                TensorLayout::Offset<TNat::Succ<K>, L>,
-                TNat::Mul::Call<
-                    IdxNat,
-                    NatHead::Call<K, TensorLayout::Strides<TNat::Succ<K>, L>>,
-                >,
-            >;
+        K: TNat::Canonical,
+        L: TensorLayout::Value<TNat::Succ<K>>,
+        IdxNat: TNat::Value,
+    >: TensorLayout::Value<K> {
+        let Stride0: TNat::Value = NatHead<K, TensorLayout::Strides<TNat::Succ<K>, L>>;
+        let Delta: TNat::Value = TNat::Mul<IdxNat, Stride0>;
+        let NewOffset: TNat::Value = TNat::Add<TensorLayout::Offset<TNat::Succ<K>, L>, Delta>;
+        let NewShape: TVec::Value<Size::AsType, N = K> =
+            TVec::Tail<Size::AsType, K, TensorLayout::Shape<TNat::Succ<K>, L>>;
+        let NewStrides: TVec::Value<TNat::AsType, N = K> =
+            TVec::Tail<TNat::AsType, K, TensorLayout::Strides<TNat::Succ<K>, L>>;
+        TensorLayout::Value<K> {
+            type Shape = NewShape;
+            type Strides = NewStrides;
+            type Offset = NewOffset;
         }
     }
 
     /// Drops axis `0` and advances `Offset` by `DimIdx::ToNat<Idx> * stride_0`.
     zfn SliceAxis0<
-        K: TNat::AsTrait,
-        L: TensorLayout::AsTrait<TNat::Succ<K>>,
-        Idx: DimIdx::AsTrait<
-            S = SizeHead::Call<K, TensorLayout::Shape<TNat::Succ<K>, L>>,
-        >,
-    >: TensorLayout::AsTrait<K>
-    where
-        (): SizeHead::CanCall<K, TensorLayout::Shape<TNat::Succ<K>, L>>,
-    {
-        SliceAxis0Raw::Call<K, L, DimIdx::ToNat::Call<Idx>>
+        K: TNat::Canonical,
+        L: TensorLayout::Value<TNat::Succ<K>>,
+        Idx: DimIdx::Value,
+    >: TensorLayout::Value<K> {
+        let IdxNat: TNat::Value = DimIdx::ToNat<Idx>;
+        SliceAxis0Raw<K, L, IdxNat>
     }
 
     /// Evaluates the flat buffer index for coordinate `C` under layout `L`:
     /// `Offset + DotCoord<Shape, Strides, C>`.
     zfn CoordToFlat<
-        NDims: TNat::AsTrait,
-        L: TensorLayout::AsTrait<NDims>,
-        C: Coord::AsTrait<N = NDims, Shape = TensorLayout::Shape<NDims, L>>,
-    >: TNat::AsTrait {
-        TNat::Add::Call<
-            TensorLayout::Offset<NDims, L>,
-            DotCoord::Call<
-                NDims,
-                TensorLayout::Shape<NDims, L>,
-                TensorLayout::Strides<NDims, L>,
-                C,
-            >,
-        >
-    }
-
-    /// Constructive bounded flat-storage index for coordinate `C` under layout
-    /// `L`.
-    ///
-    /// The result is a genuine [`DimIdx`] whose bound normalizes to `BufLen`
-    /// exactly for coordinates that address a reachable element, which is what
-    /// lets [`crate::buffer::Buffer`] dereference its raw pointer with no bounds
-    /// check and no runtime comparison:
-    ///
-    /// * [`CoordToFlat`] is the non-negative offset `Off`;
-    /// * `Size::SubLe<BufLen, Off + 1>` is the slack left above `Off`, and it
-    ///   saturates to `0` as soon as `Off + 1` exceeds `BufLen`;
-    /// * `DimIdx::FromOffsetAndSlack` rebuilds an index of bound
-    ///   `NatSuccToSize<Off + Slack>`, which is `BufLen` by arithmetic — and
-    ///   strictly larger than `BufLen` in the saturated case, so an
-    ///   out-of-bounds coordinate is a type error instead of a panic.
-    ///
-    /// Because the slack absorbs any difference between the layout's reachable
-    /// span and the storage length, transposed, broadcast, and sliced layouts
-    /// (`Cosize < BufLen`) all reduce `S` to `BufLen` with no special cases.
-    zfn CoordToFlatIdx<
-        NDims: TNat::AsTrait,
-        L: TensorLayout::AsTrait<NDims>,
-        BufLen: Size::AsTrait,
-        C: Coord::AsTrait<N = NDims, Shape = TensorLayout::Shape<NDims, L>>,
-    >: DimIdx::AsTrait {
-        DimIdx::FromOffsetAndSlack::Call<
-            CoordToFlat::Call<NDims, L, C>,
-            Size::SubLe::Call<
-                BufLen,
-                NatSuccToSize::Call<CoordToFlat::Call<NDims, L, C>>,
-            >,
-        >
+        NDims: TNat::Canonical,
+        L: TensorLayout::Value<NDims>,
+        C: Coord::Value<N = NDims>,
+    >: TNat::Value {
+        let CL: NatList::Value = CoordToList<C>;
+        let StL: NatList::Value = NatVecToList<TensorLayout::Strides<NDims, L>>;
+        let Dot: TNat::Value = DotNatList<CL, StL>;
+        TNat::Add<TensorLayout::Offset<NDims, L>, Dot>
     }
 
     /// Leading extent of a rank-2 layout (its number of rows).
-    zfn RowExtent<L: TensorLayout::AsTrait<TNat::lit!(2)>>: Size::AsTrait {
-        SizeHead::Call<TNat::lit!(1), TensorLayout::Shape<TNat::lit!(2), L>>
+    zfn RowExtent<L: TensorLayout::Value<TNat::lit!(2)>>: Size::Value {
+        let Sh: TVec::Value<Size::AsType, N = TNat::lit!(2)> =
+            TensorLayout::Shape<TNat::lit!(2), L>;
+        SizeHead<TNat::lit!(1), Sh>
     }
 
     /// Trailing extent of a rank-2 layout (its number of columns).
-    zfn ColExtent<L: TensorLayout::AsTrait<TNat::lit!(2)>>: Size::AsTrait {
-        SizeHead::Call<
-            TNat::Zero,
-            TVec::Tail::Call<
-                Size::AsType,
-                TNat::lit!(1),
-                TensorLayout::Shape<TNat::lit!(2), L>,
-            >,
-        >
+    zfn ColExtent<L: TensorLayout::Value<TNat::lit!(2)>>: Size::Value {
+        let TailShape: TVec::Value<Size::AsType, N = TNat::lit!(1)> = TVec::Tail<
+            Size::AsType,
+            TNat::lit!(1),
+            TensorLayout::Shape<TNat::lit!(2), L>,
+        >;
+        SizeHead<TNat::Zero, TailShape>
     }
 
     /// Runtime projection of a compile-time `TVec<usize>`-shaped value into
@@ -346,46 +368,47 @@ du_t3::program! {
         }
     }
 
-    /// Pointwise conversion of a positive-size shape into a `TNat` vector of
-    /// the same length, preserving every extent's value.
-    zfn SizeVecToNatVec<S: TVec::AsTrait<Size::AsType>>:
-        TVec::AsTrait<TNat::AsType, N = S::N>
-    {
-        use TVec::intro::*;
-        match S as TVec::AsTrait<Size::AsType, N: TNat::AsTrait = S::N> {
-            VNil<Size::AsType> => VNil<TNat::AsType>,
-            VCons<Size::AsType, Head: Size::AsTrait, Tail: TVec::AsTrait<Size::AsType>> =>
-                VCons<
-                    TNat::AsType,
-                    Size::ToNat::Call<Head>,
-                    SizeVecToNatVec::Call<Tail>,
-                >,
-        }
-    }
-
     /// Runtime `usize` extents of a compile-time `TVec<Size>` shape.
-    zfn SizeVecToRuntime<S: TVec::AsTrait<Size::AsType>>: RuntimeVec::AsTrait {
-        NatVecToRuntime::Call<SizeVecToNatVec::Call<S>>
-    }
-
-    /// Runtime `usize` strides of a compile-time `TVec<TNat>` stride vector.
-    zfn NatVecToRuntime<S: TVec::AsTrait<TNat::AsType>>: RuntimeVec::AsTrait {
+    zfn SizeVecToRuntime<S: TVec::Value<Size::AsType>>: RuntimeVec::Value {
         use TVec::intro::*;
-        match S as TVec::AsTrait<TNat::AsType, N: TNat::AsTrait = S::N> {
-            VNil<TNat::AsType> => RuntimeVec::AsTrait {
+        match S as TVec::Value<Size::AsType, N: TNat::Value = S::N> {
+            VNil<Size::AsType> => RuntimeVec::Value {
                 fn push_into(out: &mut Vec<usize>) {
                     let _ = out;
                 }
             },
-            VCons<TNat::AsType, Head: TNat::AsTrait, Tail: TVec::AsTrait<TNat::AsType>> =>
-                RuntimeVec::AsTrait {
+            VCons<Size::AsType, Head: Size::Value, Tail: TVec::Value<Size::AsType>> => {
+                let HeadSize: USize::Value = Size::ToUSize<Head>;
+                let TailVec: RuntimeVec::Value = SizeVecToRuntime<Tail>;
+                RuntimeVec::Value {
                     fn push_into(out: &mut Vec<usize>) {
-                        let head: usize =
-                            <NatToUSize::Call<Head> as USize::AsTrait>::SIZE;
-                        out.push(head);
-                        <NatVecToRuntime::Call<Tail> as RuntimeVec::AsTrait>::push_into(out);
+                        out.push(<HeadSize as USize::Value>::SIZE);
+                        <TailVec as RuntimeVec::Value>::push_into(out);
                     }
-                },
+                }
+            },
+        }
+    }
+
+    /// Runtime `usize` strides of a compile-time `TVec<TNat>` stride vector.
+    zfn NatVecToRuntime<S: TVec::Value<TNat::AsType>>: RuntimeVec::Value {
+        use TVec::intro::*;
+        match S as TVec::Value<TNat::AsType, N: TNat::Value = S::N> {
+            VNil<TNat::AsType> => RuntimeVec::Value {
+                fn push_into(out: &mut Vec<usize>) {
+                    let _ = out;
+                }
+            },
+            VCons<TNat::AsType, Head: TNat::Value, Tail: TVec::Value<TNat::AsType>> => {
+                let HeadSize: USize::Value = NatToUSize<Head>;
+                let TailVec: RuntimeVec::Value = NatVecToRuntime<Tail>;
+                RuntimeVec::Value {
+                    fn push_into(out: &mut Vec<usize>) {
+                        out.push(<HeadSize as USize::Value>::SIZE);
+                        <TailVec as RuntimeVec::Value>::push_into(out);
+                    }
+                }
+            },
         }
     }
 
@@ -408,23 +431,65 @@ du_t3::program! {
     /// Projects a compile-time layout `L` of rank `NDims` into its runtime
     /// shape, strides, and offset.
     zfn LayoutToRuntime<
-        NDims: TNat::AsTrait,
-        L: TensorLayout::AsTrait<NDims>,
-    >: RuntimeLayout::AsTrait {
-        RuntimeLayout::AsTrait {
+        NDims: TNat::Canonical,
+        L: TensorLayout::Value<NDims>,
+    >: RuntimeLayout::Value {
+        let ShapeVec: RuntimeVec::Value = SizeVecToRuntime<TensorLayout::Shape<NDims, L>>;
+        let StridesVec: RuntimeVec::Value = NatVecToRuntime<TensorLayout::Strides<NDims, L>>;
+        let OffSize: USize::Value = NatToUSize<TensorLayout::Offset<NDims, L>>;
+        RuntimeLayout::Value {
             fn shape() -> Vec<usize> {
-                <SizeVecToRuntime::Call<TensorLayout::Shape<NDims, L>> as RuntimeVec::AsTrait>::to_vec()
+                <ShapeVec as RuntimeVec::Value>::to_vec()
             }
 
             fn strides() -> Vec<usize> {
-                <NatVecToRuntime::Call<TensorLayout::Strides<NDims, L>> as RuntimeVec::AsTrait>::to_vec()
+                <StridesVec as RuntimeVec::Value>::to_vec()
             }
 
             fn offset() -> usize {
-                <NatToUSize::Call<TensorLayout::Offset<NDims, L>> as USize::AsTrait>::SIZE
+                <OffSize as USize::Value>::SIZE
             }
         }
     }
 }
 
+/// Witness carrier for [`Contiguous`] implementing `TensorLayout::Interface<N>`
+/// for any `N` definitionally equal to `S`'s length.
+pub struct ContiguousCarrier<S, Strides>(core::marker::PhantomData<fn() -> (S, Strides)>);
 
+impl<N, S, Strides> TensorLayout::Interface<N> for ContiguousCarrier<S, Strides>
+where
+    N: TNat::Value,
+    S: TVec::Term<Size::AsType, N: IsDefEq<N>>,
+    Strides: TVec::Term<TNat::AsType, N: IsDefEq<N>>,
+{
+    type Shape = S;
+    type Strides = Strides;
+    type Offset = TNat::Zero;
+}
+
+/// Constructs the canonical zero-offset row-major contiguous layout for
+/// shape `S`.
+pub type Contiguous<S> = TensorLayout::Data<
+    <S as TVec::Intro<Size::AsType>>::N,
+    ContiguousCarrier<S, RowMajorStrides<S>>,
+>;
+
+/// Constructive bounded flat-storage index for coordinate `C` under layout `L`.
+///
+/// The result is a genuine [`DimIdx`] whose bound normalizes to `BufLen`
+/// exactly for coordinates that address a reachable element, which is what
+/// lets [`crate::buffer::Buffer`] dereference its raw pointer with no bounds
+/// check and no runtime comparison:
+///
+/// * [`CoordToFlat`] is the non-negative offset `Off`;
+/// * `Size::SubLe<BufLen, Off + 1>` is the slack left above `Off`, and it
+///   saturates to `0` as soon as `Off + 1` exceeds `BufLen`;
+/// * `DimIdx::FromOffsetAndSlack` rebuilds an index of bound
+///   `NatSuccToSize<Off + Slack>`, which is `BufLen` by arithmetic — and
+///   strictly larger than `BufLen` in the saturated case, so an
+///   out-of-bounds coordinate is a type error instead of a panic.
+pub type CoordToFlatIdx<NDims, L, BufLen, C> = DimIdx::FromOffsetAndSlack<
+    CoordToFlat<NDims, L, C>,
+    Size::SubLe<BufLen, crate::size::NatSuccToSize<CoordToFlat<NDims, L, C>>>,
+>;

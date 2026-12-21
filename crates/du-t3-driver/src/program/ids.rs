@@ -111,22 +111,30 @@ impl DomainId {
     }
 }
 
-/// Owner of a `CanCall` trait (`zfn` module or `decl zfn` Pi signature).
+/// Lowering kind of a `_match_k` module (`Small`, `SmallBelow`, `Large`, or
+/// `LargeBelow`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-pub enum CanCallOwner {
-    /// A standalone `zfn` module.
-    Zfn(ZfnId),
-    /// A first-class `decl zfn` Pi signature module.
-    DeclZfn(DeclZfnId),
+pub enum MatchKind {
+    /// Standard small (term-level) elimination via `Dom::elim::small::Elim`.
+    Small,
+    /// Course-of-values small elimination via `Dom::below::BRecStep` / `BRecMatcher`.
+    SmallBelow,
+    /// Universe-bumped large (`Type`-level) elimination via `Dom::elim::large::Elim`.
+    Large,
+    /// Course-of-values large (`Type`-level) elimination via `Dom::below::BRecStep`
+    /// with `SortBump` / `LargeInfer`.
+    LargeBelow,
 }
 
-impl CanCallOwner {
-    /// Underlying module `DefId` owning `CanCall`.
-    pub fn mod_id(self) -> DefId {
-        match self {
-            CanCallOwner::Zfn(id) => id.0,
-            CanCallOwner::DeclZfn(id) => id.0,
-        }
+impl MatchKind {
+    /// Whether this match targets the large (`Type`-level) eliminator sort.
+    pub fn is_large(self) -> bool {
+        matches!(self, MatchKind::Large | MatchKind::LargeBelow)
+    }
+
+    /// Whether this match uses Lean-style course-of-values `below::BRecStep`.
+    pub fn is_below(self) -> bool {
+        matches!(self, MatchKind::SmallBelow | MatchKind::LargeBelow)
     }
 }
 
@@ -199,7 +207,7 @@ pub enum MatchScrut<'tcx> {
         /// Zero-based slot index of `__Scrut` in `_match_k::Input`.
         slot: usize,
         /// Scrutinee expression `Ty<'tcx>` recovered from
-        /// `<Scrut as HasElim>::Elim<Matcher<...>>`, when available.
+        /// `<Eval<Scrut> as Elim>::Rec<Matcher<...>>`, when available.
         scrut_ty: Option<Ty<'tcx>>,
     },
 }
@@ -227,14 +235,14 @@ pub enum ZfnBody {
     /// Direct body (expression, expression-scrutinee match, `let` block, or
     /// struct literal) carrying `_ReturnCheck`.
     Direct {
-        /// `impl Dtt::Eval for App<...>`.
+        /// `impl HasEval for Fn<...>`.
         eval_impl: Option<LocalDefId>,
-        /// `impl _ReturnCheck<...> for App<...>`.
+        /// `impl _ReturnCheck<...> for Fn<...>`.
         return_check_impl: Option<LocalDefId>,
     },
     /// Top-level parameter `match` delegating directly to `_match_0`.
     Match {
-        /// `impl Dtt::Eval for App<...>`.
+        /// `impl HasEval for Fn<...>`.
         eval_impl: Option<LocalDefId>,
         /// The top-level `_match_0` module.
         match_id: MatchId,
@@ -339,48 +347,120 @@ impl<'a> DomainRef<'a> {
         }
     }
 
-    /// Domain `elim::Matcher` trait `DefId`.
-    pub fn matcher_trait(&self) -> DefId {
+    /// Domain `intro::Intro` trait `DefId`.
+    pub fn intro_trait(&self) -> DefId {
         match self {
-            DomainRef::Zenum(z) => z.matcher_trait,
-            DomainRef::Zstruct(s) => s.matcher_trait,
-            DomainRef::DeclZfn(d) => d.matcher_trait,
+            DomainRef::Zenum(z) => z.intro_trait,
+            DomainRef::Zstruct(s) => s.intro_trait,
+            DomainRef::DeclZfn(d) => d.intro_trait,
         }
     }
 
-    /// Domain `elim::Motive` trait `DefId`.
-    pub fn motive_trait(&self) -> DefId {
+    /// Domain `Canonical` judgement trait `DefId`.
+    pub fn canonical_trait(&self) -> DefId {
         match self {
-            DomainRef::Zenum(z) => z.motive_trait,
-            DomainRef::Zstruct(s) => s.motive_trait,
-            DomainRef::DeclZfn(d) => d.motive_trait,
+            DomainRef::Zenum(z) => z.canonical_trait,
+            DomainRef::Zstruct(s) => s.canonical_trait,
+            DomainRef::DeclZfn(d) => d.canonical_trait,
         }
     }
 
-    /// Domain `elim::HasElim` trait `DefId`.
-    pub fn has_elim(&self) -> DefId {
+    /// Domain `Term` judgement trait `DefId`.
+    pub fn term_trait(&self) -> DefId {
         match self {
-            DomainRef::Zenum(z) => z.has_elim,
-            DomainRef::Zstruct(s) => s.has_elim,
-            DomainRef::DeclZfn(d) => d.has_elim,
+            DomainRef::Zenum(z) => z.term_trait,
+            DomainRef::Zstruct(s) => s.term_trait,
+            DomainRef::DeclZfn(d) => d.term_trait,
         }
     }
 
-    /// Domain `elim::HasElim::Elim` associated type `DefId`.
-    pub fn elim_assoc(&self) -> DefId {
+    /// Domain `Value` judgement trait `DefId`.
+    pub fn value_trait(&self) -> DefId {
         match self {
-            DomainRef::Zenum(z) => z.elim_assoc,
-            DomainRef::Zstruct(s) => s.elim_assoc,
-            DomainRef::DeclZfn(d) => d.elim_assoc,
+            DomainRef::Zenum(z) => z.value_trait,
+            DomainRef::Zstruct(s) => s.value_trait,
+            DomainRef::DeclZfn(d) => d.value_trait,
         }
     }
 
-    /// Domain `AsTrait` trait `DefId`.
-    pub fn as_trait(&self) -> DefId {
+    /// Domain `elim::small::Matcher` trait `DefId`, if present.
+    pub fn small_matcher_trait(&self) -> Option<DefId> {
         match self {
-            DomainRef::Zenum(z) => z.as_trait,
-            DomainRef::Zstruct(s) => s.as_trait,
-            DomainRef::DeclZfn(d) => d.as_trait,
+            DomainRef::Zenum(z) => Some(z.small_matcher_trait),
+            DomainRef::Zstruct(s) => Some(s.small_matcher_trait),
+            DomainRef::DeclZfn(d) => d.small_matcher_trait,
+        }
+    }
+
+    /// Domain `elim::small::Motive` trait `DefId`, if present.
+    pub fn small_motive_trait(&self) -> Option<DefId> {
+        match self {
+            DomainRef::Zenum(z) => Some(z.small_motive_trait),
+            DomainRef::Zstruct(s) => Some(s.small_motive_trait),
+            DomainRef::DeclZfn(d) => d.small_motive_trait,
+        }
+    }
+
+    /// Domain `elim::small::Elim` trait `DefId`, if present.
+    pub fn small_elim_trait(&self) -> Option<DefId> {
+        match self {
+            DomainRef::Zenum(z) => Some(z.small_elim_trait),
+            DomainRef::Zstruct(s) => Some(s.small_elim_trait),
+            DomainRef::DeclZfn(d) => d.small_elim_trait,
+        }
+    }
+
+    /// Domain `elim::small::Elim::Rec` associated type `DefId`, if present.
+    pub fn small_elim_assoc(&self) -> Option<DefId> {
+        match self {
+            DomainRef::Zenum(z) => Some(z.small_elim_assoc),
+            DomainRef::Zstruct(s) => Some(s.small_elim_assoc),
+            DomainRef::DeclZfn(d) => d.small_elim_assoc,
+        }
+    }
+
+    /// Domain `elim::large::Matcher` trait `DefId`, if present.
+    pub fn large_matcher_trait(&self) -> Option<DefId> {
+        match self {
+            DomainRef::Zenum(z) => z.large_matcher_trait,
+            DomainRef::Zstruct(s) => s.large_matcher_trait,
+            DomainRef::DeclZfn(d) => d.large_matcher_trait,
+        }
+    }
+
+    /// Domain `elim::large::Motive` trait `DefId`, if present.
+    pub fn large_motive_trait(&self) -> Option<DefId> {
+        match self {
+            DomainRef::Zenum(z) => z.large_motive_trait,
+            DomainRef::Zstruct(s) => s.large_motive_trait,
+            DomainRef::DeclZfn(d) => d.large_motive_trait,
+        }
+    }
+
+    /// Domain `elim::large::Elim::Rec` associated type `DefId`, if present.
+    pub fn large_elim_assoc(&self) -> Option<DefId> {
+        match self {
+            DomainRef::Zenum(z) => z.large_elim_assoc,
+            DomainRef::Zstruct(s) => s.large_elim_assoc,
+            DomainRef::DeclZfn(d) => d.large_elim_assoc,
+        }
+    }
+
+    /// Domain `elim::large::LargeInfer` trait `DefId`, if present.
+    pub fn large_infer_trait(&self) -> Option<DefId> {
+        match self {
+            DomainRef::Zenum(z) => z.large_infer_trait,
+            DomainRef::Zstruct(s) => s.large_infer_trait,
+            DomainRef::DeclZfn(d) => d.large_infer_trait,
+        }
+    }
+
+    /// Domain `elim::large::LargeInfer::__DttUnwrap` associated type `DefId`, if present.
+    pub fn large_unwrap_assoc(&self) -> Option<DefId> {
+        match self {
+            DomainRef::Zenum(z) => z.large_unwrap_assoc,
+            DomainRef::Zstruct(s) => s.large_unwrap_assoc,
+            DomainRef::DeclZfn(d) => d.large_unwrap_assoc,
         }
     }
 

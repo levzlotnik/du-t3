@@ -2,11 +2,11 @@
 //! field bounds.
 //!
 //! Preempts rustc's `E0271`/`E0284` on `_match_k::Arm{Ctor}` `Input` /
-//! `Eval` impls AND closes the partial-arm gap.
+//! `HasEval` impls AND closes the partial-arm gap.
 //! Permits only:
 //! 1. Exact declared constructor bounds (instantiated at the pattern args).
-//! 2. The principled narrowing `TypeCheck<Dom::AsType<Args...>>` →
-//!    `Dom::AsTrait<Args...>` (sound because Check 4 closes `InferType`).
+//! 2. The principled narrowing `OfType<Dom::AsType<Args...>>` →
+//!    `Dom::Value<Args...>` (sound because Check 4 closes `InferType`).
 
 use rustc_middle::ty::{self, GenericArgsRef, TyCtxt, TyKind};
 
@@ -24,15 +24,21 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
         let Some(m) = prog.matches.get(&match_id) else {
             continue;
         };
-        let fn_name = compat::clean_def_path(tcx, m.root_fn.0);
+        let fn_name = compat::clean_def_path(tcx, prog.zfn_display_def_id(m.root_fn));
         let scrut_dom_id = m.scrut_dom;
         let scrut_dom_name = compat::clean_def_path(tcx, scrut_dom_id.def_id());
 
         for arm in &m.arms {
-            let Some(compute_impl) = arm.eval_impl else {
+            if arm.eval_impl.is_none() {
+                continue;
+            }
+            let Some(input_impl) = arm.input_impl else {
                 continue;
             };
-            let TyKind::Adt(ctor_adt, ctor_args) = arm.scrut_ty.kind() else {
+            let Some(scrut_ty) = arm.scrut_ty else {
+                continue;
+            };
+            let TyKind::Adt(ctor_adt, ctor_args) = scrut_ty.kind() else {
                 continue;
             };
             let ctor_did = ctor_adt.did();
@@ -92,9 +98,16 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                     .ctors
                     .iter()
                     .find(|c| c.def_id == ctor_did)
-                    .map_or((ctor_did, 0), |c| (c.infer_impl.unwrap_or(ctor_did), c.coord_count)),
+                    .map_or((ctor_did, 0), |c| {
+                        (
+                            c.normal_form_impl.or(c.infer_impl).unwrap_or(ctor_did),
+                            c.coord_count,
+                        )
+                    }),
                 Some(DomainRef::Zstruct(s)) => (
-                    s.data_infer_impl.unwrap_or(ctor_did),
+                    s.data_normal_form_impl
+                        .or(s.data_infer_impl)
+                        .unwrap_or(ctor_did),
                     tcx.generics_of(s.as_type).own_params.len(),
                 ),
                 _ => (ctor_did, 0),
@@ -130,7 +143,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                 continue;
             }
 
-            let impl_preds = compat::explicit_predicates_of(tcx, compute_impl.to_def_id());
+            let impl_preds = compat::explicit_predicates_of(tcx, input_impl.to_def_id());
             for (param_idx, _ctor_arg_idx) in &pat_param_indices {
                 let param_ty_matches = |ty: ty::Ty<'tcx>| {
                     matches!(ty.kind(), TyKind::Param(p) if p.index == *param_idx)
@@ -142,7 +155,9 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                         let ty::ClauseKind::Trait(tp) = c.kind().skip_binder() else {
                             return None;
                         };
-                        if Some(tp.def_id()) == sized_did {
+                        if Some(tp.def_id()) == sized_did
+                            || tp.def_id() == prog.kernel.has_eval_trait
+                        {
                             return None;
                         }
                         if param_ty_matches(tp.self_ty()) {
@@ -165,7 +180,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                         .any(|e_tr| trait_bound_allowed(tcx, prog, *w_tr, *e_tr));
                     if !allowed {
                         let param_name = tcx
-                            .generics_of(compute_impl)
+                            .generics_of(input_impl)
                             .param_at(*param_idx as usize, tcx)
                             .name;
                         let written_str = pretty::pretty_trait_ref(tcx, prog, *w_tr);
@@ -219,16 +234,27 @@ fn trait_bound_allowed<'tcx>(
         return true;
     }
 
+    if let (Some(w_dom), Some(e_dom)) = (
+        prog.domain_judgement_to_domain(written.def_id),
+        prog.domain_judgement_to_domain(expected.def_id),
+    ) {
+        if w_dom == e_dom {
+            let w_tys: Vec<_> = written.args.types().skip(1).collect();
+            let e_tys: Vec<_> = expected.args.types().skip(1).collect();
+            if w_tys == e_tys {
+                return true;
+            }
+        }
+    }
+
     if expected.def_id == prog.kernel.type_check {
         if let Some(expected_type_arg) = expected.args.types().nth(1) {
             if let TyKind::Adt(as_type_adt, as_type_args) = expected_type_arg.kind() {
                 if let Some(&dom_id) = prog.as_type_to_domain.get(&as_type_adt.did()) {
-                    if let Some(dom) = prog.domain(dom_id) {
-                        if written.def_id == dom.as_trait()
-                            && type_args_match(written.args, as_type_args)
-                        {
-                            return true;
-                        }
+                    if prog.domain_judgement_to_domain(written.def_id) == Some(dom_id)
+                        && type_args_match(written.args, as_type_args)
+                    {
+                        return true;
                     }
                 }
             }
@@ -239,12 +265,10 @@ fn trait_bound_allowed<'tcx>(
         if let Some(written_type_arg) = written.args.types().nth(1) {
             if let TyKind::Adt(as_type_adt, as_type_args) = written_type_arg.kind() {
                 if let Some(&dom_id) = prog.as_type_to_domain.get(&as_type_adt.did()) {
-                    if let Some(dom) = prog.domain(dom_id) {
-                        if expected.def_id == dom.as_trait()
-                            && type_args_match(expected.args, as_type_args)
-                        {
-                            return true;
-                        }
+                    if prog.domain_judgement_to_domain(expected.def_id) == Some(dom_id)
+                        && type_args_match(expected.args, as_type_args)
+                    {
+                        return true;
                     }
                 }
             }

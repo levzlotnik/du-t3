@@ -10,7 +10,7 @@ du_t3::program! {
     }
 
     impl<T: Type> Wrap<T> {
-        zfn Identity<T: Type, Self>: Wrap::AsTrait<T> {
+        zfn Identity<T: Type, Self>: Wrap::Value<T> {
             Self
         }
     }

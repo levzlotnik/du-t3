@@ -7,10 +7,10 @@ du_t3::setup!();
 du_t3::program! {
     zenum Nat {
         Zero,
-        Succ<N: Nat::AsTrait>,
+        Succ<N: Nat::Value>,
     }
 
-    zfn Identity<Self>: Nat::AsTrait {
+    zfn Identity<Self>: Nat::Value {
         Self
     }
 }

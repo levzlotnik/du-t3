@@ -1,5 +1,7 @@
 //! The statically typed table registry.
 
+du_t3::setup!();
+
 use crate::column::ColumnView;
 use crate::lens::{ColLens, Focus};
 use crate::schema::{CellOf, ColSpec, NullableCount, RowWidth};
@@ -12,38 +14,38 @@ use du_t3::std::{TFin, TNat, TVec};
 /// column buffer per column, in schema order, each with its own typed cell
 /// vector. Two tables with different schemas therefore have different Rust
 /// types and are never interchangeable.
-pub struct TableRegistry<S: TVec::AsTrait<ColSpec::AsType>>
+pub struct TableRegistry<S: TVec::Value<ColSpec::AsType>>
 where
-    (): BuildSchemaOps::CanCall<S>,
+    BuildSchemaOps<S>: SchemaOps::Value<S>,
 {
     cols: SchemaCols<S>,
 }
 
-impl<S: TVec::AsTrait<ColSpec::AsType>> TableRegistry<S>
+impl<S: TVec::Value<ColSpec::AsType>> TableRegistry<S>
 where
-    (): BuildSchemaOps::CanCall<S>,
+    BuildSchemaOps<S>: SchemaOps::Value<S>,
 {
     /// Creates an empty table for the schema `S`.
     pub fn new() -> Self {
         Self {
-            cols: <BuildSchemaOps::Call<S> as SchemaOps::AsTrait<S>>::new_cols(),
+            cols: <BuildSchemaOps<S> as SchemaOps::Value<S>>::new_cols(),
         }
     }
 
     /// Appends one statically typed row.
     pub fn insert_row(&mut self, row: SchemaRow<S>) {
-        <BuildSchemaOps::Call<S> as SchemaOps::AsTrait<S>>::push_row(&mut self.cols, row);
+        <BuildSchemaOps<S> as SchemaOps::Value<S>>::push_row(&mut self.cols, row);
     }
 
     /// The number of rows stored in the table.
     pub fn row_count(&self) -> usize {
-        <BuildSchemaOps::Call<S> as SchemaOps::AsTrait<S>>::row_count(&self.cols)
+        <BuildSchemaOps<S> as SchemaOps::Value<S>>::row_count(&self.cols)
     }
 
     /// The number of columns declared by the schema.
     pub fn col_count(&self) -> usize
     where
-        S::N: TNat::Reify,
+        Eval<S::N>: TNat::Reify,
     {
         TNat::to_usize::<S::N>()
     }
@@ -51,19 +53,19 @@ where
     /// The fixed byte width of one row of the schema.
     pub fn row_byte_width(&self) -> usize
     where
-        (): RowWidth::CanCall<S>,
-        RowWidth::Call<S>: TNat::Reify,
+        RowWidth<S>: TNat::Value,
+        Eval<RowWidth<S>>: TNat::Reify,
     {
-        TNat::to_usize::<RowWidth::Call<S>>()
+        TNat::to_usize::<RowWidth<S>>()
     }
 
     /// The number of nullable columns declared by the schema.
     pub fn nullable_count(&self) -> usize
     where
-        (): NullableCount::CanCall<S>,
-        NullableCount::Call<S>: TNat::Reify,
+        NullableCount<S>: TNat::Value,
+        Eval<NullableCount<S>>: TNat::Reify,
     {
-        TNat::to_usize::<NullableCount::Call<S>>()
+        TNat::to_usize::<NullableCount<S>>()
     }
 
     /// The typed runtime column set of the table.
@@ -89,42 +91,39 @@ where
     /// assert_eq!(ids, &[5]);
     /// assert_eq!(scores, &[None]);
     /// ```
-    pub fn column<Ix: TFin::AsTrait<N = S::N>>(
+    pub fn column<Ix: TFin::Value<N = S::N>>(
         &self,
-    ) -> &[CellOf<ColLens::Spec<S, Focus::Call<S, Ix>>>]
+    ) -> &[CellOf<ColLens::Spec<S, Focus<S, Ix>>>]
     where
-        (): Focus::CanCall<S, Ix>,
-        Focus::Call<S, Ix>: ColLens::AsTrait<S, Columns = SchemaCols<S>>,
+        Focus<S, Ix>: ColLens::Value<S, Columns = SchemaCols<S>>,
     {
-        <Focus::Call<S, Ix> as ColLens::AsTrait<S>>::get(&self.cols)
+        <Focus<S, Ix> as ColLens::Value<S>>::get(&self.cols)
             .as_inner()
             .as_slice()
     }
 
     /// Borrows the object-safe erased view of column `Ix`.
     ///
-    /// Infallible: `Ix: TFin::AsTrait<N = S::N>` and [`Focus`] guarantee at
+    /// Infallible: `Ix: TFin::Value<N = S::N>` and [`Focus`] guarantee at
     /// compile time that the column exists in `S`.
-    pub fn column_view<Ix: TFin::AsTrait<N = S::N>>(&self) -> &dyn ColumnView::AsDynTrait
+    pub fn column_view<Ix: TFin::Value<N = S::N>>(&self) -> &dyn ColumnView::AsDynTrait
     where
-        (): Focus::CanCall<S, Ix>,
-        Focus::Call<S, Ix>: ColLens::AsTrait<S, Columns = SchemaCols<S>>,
+        Focus<S, Ix>: ColLens::Value<S, Columns = SchemaCols<S>>,
     {
-        <Focus::Call<S, Ix> as ColLens::AsTrait<S>>::get(&self.cols)
+        <Focus<S, Ix> as ColLens::Value<S>>::get(&self.cols)
     }
 
     /// The schema name of column `Ix`.
-    pub fn column_name<Ix: TFin::AsTrait<N = S::N>>(&self) -> &'static str
+    pub fn column_name<Ix: TFin::Value<N = S::N>>(&self) -> &'static str
     where
-        (): Focus::CanCall<S, Ix>,
-        Focus::Call<S, Ix>: ColLens::AsTrait<S, Columns = SchemaCols<S>>,
+        Focus<S, Ix>: ColLens::Value<S, Columns = SchemaCols<S>>,
     {
         self.column_view::<Ix>().col_name()
     }
 
     /// Visits every column view in schema order.
     pub fn visit_columns<F: FnMut(&dyn ColumnView::AsDynTrait)>(&self, mut f: F) {
-        <BuildSchemaOps::Call<S> as SchemaOps::AsTrait<S>>::visit_views(&self.cols, &mut f);
+        <BuildSchemaOps<S> as SchemaOps::Value<S>>::visit_views(&self.cols, &mut f);
     }
 
     /// Describes every column through heterogeneous dispatch.
@@ -152,9 +151,9 @@ where
     }
 }
 
-impl<S: TVec::AsTrait<ColSpec::AsType>> Default for TableRegistry<S>
+impl<S: TVec::Value<ColSpec::AsType>> Default for TableRegistry<S>
 where
-    (): BuildSchemaOps::CanCall<S>,
+    BuildSchemaOps<S>: SchemaOps::Value<S>,
 {
     fn default() -> Self {
         Self::new()

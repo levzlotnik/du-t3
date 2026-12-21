@@ -1,10 +1,10 @@
 //! Deep-embedded, statically type-safe mirror of `du_t3_core::Dtt::ExprKind`.
 //!
-//! Every one of the 17 relational constructors carries typed child structs
+//! Every one of the 31 relational constructors carries typed child structs
 //! mirroring the exact kernel bounds (`IsDomainKind`, `Motive<Dom>`,
 //! `Matcher<Dom, Motive<Dom>>`, `MatchArm<Dom, M, Matcher<Dom, M>>`,
-//! `Block<Fn>`, `Hole<Fn>`, ...). No untyped `Ty<'tcx>` child fields exist in
-//! [`ExprKind`].
+//! `Block<Fn>`, `Match<Fn>`, `PiMotiveStep<Dom, M, Of>`, `PiMotiveLam<Sig, Fn>`,
+//! `Hole<Fn>`, ...). No untyped `Ty<'tcx>` child fields exist in [`ExprKind`].
 
 #![allow(dead_code)]
 
@@ -131,12 +131,12 @@ pub struct ZfnTermExpr<'tcx> {
     pub target: ZfnTarget,
 }
 
-/// An unevaluated standalone `zfn` application (`Fn::App<...>`).
+/// An unevaluated standalone `zfn` application (`Fn<...>`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ZfnAppExpr<'tcx> {
-    /// The `App<...>` type.
+    /// The `Fn<...>` type.
     pub ty: Ty<'tcx>,
-    /// The `App` struct `DefId`.
+    /// The `Fn` struct `DefId`.
     pub def_id: DefId,
     /// Owning function term token.
     pub fn_term: ZfnTermExpr<'tcx>,
@@ -166,7 +166,7 @@ pub struct PiAdapterExpr<'tcx> {
     pub fn_term: ZfnTermExpr<'tcx>,
 }
 
-/// An eliminator motive expression (`Motive<...>` or `ApplyMotive<...>`).
+/// An eliminator motive expression (`Motive<...>` or `OuterMotive<...>`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MotiveExpr<'tcx> {
     /// The motive type.
@@ -177,10 +177,108 @@ pub struct MotiveExpr<'tcx> {
     pub dom: DomainTypeExpr<'tcx>,
 }
 
-/// An eliminator matcher expression (`Matcher<...>` or `ApplyMatcher<...>`).
+/// Closed union of the three motive expression kinds, mirroring
+/// `du_t3_core::Dtt::ExprKind::IsMotiveKind<Dom>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MotiveLikeExpr<'tcx> {
+    /// User/match motive (`_match_k::Motive<...>`).
+    Motive(MotiveExpr<'tcx>),
+    /// Domain default large motive (`elim::large::DefaultMotive<...>`).
+    DefaultMotive(DefaultMotiveExpr<'tcx>),
+    /// Domain `below::BRecMotive<...>` pair motive.
+    BRecMotive(BRecMotiveExpr<'tcx>),
+}
+
+impl<'tcx> MotiveLikeExpr<'tcx> {
+    /// The underlying `Ty<'tcx>`.
+    pub fn ty(&self) -> Ty<'tcx> {
+        match self {
+            MotiveLikeExpr::Motive(e) => e.ty,
+            MotiveLikeExpr::DefaultMotive(e) => e.ty,
+            MotiveLikeExpr::BRecMotive(e) => e.ty,
+        }
+    }
+
+    /// The primary ADT `DefId`.
+    pub fn def_id(&self) -> DefId {
+        match self {
+            MotiveLikeExpr::Motive(e) => e.def_id,
+            MotiveLikeExpr::DefaultMotive(e) => e.def_id,
+            MotiveLikeExpr::BRecMotive(e) => e.def_id,
+        }
+    }
+
+    /// Owning domain ID of the motive.
+    pub fn domain_id(&self) -> DomainId {
+        match self {
+            MotiveLikeExpr::Motive(e) => e.dom.domain_id(),
+            MotiveLikeExpr::DefaultMotive(e) => e.dom.domain_id(),
+            MotiveLikeExpr::BRecMotive(e) => DomainId::Zenum(e.dom.mod_id),
+        }
+    }
+
+    /// Owning domain type former `DefId`.
+    pub fn dom_def_id(&self) -> DefId {
+        match self {
+            MotiveLikeExpr::Motive(e) => e.dom.def_id(),
+            MotiveLikeExpr::DefaultMotive(e) => e.dom.def_id(),
+            MotiveLikeExpr::BRecMotive(e) => e.dom.def_id,
+        }
+    }
+
+    /// Whether this motive is `elim::large::DefaultMotive`.
+    pub fn is_default_motive(&self) -> bool {
+        matches!(self, MotiveLikeExpr::DefaultMotive(_))
+    }
+}
+
+/// Closed union of the two matcher/step expression kinds, mirroring
+/// `du_t3_core::Dtt::ExprKind::IsMatcherKind<Dom, M>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MatcherLikeExpr<'tcx> {
+    /// Standard small or large matcher (`_match_k::Matcher<...>`).
+    Matcher(MatcherExpr<'tcx>),
+    /// Course-of-values `below::BRecStep` implementation (`_match_k::StepImpl<...>`).
+    BRecStepImpl(BRecStepImplExpr<'tcx>),
+}
+
+impl<'tcx> MatcherLikeExpr<'tcx> {
+    /// The underlying `Ty<'tcx>`.
+    pub fn ty(&self) -> Ty<'tcx> {
+        match self {
+            MatcherLikeExpr::Matcher(e) => e.ty,
+            MatcherLikeExpr::BRecStepImpl(e) => e.ty,
+        }
+    }
+
+    /// The primary ADT `DefId`.
+    pub fn def_id(&self) -> DefId {
+        match self {
+            MatcherLikeExpr::Matcher(e) => e.def_id,
+            MatcherLikeExpr::BRecStepImpl(e) => e.def_id,
+        }
+    }
+
+    /// Associated motive struct `DefId`.
+    pub fn motive_def_id(&self) -> DefId {
+        match self {
+            MatcherLikeExpr::Matcher(e) => e.motive.def_id(),
+            MatcherLikeExpr::BRecStepImpl(e) => e.motive.def_id,
+        }
+    }
+
+    /// Owning domain ID.
+    pub fn domain_id(&self) -> DomainId {
+        match self {
+            MatcherLikeExpr::Matcher(e) => e.motive.domain_id(),
+            MatcherLikeExpr::BRecStepImpl(e) => e.motive.dom.domain_id(),
+        }
+    }
+}
+
+/// An eliminator matcher expression (`Matcher<...>` or `OuterMatcher<...>`).
 ///
-/// The invariant `dom == motive.dom` is verified during decoding, so the domain
-/// is accessed through `self.motive.dom`.
+/// The invariant `dom == motive.dom` is verified during decoding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatcherExpr<'tcx> {
     /// The matcher type.
@@ -188,19 +286,19 @@ pub struct MatcherExpr<'tcx> {
     /// The matcher struct `DefId`.
     pub def_id: DefId,
     /// Associated motive expression (which carries the eliminated domain).
-    pub motive: MotiveExpr<'tcx>,
+    pub motive: MotiveLikeExpr<'tcx>,
 }
 
 impl<'tcx> MatcherExpr<'tcx> {
-    /// The eliminated domain type former.
-    pub fn dom(&self) -> &DomainTypeExpr<'tcx> {
-        &self.motive.dom
+    /// The eliminated domain ID.
+    pub fn domain_id(&self) -> DomainId {
+        self.motive.domain_id()
     }
 }
 
 /// A match arm carrier expression (`_match_k::Arm{Ctor}<...>`).
 ///
-/// The invariants `dom == matcher.motive.dom` and `motive == matcher.motive`
+/// The invariants `dom == matcher.dom` and `motive == matcher.motive`
 /// are verified during decoding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatchArmExpr<'tcx> {
@@ -208,19 +306,14 @@ pub struct MatchArmExpr<'tcx> {
     pub ty: Ty<'tcx>,
     /// The `Arm{Ctor}` struct `DefId`.
     pub def_id: DefId,
-    /// Associated matcher expression (which carries motive and domain).
-    pub matcher: MatcherExpr<'tcx>,
+    /// Associated matcher or `BRecStepImpl` expression.
+    pub matcher: MatcherLikeExpr<'tcx>,
 }
 
 impl<'tcx> MatchArmExpr<'tcx> {
-    /// The associated motive expression.
-    pub fn motive(&self) -> &MotiveExpr<'tcx> {
-        &self.matcher.motive
-    }
-
-    /// The eliminated domain type former.
-    pub fn dom(&self) -> &DomainTypeExpr<'tcx> {
-        &self.matcher.motive.dom
+    /// The eliminated domain ID.
+    pub fn domain_id(&self) -> DomainId {
+        self.matcher.domain_id()
     }
 }
 
@@ -235,18 +328,53 @@ pub struct StructCarrierExpr<'tcx> {
     pub of: ZstructTypeExpr<'tcx>,
 }
 
-/// A compute-block capture carrier expression (`_block_k::LocalCapture<...>`).
+/// A compute-block carrier expression (`_block_k::Block<...>`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlockExpr<'tcx> {
-    /// The `LocalCapture<...>` type.
+    /// The `Block<...>` type.
     pub ty: Ty<'tcx>,
-    /// The `LocalCapture` struct `DefId`.
+    /// The `Block` struct `DefId`.
     pub def_id: DefId,
     /// Enclosing `zfn` term token (`__fn::AsTerm`).
     pub owner: ZfnTermExpr<'tcx>,
 }
 
-/// An internal synthetic motive type former (`MatchAsType`, `ApplyAsType`).
+/// A nested match carrier expression (`_match_k::Match<...>`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchExpr<'tcx> {
+    /// The `Match<...>` type.
+    pub ty: Ty<'tcx>,
+    /// The `Match` struct `DefId`.
+    pub def_id: DefId,
+    /// Enclosing `zfn` term token (`__fn::AsTerm`).
+    pub owner: ZfnTermExpr<'tcx>,
+}
+
+/// A `RecStrategy::PiMotive` per-constructor arm step carrier (`_match_0::Step_<Ctor>`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PiMotiveStepExpr<'tcx> {
+    /// The `Step_<Ctor>` type.
+    pub ty: Ty<'tcx>,
+    /// The `Step_<Ctor>` struct `DefId`.
+    pub def_id: DefId,
+    /// Associated matcher or `BRecStepImpl` expression.
+    pub matcher: MatcherLikeExpr<'tcx>,
+}
+
+/// A `RecStrategy::PiMotive` per-constructor lambda witness (`_match_0::Lam_<Ctor>`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PiMotiveLamExpr<'tcx> {
+    /// The `Lam_<Ctor>` type.
+    pub ty: Ty<'tcx>,
+    /// The `Lam_<Ctor>` struct `DefId`.
+    pub def_id: DefId,
+    /// Target synthetic Pi signature (`_pi_motive::AsType`).
+    pub sig: PiTypeExpr<'tcx>,
+    /// Enclosing `zfn` term token (`__fn::AsTerm`).
+    pub owner: ZfnTermExpr<'tcx>,
+}
+
+/// An internal synthetic motive type former (`MatchAsType`, `TypeSort`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InternalTypeExpr<'tcx> {
     /// The internal type former.
@@ -255,7 +383,7 @@ pub struct InternalTypeExpr<'tcx> {
     pub def_id: DefId,
 }
 
-/// Closed union of the five expression kinds that can directly enclose a named
+/// Closed union of the expression kinds that can directly enclose a named
 /// typed hole, mirroring `du_t3_core::Dtt::ExprKind::IsHoleEnclosingKind`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HoleEnclosingExpr<'tcx> {
@@ -263,9 +391,13 @@ pub enum HoleEnclosingExpr<'tcx> {
     ZfnApp(ZfnAppExpr<'tcx>),
     /// Specific match arm carrier (`_match_k::Arm{Ctor}<...>`).
     MatchArm(MatchArmExpr<'tcx>),
+    /// Pi-motive match arm step carrier (`_match_0::Step_<Ctor><...>`).
+    PiMotiveStep(PiMotiveStepExpr<'tcx>),
     /// Match scrutinee (`_match_k::Matcher<...>`).
     Matcher(MatcherExpr<'tcx>),
-    /// Compute block (`_block_k::LocalCapture<...>`).
+    /// Course-of-values match step (`_match_k::StepImpl<...>`).
+    BRecStepImpl(BRecStepImplExpr<'tcx>),
+    /// Compute block (`_block_k::Block<...>`).
     Block(BlockExpr<'tcx>),
     /// Inline struct-literal carrier (`_struct_k::Carrier<...>`).
     StructCarrier(StructCarrierExpr<'tcx>),
@@ -277,7 +409,9 @@ impl<'tcx> HoleEnclosingExpr<'tcx> {
         match self {
             HoleEnclosingExpr::ZfnApp(e) => e.ty,
             HoleEnclosingExpr::MatchArm(e) => e.ty,
+            HoleEnclosingExpr::PiMotiveStep(e) => e.ty,
             HoleEnclosingExpr::Matcher(e) => e.ty,
+            HoleEnclosingExpr::BRecStepImpl(e) => e.ty,
             HoleEnclosingExpr::Block(e) => e.ty,
             HoleEnclosingExpr::StructCarrier(e) => e.ty,
         }
@@ -288,7 +422,9 @@ impl<'tcx> HoleEnclosingExpr<'tcx> {
         match self {
             HoleEnclosingExpr::ZfnApp(e) => e.def_id,
             HoleEnclosingExpr::MatchArm(e) => e.def_id,
+            HoleEnclosingExpr::PiMotiveStep(e) => e.def_id,
             HoleEnclosingExpr::Matcher(e) => e.def_id,
+            HoleEnclosingExpr::BRecStepImpl(e) => e.def_id,
             HoleEnclosingExpr::Block(e) => e.def_id,
             HoleEnclosingExpr::StructCarrier(e) => e.def_id,
         }
@@ -310,7 +446,122 @@ pub struct HoleExpr<'tcx> {
     pub enclosing: Box<HoleEnclosingExpr<'tcx>>,
 }
 
-/// Deep-embedded, statically type-safe mirror of all 17 `Dtt::ExprKind` variants.
+/// An `elim::large::SortBump<...>` lifted universe sort former belonging to `dom`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SortBumpExpr<'tcx> {
+    /// The `SortBump<...>` type.
+    pub ty: Ty<'tcx>,
+    /// The `SortBump` struct `DefId`.
+    pub def_id: DefId,
+    /// Owning domain type former.
+    pub dom: DomainTypeExpr<'tcx>,
+}
+
+/// An `elim::large::SortWrap<..., OutTy>` Tarski wrapper belonging to `dom`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SortWrapExpr<'tcx> {
+    /// The `SortWrap<...>` type.
+    pub ty: Ty<'tcx>,
+    /// The `SortWrap` struct `DefId`.
+    pub def_id: DefId,
+    /// Owning domain type former.
+    pub dom: DomainTypeExpr<'tcx>,
+}
+
+/// An `elim::large::DefaultMotive<...>` constant large motive belonging to `dom`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefaultMotiveExpr<'tcx> {
+    /// The `DefaultMotive<...>` type.
+    pub ty: Ty<'tcx>,
+    /// The `DefaultMotive` struct `DefId`.
+    pub def_id: DefId,
+    /// Owning domain type former.
+    pub dom: DomainTypeExpr<'tcx>,
+}
+
+/// A `below::BelowLargeMatcher<M>` course-of-values type matcher belonging to `dom`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BelowLargeMatcherExpr<'tcx> {
+    /// The `BelowLargeMatcher<...>` type.
+    pub ty: Ty<'tcx>,
+    /// The `BelowLargeMatcher` struct `DefId`.
+    pub def_id: DefId,
+    /// Owning `zenum` type former.
+    pub dom: ZenumTypeExpr<'tcx>,
+}
+
+/// A `below::BRecMotive<M, ...>` pair motive belonging to `dom`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BRecMotiveExpr<'tcx> {
+    /// The `BRecMotive<...>` type.
+    pub ty: Ty<'tcx>,
+    /// The `BRecMotive` struct `DefId`.
+    pub def_id: DefId,
+    /// Owning `zenum` type former.
+    pub dom: ZenumTypeExpr<'tcx>,
+}
+
+/// A `below::BRecMatcher<F>` course-of-values matcher belonging to `dom`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BRecMatcherExpr<'tcx> {
+    /// The `BRecMatcher<...>` type.
+    pub ty: Ty<'tcx>,
+    /// The `BRecMatcher` struct `DefId`.
+    pub def_id: DefId,
+    /// Owning `zenum` type former.
+    pub dom: ZenumTypeExpr<'tcx>,
+}
+
+/// A `_match_k::MotiveFam<...>` adapter implementing `below::MotiveFamily`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BelowMotiveFamilyExpr<'tcx> {
+    /// The `MotiveFam<...>` type.
+    pub ty: Ty<'tcx>,
+    /// The `MotiveFam` struct `DefId`.
+    pub def_id: DefId,
+    /// Associated match motive (carrying the owning `zenum` domain).
+    pub motive: MotiveExpr<'tcx>,
+}
+
+/// A `_match_k::StepImpl<...>` record implementing `below::BRecStep`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BRecStepImplExpr<'tcx> {
+    /// The `StepImpl<...>` type.
+    pub ty: Ty<'tcx>,
+    /// The `StepImpl` struct `DefId`.
+    pub def_id: DefId,
+    /// Associated match motive (carrying the owning `zenum` domain).
+    pub motive: MotiveExpr<'tcx>,
+}
+
+/// Kernel `Dtt::BelowPairType<A, B>` course-of-values pair type former.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BelowPairTypeExpr<'tcx> {
+    /// The `BelowPairType<...>` type.
+    pub ty: Ty<'tcx>,
+    /// The `BelowPairType` struct `DefId`.
+    pub def_id: DefId,
+}
+
+/// Kernel `Dtt::BelowPair<Fst, Snd>` course-of-values pair.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BelowPairExpr<'tcx> {
+    /// The `BelowPair<...>` type.
+    pub ty: Ty<'tcx>,
+    /// The `BelowPair` struct `DefId`.
+    pub def_id: DefId,
+}
+
+/// Kernel `Dtt::BelowEntry<SubTerm, Ans>` lookup tag.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BelowEntryExpr<'tcx> {
+    /// The `BelowEntry<...>` type.
+    pub ty: Ty<'tcx>,
+    /// The `BelowEntry` struct `DefId`.
+    pub def_id: DefId,
+}
+
+/// Deep-embedded, statically type-safe mirror of all 31 `Dtt::ExprKind` variants.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExprKind<'tcx> {
     /// `zenum` type former (`Dom::AsType<...>`).
@@ -319,34 +570,62 @@ pub enum ExprKind<'tcx> {
     ZenumCtor(ZenumCtorExpr<'tcx>),
     /// `zstruct` type former (`Dom::AsType<...>`).
     Zstruct(ZstructTypeExpr<'tcx>),
-    /// `zstruct` data carrier (`Dom::Data<..., I>`).
+    /// `zstruct` data carrier (`Dom::Data<..., I>`) or nominal field projection.
     ZstructData(ZstructDataExpr<'tcx>),
     /// `decl zfn` Pi type former (`Sig::AsType<...>`).
     Pi(PiTypeExpr<'tcx>),
     /// `decl zfn` lambda value (`Sig::Lambda<..., I>`).
     PiLambda(PiLambdaExpr<'tcx>),
-    /// Function term token (`Fn::AsTerm`, named attachment handle).
+    /// Function term token (`AsTerm`, named attachment handle).
     Zfn(ZfnTermExpr<'tcx>),
-    /// Unevaluated `zfn` application (`Fn::App<...>`).
+    /// Unevaluated `zfn` application (`Fn<...>`).
     ZfnApp(ZfnAppExpr<'tcx>),
     /// Higher-order Pi application (`Sig::App<...>`).
     PiApp(PiAppExpr<'tcx>),
     /// Ad-hoc attachment adapter (`adapters::pi_<hash>::Adapter<...>`).
     PiAdapter(PiAdapterExpr<'tcx>),
-    /// Eliminator motive (`Motive<...>`, `ApplyMotive<...>`).
+    /// Eliminator motive (`_match_k::Motive<...>`).
     Motive(MotiveExpr<'tcx>),
-    /// Eliminator matcher (`Matcher<...>`, `ApplyMatcher<...>`).
+    /// Eliminator matcher (`_match_k::Matcher<...>`).
     Matcher(MatcherExpr<'tcx>),
     /// Match arm carrier (`_match_k::Arm{Ctor}<...>`).
     MatchArm(MatchArmExpr<'tcx>),
     /// Inline struct-literal carrier (`_struct_k::Carrier<...>`).
     StructCarrier(StructCarrierExpr<'tcx>),
-    /// Compute-block capture carrier (`_block_k::LocalCapture<...>`).
+    /// Compute-block carrier (`_block_k::Block<...>`).
     Block(BlockExpr<'tcx>),
-    /// Internal synthetic motive type former (`MatchAsType`, `ApplyAsType`).
+    /// Nested match carrier (`_match_k::Match<...>`).
+    Match(MatchExpr<'tcx>),
+    /// Pi-motive per-constructor arm step carrier (`_match_0::Step_<Ctor>`).
+    PiMotiveStep(PiMotiveStepExpr<'tcx>),
+    /// Pi-motive per-constructor lambda witness (`_match_0::Lam_<Ctor>`).
+    PiMotiveLam(PiMotiveLamExpr<'tcx>),
+    /// Internal synthetic motive type former (`MatchAsType`, `TypeSort`).
     InternalType(InternalTypeExpr<'tcx>),
     /// Named typed hole (`<zfn>::holes::<name>::Hole<...>`).
     Hole(HoleExpr<'tcx>),
+    /// Large-elimination lifted universe sort former (`elim::large::SortBump<...>`).
+    SortBump(SortBumpExpr<'tcx>),
+    /// Large-elimination Tarski wrapper (`elim::large::SortWrap<..., OutTy>`).
+    SortWrap(SortWrapExpr<'tcx>),
+    /// Large-elimination default motive (`elim::large::DefaultMotive<...>`).
+    DefaultMotive(DefaultMotiveExpr<'tcx>),
+    /// Course-of-values `below::BelowLargeMatcher<M>`.
+    BelowLargeMatcher(BelowLargeMatcherExpr<'tcx>),
+    /// Course-of-values `below::BRecMotive<M, ...>`.
+    BRecMotive(BRecMotiveExpr<'tcx>),
+    /// Course-of-values `below::BRecMatcher<F>`.
+    BRecMatcher(BRecMatcherExpr<'tcx>),
+    /// Course-of-values `_match_k::MotiveFam<...>` adapter.
+    BelowMotiveFamily(BelowMotiveFamilyExpr<'tcx>),
+    /// Course-of-values `_match_k::StepImpl<...>` record.
+    BRecStepImpl(BRecStepImplExpr<'tcx>),
+    /// Kernel `Dtt::BelowPairType<A, B>`.
+    BelowPairType(BelowPairTypeExpr<'tcx>),
+    /// Kernel `Dtt::BelowPair<Fst, Snd>`.
+    BelowPair(BelowPairExpr<'tcx>),
+    /// Kernel `Dtt::BelowEntry<SubTerm, Ans>`.
+    BelowEntry(BelowEntryExpr<'tcx>),
 }
 
 impl<'tcx> ExprKind<'tcx> {
@@ -368,8 +647,22 @@ impl<'tcx> ExprKind<'tcx> {
             ExprKind::MatchArm(e) => e.ty,
             ExprKind::StructCarrier(e) => e.ty,
             ExprKind::Block(e) => e.ty,
+            ExprKind::Match(e) => e.ty,
+            ExprKind::PiMotiveStep(e) => e.ty,
+            ExprKind::PiMotiveLam(e) => e.ty,
             ExprKind::InternalType(e) => e.ty,
             ExprKind::Hole(e) => e.ty,
+            ExprKind::SortBump(e) => e.ty,
+            ExprKind::SortWrap(e) => e.ty,
+            ExprKind::DefaultMotive(e) => e.ty,
+            ExprKind::BelowLargeMatcher(e) => e.ty,
+            ExprKind::BRecMotive(e) => e.ty,
+            ExprKind::BRecMatcher(e) => e.ty,
+            ExprKind::BelowMotiveFamily(e) => e.ty,
+            ExprKind::BRecStepImpl(e) => e.ty,
+            ExprKind::BelowPairType(e) => e.ty,
+            ExprKind::BelowPair(e) => e.ty,
+            ExprKind::BelowEntry(e) => e.ty,
         }
     }
 
@@ -391,8 +684,22 @@ impl<'tcx> ExprKind<'tcx> {
             ExprKind::MatchArm(e) => e.def_id,
             ExprKind::StructCarrier(e) => e.def_id,
             ExprKind::Block(e) => e.def_id,
+            ExprKind::Match(e) => e.def_id,
+            ExprKind::PiMotiveStep(e) => e.def_id,
+            ExprKind::PiMotiveLam(e) => e.def_id,
             ExprKind::InternalType(e) => e.def_id,
             ExprKind::Hole(e) => e.def_id,
+            ExprKind::SortBump(e) => e.def_id,
+            ExprKind::SortWrap(e) => e.def_id,
+            ExprKind::DefaultMotive(e) => e.def_id,
+            ExprKind::BelowLargeMatcher(e) => e.def_id,
+            ExprKind::BRecMotive(e) => e.def_id,
+            ExprKind::BRecMatcher(e) => e.def_id,
+            ExprKind::BelowMotiveFamily(e) => e.def_id,
+            ExprKind::BRecStepImpl(e) => e.def_id,
+            ExprKind::BelowPairType(e) => e.def_id,
+            ExprKind::BelowPair(e) => e.def_id,
+            ExprKind::BelowEntry(e) => e.def_id,
         }
     }
 
@@ -446,10 +753,21 @@ impl<'tcx> ExprKind<'tcx> {
         }
     }
 
-    /// Narrow to [`MatcherExpr`].
-    pub(super) fn into_matcher(self) -> Option<MatcherExpr<'tcx>> {
+    /// Narrow to [`MotiveLikeExpr`] (`IsMotiveKind`).
+    pub(super) fn into_motive_like(self) -> Option<MotiveLikeExpr<'tcx>> {
         match self {
-            ExprKind::Matcher(e) => Some(e),
+            ExprKind::Motive(e) => Some(MotiveLikeExpr::Motive(e)),
+            ExprKind::DefaultMotive(e) => Some(MotiveLikeExpr::DefaultMotive(e)),
+            ExprKind::BRecMotive(e) => Some(MotiveLikeExpr::BRecMotive(e)),
+            _ => None,
+        }
+    }
+
+    /// Narrow to [`MatcherLikeExpr`] (`IsMatcherKind`).
+    pub(super) fn into_matcher_like(self) -> Option<MatcherLikeExpr<'tcx>> {
+        match self {
+            ExprKind::Matcher(e) => Some(MatcherLikeExpr::Matcher(e)),
+            ExprKind::BRecStepImpl(e) => Some(MatcherLikeExpr::BRecStepImpl(e)),
             _ => None,
         }
     }
@@ -459,7 +777,9 @@ impl<'tcx> ExprKind<'tcx> {
         match self {
             ExprKind::ZfnApp(e) => Some(HoleEnclosingExpr::ZfnApp(e)),
             ExprKind::MatchArm(e) => Some(HoleEnclosingExpr::MatchArm(e)),
+            ExprKind::PiMotiveStep(e) => Some(HoleEnclosingExpr::PiMotiveStep(e)),
             ExprKind::Matcher(e) => Some(HoleEnclosingExpr::Matcher(e)),
+            ExprKind::BRecStepImpl(e) => Some(HoleEnclosingExpr::BRecStepImpl(e)),
             ExprKind::Block(e) => Some(HoleEnclosingExpr::Block(e)),
             ExprKind::StructCarrier(e) => Some(HoleEnclosingExpr::StructCarrier(e)),
             _ => None,

@@ -6,9 +6,9 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    zfn BadLetDirect<N: Nat::AsTrait>: Nat::AsTrait {
+    zfn BadLetDirect<N: Nat::Value>: Nat::Value {
         {
-            let S: Mode::AsTrait = Nat::Zero;
+            let S: Mode::Value = Nat::Zero;
             N
         }
     }

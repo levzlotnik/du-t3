@@ -15,7 +15,7 @@ du_t3_macros::program! {
 
     impl TOrdering {
         /// Whether the receiver is `Less`.
-        zfn IsLess<Self>: TBool::AsTrait {
+        zfn IsLess<Self>: TBool::Value {
             use TOrdering::intro::*;
             use TBool::intro::*;
             match Self {
@@ -26,7 +26,7 @@ du_t3_macros::program! {
         }
 
         /// Whether the receiver is `Equal`.
-        zfn IsEqual<Self>: TBool::AsTrait {
+        zfn IsEqual<Self>: TBool::Value {
             use TOrdering::intro::*;
             use TBool::intro::*;
             match Self {
@@ -37,7 +37,7 @@ du_t3_macros::program! {
         }
 
         /// Whether the receiver is `Greater`.
-        zfn IsGreater<Self>: TBool::AsTrait {
+        zfn IsGreater<Self>: TBool::Value {
             use TOrdering::intro::*;
             use TBool::intro::*;
             match Self {
@@ -48,7 +48,7 @@ du_t3_macros::program! {
         }
 
         /// The receiver with `Less` and `Greater` exchanged.
-        zfn Reverse<Self>: TOrdering::AsTrait {
+        zfn Reverse<Self>: TOrdering::Value {
             use TOrdering::intro::*;
             match Self {
                 Less => Greater,
@@ -76,8 +76,11 @@ du_t3_macros::program! {
         }
 
         /// Reifies `O` as a `core::cmp::Ordering` at compile time.
-        pub const fn to_ordering<O: Reify>() -> ::core::cmp::Ordering {
-            O::VALUE
+        pub const fn to_ordering<O: TOrdering::Value>() -> ::core::cmp::Ordering
+        where
+            Eval<O>: Reify,
+        {
+            <Eval<O> as Reify>::VALUE
         }
     }
 }

@@ -1,81 +1,118 @@
-//! Cascade IR for standalone `zfn` modules, return-bound `CanCall`
-//! preconditions, and child modules (`_match_k`, `_block_k`, `_struct_k`).
+//! Cascade IR for bare `pub struct Fn<...>` + hidden `__du_t3_compute_<Fn>`
+//! clause-functions and child helper modules (`_match_k`, `_block_k`, `_struct_k`).
 
 use proc_macro2::{Ident, Span, TokenStream};
 
 use crate::analyze::Oblig;
 use crate::ir::carrier::{BlockSpec, CarrierSpec};
 use crate::ir::common::{ScopeNesting, Telescope};
-use crate::ir::match_::MatchCaptureSpec;
+use crate::ir::match_::{MatchCaptureSpec, MatchKind};
+use crate::ir::pi_motive::PiMotiveSpec;
 
-/// One direct `Callee::Call<Args...>` extracted from a function's or
-/// signature's return bound (e.g. `TNat::Add::Call<Self::N, V2::N>`).
+/// One ordered index assignment on a `Value` return specification.
 #[derive(Clone)]
-pub struct Precond {
-    /// Callee module path (`TNat::Add`).
-    pub callee: TokenStream,
-    /// Original arguments (for `(): Callee::CanCall<...>`).
-    pub raw_args: Vec<TokenStream>,
-    /// Arguments for `CanCall`'s supertrait `Callee::CanCall<...>`, with any
-    /// nested earlier precondition rewritten to `<Self as Inner::CanCall<...>>::Out`.
-    pub can_call_args: Vec<TokenStream>,
+pub struct RetIndex {
+    /// Index associated-type name (e.g. `N`, `Rows`, `Cols`).
+    pub name: Ident,
+    /// Bound index expression.
+    pub value: TokenStream,
+    /// Declared index bound (when known from same-block metadata or explicit annotation).
+    pub bound: Option<TokenStream>,
+    /// Whether this index compares with `IsDefEq` (`true`) or exact `=` (`false`).
+    pub uses_def_eq: bool,
 }
 
-/// The return specification of a `zfn`, `decl zfn`, or `_match_k` module.
+/// Parsed `Dom::Value<...>` return specification.
+#[derive(Clone)]
+pub struct ValueRetInfo {
+    /// Domain path segments without `Value`.
+    pub dom_segs: Vec<Ident>,
+    /// Domain path without `Value`.
+    pub dom_path: TokenStream,
+    /// Positional domain arguments (lifetimes and uniform type/value params).
+    pub positional: Vec<TokenStream>,
+    /// Ordered index assignments.
+    pub indices: Vec<RetIndex>,
+    /// `AsType` arguments (positional followed by index values).
+    pub as_type_args: Vec<TokenStream>,
+    /// Whether the domain is index-carrying.
+    pub is_indexed: bool,
+}
+
+/// Classification of a `zfn` or match-arm return bound.
+#[derive(Clone)]
+pub enum RetKind {
+    /// `Dom::Value<...>`.
+    Value(ValueRetInfo),
+    /// `TypeCheck<T>`.
+    TypeCheck(TokenStream),
+    /// Bare `Type`: a type-returning function.
+    Type,
+    /// Any other unsupported return bound (diagnosed at emit time).
+    Other,
+}
+
+/// Complete return specification for a `zfn` or `_match_k`.
 #[derive(Clone)]
 pub struct RetSpec {
-    /// Raw surface return bound (for `App::Eval`, `ArmCheck`, and `Eval<__DttEvalOut: ...>`).
-    pub raw_bound: TokenStream,
-    /// Return bound in `Self::` form (for 0-generic `ReturnCheck` / `ArmCheck`).
-    pub self_bound: TokenStream,
-    /// Return bound in call-site form (for `CanCall::Out`), with return-bound
-    /// calls replaced by `<Self as Callee::CanCall<...>>::Out`.
-    pub call_bound: TokenStream,
-    /// Extracted return-bound preconditions, inner-first.
-    pub preconds: Vec<Precond>,
-    /// `(): Callee::CanCall<SelfArgs...>` obligations in `Self::` form.
-    pub self_precond_obligs: Vec<Oblig>,
-    /// `(): Callee::CanCall<RawArgs...>` obligations in plain form.
-    pub plain_precond_obligs: Vec<Oblig>,
-    /// Whether the return bound is literally the kernel sort `Type`
-    /// (enables `impl Type for App<Args...> where Self: Eval<__DttEvalOut: Type>`).
-    pub returns_type: bool,
+    /// Parsed return kind.
+    pub kind: RetKind,
+    /// Whether the raw return bound was literally bare `HasEval` (used by
+    /// `du-t3-driver`'s synthetic `eval` surface-block probe `zfn`).
+    pub is_has_eval: bool,
 }
 
-/// The computation body of a standalone `zfn` module.
+/// The lowered body of a standalone `zfn`.
 pub enum CascadeBody {
-    /// Direct expression (including lowered `_block_k` / `_struct_k` projections).
+    /// Direct expression (including lowered `_block_k`, `_struct_k`, or nested `_match_k`).
     Direct {
         /// Span of the body expression.
         span: Span,
         /// The lowered result expression.
         expr: TokenStream,
-        /// Body-internal callee obligations (kept off `CanCall`!).
+        /// Bubbled `{Fn}__CanCall` supertrait predicates (from inline struct literals, etc.).
+        cancalls: Vec<TokenStream>,
+        /// Body-internal non-`Self` obligations.
         obligs: Vec<Oblig>,
     },
-    /// Top-level or expression-scrutinee `match` delegating through `_match_0`.
+    /// Top-level parameter `match` delegating through `_match_0`.
     Match {
         /// Span of the `match` keyword.
         span: Span,
-        /// Scrutinee expression (variable identifier or lowered expression).
+        /// Scrutinee expression (`N`, `__Self`, etc.).
         scrut_expr: TokenStream,
-        /// Eliminator trait path `Dom::HasElim<Params...>`.
-        dom_has_elim: TokenStream,
-        /// Capture arguments passed to `_match_0::Matcher<...>`.
+        /// Domain path (`TNat`, `TList`, `Tree`, ...).
+        dom_path: TokenStream,
+        /// Eliminator trait path `Dom::Elim<Params...>`.
+        dom_elim: TokenStream,
+        /// Positional domain arguments (`Params...`).
+        dom_params: Vec<TokenStream>,
+        /// Index names of the scrutinee domain (empty for non-indexed domains).
+        scrut_indices: Vec<Ident>,
+        /// Capture arguments passed to `_match_0::Matcher<...>` or `_match_0::StepImpl<...>`.
         matcher_args: Vec<TokenStream>,
-        /// Any obligations needed to form the scrutinee expression itself.
+        /// Elimination strategy (`Small`, `SmallBelow`, `Large`, or `LargeBelow`).
+        kind: MatchKind,
+        /// Scrutinee evaluation + recursive self-call obligations.
         obligs: Vec<Oblig>,
         /// The nested `_match_0` capture module.
         match_mod: Box<MatchCaptureSpec>,
     },
+    /// Top-level parameter `match` with changing extra arguments lowered via a
+    /// synthesized Pi-valued motive (`_pi_motive` + `_match_0`, zero self-calls).
+    PiMatch {
+        /// Span of the `match` keyword.
+        span: Span,
+        /// Lowered Pi-motive match specification.
+        pi_mod: Box<PiMotiveSpec>,
+    },
 }
 
-/// Any helper submodule nested inside a `zfn`, `_match_k`, `_block_k`, or
-/// `_struct_k`.
+/// Any helper submodule nested inside a `zfn`, `_match_k`, `_block_k`, or `_struct_k`.
 pub enum ChildMod {
     /// A `_match_k` capture module.
     Match(Box<MatchCaptureSpec>),
-    /// A `_block_k` `let`-telescope module.
+    /// A `_block_k` grouped `let`-telescope module.
     Block(Box<BlockSpec>),
     /// A `_struct_k` struct-literal carrier module.
     Carrier(Box<CarrierSpec>),
@@ -89,34 +126,30 @@ pub struct HoleSpec {
     pub span: Span,
     /// Captured ambient lifetimes and variables in scope at the hole site.
     pub captures: Telescope,
-    /// Well-formedness obligations for `captures`'s bounds and `enclosing`'s `impl Dtt::Expr`.
-    pub obligs: Vec<Oblig>,
-    /// Enclosing `Dtt::Expr` carrier type relative to `holes::<name>`
-    /// (e.g. `super::super::App<...>`, `super::super::_match_0::ArmZero<...>`,
-    /// `super::super::_match_0::_match_1::Matcher<...>`,
-    /// `super::super::_block_0::LocalCapture<...>`, or
-    /// `super::super::_struct_0::Carrier<...>`).
+    /// Enclosing `Dtt::Expr` carrier type relative to `holes::<name>`.
     pub enclosing: TokenStream,
 }
 
-/// Complete IR of one standalone `zfn` module.
+/// Complete IR of one standalone or associated `zfn`.
 pub struct CascadeSpec {
     /// Leading surface attributes (doc comments included).
     pub attrs: TokenStream,
-    /// Module name.
+    /// Function struct name (`pub struct Name<...>`).
     pub name: Ident,
-    /// Module span.
+    /// Function span.
     pub span: Span,
     /// Module nesting (top-level vs inside `impl Dom`).
     pub nesting: ScopeNesting,
     /// Leading `use ...;` items.
     pub uses: Vec<TokenStream>,
-    /// Input telescope (with full outer index equalities preserved).
+    /// Input telescope (with raw surface bounds).
     pub telescope: Telescope,
-    /// Input preconditions (B4 param-bound calls + user `where`), plain form.
-    pub input_plain_preds: Vec<Oblig>,
-    /// Return specification (including any return-bound `CanCall` preconditions).
+    /// Explicit user `where` predicates (validated as `Subject: Bound`).
+    pub where_preds: Vec<TokenStream>,
+    /// Return specification.
     pub ret: RetSpec,
+    /// Whether the top-level body is a `let` compute block.
+    pub is_block_body: bool,
     /// Computation body (`Direct` or `Match`).
     pub body: CascadeBody,
     /// Sibling child modules (`_block_k`, `_struct_k`, nested `_match_k`).

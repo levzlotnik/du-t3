@@ -1,19 +1,19 @@
-//! `zstruct` record-item renderers: the trait-position `Interface` declaration
-//! (with optional default bodies), the `AsTrait` signature declaration, and
-//! the forwarding implementation through the interface witness.
+//! `zstruct` record-item renderers: `Interface` declarations (with optional
+//! defaults), bodyless `Canonical`/`Value` declarations, `Data` forwarding
+//! through `I` / `self.0`, and blanket `Value` forwarding through
+//! `<Eval<__Term> as Canonical<...>>`.
 
 use proc_macro2::{Delimiter, Group, Span, TokenStream, TokenTree};
 use quote::{quote, quote_spanned};
 
-use crate::analyze::{fn_forward, fn_generic_params, receiver_of, Receiver};
+use crate::analyze::{BoundMode, Receiver, fn_forward, fn_generic_params, receiver_of, translate_bound};
+use crate::ir::DomainIndexTable;
 use crate::syntax::StructItem;
 use crate::tokens::split_commas;
 
 /// Rewrite a record `fn` signature for a bodyless trait declaration: drop the
-/// `mut` of a by-value receiver (`mut self` → `self`) and of parameter bindings
-/// (`mut x: T` → `x: T`), which Rust rejects in a bodyless trait method
-/// (`patterns_in_fns_without_body`). Reference receivers (`&mut self`) and all
-/// type tokens are unchanged.
+/// `mut` of a by-value receiver (`mut self` -> `self`) and of parameter bindings
+/// (`mut x: T` -> `x: T`).
 pub fn decl_sig(sig: &TokenStream) -> TokenStream {
     let sig_toks: Vec<TokenTree> = sig.clone().into_iter().collect();
     let skip_end = if crate::analyze::fn_has_generics(sig) {
@@ -68,8 +68,7 @@ pub fn decl_sig(sig: &TokenStream) -> TokenStream {
     out
 }
 
-/// The implicit `where Self: Sized` a by-value receiver needs in a trait
-/// declaration (a trait is `?Sized` by default).
+/// The implicit `where Self: Sized` a by-value receiver needs in a trait declaration.
 fn sized_suffix(receiver: Receiver) -> TokenStream {
     if receiver == Receiver::Value {
         quote! { where Self: Sized }
@@ -78,10 +77,17 @@ fn sized_suffix(receiver: Receiver) -> TokenStream {
     }
 }
 
-/// Render one record item for the `Interface` trait: a `fn` with a default
-/// body (or a `type` / `const` with a default) keeps it, so an impl may inherit
-/// it.
-pub fn struct_item_iface(i: &StructItem) -> TokenStream {
+/// Whether a record item can be forwarded through `Value` (all `type`, `const`,
+/// and receiverless static `fn` items).
+pub fn is_value_item(i: &StructItem) -> bool {
+    match i {
+        StructItem::Fn { sig, .. } => fn_forward(sig).is_ok_and(|(r, _)| r == Receiver::None),
+        _ => true,
+    }
+}
+
+/// Render one record item for the `Interface` trait (keeping defaults).
+pub fn struct_item_iface(i: &StructItem, table: &DomainIndexTable) -> TokenStream {
     match i {
         StructItem::Type {
             name,
@@ -94,7 +100,13 @@ pub fn struct_item_iface(i: &StructItem) -> TokenStream {
             let colon_bound = if bound.is_empty() {
                 TokenStream::new()
             } else {
-                quote! { : #bound }
+                let mode = if generics.is_empty() {
+                    BoundMode::Weak
+                } else {
+                    BoundMode::Verbatim
+                };
+                let b = translate_bound(bound, mode, Some(table));
+                quote! { : #b }
             };
             let eq_default = if default_ty.is_empty() {
                 TokenStream::new()
@@ -137,9 +149,8 @@ pub fn struct_item_iface(i: &StructItem) -> TokenStream {
     }
 }
 
-/// Render one record item's declaration on `AsTrait` (always `;`-terminated: a
-/// default lives on `Interface` only).
-pub fn struct_item_decl(i: &StructItem) -> TokenStream {
+/// Render one record item's bodyless declaration on `Canonical`, `Value`, or `AsDynTrait`.
+pub fn struct_item_decl(i: &StructItem, table: &DomainIndexTable) -> TokenStream {
     match i {
         StructItem::Type {
             name,
@@ -151,7 +162,8 @@ pub fn struct_item_decl(i: &StructItem) -> TokenStream {
             let colon_bound = if bound.is_empty() {
                 TokenStream::new()
             } else {
-                quote! { : #bound }
+                let b = translate_bound(bound, BoundMode::Verbatim, Some(table));
+                quote! { : #b }
             };
             quote_spanned! { name.span() => type #name #generics #colon_bound #where_clause; }
         }
@@ -165,8 +177,8 @@ pub fn struct_item_decl(i: &StructItem) -> TokenStream {
     }
 }
 
-/// The forwarding expression of a record `fn`: through the stored value when
-/// the method has a receiver, through the witness type when it does not.
+/// The forwarding expression of a record `fn` on `Data<..., I>`: through
+/// `self.0` when the method has a receiver, through `I::` when static.
 fn forward_call(
     name: &proc_macro2::Ident,
     receiver: Receiver,
@@ -181,8 +193,7 @@ fn forward_call(
     }
 }
 
-/// Render one record item's forwarding implementation through `I::` /
-/// `self.0`.
+/// Render one record item's forwarding implementation on `impl Canonical for Data`.
 pub fn struct_item_forward(i: &StructItem) -> Result<TokenStream, (Span, String)> {
     match i {
         StructItem::Type {
@@ -215,6 +226,53 @@ pub fn struct_item_forward(i: &StructItem) -> Result<TokenStream, (Span, String)
             let call = forward_call(name, receiver, &params, &turbofish);
             let decl = decl_sig(sig);
             Ok(quote_spanned! { name.span() => fn #name #decl { #call } })
+        }
+    }
+}
+
+/// Render one record item's blanket forwarding implementation on
+/// `impl Value for __Term`, forwarding through `<Eval<__Term> as Canonical<...>>`.
+pub fn struct_item_value_forward(
+    i: &StructItem,
+    canon_path: &TokenStream,
+) -> Result<TokenStream, (Span, String)> {
+    if !is_value_item(i) {
+        return Ok(TokenStream::new());
+    }
+    match i {
+        StructItem::Type {
+            name,
+            generics,
+            generic_args,
+            where_clause,
+            ..
+        } => {
+            let arg_angle = if generic_args.is_empty() {
+                TokenStream::new()
+            } else {
+                quote! { <#(#generic_args),*> }
+            };
+            Ok(quote_spanned! {
+                name.span() => type #name #generics = <Eval<__Term> as #canon_path>::#name #arg_angle #where_clause;
+            })
+        }
+        StructItem::Const { name, ty, .. } => Ok(quote_spanned! {
+            name.span() => const #name: #ty = <Eval<__Term> as #canon_path>::#name;
+        }),
+        StructItem::Fn { name, sig, .. } => {
+            let (_, params) = fn_forward(sig).map_err(|e| (name.span(), e))?;
+            let generics = fn_generic_params(sig);
+            let turbofish = if generics.is_empty() {
+                TokenStream::new()
+            } else {
+                quote! { ::<#(#generics),*> }
+            };
+            let decl = decl_sig(sig);
+            Ok(quote_spanned! {
+                name.span() => fn #name #decl {
+                    <Eval<__Term> as #canon_path>::#name #turbofish (#(#params),*)
+                }
+            })
         }
     }
 }

@@ -6,17 +6,21 @@ mod attach;
 mod attached;
 mod domain;
 mod params;
+mod use_item;
 mod zfn;
 
-pub use attach::{Attach, TermCellBinding, TypeCellBinding};
+pub use attach::Attach;
 pub use attached::{ImplBlock, ImplItem, MacroDef, RustItem};
 pub use domain::{Ctor, CtorField, DeclZfn, StructItem, Zenum, Zstruct};
-pub use params::{Arg, LifetimeParam, Param, Telescope};
+pub use params::{Arg, LifetimeParam, Param};
+pub use use_item::{UseItem, UseKind, UseLeaf};
 pub use zfn::{Arm, Body, Let, LitItem, Match, StructLit, Zfn};
 
 /// A top-level item inside a `program! { ... }` block.
 #[derive(Clone)]
 pub enum Item {
+    /// A kind-tagged import: `[pub] use zfn|ctor|zenum|zstruct|(decl zfn) ...;`.
+    Use(UseItem),
     /// An inductive domain: `zenum Name<T: Type> { Ctors }`.
     Zenum(Zenum),
     /// A record domain: `zstruct Name<T: Type> { items }`.

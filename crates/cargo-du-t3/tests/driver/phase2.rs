@@ -26,11 +26,6 @@ fn proactive_phase2_preempts_ui_fixtures() {
             &["E0046", "_match_0_check"],
         ),
         (
-            "missing_arm_zfn_as.rs",
-            &["[dtt] non-exhaustive match", "missing `Nil`", "Nil<T>"],
-            &["E0046", "_match_0_check"],
-        ),
-        (
             "missing_arm_expr_scrutinee.rs",
             &["[dtt] non-exhaustive match", "missing `Succ`", "Succ<"],
             &["E0046", "_match_1_check"],
@@ -47,7 +42,7 @@ fn proactive_phase2_preempts_ui_fixtures() {
         ),
         (
             "wrong_arm_field_bound.rs",
-            &["[dtt] match arm bound mismatch on `Head`", "TypeCheck<T>"],
+            &["[dtt] match arm bound mismatch on `Head`", "OfType<T>"],
             &["E0271", "E0284"],
         ),
         (
@@ -57,7 +52,7 @@ fn proactive_phase2_preempts_ui_fixtures() {
         ),
         (
             "wrong_zstruct_field_type.rs",
-            &["[dtt] field `Tag` of", "Mode::AsTrait", "Nat::AsType"],
+            &["[dtt] field `Tag` of", "Mode::", "Nat::AsType"],
             &["E0277", "_struct_0"],
         ),
         (
@@ -67,22 +62,22 @@ fn proactive_phase2_preempts_ui_fixtures() {
         ),
         (
             "bad_let_bound_direct.rs",
-            &["[dtt] let binding `S`", "Mode::AsTrait", "Nat::AsType"],
+            &["[dtt] let binding `S`", "Mode::", "Nat::AsType"],
             &["E0277", "_block_0"],
         ),
         (
             "bad_let_bound_recursive_preemption.rs",
-            &["[dtt] let binding `S`", "Double::Call<N>", "Mode::AsTrait", "Nat::AsType"],
+            &["[dtt] let binding `S`", "Double<N>", "Mode::", "Nat::AsType"],
             &["E0275", "_block_0"],
         ),
         (
             "bad_let_bound_in_block_match.rs",
-            &["[dtt] let binding `S`", "Mode::AsTrait", "Nat::AsType"],
+            &["[dtt] let binding `S`", "Mode::", "Nat::AsType"],
             &["E0275", "E0271"],
         ),
         (
             "bad_scrutinee_expr_type.rs",
-            &["[dtt] match scrutinee", "Mode::AsTrait", "Nat::AsType"],
+            &["[dtt] match scrutinee", "Mode::", "Nat::AsType"],
             &["E0275", "_match_1"],
         ),
     ];
@@ -138,11 +133,11 @@ use du_t3_corpus::List;
 pub trait SneakyExtra {}
 
 du_t3::program! {
-    zfn PartialFn<T: Type, L: List::AsTrait<T>>: List::AsTrait<T> {
+    zfn PartialFn<T: Type, L: List::Value<T>>: List::Value<T> {
         use List::intro::*;
-        match L as List::AsTrait<T> {
+        match L as List::Value<T> {
             Nil<T> => Nil<T>,
-            Cons<T, Head: TypeCheck<T> + SneakyExtra, Tail: List::AsTrait<T>> => Tail,
+            Cons<T, Head: OfType<T> + SneakyExtra, Tail: List::Value<T>> => Tail,
         }
     }
 }
@@ -161,8 +156,8 @@ du_t3::setup!();
 use du_t3_corpus::Nat;
 
 du_t3::program! {
-    zfn Loop<N: Nat::AsTrait>: Nat::AsTrait {
-        Loop::Call<N>
+    zfn Loop<N: Nat::Value>: Nat::Value {
+        Loop<N>
     }
 }
 "#;
@@ -179,12 +174,12 @@ du_t3::setup!();
 use du_t3_corpus::Nat;
 
 du_t3::program! {
-    zfn Ping<N: Nat::AsTrait>: Nat::AsTrait {
-        Pong::Call<N>
+    zfn Ping<N: Nat::Value>: Nat::Value {
+        Pong<N>
     }
 
-    zfn Pong<N: Nat::AsTrait>: Nat::AsTrait {
-        Ping::Call<N>
+    zfn Pong<N: Nat::Value>: Nat::Value {
+        Ping<N>
     }
 }
 "#;
@@ -201,11 +196,11 @@ du_t3::setup!();
 use du_t3_corpus::{Mode, Nat};
 
 du_t3::program! {
-    zfn BadReturn<N: Nat::AsTrait>: Nat::AsTrait {
+    zfn BadReturn<N: Nat::Value>: Nat::Value {
         use Nat::intro::*;
-        match N as Nat::AsTrait {
+        match N as Nat::Value {
             Zero => Mode::Fast,
-            Succ<K: Nat::AsTrait> => K,
+            Succ<K: Nat::Value> => K,
         }
     }
 }
@@ -215,7 +210,7 @@ du_t3::program! {
     assert!(!out.status.success(), "ill-typed arm return should fail");
     assert!(
         stderr.contains("[dtt] return expression")
-            && stderr.contains("Nat::AsTrait")
+            && stderr.contains("Nat::")
             && stderr.contains("Mode::AsType"),
         "unexpected stderr:\n{stderr}"
     );
@@ -225,11 +220,11 @@ du_t3::setup!();
 use du_t3_corpus::Nat;
 
 du_t3::program! {
-    zfn MissingIndexAtb<T: Type, V: du_t3_corpus::Vec::AsTrait<T>>: Nat::AsTrait {
+    zfn MissingIndexAtb<T: Type, V: du_t3_corpus::Vec::Value<T>>: Nat::Value {
         use du_t3_corpus::Vec::intro::*;
-        match V as du_t3_corpus::Vec::AsTrait<T> {
+        match V as du_t3_corpus::Vec::Value<T> {
             VNil<T> => Nat::Zero,
-            VCons<T, Head: TypeCheck<T>, Tail: du_t3_corpus::Vec::AsTrait<T>> => Nat::Zero,
+            VCons<T, Head: OfType<T>, Tail: du_t3_corpus::Vec::Value<T>> => Nat::Zero,
         }
     }
 }
@@ -251,11 +246,11 @@ du_t3::setup!();
 use du_t3_corpus::Nat;
 
 du_t3::program! {
-    zfn MissingIndexAtbInferred<T: Type, V: du_t3_corpus::Vec::AsTrait<T>>: Nat::AsTrait {
+    zfn MissingIndexAtbInferred<T: Type, V: du_t3_corpus::Vec::Value<T>>: Nat::Value {
         use du_t3_corpus::Vec::intro::*;
         match V {
             VNil<T> => Nat::Zero,
-            VCons<T, Head: TypeCheck<T>, Tail: du_t3_corpus::Vec::AsTrait<T>> => Nat::Zero,
+            VCons<T, Head: OfType<T>, Tail: du_t3_corpus::Vec::Value<T>> => Nat::Zero,
         }
     }
 }

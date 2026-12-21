@@ -34,9 +34,17 @@ pub fn parse_generics_with(
     let inner = cur
         .take_angle()
         .ok_or_else(|| Error::new(span, "expected `<...>` parameter list"))?;
+    parse_generics_inner(&inner, refined_self)
+}
+
+/// Parse the comma-separated contents of a `<...>` or `{...}` generic parameter list.
+pub fn parse_generics_inner(
+    inner: &TokenStream,
+    refined_self: bool,
+) -> Result<(Vec<LifetimeParam>, Vec<Param>), Error> {
     let mut lifetimes = Vec::new();
     let mut params = Vec::new();
-    for frag in split_commas(&inner) {
+    for frag in split_commas(inner) {
         if let Some(life) = parse_lifetime(&frag)? {
             lifetimes.push(life);
             continue;

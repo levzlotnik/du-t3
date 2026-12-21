@@ -7,7 +7,9 @@ use quote::quote;
 
 use crate::analyze::fn_generic_params;
 use crate::diagnostics::Error;
-use crate::parse::common::{parse_arg, parse_generics, parse_params, parse_where};
+use crate::parse::common::{
+    parse_arg, parse_generics, parse_generics_inner, parse_params, parse_where,
+};
 use crate::parse::cursor::Cur;
 use crate::syntax::{Ctor, CtorField, DeclZfn, StructItem, Zenum, Zstruct};
 use crate::tokens::split_commas;
@@ -269,25 +271,52 @@ fn parse_struct_item(b: &mut Cur) -> Result<StructItem, Error> {
     }
 }
 
-/// Parse one `decl zfn` signature, with an optional trailing `where` clause.
-pub fn parse_decl_zfn(c: &mut Cur) -> Result<DeclZfn, Error> {
+/// Parse one `decl zfn` Pi signature:
+/// `decl zfn Name { ['a...,] TArgs... } [: <Indices...>] <IArgs...> -> Ret [where Preds...];`
+pub fn parse_decl_zfn(c: &mut Cur, attrs: TokenStream) -> Result<DeclZfn, Error> {
     let name = c.expect_next_ident("expected decl zfn name")?;
-    let (lifetimes, args) = if c.peek_punct('<') {
+    let brace_inner = c.expect_brace("expected `{ TArgs... }` after `decl zfn` name")?;
+    let (lifetimes, targs) = parse_generics_inner(&brace_inner, false)?;
+    let indices = if c.eat_punct(':') {
+        parse_params(c)?
+    } else {
+        Vec::new()
+    };
+    let (iarg_lifetimes, iargs) = if c.peek_punct('<') {
         parse_generics(c)?
     } else {
-        (Vec::new(), Vec::new())
+        return Err(Error::new(
+            c.span(),
+            "expected `<IArgs...>` applied argument list in `decl zfn`",
+        ));
     };
-    c.expect_punct(':', "before decl result type")?;
+    if !iarg_lifetimes.is_empty() {
+        return Err(Error::new(
+            iarg_lifetimes[0].name.span(),
+            "lifetime parameters in `decl zfn` belong inside `{ ... }`, not `<IArgs...>`",
+        ));
+    }
+    if iargs.is_empty() {
+        return Err(Error::new(
+            c.span(),
+            "`decl zfn` requires at least one applied argument in `<IArgs...>`",
+        ));
+    }
+    c.expect_punct('-', "expected `->` before `decl zfn` return bound")?;
+    c.expect_punct('>', "expected `->` before `decl zfn` return bound")?;
     let ret = c.take_until_ident_or_punct("where", ';');
     let where_preds = parse_where(c, |c| c.take_until_punct(';'));
-    c.expect_punct(';', "after decl zfn")?;
+    c.expect_punct(';', "after `decl zfn`")?;
     if ret.is_empty() {
-        return Err(Error::new(c.span(), "expected result type before `where`"));
+        return Err(Error::new(c.span(), "expected return bound after `->` in `decl zfn`"));
     }
     Ok(DeclZfn {
+        attrs,
         name,
         lifetimes,
-        args,
+        targs,
+        indices,
+        iargs,
         ret,
         where_preds,
     })

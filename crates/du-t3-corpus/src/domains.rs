@@ -1,26 +1,27 @@
-//! Core `zenum`, `zstruct`, `decl zfn`, indexed GADTs, and module-attached
-//! `impl Dom { ... }` blocks.
+//! Core `zenum`, `zstruct`, indexed GADTs, and module-attached
+//! `impl Dom { ... }` blocks (non-Pi).
 
 du_t3::setup!();
-use crate::Add;
 
 du_t3::program! {
+    use zfn crate::Add;
+
     /// Peano natural numbers.
     zenum Nat {
         Zero,
-        Succ<N: Nat::AsTrait>,
+        Succ<N: Nat::Value>,
     }
 
     /// Polymorphic cons-lists.
     zenum List<T: Type> {
         Nil<T>,
-        Cons<T, Head: TypeCheck<T>, Tail: List::AsTrait<T>>,
+        Cons<T, Head: OfType<T>, Tail: List::Value<T>>,
     }
 
     /// Polymorphic binary trees (multi-recursive).
     zenum Tree<T: Type> {
-        Leaf<T, Val: TypeCheck<T>>,
-        Node<T, Left: Tree::AsTrait<T>, Right: Tree::AsTrait<T>>,
+        Leaf<T, Val: OfType<T>>,
+        Node<T, Left: Tree::Value<T>, Right: Tree::Value<T>>,
     }
 
     /// Simple enum tag for runtime-bridged record tests.
@@ -31,20 +32,19 @@ du_t3::program! {
 
     /// Polymorphic dependent pair record.
     zstruct Pair<T1: Type, T2: Type> {
-        type Fst: TypeCheck<T1>;
-        type Snd: TypeCheck<T2>;
+        type Fst: OfType<T1>;
+        type Snd: OfType<T2>;
     }
 
     /// Record mixing a type-level tag with runtime `const` and `fn` items.
     zstruct Config {
-        type Tag: Mode::AsTrait;
+        type Tag: Mode::Value;
         const MAX_RETRIES: usize;
         fn label() -> &'static str;
     }
 
     /// Stateful record with instance methods, default bodies, a receiverless
-    /// associated `fn`, and a non-dyn-compatible generic method. The default
-    /// `describe` / `label` bodies run through `Self`'s items.
+    /// associated `fn`, and a non-dyn-compatible generic method.
     zstruct Handler {
         const ID: usize;
         fn kind() -> &'static str;
@@ -64,39 +64,30 @@ du_t3::program! {
         }
     }
 
-    /// Polymorphic binary list operation signature.
-    decl zfn ListBinOp<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T>;
-
-    /// Unary natural-number operation signature.
-    decl zfn NatOp<N: Nat::AsTrait>: Nat::AsTrait;
-
-    /// Length-preserving vector endofunction signature (strong indexed Pi).
-    decl zfn VecEndo<T: Type, V: Vec::AsTrait<T>>: Vec::AsTrait<T, N = V::N>;
-
     /// Length-indexed vectors (ATB-indexed GADT).
-    zenum Vec<T: Type>: <N: Nat::AsTrait> -> Type {
-        VNil<T> => Vec::AsTrait<T, N = Nat::Zero>,
-        VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T, N = NPrev>>
-            => Vec::AsTrait<T, N = Nat::Succ<NPrev>>,
+    zenum Vec<T: Type>: <N: Nat::Value> -> Type {
+        VNil<T> => Vec::Value<T, N = Nat::Zero>,
+        VCons<T, Head: OfType<T>, Tail: Vec::Value<T, N = NPrev>>
+            => Vec::Value<T, N = Nat::Succ<NPrev>>,
     }
 
     /// Bounded natural numbers `0 .. N` (zero-parameter ATB-indexed GADT).
-    zenum Fin: <N: Nat::AsTrait> -> Type {
-        FZero<K: Nat::AsTrait> => Fin::AsTrait<N = Nat::Succ<K>>,
-        FSucc<I: Fin::AsTrait<N = K>> => Fin::AsTrait<N = Nat::Succ<K>>,
+    zenum Fin: <N: Nat::Value> -> Type {
+        FZero<K: Nat::Value> => Fin::Value<N = Nat::Succ<K>>,
+        FSucc<I: Fin::Value<N = K>> => Fin::Value<N = Nat::Succ<K>>,
     }
 
     /// Propositional equality (multi-index ATB-indexed GADT).
-    zenum Eq<T: Type>: <A: TypeCheck<T>, B: TypeCheck<T>> -> Type {
-        Refl<T, X: TypeCheck<T>> => Eq::AsTrait<T, A = X, B = X>,
+    zenum Eq<T: Type>: <A: OfType<T>, B: OfType<T>> -> Type {
+        Refl<T, X: OfType<T>> => Eq::Value<T, A = X, B = X>,
     }
 
     /// Typed expression GADT indexed by `: Type`.
     zenum Expr: <T: Type> -> Type {
-        LitNat<N: Nat::AsTrait> => Expr::AsTrait<T = Nat::AsType>,
-        LitMode<M: Mode::AsTrait> => Expr::AsTrait<T = Mode::AsType>,
-        AddExpr<L: Expr::AsTrait<T = Nat::AsType>, R: Expr::AsTrait<T = Nat::AsType>>
-            => Expr::AsTrait<T = Nat::AsType>,
+        LitNat<N: Nat::Value> => Expr::Value<T = Nat::AsType>,
+        LitMode<M: Mode::Value> => Expr::Value<T = Mode::AsType>,
+        AddExpr<L: Expr::Value<T = Nat::AsType>, R: Expr::Value<T = Nat::AsType>>
+            => Expr::Value<T = Nat::AsType>,
     }
 
     /// Peano literals, receiver-first addition, and runtime reification,
@@ -107,8 +98,7 @@ du_t3::program! {
             ($n:literal) => { ::du_t3::builtin_nat_lit!($n, Nat::Zero, Nat::Succ) };
         }
 
-        /// Crate-internal literal macro: `Nat::double_lit!(2)` is four
-        /// (the emitter re-imports it into the module as `Nat::double_lit!`).
+        /// Crate-internal literal macro: `Nat::double_lit!(2)` is four.
         macro_rules! double_lit {
             ($n:literal) => { Nat::Succ<Nat::Succ<Nat::lit!($n)>> };
         }
@@ -117,28 +107,27 @@ du_t3::program! {
         pub type Doubled = Nat::double_lit!(2);
 
         /// Addition with the receiver as the left operand.
-        zfn Add<Self, M: Nat::AsTrait>: Nat::AsTrait {
+        zfn Add<Self, M: Nat::Value>: Nat::Value {
             use Nat::intro::*;
             match Self {
                 Zero => M,
-                Succ<K: Nat::AsTrait> => Succ<Add::Call<K, M>>,
+                Succ<K: Nat::Value> => Succ<Add<K, M>>,
             }
         }
 
         /// The receiver plus one, through a compute block and a nested match.
-        zfn AddOne<Self>: Nat::AsTrait {
+        zfn AddOne<Self>: Nat::Value {
             {
-                let Once: Nat::AsTrait = Add::Call<Self, Nat::Succ<Nat::Zero>>;
+                let Once: Nat::Value = Add<Self, Nat::Succ<Nat::Zero>>;
                 match Once {
                     Nat::Zero => Nat::Succ<Nat::Zero>,
-                    Nat::Succ<K: Nat::AsTrait> => Nat::Succ<K>,
+                    Nat::Succ<K: Nat::Value> => Nat::Succ<K>,
                 }
             }
         }
 
-        /// A standalone associated function (attached to `NatOp` in `funcs`): the
-        /// successor of the receiver.
-        zfn Next<Self>: Nat::AsTrait {
+        /// The successor of the receiver.
+        zfn Next<Self>: Nat::Value {
             Nat::Succ<Self>
         }
 
@@ -152,27 +141,27 @@ du_t3::program! {
                 0
             }
         }
-        impl<N: Nat::AsTrait + ToUsize> ToUsize for Succ<N> {
+        impl<N: Nat::Value + ToUsize> ToUsize for Succ<N> {
             fn to_usize() -> usize {
                 1 + N::to_usize()
             }
         }
 
         /// Reifies `N` at runtime.
-        pub fn to_usize<N: Nat::AsTrait + ToUsize>() -> usize {
-            N::to_usize()
+        pub fn to_usize<N: Nat::Value>() -> usize
+        where
+            Eval<N>: ToUsize,
+        {
+            <Eval<N> as ToUsize>::to_usize()
         }
 
         /// The domain's name.
         pub const NAME: &'static str = "Nat";
 
-        /// A pass-through constant using the shift operator: its `<` is not an
-        /// opening angle bracket, so the item still ends at its `;`.
+        /// A pass-through constant using the shift operator.
         pub const MASK: u32 = 1 << 4;
 
-        /// A pass-through constant with a brace initializer holding a
-        /// statement: the brace is not the item's body, so the item still ends
-        /// at its `;`.
+        /// A pass-through constant with a brace initializer holding a statement.
         pub const BLOCK: u32 = {
             let half = MASK >> 1;
             half
@@ -187,17 +176,15 @@ du_t3::program! {
         /// A pass-through constant whose type is the generic alias.
         pub const PAIR: PairOf<u8, bool> = (MASK as u8, true);
 
-        /// A pass-through braced import list: `use` is `;`-terminated, so the
-        /// braces never truncate the item.
+        /// A pass-through braced import list.
         pub use core::mem::{size_of, size_of_val};
 
-        /// A pass-through `const unsafe fn`: the `const` modifier does not
-        /// make the item `;`-terminated, so it keeps its brace body.
+        /// A pass-through `const unsafe fn`.
         pub const unsafe fn unsafe_id(x: u32) -> u32 {
             x
         }
 
-        /// A pass-through `const extern "C" fn`: same shape, with an ABI.
+        /// A pass-through `const extern "C" fn`.
         pub const extern "C" fn extern_id(x: u32) -> u32 {
             x
         }
@@ -210,8 +197,7 @@ du_t3::program! {
 
     /// Bounded literals attached to `Fin`.
     impl Fin {
-        /// Cross-crate literal macro: `Fin::lit!(2 below 5)` is the second
-        /// element of `Fin<Succ<Succ<Succ<Succ<Succ<Zero>>>>>>`.
+        /// Cross-crate literal macro: `Fin::lit!(2 below 5)`.
         pub macro_rules! lit {
             ($i:literal below $b:literal) => {
                 ::du_t3::builtin_fin_lit!($i below $b, Fin::FZero, Fin::FSucc, Nat::Zero, Nat::Succ)
@@ -222,39 +208,34 @@ du_t3::program! {
     /// Receiver-indexed operations attached to `Vec<T>`.
     impl<T: Type> Vec<T> {
         /// The length index of the receiver.
-        zfn VLength<Self>: Nat::AsTrait {
+        zfn VLength<Self>: Nat::Value {
             Self::N
         }
 
-        /// Whether the receiver is empty. An indexed receiver is matched by
-        /// binding its index to the receiver's own projection,
-        /// `N: Nat::AsTrait = Self::N` (as for any indexed scrutinee).
-        zfn VIsEmpty<Self>: Mode::AsTrait {
+        /// Whether the receiver is empty.
+        zfn VIsEmpty<Self>: Mode::Value {
             use Vec::intro::*;
-            match Self as Vec::AsTrait<T, N: Nat::AsTrait = Self::N> {
+            match Self as Vec::Value<T, N: Nat::Value = Self::N> {
                 VNil<T> => Mode::Fast,
-                VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> => Mode::Safe,
+                VCons<T, Head: OfType<T>, Tail: Vec::Value<T>> => Mode::Safe,
             }
         }
 
-        /// Head term of a vector indexed `Succ<K>` (the refined receiver
-        /// `Self<N = Nat::Succ<K>>`), using a direct `=> !` impossible arm.
-        zfn VHead<K: Nat::AsTrait, Self<N = Nat::Succ<K>>>: TypeCheck<T> {
+        /// Head term of a vector indexed `Succ<K>`, using a direct `=> !` impossible arm.
+        zfn VHead<K: Nat::Value, Self<N = Nat::Succ<K>>>: OfType<T> {
             use Vec::intro::*;
-            match Self as Vec::AsTrait<T, N: Nat::AsTrait = Nat::Succ<K>> {
+            match Self as Vec::Value<T, N: Nat::Value = Nat::Succ<K>> {
                 VNil<T> => !,
-                VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> => Head,
+                VCons<T, Head: OfType<T>, Tail: Vec::Value<T>> => Head,
             }
         }
 
-        /// Tail of a vector indexed `Succ<K>` (the refined receiver
-        /// `Self<N = Nat::Succ<K>>`), returning `Vec<T; K>` with a direct
-        /// `=> !` impossible arm.
-        zfn VTail<K: Nat::AsTrait, Self<N = Nat::Succ<K>>>: Vec::AsTrait<T, N = K> {
+        /// Tail of a vector indexed `Succ<K>`, returning `Vec<T; K>`.
+        zfn VTail<K: Nat::Value, Self<N = Nat::Succ<K>>>: Vec::Value<T, N = K> {
             use Vec::intro::*;
-            match Self as Vec::AsTrait<T, N: Nat::AsTrait = Nat::Succ<K>> {
+            match Self as Vec::Value<T, N: Nat::Value = Nat::Succ<K>> {
                 VNil<T> => !,
-                VCons<T, Head: TypeCheck<T>, Tail: Vec::AsTrait<T>> => Tail,
+                VCons<T, Head: OfType<T>, Tail: Vec::Value<T>> => Tail,
             }
         }
     }
@@ -262,17 +243,17 @@ du_t3::program! {
     /// Operations attached to `Pair<A, B>`.
     impl<A: Type, B: Type> Pair<A, B> {
         /// Swap the two components of the receiver.
-        zfn Swap<Self>: Pair::AsTrait<B, A> {
-            Pair::AsTrait<B, A> {
+        zfn Swap<Self>: Pair::Value<B, A> {
+            Pair::Value<B, A> {
                 type Fst = Self::Snd;
                 type Snd = Self::Fst;
             }
         }
 
         /// Swap the receiver by matching on its data carrier.
-        zfn SwapMatch<Self>: Pair::AsTrait<B, A> {
-            match Self as Pair::AsTrait<A, B> {
-                Pair::Data<A, B, I: Pair::Interface<A, B>> => Pair::AsTrait<B, A> {
+        zfn SwapMatch<Self>: Pair::Value<B, A> {
+            match Self as Pair::Value<A, B> {
+                Pair::Data<A, B, I: Pair::Interface<A, B>> => Pair::Value<B, A> {
                     type Fst = <I as Pair::Interface<A, B>>::Snd;
                     type Snd = <I as Pair::Interface<A, B>>::Fst;
                 },
@@ -284,8 +265,7 @@ du_t3::program! {
             /// The carrier's runtime name.
             const NAME: &'static str;
         }
-        /// Pass-through items are ordinary Rust: they declare their own
-        /// generics and do not inherit the `impl` block's parameters.
+        /// Pass-through items are ordinary Rust.
         impl<T1: Type, T2: Type, I: Pair::Interface<T1, T2>> CarrierName for Data<T1, T2, I> {
             const NAME: &'static str = "Pair";
         }

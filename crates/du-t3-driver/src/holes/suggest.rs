@@ -12,24 +12,53 @@ use rustc_span::Symbol;
 use crate::compat;
 use crate::program::{DomainId, Program, ZenumId, ZfnId};
 
-use super::{DirectObligation, HoleBinding, HoleGoal, HoleSuggestions, lattice};
+use super::{DirectObligation, HoleBinding, HoleGoal, HoleSite, HoleSuggestions, lattice};
 
 /// Compute solver-validated [`HoleSuggestions`] purely in the `'tcx` domain.
 pub(crate) fn compute_suggestions<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
     hole_struct: DefId,
+    site: Option<&HoleSite<'tcx>>,
     context: &[HoleBinding<'tcx>],
+    context_preds: &[ty::Clause<'tcx>],
     goal: &HoleGoal<'tcx>,
 ) -> HoleSuggestions<'tcx> {
     if goal.direct.is_empty() {
         return HoleSuggestions::default();
     }
 
-    let hole_preds: Vec<ty::Clause<'tcx>> = compat::explicit_predicates_of(tcx, hole_struct)
-        .into_iter()
-        .map(|(c, _)| c)
-        .collect();
+    let mut hole_preds: Vec<ty::Clause<'tcx>> = context_preds.to_vec();
+    if let Some(HoleSite::LetRhs { block_id, .. } | HoleSite::BlockTail { block_id, .. }) = site {
+        if let Some(blk) = prog.blocks.get(block_id) {
+            let mut promoted = Vec::new();
+            for clause in &hole_preds {
+                let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() else {
+                    continue;
+                };
+                let TyKind::Param(p) = tp.self_ty().kind() else {
+                    continue;
+                };
+                if !blk.let_names.contains(&p.name) {
+                    continue;
+                }
+                if let Some(&dom_id) = prog.term_to_domain.get(&tp.def_id()) {
+                    if let Some(dom) = prog.domain(dom_id) {
+                        let val_tr =
+                            ty::TraitRef::new_from_args(tcx, dom.value_trait(), tp.trait_ref.args);
+                        promoted.push(compat::mk_clause(
+                            tcx,
+                            ty::ClauseKind::Trait(ty::TraitPredicate {
+                                trait_ref: val_tr,
+                                polarity: ty::PredicatePolarity::Positive,
+                            }),
+                        ));
+                    }
+                }
+            }
+            hole_preds.extend(promoted);
+        }
+    }
     let hole_env = compat::elaborated_param_env(tcx, hole_preds);
 
     let mut name_to_hole_param: HashMap<Symbol, Ty<'tcx>> = HashMap::new();
@@ -45,7 +74,15 @@ pub(crate) fn compute_suggestions<'tcx>(
         let HoleBinding::Type { name, ty, .. } = binding else {
             continue;
         };
-        if binding_satisfies_direct(tcx, prog, hole_env, hole_struct, &name_to_hole_param, *ty, &goal.direct) {
+        if binding_satisfies_direct(
+            tcx,
+            prog,
+            hole_env,
+            hole_struct,
+            &name_to_hole_param,
+            *ty,
+            &goal.direct,
+        ) {
             in_scope.push((*name, *ty));
         }
     }
@@ -71,7 +108,7 @@ pub(crate) fn compute_suggestions<'tcx>(
             DomainId::Zenum(zid) => {
                 if let Some(z) = prog.zenums.get(&zid) {
                     for (idx, ctor) in z.ctors.iter().enumerate() {
-                        if ctor_compatible_with_indices(tcx, prog, ctor.def_id, assoc_eqs)
+                        if ctor_compatible_with_indices(tcx, ctor.intro_impl, assoc_eqs)
                             && !ctors.contains(&(zid, idx))
                         {
                             ctors.push((zid, idx));
@@ -136,7 +173,7 @@ fn binding_satisfies_direct<'tcx>(
                 domain: *domain,
                 assoc_eqs: assoc_eqs
                     .iter()
-                    .map(|&(d, n, v)| (d, n, v.fold_with(&mut folder)))
+                    .map(|&(d, n, v, eq)| (d, n, v.fold_with(&mut folder), eq))
                     .collect(),
             },
             DirectObligation::Outlives(r) => DirectObligation::Outlives(*r),
@@ -180,22 +217,20 @@ impl<'a, 'tcx> TypeFolder<TyCtxt<'tcx>> for RemapHoleAndParams<'a, 'tcx> {
 }
 
 /// Filter out constructors whose concrete return index head contradicts a
-/// concrete ATB equality in `assoc_eqs` (e.g. `VNil` when `Len = Succ<...>`).
+/// concrete ATB constraint in `assoc_eqs` (e.g. `VNil` when `N = Succ<...>`).
 fn ctor_compatible_with_indices<'tcx>(
     tcx: TyCtxt<'tcx>,
-    prog: &Program<'tcx>,
-    ctor_def: DefId,
-    assoc_eqs: &[(DefId, Symbol, Ty<'tcx>)],
+    intro_impl: Option<DefId>,
+    assoc_eqs: &[(DefId, Symbol, Ty<'tcx>, bool)],
 ) -> bool {
     if assoc_eqs.is_empty() {
         return true;
     }
-    let Some(has_elim_impl) = find_ctor_has_elim_impl(tcx, prog, ctor_def) else {
+    let Some(intro_impl) = intro_impl else {
         return true;
     };
-    for &(assoc_did, _, expected_ty) in assoc_eqs {
-        let Some((_, actual_ty, _)) =
-            compat::impl_assoc_type_by_def(tcx, has_elim_impl, assoc_did)
+    for &(assoc_did, _, expected_ty, _) in assoc_eqs {
+        let Some((_, actual_ty, _)) = compat::impl_assoc_type_by_def(tcx, intro_impl, assoc_did)
         else {
             continue;
         };
@@ -208,21 +243,8 @@ fn ctor_compatible_with_indices<'tcx>(
     true
 }
 
-/// Find a constructor's `impl HasElim` `DefId` via `Program` `DefId` tables.
-fn find_ctor_has_elim_impl(tcx: TyCtxt<'_>, prog: &Program<'_>, ctor_def: DefId) -> Option<DefId> {
-    let &(zid, _) = prog.ctor_to_zenum.get(&ctor_def)?;
-    let has_elim_tr = prog.zenums.get(&zid)?.has_elim;
-    for impl_did in tcx.all_impls(has_elim_tr) {
-        let self_ty = compat::impl_trait_ref(tcx, impl_did).self_ty();
-        if matches!(self_ty.kind(), TyKind::Adt(adt, _) if adt.did() == ctor_def) {
-            return Some(impl_did);
-        }
-    }
-    None
-}
-
-/// Find callable `zfn`s in `prog` whose `CanCall::Out` return bound targets
-/// any domain in `target_domains` (local functions first, then upstream).
+/// Find callable `zfn`s in `prog` whose `InferType::Type` targets any domain
+/// in `target_domains` (local functions first, then upstream).
 fn matching_functions<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -235,22 +257,21 @@ fn matching_functions<'tcx>(
     let mut upstream_matches = Vec::new();
 
     for (&zid, zfn) in &prog.zfns {
-        let Some(out_assoc) = zfn.out_assoc else {
+        let Some(infer_impl) = zfn.infer_impl else {
             continue;
         };
-        let Some(cc_trait) = zfn.can_call else {
+        let Some((_, ret_ty, _)) =
+            compat::impl_assoc_type_by_def(tcx, infer_impl, prog.kernel.infer_type_assoc)
+        else {
             continue;
         };
-        let id_args = ty::GenericArgs::identity_for_item(tcx, cc_trait);
-        let bounds = compat::item_bounds(tcx, out_assoc, id_args);
-        let matches = bounds.iter().any(|c| {
-            let ty::ClauseKind::Trait(tp) = c.kind().skip_binder() else {
-                return false;
-            };
-            prog.as_trait_to_domain
-                .get(&tp.def_id())
-                .is_some_and(|dom| target_domains.contains(dom))
-        });
+        let matches = match ret_ty.kind() {
+            TyKind::Adt(adt, _) => prog
+                .as_type_to_domain
+                .get(&adt.did())
+                .is_some_and(|dom| target_domains.contains(dom)),
+            _ => false,
+        };
         if matches {
             if zfn.is_local {
                 local_matches.push(zid);
@@ -259,15 +280,20 @@ fn matching_functions<'tcx>(
             }
         }
     }
-    local_matches.sort_by_key(|id| compat::clean_def_path(tcx, id.0));
-    upstream_matches.sort_by_key(|id| compat::clean_def_path(tcx, id.0));
+    local_matches.sort_by_key(|&id| compat::clean_def_path(tcx, prog.zfn_display_def_id(id)));
+    upstream_matches.sort_by_key(|&id| compat::clean_def_path(tcx, prog.zfn_display_def_id(id)));
     local_matches.extend(upstream_matches);
     local_matches
 }
 
 /// Format a `zenum` constructor template like `TNat::Zero` or `TNat::Succ<?_>`
 /// for [`super::view`].
-pub(crate) fn ctor_template(tcx: TyCtxt<'_>, prog: &Program<'_>, zid: ZenumId, idx: usize) -> Option<String> {
+pub(crate) fn ctor_template(
+    tcx: TyCtxt<'_>,
+    prog: &Program<'_>,
+    zid: ZenumId,
+    idx: usize,
+) -> Option<String> {
     let z = prog.zenums.get(&zid)?;
     let ctor = z.ctors.get(idx)?;
     let path = compat::clean_def_path(tcx, ctor.def_id);
@@ -285,12 +311,12 @@ pub(crate) fn ctor_template(tcx: TyCtxt<'_>, prog: &Program<'_>, zid: ZenumId, i
     }
 }
 
-/// Format a callable `zfn` template like `Mul::Call<?n, ?m>` for [`super::view`].
+/// Format a callable `zfn` template like `Mul<?n, ?m>` for [`super::view`].
 pub(crate) fn fn_template(tcx: TyCtxt<'_>, prog: &Program<'_>, zid: ZfnId) -> Option<String> {
     let zfn = prog.zfns.get(&zid)?;
-    let path = compat::clean_def_path(tcx, zid.0);
-    let alias = zfn.call_alias?;
-    let gens = tcx.generics_of(alias);
+    let app = zfn.app_struct?;
+    let path = compat::clean_def_path(tcx, app);
+    let gens = tcx.generics_of(app);
     let mut placeholders = Vec::new();
     for param in &gens.own_params {
         if matches!(param.kind, ty::GenericParamDefKind::Type { .. }) {
@@ -303,9 +329,9 @@ pub(crate) fn fn_template(tcx: TyCtxt<'_>, prog: &Program<'_>, zid: ZfnId) -> Op
         }
     }
     if placeholders.is_empty() {
-        Some(format!("{path}::Call"))
+        Some(path)
     } else {
-        Some(format!("{path}::Call<{}>", placeholders.join(", ")))
+        Some(format!("{path}<{}>", placeholders.join(", ")))
     }
 }
 

@@ -1,7 +1,7 @@
 //! Phase 1 unified collection orchestrated through three symmetric, pure
 //! layers:
 //! - **Trait layer (`traits.rs`)**: [`traits::GlobalTraitCollect`] discovers
-//!   all subtraits of the 10 global `Dtt::*` kernel markers into typed fields
+//!   all subtraits of the 27 global `Dtt::*` kernel markers into typed fields
 //!   of [`traits::GlobalTraits`].
 //! - **Expr layer (`expr_kind.rs`)**: `ExprDecode` / `ExprView` decodes every
 //!   `impl Dtt::Expr` into its deep-embedded `ExprKind<'tcx>` tree.
@@ -11,6 +11,7 @@
 mod domains;
 mod funcs;
 mod kernel;
+mod match_detect;
 pub mod traits;
 
 use std::collections::{BTreeMap, HashMap};
@@ -26,8 +27,8 @@ use crate::holes::HoleInfo;
 use super::Program;
 use super::expr_decode::{ExprView, RawExprMap, decode_raw_expr};
 use super::ids::{
-    AttachmentId, BlockId, CanCallOwner, DeclZfnId, DomainId, HoleId, MatchId, MatchScrut,
-    ModuleId, StructLitId, ZenumId, ZfnBody, ZfnId, ZfnTarget, ZstructId,
+    AttachmentId, BlockId, DeclZfnId, DomainId, HoleId, MatchId, MatchScrut, ModuleId,
+    StructLitId, ZenumId, ZfnBody, ZfnId, ZfnTarget, ZstructId,
 };
 use super::types::{
     AbiError, AttachmentDef, BlockDef, DeclZfnDef, ExprEntry, GateImpl, InferImpl, KernelDefs,
@@ -59,6 +60,9 @@ pub(super) struct CollectCtx<'tcx> {
     pub kernel: KernelDefs,
     pub global_traits: GlobalTraits,
     pub ctor_infer_map: HashMap<DefId, DefId>,
+    pub normal_form_map: HashMap<DefId, DefId>,
+    pub intro_impl_map: HashMap<DefId, DefId>,
+    pub type_impl_map: HashMap<DefId, DefId>,
     pub raw_exprs: RawExprMap<'tcx>,
     pub deferred_match_exprs: Vec<(DefId, DefId, Ty<'tcx>)>,
     pub deferred_holes: Vec<(DefId, DefId, Ty<'tcx>, Ty<'tcx>)>,
@@ -97,8 +101,9 @@ impl<'tcx> CollectCtx<'tcx> {
         }
     }
 
-    /// Initial Phase 1 scan over `InferType` and `Expr` impls, decoding all
-    /// non-deferred, non-hole expressions strictly from `raw_exprs`.
+    /// Initial Phase 1 scan over `InferType`, `HasEval`, `Intro`, `Type`,
+    /// and `Expr` impls, decoding all non-deferred, non-hole expressions
+    /// strictly from `raw_exprs`.
     fn scan(
         tcx: TyCtxt<'tcx>,
         kernel: KernelDefs,
@@ -120,6 +125,32 @@ impl<'tcx> CollectCtx<'tcx> {
                 target_ty,
                 span: tcx.def_span(impl_id),
             });
+        }
+
+        let mut normal_form_map = HashMap::new();
+        for impl_id in tcx.all_impls(kernel.has_eval_trait) {
+            let trait_ref = compat::impl_trait_ref(tcx, impl_id);
+            if let TyKind::Adt(self_adt, _) = trait_ref.self_ty().kind() {
+                normal_form_map.entry(self_adt.did()).or_insert(impl_id);
+            }
+        }
+
+        let mut type_impl_map = HashMap::new();
+        for impl_id in tcx.all_impls(kernel.type_trait) {
+            let trait_ref = compat::impl_trait_ref(tcx, impl_id);
+            if let TyKind::Adt(self_adt, _) = trait_ref.self_ty().kind() {
+                type_impl_map.entry(self_adt.did()).or_insert(impl_id);
+            }
+        }
+
+        let mut intro_impl_map = HashMap::new();
+        for intro in global_traits.intros.values() {
+            for impl_id in tcx.all_impls(intro.def_id) {
+                let trait_ref = compat::impl_trait_ref(tcx, impl_id);
+                if let TyKind::Adt(self_adt, _) = trait_ref.self_ty().kind() {
+                    intro_impl_map.entry(self_adt.did()).or_insert(impl_id);
+                }
+            }
         }
 
         let mut raw_exprs: RawExprMap<'tcx> = HashMap::new();
@@ -174,6 +205,9 @@ impl<'tcx> CollectCtx<'tcx> {
             kernel,
             global_traits,
             ctor_infer_map,
+            normal_form_map,
+            intro_impl_map,
+            type_impl_map,
             raw_exprs,
             deferred_match_exprs,
             deferred_holes,
@@ -202,24 +236,19 @@ impl<'tcx> CollectCtx<'tcx> {
         zfns: HashMap<ZfnId, ZfnDef>,
     ) -> Self {
         let mut matcher_to_domain = HashMap::new();
-        let mut motive_to_domain = HashMap::new();
         for z in zenums.values() {
             let d = DomainId::Zenum(z.id);
-            matcher_to_domain.insert(z.matcher_trait, d);
-            motive_to_domain.insert(z.motive_trait, d);
+            matcher_to_domain.insert(z.small_matcher_trait, d);
+            if let Some(lm) = z.large_matcher_trait {
+                matcher_to_domain.insert(lm, d);
+            }
         }
 
         let mut match_mod_ill_formed: HashMap<DefId, Option<(DomainId, DefId)>> = HashMap::new();
         for &(self_did, _, _) in &self.deferred_match_exprs {
             let match_mod = tcx.parent(self_did);
             match_mod_ill_formed.entry(match_mod).or_insert_with(|| {
-                detect_missing_atb_match_dom(
-                    tcx,
-                    match_mod,
-                    &zenums,
-                    &matcher_to_domain,
-                    &motive_to_domain,
-                )
+                detect_missing_atb_match_dom(tcx, match_mod, &zenums, &matcher_to_domain)
             });
         }
 
@@ -349,6 +378,7 @@ fn build_program<'tcx>(
 ) -> Program<'tcx> {
     let CollectCtx {
         kernel,
+        global_traits,
         exprs,
         exprs_by_mod,
         zenums,
@@ -362,15 +392,24 @@ fn build_program<'tcx>(
 
     let mut modules = HashMap::new();
     let mut as_type_to_domain = HashMap::new();
-    let mut as_trait_to_domain = HashMap::new();
+    let mut intro_to_domain = HashMap::new();
+    let mut canonical_to_domain = HashMap::new();
+    let mut term_to_domain = HashMap::new();
+    let mut value_to_domain = HashMap::new();
     let mut motive_to_domain = HashMap::new();
     let mut matcher_to_domain = HashMap::new();
-    let mut has_elim_to_domain = HashMap::new();
+    let mut elim_to_domain = HashMap::new();
     let mut elim_assoc_to_domain = HashMap::new();
+    let mut larger_type_to_domain = HashMap::new();
+    let mut large_infer_to_domain = HashMap::new();
+    let mut large_unwrap_to_domain = HashMap::new();
+    let mut brec_matcher_to_zenum = HashMap::new();
+    let mut brec_step_to_zenum = HashMap::new();
     let mut gate_to_domain = HashMap::new();
     let mut iface_to_domain = HashMap::new();
-    let mut can_call_to_owner = HashMap::new();
-    let mut can_call_out_to_owner = HashMap::new();
+    let mut field_proj_to_zstruct = HashMap::new();
+    let mut app_struct_to_zfn = HashMap::new();
+    let mut step_alias_to_zfn = HashMap::new();
     let mut compute_block_to_block = HashMap::new();
     let mut capture_to_block = HashMap::new();
     let mut matcher_struct_to_match = HashMap::new();
@@ -384,11 +423,41 @@ fn build_program<'tcx>(
         let dom = DomainId::Zenum(z.id);
         modules.insert(z.id.0, ModuleId::Zenum(z.id));
         as_type_to_domain.insert(z.as_type, dom);
-        as_trait_to_domain.insert(z.as_trait, dom);
-        motive_to_domain.insert(z.motive_trait, dom);
-        matcher_to_domain.insert(z.matcher_trait, dom);
-        has_elim_to_domain.insert(z.has_elim, dom);
-        elim_assoc_to_domain.insert(z.elim_assoc, dom);
+        intro_to_domain.insert(z.intro_trait, dom);
+        canonical_to_domain.insert(z.canonical_trait, dom);
+        term_to_domain.insert(z.term_trait, dom);
+        value_to_domain.insert(z.value_trait, dom);
+        motive_to_domain.insert(z.small_motive_trait, dom);
+        matcher_to_domain.insert(z.small_matcher_trait, dom);
+        elim_to_domain.insert(z.small_elim_trait, dom);
+        elim_assoc_to_domain.insert(z.small_elim_assoc, dom);
+        if let Some(lm) = z.large_motive_trait {
+            motive_to_domain.insert(lm, dom);
+        }
+        if let Some(lm) = z.large_matcher_trait {
+            matcher_to_domain.insert(lm, dom);
+        }
+        if let Some(le) = z.large_elim_trait {
+            elim_to_domain.insert(le, dom);
+        }
+        if let Some(la) = z.large_elim_assoc {
+            elim_assoc_to_domain.insert(la, dom);
+        }
+        if let Some(lt) = z.larger_type_trait {
+            larger_type_to_domain.insert(lt, dom);
+        }
+        if let Some(li) = z.large_infer_trait {
+            large_infer_to_domain.insert(li, dom);
+        }
+        if let Some(lu) = z.large_unwrap_assoc {
+            large_unwrap_to_domain.insert(lu, dom);
+        }
+        if let Some(bm) = z.below_brec_matcher {
+            brec_matcher_to_zenum.insert(bm, z.id);
+        }
+        if let Some(bs) = z.below_brec_step {
+            brec_step_to_zenum.insert(bs, z.id);
+        }
         if let Some(g) = z.gate {
             gate_to_domain.insert(g, dom);
         }
@@ -403,12 +472,39 @@ fn build_program<'tcx>(
         let dom = DomainId::Zstruct(s.id);
         modules.insert(s.id.0, ModuleId::Zstruct(s.id));
         as_type_to_domain.insert(s.as_type, dom);
-        as_trait_to_domain.insert(s.as_trait, dom);
-        motive_to_domain.insert(s.motive_trait, dom);
-        matcher_to_domain.insert(s.matcher_trait, dom);
-        has_elim_to_domain.insert(s.has_elim, dom);
-        elim_assoc_to_domain.insert(s.elim_assoc, dom);
+        intro_to_domain.insert(s.intro_trait, dom);
+        canonical_to_domain.insert(s.canonical_trait, dom);
+        term_to_domain.insert(s.term_trait, dom);
+        value_to_domain.insert(s.value_trait, dom);
+        motive_to_domain.insert(s.small_motive_trait, dom);
+        matcher_to_domain.insert(s.small_matcher_trait, dom);
+        elim_to_domain.insert(s.small_elim_trait, dom);
+        elim_assoc_to_domain.insert(s.small_elim_assoc, dom);
+        if let Some(lm) = s.large_motive_trait {
+            motive_to_domain.insert(lm, dom);
+        }
+        if let Some(lm) = s.large_matcher_trait {
+            matcher_to_domain.insert(lm, dom);
+        }
+        if let Some(le) = s.large_elim_trait {
+            elim_to_domain.insert(le, dom);
+        }
+        if let Some(la) = s.large_elim_assoc {
+            elim_assoc_to_domain.insert(la, dom);
+        }
+        if let Some(lt) = s.larger_type_trait {
+            larger_type_to_domain.insert(lt, dom);
+        }
+        if let Some(li) = s.large_infer_trait {
+            large_infer_to_domain.insert(li, dom);
+        }
+        if let Some(lu) = s.large_unwrap_assoc {
+            large_unwrap_to_domain.insert(lu, dom);
+        }
         iface_to_domain.insert(s.iface, dom);
+        for &fp in &s.field_projections {
+            field_proj_to_zstruct.insert(fp, s.id);
+        }
         if let Some(g) = s.gate {
             gate_to_domain.insert(g, dom);
         }
@@ -420,18 +516,44 @@ fn build_program<'tcx>(
         let dom = DomainId::DeclZfn(d.id);
         modules.insert(d.id.0, ModuleId::DeclZfn(d.id));
         as_type_to_domain.insert(d.as_type, dom);
-        as_trait_to_domain.insert(d.as_trait, dom);
-        motive_to_domain.insert(d.motive_trait, dom);
-        matcher_to_domain.insert(d.matcher_trait, dom);
-        has_elim_to_domain.insert(d.has_elim, dom);
-        elim_assoc_to_domain.insert(d.elim_assoc, dom);
+        intro_to_domain.insert(d.intro_trait, dom);
+        canonical_to_domain.insert(d.canonical_trait, dom);
+        term_to_domain.insert(d.term_trait, dom);
+        value_to_domain.insert(d.value_trait, dom);
+        if let Some(sm) = d.small_motive_trait {
+            motive_to_domain.insert(sm, dom);
+        }
+        if let Some(sm) = d.small_matcher_trait {
+            matcher_to_domain.insert(sm, dom);
+        }
+        if let Some(se) = d.small_elim_trait {
+            elim_to_domain.insert(se, dom);
+        }
+        if let Some(sa) = d.small_elim_assoc {
+            elim_assoc_to_domain.insert(sa, dom);
+        }
+        if let Some(lm) = d.large_motive_trait {
+            motive_to_domain.insert(lm, dom);
+        }
+        if let Some(lm) = d.large_matcher_trait {
+            matcher_to_domain.insert(lm, dom);
+        }
+        if let Some(le) = d.large_elim_trait {
+            elim_to_domain.insert(le, dom);
+        }
+        if let Some(la) = d.large_elim_assoc {
+            elim_assoc_to_domain.insert(la, dom);
+        }
+        if let Some(lt) = d.larger_type_trait {
+            larger_type_to_domain.insert(lt, dom);
+        }
+        if let Some(li) = d.large_infer_trait {
+            large_infer_to_domain.insert(li, dom);
+        }
+        if let Some(lu) = d.large_unwrap_assoc {
+            large_unwrap_to_domain.insert(lu, dom);
+        }
         iface_to_domain.insert(d.iface, dom);
-        if let Some(cc) = d.can_call {
-            can_call_to_owner.insert(cc, CanCallOwner::DeclZfn(d.id));
-        }
-        if let Some(out) = d.out_assoc {
-            can_call_out_to_owner.insert(out, CanCallOwner::DeclZfn(d.id));
-        }
         if let Some(rc) = d.return_check {
             return_check_to_sig.insert(rc, d.id);
         }
@@ -444,11 +566,11 @@ fn build_program<'tcx>(
     }
     for zfn in zfns.values() {
         modules.insert(zfn.id.0, ModuleId::Zfn(zfn.id));
-        if let Some(cc) = zfn.can_call {
-            can_call_to_owner.insert(cc, CanCallOwner::Zfn(zfn.id));
+        if let Some(app) = zfn.app_struct {
+            app_struct_to_zfn.insert(app, zfn.id);
         }
-        if let Some(out) = zfn.out_assoc {
-            can_call_out_to_owner.insert(out, CanCallOwner::Zfn(zfn.id));
+        if let Some(sa) = zfn.step_alias {
+            step_alias_to_zfn.insert(sa, zfn.id);
         }
         if let Some(rc) = zfn.return_check_trait {
             return_check_to_zfn.insert(rc, zfn.id);
@@ -484,11 +606,15 @@ fn build_program<'tcx>(
     let top_pairs: Vec<(ZfnId, MatchId)> = zfns
         .values()
         .filter_map(|zfn| {
-            funcs::detect_top_match(
+            match_detect::detect_top_match(
                 tcx,
                 &kernel,
                 &elim_assoc_to_domain,
+                &large_unwrap_to_domain,
+                &brec_matcher_to_zenum,
+                &step_alias_to_zfn,
                 &matcher_struct_to_match,
+                &global_traits.can_computes_by_mod,
                 zfn,
             )
             .map(|mid| (zfn.id, mid))
@@ -558,7 +684,11 @@ fn build_program<'tcx>(
 
     let found_scrutinees = discover_expr_scrutinees(
         tcx,
+        &kernel,
         &elim_assoc_to_domain,
+        &large_unwrap_to_domain,
+        &brec_matcher_to_zenum,
+        &step_alias_to_zfn,
         &matcher_struct_to_match,
         &zfns,
         &matches,
@@ -629,15 +759,24 @@ fn build_program<'tcx>(
         attachments_by_sig,
         attachments_by_zfn,
         as_type_to_domain,
-        as_trait_to_domain,
+        intro_to_domain,
+        canonical_to_domain,
+        term_to_domain,
+        value_to_domain,
         motive_to_domain,
         matcher_to_domain,
-        has_elim_to_domain,
+        elim_to_domain,
         elim_assoc_to_domain,
+        larger_type_to_domain,
+        large_infer_to_domain,
+        large_unwrap_to_domain,
+        brec_matcher_to_zenum,
+        brec_step_to_zenum,
         gate_to_domain,
         iface_to_domain,
-        can_call_to_owner,
-        can_call_out_to_owner,
+        field_proj_to_zstruct,
+        app_struct_to_zfn,
+        step_alias_to_zfn,
         compute_block_to_block,
         capture_to_block,
         matcher_struct_to_match,
@@ -685,36 +824,49 @@ fn detect_missing_atb_match_dom(
     match_mod: DefId,
     zenums: &HashMap<ZenumId, ZenumDef>,
     matcher_to_domain: &HashMap<DefId, DomainId>,
-    motive_to_domain: &HashMap<DefId, DomainId>,
 ) -> Option<(DomainId, DefId)> {
     let local_mod = match_mod.as_local()?;
-    let mut matcher_info = None;
-    let mut motive_atbs = Vec::new();
-
     for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
         if !tcx.impl_is_of_trait(impl_local) {
             continue;
         }
         let trait_ref = compat::impl_trait_ref(tcx, impl_local.to_def_id());
-        if let Some(&DomainId::Zenum(zid)) = matcher_to_domain.get(&trait_ref.def_id) {
-            if let TyKind::Adt(self_adt, _) = trait_ref.self_ty().kind() {
-                matcher_info = Some((zid, self_adt.did()));
-            }
-        } else if motive_to_domain.contains_key(&trait_ref.def_id) {
-            for (name, did, kind) in compat::assoc_items(tcx, impl_local.to_def_id()) {
-                if matches!(kind, ty::AssocKind::Type { .. })
-                    && tcx.generics_of(did).own_params.is_empty()
-                {
-                    motive_atbs.push(name);
-                }
-            }
+        let Some(&DomainId::Zenum(zid)) = matcher_to_domain.get(&trait_ref.def_id) else {
+            continue;
+        };
+        let TyKind::Adt(self_adt, _) = trait_ref.self_ty().kind() else {
+            continue;
+        };
+        let z = zenums.get(&zid)?;
+        if z.indices.is_empty() {
+            return None;
+        }
+        let motive_tr = if trait_ref.def_id == z.small_matcher_trait {
+            z.small_motive_trait
+        } else {
+            z.large_motive_trait?
+        };
+        let motive_assoc = funcs::matcher_motive_assoc(tcx, trait_ref.def_id, motive_tr);
+        let bound_count = tcx
+            .associated_items(impl_local.to_def_id())
+            .in_definition_order()
+            .find(|item| {
+                matches!(item.kind, ty::AssocKind::Type { .. })
+                    && motive_assoc.is_none_or(|d| item.trait_item_def_id() == Some(d))
+            })
+            .map(|item| {
+                tcx.generics_of(item.def_id)
+                    .own_params
+                    .iter()
+                    .filter(|p| !matches!(p.kind, ty::GenericParamDefKind::Lifetime))
+                    .count()
+            })
+            .unwrap_or(0);
+        if bound_count < z.indices.len() {
+            return Some((DomainId::Zenum(zid), self_adt.did()));
         }
     }
-
-    let (zid, matcher_did) = matcher_info?;
-    let z = zenums.get(&zid)?;
-    (!z.indices.is_empty() && z.indices.iter().any(|idx| !motive_atbs.contains(idx)))
-        .then_some((DomainId::Zenum(zid), matcher_did))
+    None
 }
 
 /// Deterministic sort key for local DTT modules.
@@ -727,10 +879,15 @@ fn def_sort_key(tcx: TyCtxt<'_>, def_id: DefId) -> (rustc_span::BytePos, u32, u3
 }
 
 /// Discover `MatchScrut::Expr` scrutinee types by scanning each local `zfn`
-/// tree's impl `where`-clauses for `<Scrut as HasElim>::Elim<Matcher<...>>`.
+/// tree's impl `where`-clauses and RHS types for `<Eval<Scrut> as Elim>::Rec<Matcher<...>>`.
+#[allow(clippy::too_many_arguments)]
 fn discover_expr_scrutinees<'tcx>(
     tcx: TyCtxt<'tcx>,
+    kernel: &KernelDefs,
     elim_assoc_to_domain: &HashMap<DefId, DomainId>,
+    large_unwrap_to_domain: &HashMap<DefId, DomainId>,
+    brec_matcher_to_zenum: &HashMap<DefId, ZenumId>,
+    step_alias_to_zfn: &HashMap<DefId, ZfnId>,
     matcher_struct_to_match: &HashMap<DefId, MatchId>,
     zfns: &HashMap<ZfnId, ZfnDef>,
     matches: &HashMap<MatchId, MatchDef<'tcx>>,
@@ -750,14 +907,36 @@ fn discover_expr_scrutinees<'tcx>(
                 }
             }
         }
+        if let Some(local_mod) = zfn.id.0.as_local() {
+            for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
+                if tcx.impl_is_of_trait(impl_local) && !impls.contains(&impl_local) {
+                    impls.push(impl_local);
+                }
+            }
+        }
         for &mid in &zfn.matches {
             if let Some(m) = matches.get(&mid) {
                 impls.extend(m.arms.iter().filter_map(|arm| arm.eval_impl));
+                impls.extend(m.arms.iter().filter_map(|arm| arm.large_infer_impl));
+            }
+            if let Some(local_mod) = mid.0.as_local() {
+                for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
+                    if tcx.impl_is_of_trait(impl_local) && !impls.contains(&impl_local) {
+                        impls.push(impl_local);
+                    }
+                }
             }
         }
         for &bid in &zfn.blocks {
             if let Some(b) = blocks.get(&bid) {
                 impls.push(b.impl_def_id);
+            }
+            if let Some(local_mod) = bid.0.as_local() {
+                for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
+                    if tcx.impl_is_of_trait(impl_local) && !impls.contains(&impl_local) {
+                        impls.push(impl_local);
+                    }
+                }
             }
         }
         for &sid in &zfn.struct_lits {
@@ -770,10 +949,33 @@ fn discover_expr_scrutinees<'tcx>(
                 let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() else {
                     continue;
                 };
-                if let Some((mid, scrut_ty)) = funcs::extract_elim_matcher(
-                    elim_assoc_to_domain,
-                    matcher_struct_to_match,
+                if let Some(parent_mod) = tcx.opt_parent(tp.def_id()) {
+                    let candidate_mid = MatchId(parent_mod);
+                    if let Some(m) = matches.get(&candidate_mid) {
+                        if let MatchScrut::Expr { slot, .. } = m.scrut {
+                            let non_self_args =
+                                compat::term_args(&tp.trait_ref.args.as_slice()[1..]);
+                            if let Some(arg_ty) = non_self_args.get(slot).and_then(|a| a.as_type())
+                            {
+                                let scrut_ty = match_detect::unwrap_nf(kernel, arg_ty);
+                                found.entry(candidate_mid).or_insert(scrut_ty);
+                            }
+                        }
+                    }
+                }
+                let unwrapped = match_detect::unwrap_elim_projection(
+                    tcx,
+                    kernel,
+                    large_unwrap_to_domain,
+                    step_alias_to_zfn,
                     tp.self_ty(),
+                );
+                if let Some((mid, scrut_ty)) = match_detect::extract_elim_matcher(
+                    kernel,
+                    elim_assoc_to_domain,
+                    brec_matcher_to_zenum,
+                    matcher_struct_to_match,
+                    unwrapped,
                 ) {
                     found.entry(mid).or_insert(scrut_ty);
                 }

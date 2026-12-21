@@ -1,7 +1,7 @@
 error: [dtt] potential non-termination in `Ping`: recursive call cycle has no strictly decreasing structural parameter
  --> <TMP>/snap_sct_mutual_cycle.rs:6:9
   |
-6 |     zfn Ping<N: Nat::AsTrait>: Nat::AsTrait {
+6 |     zfn Ping<N: Nat::Value>: Nat::Value {
   |         ^^^^
   |
   = help: ensure every recursive call passes a strictly smaller pattern-bound subterm along some parameter
@@ -10,7 +10,7 @@ error: [dtt] potential non-termination in `Ping`: recursive call cycle has no st
 error: [dtt] potential non-termination in `Pong`: recursive call cycle has no strictly decreasing structural parameter
   --> <TMP>/snap_sct_mutual_cycle.rs:10:9
    |
-10 |     zfn Pong<N: Nat::AsTrait>: Nat::AsTrait {
+10 |     zfn Pong<N: Nat::Value>: Nat::Value {
    |         ^^^^
    |
    = help: ensure every recursive call passes a strictly smaller pattern-bound subterm along some parameter

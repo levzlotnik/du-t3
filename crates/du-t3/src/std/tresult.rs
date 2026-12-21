@@ -1,43 +1,44 @@
-//! `TResult<T, E>`: a success value or an error, with `IsOk`, `Map`, and
-//! `MapErr`.
+//! `TResult<T, E>`: a success value or an error, with `IsOk`.
 
 use du_t3_core::prelude::*;
 
 use super::{TBool, TFn};
 
 du_t3_macros::program! {
+    use decl zfn TFn;
+
     /// Either a success value of type `T` or an error of type `E`.
     zenum TResult<T: Type, E: Type> {
-        Ok<T, E, Val: TypeCheck<T>>,
-        Err<T, E, ErrVal: TypeCheck<E>>,
+        Ok<T, E, Val: OfType<T>>,
+        Err<T, E, ErrVal: OfType<E>>,
     }
 
     impl<T: Type, E: Type> TResult<T, E> {
         /// Whether the receiver holds a success value.
-        zfn IsOk<Self>: TBool::AsTrait {
+        zfn IsOk<Self>: TBool::Value {
             use TResult::intro::*;
             use TBool::intro::*;
             match Self {
-                Ok<T, E, Val: TypeCheck<T>> => True,
-                Err<T, E, ErrVal: TypeCheck<E>> => False,
+                Ok<T, E, Val: OfType<T>> => True,
+                Err<T, E, ErrVal: OfType<E>> => False,
             }
         }
 
-        /// Apply `F` to the success value of the receiver, keeping any error.
-        zfn Map<U: Type, F: TFn::AsTrait<T, U>, Self>: TResult::AsTrait<U, E> {
+        /// Apply `F: TFn<T, U>` to a success value, leaving errors unchanged.
+        zfn Map<Self, U: Type, F: TFn::Value<T, U>>: TResult::Value<U, E> {
             use TResult::intro::*;
             match Self {
-                Ok<T, E, Val: TypeCheck<T>> => Ok<U, E, TFn::Call<T, U, F, Val>>,
-                Err<T, E, ErrVal: TypeCheck<E>> => Err<U, E, ErrVal>,
+                Ok<T, E, Val: OfType<T>> => Ok<U, E, TFn::App<T, U, F, Val>>,
+                Err<T, E, ErrVal: OfType<E>> => Err<U, E, ErrVal>,
             }
         }
 
-        /// Apply `F` to the error of the receiver, keeping any success value.
-        zfn MapErr<F2: Type, F: TFn::AsTrait<E, F2>, Self>: TResult::AsTrait<T, F2> {
+        /// Apply `F: TFn<E, E2>` to an error value, leaving successes unchanged.
+        zfn MapErr<Self, E2: Type, F: TFn::Value<E, E2>>: TResult::Value<T, E2> {
             use TResult::intro::*;
             match Self {
-                Ok<T, E, Val: TypeCheck<T>> => Ok<T, F2, Val>,
-                Err<T, E, ErrVal: TypeCheck<E>> => Err<T, F2, TFn::Call<E, F2, F, ErrVal>>,
+                Ok<T, E, Val: OfType<T>> => Ok<T, E2, Val>,
+                Err<T, E, ErrVal: OfType<E>> => Err<T, E2, TFn::App<E, E2, F, ErrVal>>,
             }
         }
     }

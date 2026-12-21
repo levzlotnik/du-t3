@@ -21,10 +21,11 @@ pub fn parse_zfn(c: &mut Cur, attrs: TokenStream) -> Result<Zfn, Error> {
         ));
     }
     let name = c.expect_next_ident("expected zfn name")?;
-    if !c.peek_punct('<') {
-        return Err(Error::new(c.span(), "zfn requires an argument telescope"));
-    }
-    let (lifetimes, args) = parse_generics_with(c, true)?;
+    let (lifetimes, args) = if c.peek_punct('<') {
+        parse_generics_with(c, true)?
+    } else {
+        (Vec::new(), Vec::new())
+    };
     c.expect_punct(':', "before zfn result type")?;
     let ret = c.take_until_brace_or_ident("where");
     let where_preds = parse_where(c, |c| c.take_until_brace());

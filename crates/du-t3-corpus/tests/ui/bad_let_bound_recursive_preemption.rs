@@ -1,17 +1,18 @@
 //! Bad `let` bound inside a `ComputeBlock` whose RHS is a recursive callee
-//! (`Double::Call<N>`): under the `CanCall` cascade, rustc reports the exact
-//! `E0271` + `E0277` mismatch directly without `E0275` overflow.
-//! EXPECT_ERROR: E0271
+//! (`Double<N>`): rustc reports the exact `E0277` mismatch directly without
+//! `E0275` overflow.
 //! EXPECT_ERROR: E0277
-//! EXPECT_SUBSTRING: Mode::AsType
+//! EXPECT_ABSENT: E0275
+//! EXPECT_SUBSTRING: Mode::Canonical
 
 du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    zfn BadLetRecursive<N: Nat::AsTrait>: Nat::AsTrait {
+    use zfn du_t3_corpus::Double;
+    zfn BadLetRecursive<N: Nat::Value>: Nat::Value {
         {
-            let S: Mode::AsTrait = Double::Call<N>;
+            let S: Mode::Value = Double<N>;
             N
         }
     }

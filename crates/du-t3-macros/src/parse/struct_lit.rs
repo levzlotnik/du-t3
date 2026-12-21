@@ -1,4 +1,4 @@
-//! Parsers for struct literals: the whole-body `Dom::AsTrait<TArgs...> {
+//! Parsers for struct literals: the whole-body `Dom::Value<TArgs...> {
 //! items }` form (parsed speculatively) and the item list shared with inline
 //! literals recognized inside expressions.
 
@@ -11,7 +11,7 @@ use crate::parse::cursor::Cur;
 use crate::syntax::{LitItem, StructLit};
 use crate::tokens::split_commas;
 
-/// Speculatively parse a struct literal `Dom::...::AsTrait<TArgs...> { items }`;
+/// Speculatively parse a struct literal `Dom::...::Value<TArgs...> { items }`;
 /// rolls back the cursor when the tokens do not match that shape.
 pub fn try_struct_lit(c: &mut Cur) -> Result<Option<StructLit>, Error> {
     let start = c.pos;
@@ -29,8 +29,8 @@ pub fn try_struct_lit(c: &mut Cur) -> Result<Option<StructLit>, Error> {
         }
         c.pos += 2;
     }
-    let ends_astrait = segs.last().is_some_and(|i| i == names::AS_TRAIT);
-    if !ends_astrait || segs.len() < 2 {
+    let ends_value = segs.last().is_some_and(|i| i == names::VALUE);
+    if !ends_value || segs.len() < 2 {
         c.pos = start;
         return Ok(None);
     }

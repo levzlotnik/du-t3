@@ -22,7 +22,10 @@ pub(crate) fn ctor_skeleton<'tcx>(
     ctor: &CtorDef,
 ) -> String {
     let sized_did = tcx.lang_items().sized_trait();
-    let bounds_owner = ctor.infer_impl.unwrap_or(ctor.def_id);
+    let bounds_owner = ctor
+        .normal_form_impl
+        .or(ctor.infer_impl)
+        .unwrap_or(ctor.def_id);
     let gens = tcx.generics_of(bounds_owner);
     if gens.own_params.is_empty() {
         return format!("{} => ...", ctor.name);
@@ -80,7 +83,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
             continue;
         };
 
-        let fn_name = compat::clean_def_path(tcx, m.root_fn.0);
+        let fn_name = compat::clean_def_path(tcx, prog.zfn_display_def_id(m.root_fn));
         let dom_name = compat::clean_def_path(tcx, dom.mod_id());
         let diag_span = if m.is_top_match {
             prog.zfns
@@ -131,7 +134,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                             example_atbs.join(", ")
                         );
                         let help = format!(
-                            "write `{dom_name}::AsTrait<..., {}>` in the `match ... as ...` scrutinee type",
+                            "write `{dom_name}::Value<..., {}>` in the `match ... as ...` scrutinee type",
                             example_atbs.join(", ")
                         );
                         let mut err = tcx.dcx().struct_span_err(diag_span, message.clone());
@@ -143,7 +146,7 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                                 .with_suggestion(
                                     "bind the missing index in the scrutinee type",
                                     format!(
-                                        "{dom_name}::AsTrait<..., {}>",
+                                        "{dom_name}::Value<..., {}>",
                                         example_atbs.join(", ")
                                     ),
                                 )
@@ -184,8 +187,11 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                 }
             }
             DomainRef::Zstruct(s) => {
+                let data_name = tcx.item_name(s.data);
                 let has_data_arm = m.arms.iter().any(|arm| {
-                    matches!(arm.scrut_ty.kind(), TyKind::Adt(adt, _) if adt.did() == s.data)
+                    arm.scrut_ty
+                        .is_some_and(|st| matches!(st.kind(), TyKind::Adt(adt, _) if adt.did() == s.data))
+                        || arm.name == data_name
                 });
                 if !has_data_arm {
                     let message = format!(

@@ -484,7 +484,7 @@ fn is_surface_block(expr: &str) -> bool {
 /// Evaluate `expr` in the target crate's context.
 ///
 /// Accepts both plain Rust type-level DTT expressions (e.g.
-/// `TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>`) and full `du_t3::program!`
+/// `TNat::Add<TNat::lit!(2), TNat::lit!(3)>`) and full `du_t3::program!`
 /// surface blocks (`{ let X: ... = ...; ... }`, `match ...`, inline `zstruct`
 /// literals, `use ...; ...`).
 pub(crate) fn eval(
@@ -503,11 +503,11 @@ pub(crate) fn eval(
                  use super::*;\n{}{}\
                  du_t3::setup!();\n\
                  du_t3::program! {{\n\
-                     zfn __Eval<__U: Unit::AsTrait>: Eval {{\n\
+                     zfn __Eval<__U: Unit::Value>: HasEval {{\n\
                          {}\n\
                      }}\n\
                  }}\n\
-                 pub type __Probe = __Eval::Call<Unit::Tt>;\n\
+                 pub type __Probe = Eval<__Eval<Unit::Tt>>;\n\
              }}\n",
             self_alias,
             import_lines(imports),
@@ -702,7 +702,7 @@ fn probe_module(tcx: TyCtxt<'_>) -> Option<DefId> {
 }
 
 /// Build `<term as InferType>::Type` and normalize it in `param_env`, normalizing
-/// `<Type as Eval>::__DttEvalOut` when `InferType::Type` remains a projection.
+/// `<Type as HasEval>::__NF` when `InferType::Type` remains a projection.
 pub(crate) fn inferred_type_in<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -717,7 +717,7 @@ pub(crate) fn inferred_type_in<'tcx>(
     if normalized != projection && compat::as_projection(normalized).is_none() {
         return Some(pretty::pretty_ty(tcx, prog, normalized));
     }
-    let eval_proj = compat::new_projection(tcx, prog.kernel.eval_out_assoc, normalized);
+    let eval_proj = compat::new_projection(tcx, prog.kernel.nf_assoc, normalized);
     let eval_norm = compat::normalize_ty(tcx, param_env, eval_proj);
     if !eval_norm.references_error()
         && eval_norm != eval_proj
@@ -820,16 +820,6 @@ fn eval_impl(tcx: TyCtxt<'_>, expr: &str, _imports: &[String]) -> EvalResult {
             error: Some("the expression did not resolve to a well-formed DTT type".to_string()),
         };
     }
-    let normalized = compat::normalize_ty(tcx, ParamEnv::empty(), ty);
-    if normalized.references_error() {
-        return EvalResult {
-            ok: false,
-            input: expr.to_string(),
-            normalized: None,
-            inferred_type: None,
-            error: Some("evaluation produced an unresolved DTT type".to_string()),
-        };
-    }
     let Some(prog) = Program::collect(tcx) else {
         return EvalResult {
             ok: false,
@@ -839,6 +829,28 @@ fn eval_impl(tcx: TyCtxt<'_>, expr: &str, _imports: &[String]) -> EvalResult {
             error: Some("the du-t3 kernel crate `du_t3_core` is not linked".to_string()),
         };
     };
+    let Some(normalized) =
+        compat::eval_normalize(tcx, prog.kernel.nf_assoc, ParamEnv::empty(), ty)
+    else {
+        return EvalResult {
+            ok: false,
+            input: expr.to_string(),
+            normalized: None,
+            inferred_type: None,
+            error: Some(
+                "expression does not implement `HasEval` or failed to normalize".to_string(),
+            ),
+        };
+    };
+    if normalized.references_error() {
+        return EvalResult {
+            ok: false,
+            input: expr.to_string(),
+            normalized: None,
+            inferred_type: None,
+            error: Some("evaluation produced an unresolved DTT type".to_string()),
+        };
+    }
     EvalResult {
         ok: true,
         input: expr.to_string(),
@@ -881,16 +893,30 @@ fn check_eq_impl(tcx: TyCtxt<'_>, lhs: &str, rhs: &str, _imports: &[String]) -> 
         );
         return result;
     }
-    let lhs_norm = compat::normalize_ty(tcx, ParamEnv::empty(), lhs_ty);
-    let rhs_norm = compat::normalize_ty(tcx, ParamEnv::empty(), rhs_ty);
-    if lhs_norm.references_error() || rhs_norm.references_error() {
-        result.error = Some("normalization produced an unresolved DTT type".to_string());
-        return result;
-    }
     let Some(prog) = Program::collect(tcx) else {
         result.error = Some("the du-t3 kernel crate `du_t3_core` is not linked".to_string());
         return result;
     };
+    let Some(lhs_norm) =
+        compat::eval_normalize(tcx, prog.kernel.nf_assoc, ParamEnv::empty(), lhs_ty)
+    else {
+        result.error = Some(
+            "left-hand expression does not implement `HasEval` or failed to normalize".to_string(),
+        );
+        return result;
+    };
+    let Some(rhs_norm) =
+        compat::eval_normalize(tcx, prog.kernel.nf_assoc, ParamEnv::empty(), rhs_ty)
+    else {
+        result.error = Some(
+            "right-hand expression does not implement `HasEval` or failed to normalize".to_string(),
+        );
+        return result;
+    };
+    if lhs_norm.references_error() || rhs_norm.references_error() {
+        result.error = Some("normalization produced an unresolved DTT type".to_string());
+        return result;
+    }
     result.lhs_normalized = Some(pretty::pretty_ty(tcx, &prog, lhs_norm));
     result.rhs_normalized = Some(pretty::pretty_ty(tcx, &prog, rhs_norm));
 

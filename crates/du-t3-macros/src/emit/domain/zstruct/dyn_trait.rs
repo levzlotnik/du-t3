@@ -1,5 +1,5 @@
 //! The auto-emitted `AsDynTrait` of a `zstruct`: every dyn-compatible record
-//! method, plus a blanket impl for every `AsTrait` point, so a domain's
+//! method, plus a blanket impl for every `Canonical` point, so a domain's
 //! runtime methods dispatch through `&dyn Dom::AsDynTrait<...>` and
 //! `Box<dyn Dom::AsDynTrait<...>>`.
 
@@ -31,19 +31,23 @@ pub fn emit_dyn_trait(c: &DataConfig<'_>) -> TokenStream {
         generics,
         decl,
         names,
-        as_trait,
+        canonical_trait,
         user_where,
         items,
+        table,
         ..
     } = c;
     let methods: Vec<&StructItem> = items.iter().filter(|i| dyn_compatible(i)).collect();
-    let declarations: Vec<TokenStream> = methods.iter().map(|i| struct_item_decl(i)).collect();
+    let declarations: Vec<TokenStream> = methods
+        .iter()
+        .map(|i| struct_item_decl(i, table))
+        .collect();
 
     let t = Ident::new("__T", *dom_span);
     let blanket_decl = if decl.is_empty() {
-        quote! { #t: #as_trait }
+        quote! { #t: #canonical_trait }
     } else {
-        quote! { #decl, #t: #as_trait }
+        quote! { #decl, #t: #canonical_trait }
     };
     let head = impl_head(&blanket_decl);
     let as_dyn = app(quote! { AsDynTrait }, names);
@@ -64,7 +68,7 @@ pub fn emit_dyn_trait(c: &DataConfig<'_>) -> TokenStream {
         let decl = decl_sig(sig);
         impls.push(quote! {
             fn #name #decl {
-                <Self as #as_trait>::#name(#call_args)
+                <Self as #canonical_trait>::#name(#call_args)
             }
         });
     }
@@ -75,7 +79,7 @@ pub fn emit_dyn_trait(c: &DataConfig<'_>) -> TokenStream {
             #(#declarations)*
         }
 
-        #[doc = "Every point judgement has the object-safe runtime view."]
+        #[doc = "Every canonical record point has the object-safe runtime view."]
         #head #as_dyn for #t #user_where {
             #(#impls)*
         }

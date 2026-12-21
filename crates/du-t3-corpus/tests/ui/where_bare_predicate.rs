@@ -1,6 +1,5 @@
-//! A bare `where` predicate without a subject that is not a recognized
-//! judgement cannot be placed on a Rust `where` clause; it is rejected with a
-//! spanned `compile_error!` asking for `Subject: Bound`.
+//! A bare `where` predicate without a subject is rejected with a spanned
+//! `compile_error!` asking for `Subject: Bound`.
 //! EXPECT_SUBSTRING: `where` predicates need a subject
 //! EXPECT_SUBSTRING: `Subject: Bound`
 
@@ -8,9 +7,9 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    zfn BareWhere<N: Nat::AsTrait>: Nat::AsTrait
+    zfn BareWhere<N: Nat::Value>: Nat::Value
     where
-        Nat::AsTrait,
+        Nat::Value,
     {
         N
     }

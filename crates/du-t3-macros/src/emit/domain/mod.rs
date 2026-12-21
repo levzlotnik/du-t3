@@ -1,11 +1,11 @@
-//! Domain emitters: the three uniform domain kinds (`zenum`, `zstruct`,
-//! `decl zfn`) and the formation position they share.
+//! Domain emitters: inductive `zenum`s and record `zstruct`s sharing the
+//! uniform `formation` submodule.
 
-pub mod formation;
-pub mod pi;
-pub mod zenum;
-pub mod zstruct;
+mod formation;
+mod pi;
+mod zenum;
+mod zstruct;
 
-pub use pi::emit_pi;
+pub use pi::emit_decl_zfn;
 pub use zenum::emit_zenum;
 pub use zstruct::emit_zstruct;

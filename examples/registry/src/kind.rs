@@ -39,9 +39,9 @@ du_t3::program! {
     }
 
     /// Wraps `T` as `Option<T>` when `Nullable` is `TBool::True`, else as `T`.
-    zfn WrapType<T: ::core::fmt::Display, Nullable: TBool::AsTrait>: NullableType::AsTrait {
+    zfn WrapType<T: ::core::fmt::Display, Nullable: TBool::Value>: NullableType::Value {
         match Nullable {
-            TBool::True => NullableType::AsTrait {
+            TBool::True => NullableType::Value {
                 type Ty = Option<T>;
                 const IS_NULLABLE: bool = true;
                 fn format_value(cell: &Option<T>) -> String {
@@ -51,7 +51,7 @@ du_t3::program! {
                     }
                 }
             },
-            TBool::False => NullableType::AsTrait {
+            TBool::False => NullableType::Value {
                 type Ty = T;
                 const IS_NULLABLE: bool = false;
                 fn format_value(cell: &T) -> String {
@@ -64,9 +64,9 @@ du_t3::program! {
     /// The resolved representation of one column.
     zstruct ColRepr {
         /// The column's runtime kind.
-        type Kind: ColKind::AsTrait;
+        type Kind: ColKind::Value;
         /// Whether the column accepts absent cells.
-        type Nullable: TBool::AsTrait;
+        type Nullable: TBool::Value;
         /// The Rust cell type stored by the column buffer.
         type CellTy;
         /// The kind's stable diagnostic tag.
@@ -79,7 +79,7 @@ du_t3::program! {
 
     impl ColKind {
         /// The fixed byte width of a column kind.
-        zfn ByteWidth<Self>: TNat::AsTrait {
+        zfn ByteWidth<Self>: TNat::Value {
             match Self {
                 ColKind::Int => TNat::lit!(8),
                 ColKind::Float => TNat::lit!(4),
@@ -89,7 +89,7 @@ du_t3::program! {
         }
 
         /// Whether two column kinds are the same kind.
-        zfn EqKind<Self, Other: ColKind::AsTrait>: TBool::AsTrait {
+        zfn EqKind<Self, Other: ColKind::Value>: TBool::Value {
             match Self {
                 ColKind::Int => match Other {
                     ColKind::Int => TBool::True,
@@ -120,57 +120,57 @@ du_t3::program! {
 
         /// The resolved representation of kind `Self` with nullability
         /// `Nullable`.
-        zfn Repr<Self, Nullable: TBool::AsTrait>: ColRepr::AsTrait {
+        zfn Repr<Self, Nullable: TBool::Value>: ColRepr::Value {
             match Self {
                 ColKind::Int => {
-                    let NullTy: NullableType::AsTrait = WrapType::Call<i64, Nullable>;
-                    ColRepr::AsTrait {
+                    let NullTy: NullableType::Value = WrapType<i64, Nullable>;
+                    ColRepr::Value {
                         type Kind = ColKind::Int;
                         type Nullable = Nullable;
                         type CellTy = NullableType::Ty<NullTy>;
                         const KIND_TAG: &'static str = "Int";
-                        const IS_NULLABLE: bool = <NullTy as NullableType::AsTrait>::IS_NULLABLE;
+                        const IS_NULLABLE: bool = <NullTy as NullableType::Value>::IS_NULLABLE;
                         fn format_value(cell: &Self::CellTy) -> String {
-                            <NullTy as NullableType::AsTrait>::format_value(cell)
+                            <NullTy as NullableType::Value>::format_value(cell)
                         }
                     }
                 }
                 ColKind::Float => {
-                    let NullTy: NullableType::AsTrait = WrapType::Call<f32, Nullable>;
-                    ColRepr::AsTrait {
+                    let NullTy: NullableType::Value = WrapType<f32, Nullable>;
+                    ColRepr::Value {
                         type Kind = ColKind::Float;
                         type Nullable = Nullable;
                         type CellTy = NullableType::Ty<NullTy>;
                         const KIND_TAG: &'static str = "Float";
-                        const IS_NULLABLE: bool = <NullTy as NullableType::AsTrait>::IS_NULLABLE;
+                        const IS_NULLABLE: bool = <NullTy as NullableType::Value>::IS_NULLABLE;
                         fn format_value(cell: &Self::CellTy) -> String {
-                            <NullTy as NullableType::AsTrait>::format_value(cell)
+                            <NullTy as NullableType::Value>::format_value(cell)
                         }
                     }
                 }
                 ColKind::Text => {
-                    let NullTy: NullableType::AsTrait = WrapType::Call<String, Nullable>;
-                    ColRepr::AsTrait {
+                    let NullTy: NullableType::Value = WrapType<String, Nullable>;
+                    ColRepr::Value {
                         type Kind = ColKind::Text;
                         type Nullable = Nullable;
                         type CellTy = NullableType::Ty<NullTy>;
                         const KIND_TAG: &'static str = "Text";
-                        const IS_NULLABLE: bool = <NullTy as NullableType::AsTrait>::IS_NULLABLE;
+                        const IS_NULLABLE: bool = <NullTy as NullableType::Value>::IS_NULLABLE;
                         fn format_value(cell: &Self::CellTy) -> String {
-                            <NullTy as NullableType::AsTrait>::format_value(cell)
+                            <NullTy as NullableType::Value>::format_value(cell)
                         }
                     }
                 }
                 ColKind::Flag => {
-                    let NullTy: NullableType::AsTrait = WrapType::Call<bool, Nullable>;
-                    ColRepr::AsTrait {
+                    let NullTy: NullableType::Value = WrapType<bool, Nullable>;
+                    ColRepr::Value {
                         type Kind = ColKind::Flag;
                         type Nullable = Nullable;
                         type CellTy = NullableType::Ty<NullTy>;
                         const KIND_TAG: &'static str = "Flag";
-                        const IS_NULLABLE: bool = <NullTy as NullableType::AsTrait>::IS_NULLABLE;
+                        const IS_NULLABLE: bool = <NullTy as NullableType::Value>::IS_NULLABLE;
                         fn format_value(cell: &Self::CellTy) -> String {
-                            <NullTy as NullableType::AsTrait>::format_value(cell)
+                            <NullTy as NullableType::Value>::format_value(cell)
                         }
                     }
                 }

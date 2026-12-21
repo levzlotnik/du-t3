@@ -1,16 +1,19 @@
 //! `TVec<T>`: length-indexed vectors with literals, `Append`, `Head`, `Tail`,
-//! `Zip`, `Map`, `Snoc`, `Reverse`, and `Index`.
+//! `Zip`, `Snoc`, `Reverse`, and `Index`.
 
 use du_t3_core::prelude::*;
 
-use super::{TFn, TFin, TNat, TPair};
+use super::{TFin, TFn, TNat, TPair};
 
 du_t3_macros::program! {
+    use decl zfn TFn;
+    use zfn TNat::Add;
+
     /// A vector of exactly `N` elements of type `T`.
-    zenum TVec<T: Type>: <N: TNat::AsTrait> -> Type {
-        VNil<T> => TVec::AsTrait<T, N = TNat::Zero>,
-        VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T, N = NPrev>>
-            => TVec::AsTrait<T, N = TNat::Succ<NPrev>>,
+    zenum TVec<T: Type>: <N: TNat::Value> -> Type {
+        VNil<T> => TVec::Value<T, N = TNat::Zero>,
+        VCons<T, Head: OfType<T>, Tail: TVec::Value<T, N = NPrev>>
+            => TVec::Value<T, N = TNat::Succ<NPrev>>,
     }
 
     impl TVec {
@@ -32,99 +35,93 @@ du_t3_macros::program! {
     impl<T: Type> TVec<T> {
         /// The receiver followed by `V2`: a vector of length
         /// `Add<Self::N, V2::N>`.
-        zfn Append<Self, V2: TVec::AsTrait<T>>:
-            TVec::AsTrait<T, N = TNat::Add::Call<Self::N, V2::N>>
+        zfn Append<Self, V2: TVec::Value<T>>:
+            TVec::Value<T, N = TNat::Add<Self::N, V2::N>>
         {
             use TVec::intro::*;
-            match Self as TVec::AsTrait<T, N: TNat::AsTrait = Self::N> {
+            match Self as TVec::Value<T, N: TNat::Value = Self::N> {
                 VNil<T> => V2,
-                VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T>> =>
-                    VCons<T, Head, Append::Call<T, Tail, V2>>,
+                VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> =>
+                    VCons<T, Head, Append<T, Tail, V2>>,
             }
         }
 
         /// The first element of the receiver, a non-empty vector of length
         /// `Succ<K>`. `VNil` is impossible under the refined receiver index.
-        zfn Head<K: TNat::AsTrait, Self<N = TNat::Succ<K>>>: TypeCheck<T> {
+        zfn Head<K: TNat::Value, Self<N = TNat::Succ<K>>>: OfType<T> {
             use TVec::intro::*;
-            match Self as TVec::AsTrait<T, N: TNat::AsTrait = TNat::Succ<K>> {
+            match Self as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
                 VNil<T> => !,
-                VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T>> => Head,
+                VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> => Head,
             }
         }
 
         /// All but the first element of the receiver, a non-empty vector of
         /// length `Succ<K>`: a vector of length `K`. `VNil` is impossible
         /// under the refined receiver index.
-        zfn Tail<K: TNat::AsTrait, Self<N = TNat::Succ<K>>>: TVec::AsTrait<T, N = K> {
+        zfn Tail<K: TNat::Value, Self<N = TNat::Succ<K>>>: TVec::Value<T, N = K> {
             use TVec::intro::*;
-            match Self as TVec::AsTrait<T, N: TNat::AsTrait = TNat::Succ<K>> {
+            match Self as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
                 VNil<T> => !,
-                VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T>> => Tail,
+                VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> => Tail,
             }
         }
 
         /// The receiver and `V2` (of the same length) paired element-wise.
-        zfn Zip<U: Type, V2: TVec::AsTrait<U, N = Self::N>, Self>:
-            TVec::AsTrait<TPair::AsType<T, U>, N = Self::N>
+        zfn Zip<U: Type, V2: TVec::Value<U, N = Self::N>, Self>:
+            TVec::Value<TPair::AsType<T, U>, N = Self::N>
         {
             use TVec::intro::*;
-            match Self as TVec::AsTrait<T, N: TNat::AsTrait = Self::N> {
+            match Self as TVec::Value<T, N: TNat::Value = Self::N> {
                 VNil<T> => VNil<TPair::AsType<T, U>>,
-                VCons<T, H1: TypeCheck<T>, T1s: TVec::AsTrait<T>> => VCons<
+                VCons<T, H1: OfType<T>, T1s: TVec::Value<T>> => VCons<
                     TPair::AsType<T, U>,
-                    TPair::AsTrait<T, U> {
+                    TPair::Value<T, U> {
                         type Fst = H1;
-                        type Snd = TVec::Head::Call<U, T1s::N, V2>;
+                        type Snd = TVec::Head<U, T1s::N, V2>;
                     },
-                    Zip::Call<T, U, TVec::Tail::Call<U, T1s::N, V2>, T1s>,
+                    Zip<T, U, TVec::Tail<U, T1s::N, V2>, T1s>,
                 >,
-            }
-        }
-
-        /// Apply `F` to every element of the receiver, keeping its length.
-        zfn Map<U: Type, F: TFn::AsTrait<T, U>, Self>: TVec::AsTrait<U, N = Self::N> {
-            use TVec::intro::*;
-            match Self as TVec::AsTrait<T, N: TNat::AsTrait = Self::N> {
-                VNil<T> => VNil<U>,
-                VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T>> =>
-                    VCons<U, TFn::Call<T, U, F, Head>, Map::Call<T, U, F, Tail>>,
             }
         }
 
         /// The receiver with `X` appended at its end: a vector of length
         /// `Succ<Self::N>`.
-        zfn Snoc<Self, X: TypeCheck<T>>: TVec::AsTrait<T, N = TNat::Succ<Self::N>> {
+        zfn Snoc<Self, X: OfType<T>>: TVec::Value<T, N = TNat::Succ<Self::N>> {
             use TVec::intro::*;
-            match Self as TVec::AsTrait<T, N: TNat::AsTrait = Self::N> {
+            match Self as TVec::Value<T, N: TNat::Value = Self::N> {
                 VNil<T> => VCons<T, X, VNil<T>>,
-                VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T>> =>
-                    VCons<T, Head, Snoc::Call<T, Tail, X>>,
+                VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> =>
+                    VCons<T, Head, Snoc<T, Tail, X>>,
             }
         }
 
-        /// The receiver with its elements in reverse order: by appending the
-        /// head of every `VCons` to the reversed tail with `Snoc`, the
-        /// length `Self::N` is preserved definitionally, with no equality
-        /// proof involved.
-        zfn Reverse<Self>: TVec::AsTrait<T, N = Self::N> {
+        /// The receiver with its elements in reverse order.
+        zfn Reverse<Self>: TVec::Value<T, N = Self::N> {
             use TVec::intro::*;
-            match Self as TVec::AsTrait<T, N: TNat::AsTrait = Self::N> {
+            match Self as TVec::Value<T, N: TNat::Value = Self::N> {
                 VNil<T> => VNil<T>,
-                VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T>> =>
-                    TVec::Snoc::Call<T, Reverse::Call<T, Tail>, Head>,
+                VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> =>
+                    TVec::Snoc<T, Reverse<T, Tail>, Head>,
             }
         }
 
-        /// The element of the receiver at index `I`. The receiver's length
-        /// is tied to the bound of `I`, so the match on `I` alone drives the
-        /// recursion: `FZero<K>` selects the head, and `FSucc<Prev>` indexes
-        /// the tail, whose length `Prev::N` is exactly the bound of `Prev`.
-        zfn Index<Self<N = I::N>, I: TFin::AsTrait>: TypeCheck<T> {
+        /// The element of the receiver at index `I`.
+        zfn Index<Self<N = I::N>, I: TFin::Value>: OfType<T> {
             use TFin::intro::*;
-            match I as TFin::AsTrait<N: TNat::AsTrait = I::N> {
-                FZero<K: TNat::AsTrait> => TVec::Head::Call<T, K, Self>,
-                FSucc<Prev: TFin::AsTrait> => Index::Call<T, TVec::Tail::Call<T, Prev::N, Self>, Prev>,
+            match I as TFin::Value<N: TNat::Value = I::N> {
+                FZero<K: TNat::Value> => TVec::Head<T, K, Self>,
+                FSucc<Prev: TFin::Value> => Index<T, TVec::Tail<T, Prev::N, Self>, Prev>,
+            }
+        }
+
+        /// Apply `F: TFn<T, U>` to every element of the receiver, preserving length `Self::N`.
+        zfn Map<Self, U: Type, F: TFn::Value<T, U>>: TVec::Value<U, N = Self::N> {
+            use TVec::intro::*;
+            match Self as TVec::Value<T, N: TNat::Value = Self::N> {
+                VNil<T> => VNil<U>,
+                VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> =>
+                    VCons<U, TFn::App<T, U, F, Head>, Map<T, Tail, U, F>>,
             }
         }
     }

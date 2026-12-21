@@ -1,19 +1,19 @@
 //! In-process `rustc_driver` tests: structured diagnostic collection,
-//! `pretty_ty` folding, M9 single-diagnostic exhaustiveness, and H4/M4
-//! `classify_expr_kind` + attachment discovery.
+//! `pretty_ty` folding, M9 single-diagnostic exhaustiveness, `classify_expr_kind`
+//! over all `Dtt::ExprKind` variants, Phase 2B `def_eq` checks, and
+//! `WorkspaceService` isolation.
 
 use std::fs;
 
 use du_t3_driver::diag::{DiagKind, DttDiagnostic, Severity};
 
 use crate::common::{
-    Env, FN1_APPLY_FIXTURE, LITERAL_FOLD_FIXTURE, SCT_MUTUAL_CYCLE_FIXTURE, unique_temp_dir,
+    Env, LITERAL_FOLD_FIXTURE, SCT_MUTUAL_CYCLE_FIXTURE, ZFN_APP_RENDER_FIXTURE, unique_temp_dir,
     workspace_root,
 };
 
 /// In-process structured diagnostics: repeated worker-thread `rustc_driver`
-/// runs, full-field `serde` round-tripping, and end-to-end `pretty_ty` folding
-/// (including exact `TFn::Call<...>` surface argument order).
+/// runs, full-field `serde` round-tripping, and end-to-end `pretty_ty` folding.
 #[test]
 fn in_process_diagnostics_and_pretty_printer() {
     let env = Env::new();
@@ -84,7 +84,7 @@ fn in_process_diagnostics_and_pretty_printer() {
         bad_let
             .expected
             .as_deref()
-            .is_some_and(|expected| expected.contains("Mode::AsTrait")),
+            .is_some_and(|expected| expected.contains("Mode::")),
         "unexpected expected term: {bad_let:?}"
     );
     assert!(
@@ -95,7 +95,7 @@ fn in_process_diagnostics_and_pretty_printer() {
         "unexpected found term: {bad_let:?}"
     );
     assert!(
-        bad_let.message.contains("Double::Call<N>"),
+        bad_let.message.contains("Double"),
         "the message must render the callee in surface syntax: {bad_let:?}"
     );
     let json = serde_json::to_string(&diags).expect("serialize expected/found diagnostics");
@@ -174,17 +174,16 @@ fn in_process_diagnostics_and_pretty_printer() {
         );
     }
 
-    let file = env.out_dir.join("proc_fn1_apply.rs");
-    fs::write(&file, FN1_APPLY_FIXTURE).expect("write Fn1 apply fixture");
-    let args = env.compile_args("proc_fn1_apply", &file, true);
+    let file = env.out_dir.join("proc_zfn_app_render.rs");
+    fs::write(&file, ZFN_APP_RENDER_FIXTURE).expect("write zfn app render fixture");
+    let args = env.compile_args("proc_zfn_app_render", &file, true);
     let (ok, diags) = du_t3_driver::run_collecting(&args);
-    assert!(!ok, "Fn1 apply fixture should fail in-process");
+    assert!(!ok, "zfn app render fixture should fail in-process");
     assert!(
-        diags.iter().any(|diag| {
-            diag.message
-                .contains("TFn::Call<T, U, F, Head>")
-        }),
-        "pretty_ty must render `TFn::Call<T, U, F, Head>` in exact surface order: {diags:?}"
+        diags
+            .iter()
+            .any(|diag| diag.message.contains("TNat::Add<A, B>")),
+        "pretty_ty must render `TNat::Add<A, B>` in exact surface order: {diags:?}"
     );
 }
 
@@ -199,8 +198,10 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    zfn MissingExprArm<N: Nat::AsTrait>: Nat::AsTrait {
-        match Double::Call<N> as Nat::AsTrait {
+    use zfn du_t3_corpus::Double;
+
+    zfn MissingExprArm<N: Nat::Value>: Nat::Value {
+        match Double<N> as Nat::Value {
             Nat::Zero => Nat::Zero,
         }
     }
@@ -228,12 +229,11 @@ du_t3::program! {
     );
 }
 
-/// H4 + M4: `classify_expr_kind` decodes all relational `Dtt::ExprKind`
-/// variants via `tcx`, and `Program::collect` discovers ad-hoc attachments
-/// (both direct `Zfn::AsTerm` and named handles) across all `adapters`
-/// placement locations.
+/// H4: `classify_expr_kind` decodes all relational `Dtt::ExprKind` variants
+/// via `tcx` (covering `SortBump`, `SortWrap`, `DefaultMotive`, `Below*`,
+/// `BRec*`, `BelowPair*`, `Block`, `Match`, etc.).
 #[test]
-fn expr_kind_query_and_attachment_discovery() {
+fn expr_kind_query_decodes_all_mltt_variants() {
     use du_t3_driver::program::{DomainTypeExpr, ExprKind, ModuleRef, ZfnTarget, classify_expr_kind};
     use rustc_hir::def_id::LOCAL_CRATE;
     use rustc_middle::ty::ParamEnv;
@@ -244,39 +244,52 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    decl zfn LocalSig<N: Nat::AsTrait>: Nat::AsTrait;
-
-    zfn LocalFn<N: Nat::AsTrait>: Nat::AsTrait {
+    zfn LocalFn<N: Nat::Value>: Nat::Value {
         Nat::Succ<N>
     }
 
-    impl<N: Nat::AsTrait> LocalFn<N> as LocalSig(N);
-    impl<N: Nat::AsTrait> LocalFn<N> as NatOp(N);
-    impl<N: Nat::AsTrait> PlusOne = Add<Nat::Succ<Nat::Zero>, N> as NatOp(N);
+    zfn LocalHalf<N: Nat::Value>: Nat::Value {
+        match N {
+            Nat::Zero => Nat::Zero,
+            Nat::Succ<K: Nat::Value> => match K {
+                Nat::Zero => Nat::Zero,
+                Nat::Succ<J: Nat::Value> => Nat::Succ<LocalHalf<J>>,
+            },
+        }
+    }
 }
 
 pub type PZenum = Nat::AsType;
 pub type PZenumCtor = Nat::Zero;
 pub type PZstruct = Pair::AsType<Nat::AsType, Nat::AsType>;
-pub type PZstructData = MakeConfig::Call<Mode::Fast>;
-pub type PPi = LocalSig::AsType;
-pub type PPiLambda = LocalSig::Lambda<LocalFn::AsTerm>;
-pub type PZfn = LocalFn::AsTerm;
-pub type PZfnApp = LocalFn::App<Nat::Zero>;
-pub type PPiApp = LocalSig::App<LocalSig::Lambda<LocalFn::AsTerm>, Nat::Zero>;
-pub type PPiAdapter = <LocalFn::AsTerm as LocalSig::Interface>::Apply<Nat::Zero>;
-pub type PMotive = Add::_match_0::Motive<Nat::Zero>;
-pub type PMatcher = Add::_match_0::Matcher<Nat::Zero>;
-pub type PMatchArm = Add::_match_0::ArmZero<Nat::Zero>;
-pub type PStructCarrier = MakeConfig::_match_0::_struct_0::Carrier;
-pub type PBlock = AddThenDouble::_block_0::LocalCapture<Nat::Zero, Nat::Zero>;
-pub type PInternalType = Add::_match_0::MatchAsType;
+pub type PZstructData = Eval<MakeConfig<Mode::Fast>>;
+pub type PZfn = __du_t3_compute_LocalFn::AsTerm;
+pub type PZfnApp = LocalFn<Nat::Zero>;
+pub type PMotive = du_t3_corpus::__du_t3_compute_Add::_match_0::Motive;
+pub type PMatcher = du_t3_corpus::__du_t3_compute_Add::_match_0::Matcher<Nat::Zero>;
+pub type PMatchArm = du_t3_corpus::__du_t3_compute_Add::_match_0::ArmZero<Nat::Zero>;
+pub type PStructCarrier = du_t3_corpus::__du_t3_compute_MakeConfig::_match_0::_struct_0::Carrier;
+pub type PBlock = du_t3_corpus::__du_t3_compute_AddThenDouble::_block_0::Block<Nat::Zero, Nat::Zero>;
+pub type PInternalType = du_t3_corpus::__du_t3_compute_Add::_match_0::MatchAsType;
+pub type PSortBump = Nat::elim::large::SortBump;
+pub type PSortWrap = Nat::elim::large::SortWrap<Nat::AsType>;
+pub type PDefaultMotive = Nat::elim::large::DefaultMotive;
+pub type PLargeMatcher = du_t3_corpus::__du_t3_compute_Fam::_match_0::Matcher;
+pub type PBelowLargeMatcher = Nat::below::BelowLargeMatcher<__du_t3_compute_LocalHalf::_match_0::MotiveFam>;
+pub type PBRecMotive = Nat::below::BRecMotive<__du_t3_compute_LocalHalf::_match_0::MotiveFam>;
+pub type PBRecMatcher = Nat::below::BRecMatcher<__du_t3_compute_LocalHalf::_match_0::StepImpl>;
+pub type PBelowMotiveFamily = __du_t3_compute_LocalHalf::_match_0::MotiveFam;
+pub type PBRecStepImpl = __du_t3_compute_LocalHalf::_match_0::StepImpl;
+pub type PBelowArm = __du_t3_compute_LocalHalf::_match_0::ArmZero<Unit::Tt>;
+pub type PBelowPairType = Dtt::BelowPairType<Nat::AsType, Unit::AsType>;
+pub type PBelowPair = Dtt::BelowPair<Nat::Zero, Unit::Tt>;
+pub type PBelowEntry = Dtt::BelowEntry<Nat::Zero, Nat::Zero>;
 "#;
-    let file = env.out_dir.join("proc_h4_m4_expr_kind.rs");
-    fs::write(&file, src).expect("write H4/M4 fixture");
-    let args = env.compile_args("proc_h4_m4_expr_kind", &file, true);
+    let file = env.out_dir.join("proc_h4_expr_kind.rs");
+    fs::write(&file, src).expect("write H4 fixture");
+    let args = env.compile_args("proc_h4_expr_kind", &file, true);
 
-    let report = du_t3_driver::run_with_program(&args, |tcx, prog| {
+    du_t3_driver::run_with_program(&args, |tcx, prog| {
         let root_mod = LOCAL_CRATE.as_def_id();
         let lookup = |name: &str| {
             for item_id in tcx.hir_crate_items(()).free_items() {
@@ -318,39 +331,21 @@ pub type PInternalType = Add::_match_0::MatchAsType;
         };
         assert_eq!(tcx.def_path_str(cfg_data.of.mod_id.0), "du_t3_corpus::Config");
 
-        let ExprKind::Pi(sig_pi) = lookup("PPi").expect("PPi") else {
-            panic!("expected Pi");
-        };
-        assert_eq!(tcx.def_path_str(sig_pi.mod_id.0), "LocalSig");
-
-        let ExprKind::PiLambda(sig_lam) = lookup("PPiLambda").expect("PPiLambda") else {
-            panic!("expected PiLambda");
-        };
-        assert_eq!(sig_lam.of.mod_id, sig_pi.mod_id);
-
         let ExprKind::Zfn(fn_term) = lookup("PZfn").expect("PZfn") else {
             panic!("expected Zfn");
         };
         let ZfnTarget::Standalone(local_fn_id) = fn_term.target else {
             panic!("expected Standalone ZfnTarget");
         };
-        assert_eq!(tcx.def_path_str(local_fn_id.0), "LocalFn");
+        assert_eq!(
+            tcx.def_path_str(prog.zfn_display_def_id(local_fn_id)),
+            "LocalFn"
+        );
 
         let ExprKind::ZfnApp(fn_app) = lookup("PZfnApp").expect("PZfnApp") else {
             panic!("expected ZfnApp");
         };
         assert_eq!(fn_app.fn_term.target, ZfnTarget::Standalone(local_fn_id));
-
-        let ExprKind::PiApp(pi_app) = lookup("PPiApp").expect("PPiApp") else {
-            panic!("expected PiApp");
-        };
-        assert_eq!(pi_app.sig.mod_id, sig_pi.mod_id);
-
-        let ExprKind::PiAdapter(pi_adapter) = lookup("PPiAdapter").expect("PPiAdapter") else {
-            panic!("expected PiAdapter");
-        };
-        assert_eq!(pi_adapter.sig.mod_id, sig_pi.mod_id);
-        assert_eq!(pi_adapter.fn_term.target, ZfnTarget::Standalone(local_fn_id));
 
         let ExprKind::Motive(motive) = lookup("PMotive").expect("PMotive") else {
             panic!("expected Motive");
@@ -360,17 +355,18 @@ pub type PInternalType = Add::_match_0::MatchAsType;
         let ExprKind::Matcher(matcher) = lookup("PMatcher").expect("PMatcher") else {
             panic!("expected Matcher");
         };
-        assert_eq!(matcher.motive.def_id, motive.def_id);
-        assert_eq!(matcher.dom().domain_id(), motive.dom.domain_id());
+        assert_eq!(matcher.motive.def_id(), motive.def_id);
+        assert_eq!(matcher.domain_id(), motive.dom.domain_id());
 
         let ExprKind::MatchArm(arm) = lookup("PMatchArm").expect("PMatchArm") else {
             panic!("expected MatchArm");
         };
-        assert_eq!(arm.matcher.def_id, matcher.def_id);
-        assert_eq!(arm.motive().def_id, motive.def_id);
-        assert_eq!(arm.dom().domain_id(), motive.dom.domain_id());
+        assert_eq!(arm.matcher.def_id(), matcher.def_id);
+        assert_eq!(arm.matcher.motive_def_id(), motive.def_id);
+        assert_eq!(arm.domain_id(), motive.dom.domain_id());
 
-        let ExprKind::StructCarrier(carrier) = lookup("PStructCarrier").expect("PStructCarrier") else {
+        let ExprKind::StructCarrier(carrier) = lookup("PStructCarrier").expect("PStructCarrier")
+        else {
             panic!("expected StructCarrier");
         };
         assert_eq!(tcx.def_path_str(carrier.of.mod_id.0), "du_t3_corpus::Config");
@@ -381,49 +377,86 @@ pub type PInternalType = Add::_match_0::MatchAsType;
         let ZfnTarget::Standalone(add_double_id) = block.owner.target else {
             panic!("expected Standalone owner on Block");
         };
-        assert_eq!(tcx.def_path_str(add_double_id.0), "du_t3_corpus::AddThenDouble");
+        assert_eq!(
+            tcx.def_path_str(prog.zfn_display_def_id(add_double_id)),
+            "du_t3_corpus::AddThenDouble"
+        );
 
-        let ExprKind::InternalType(internal) = lookup("PInternalType").expect("PInternalType") else {
+        let ExprKind::InternalType(internal) = lookup("PInternalType").expect("PInternalType")
+        else {
             panic!("expected InternalType");
         };
         assert_eq!(tcx.item_name(internal.def_id).as_str(), "MatchAsType");
 
-        let mut local_attachments: Vec<(String, String, bool, bool)> = prog
-            .attachments
-            .values()
-            .filter(|a| a.is_local)
-            .map(|a| {
-                (
-                    tcx.def_path_str(a.sig_id.0),
-                    tcx.def_path_str(a.target.def_id()),
-                    matches!(a.target, ZfnTarget::NamedHandle(_)),
-                    a.iface_impl.is_some(),
-                )
-            })
-            .collect();
-        local_attachments.sort();
-        local_attachments
+        let ExprKind::SortBump(sb) = lookup("PSortBump").expect("PSortBump") else {
+            panic!("expected SortBump");
+        };
+        assert_eq!(sb.dom.domain_id(), motive.dom.domain_id());
+
+        let ExprKind::SortWrap(sw) = lookup("PSortWrap").expect("PSortWrap") else {
+            panic!("expected SortWrap");
+        };
+        assert_eq!(sw.dom.domain_id(), motive.dom.domain_id());
+
+        let ExprKind::DefaultMotive(dm) = lookup("PDefaultMotive").expect("PDefaultMotive") else {
+            panic!("expected DefaultMotive");
+        };
+        assert_eq!(dm.dom.domain_id(), motive.dom.domain_id());
+
+        let ExprKind::Matcher(lm) = lookup("PLargeMatcher").expect("PLargeMatcher") else {
+            panic!("expected Matcher for Large match");
+        };
+        assert!(lm.motive.is_default_motive());
+        assert_eq!(lm.domain_id(), motive.dom.domain_id());
+
+        let ExprKind::BelowLargeMatcher(blm) =
+            lookup("PBelowLargeMatcher").expect("PBelowLargeMatcher")
+        else {
+            panic!("expected BelowLargeMatcher");
+        };
+        assert_eq!(blm.dom.mod_id, nat_zenum.mod_id);
+
+        let ExprKind::BRecMotive(brm) = lookup("PBRecMotive").expect("PBRecMotive") else {
+            panic!("expected BRecMotive");
+        };
+        assert_eq!(brm.dom.mod_id, nat_zenum.mod_id);
+
+        let ExprKind::BRecMatcher(brmat) = lookup("PBRecMatcher").expect("PBRecMatcher") else {
+            panic!("expected BRecMatcher");
+        };
+        assert_eq!(brmat.dom.mod_id, nat_zenum.mod_id);
+
+        let ExprKind::BelowMotiveFamily(bmf) =
+            lookup("PBelowMotiveFamily").expect("PBelowMotiveFamily")
+        else {
+            panic!("expected BelowMotiveFamily");
+        };
+        assert_eq!(bmf.motive.dom.domain_id(), motive.dom.domain_id());
+
+        let ExprKind::BRecStepImpl(step) = lookup("PBRecStepImpl").expect("PBRecStepImpl") else {
+            panic!("expected BRecStepImpl");
+        };
+        assert_eq!(step.motive.dom.domain_id(), motive.dom.domain_id());
+
+        let ExprKind::MatchArm(below_arm) = lookup("PBelowArm").expect("PBelowArm") else {
+            panic!("expected MatchArm for BRecStepImpl arm");
+        };
+        assert_eq!(below_arm.matcher.def_id(), step.def_id);
+
+        assert!(matches!(
+            lookup("PBelowPairType").expect("PBelowPairType"),
+            ExprKind::BelowPairType(_)
+        ));
+        assert!(matches!(
+            lookup("PBelowPair").expect("PBelowPair"),
+            ExprKind::BelowPair(_)
+        ));
+        assert!(matches!(
+            lookup("PBelowEntry").expect("PBelowEntry"),
+            ExprKind::BelowEntry(_)
+        ));
     })
     .expect("run_with_program returned None");
-
-    assert_eq!(
-        report,
-        vec![
-            ("LocalSig".to_string(), "LocalFn".to_string(), false, true),
-            (
-                "du_t3_corpus::NatOp".to_string(),
-                "LocalFn".to_string(),
-                false,
-                true,
-            ),
-            (
-                "du_t3_corpus::NatOp".to_string(),
-                "PlusOne".to_string(),
-                true,
-                true,
-            ),
-        ]
-    );
 }
 
 /// M4 + M5: Phase 2B `checks/def_eq.rs` checks inherent associated functions
@@ -443,23 +476,23 @@ use du_t3::std::TNat;
 
 pub struct Checker<T>(core::marker::PhantomData<T>);
 impl<T> Checker<T> {
-    pub fn check_eq<L: IsDefEq<R>, R: Eval>() {}
+    pub fn check_eq<L: IsDefEq<R>, R: HasEval>() {}
 }
 
 pub trait TraitCheck<F> {
-    fn verify<L: IsDefEq<R>, R: Eval>() {}
+    fn verify<L: IsDefEq<R>, R: HasEval>() {}
 }
 impl<F> TraitCheck<F> for [u8; 4] {}
 
-pub fn check_extras<Ignored, const N: usize, L: IsDefEq<R>, R: Eval, _Def = ()>() {}
+pub fn check_extras<Ignored, const N: usize, L: IsDefEq<R>, R: HasEval, _Def = ()>() {}
 
 pub fn trigger_all() {
-    Checker::<u32>::check_eq::<TNat::Add::Call<TNat::lit!(1), TNat::lit!(1)>, TNat::lit!(3)>();
+    Checker::<u32>::check_eq::<TNat::Add<TNat::lit!(1), TNat::lit!(1)>, TNat::lit!(3)>();
     <[u8; 4] as TraitCheck<fn(usize) -> &'static str>>::verify::<
-        TNat::Add::Call<TNat::lit!(2), TNat::lit!(2)>,
+        TNat::Add<TNat::lit!(2), TNat::lit!(2)>,
         TNat::lit!(5),
     >();
-    check_extras::<_, 7, TNat::Add::Call<TNat::lit!(1), TNat::lit!(2)>, TNat::lit!(4)>();
+    check_extras::<_, 7, TNat::Add<TNat::lit!(1), TNat::lit!(2)>, TNat::lit!(4)>();
 }
 "#;
     let calls_file = env.out_dir.join("proc_def_eq_m4.rs");
@@ -501,12 +534,12 @@ du_t3::setup!();
 use du_t3::std::{TBool, TNat};
 
 du_t3::program! {
-    zfn BadRet<N: TNat::AsTrait>: TBool::AsTrait {
+    zfn BadRet<N: TNat::Value>: TBool::Value {
         N
     }
 }
 
-pub fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 pub fn check() {
     assert_defeq::<TNat::lit!(1), TNat::lit!(2)>();
@@ -523,11 +556,12 @@ pub fn check() {
     );
 }
 
-/// Every domain must define its mandatory `AsTrait`, `Motive`, `Matcher`, and
-/// `HasElim` subtraits of the global `Dtt::*` markers — omitting `HasElim`
-/// produces a hard `[dtt]` `MalformedDomain` error.
+/// Every domain must define its mandatory MLTT + NbE trait bundle (`Intro`,
+/// `Canonical`, `Term`, `Value`, `elim::small::{Motive, Matcher, Elim}`,
+/// `elim::large::{Motive, Matcher, Elim, LargerType, LargeInfer}`) — omitting
+/// `elim::small::Elim` produces a hard `[dtt]` `MalformedDomain` error.
 #[test]
-fn domain_missing_has_elim_is_hard_error() {
+fn domain_missing_small_elim_is_hard_error() {
     let env = Env::new();
     let src = r#"
 du_t3::setup!();
@@ -540,29 +574,38 @@ pub mod BrokenDom {
         impl Expr for AsType {
             type __DttExprKind = Dtt::ExprKind::Zenum;
         }
-        impl Eval for AsType {
-            type __DttEvalOut = Self;
+        impl HasEval for AsType {
+            type __NF = Self;
         }
         impl Type for AsType {}
     }
-    pub trait AsTrait: Dtt::AsTrait + TypeCheck<formation::AsType> + Eval {}
+    pub mod intro {
+        use super::*;
+        pub trait Intro: Dtt::Intro + InferType<Type = formation::AsType> {}
+    }
+    pub trait Canonical: Dtt::Canonical {}
+    pub trait Term: Dtt::Term + InferType<Type: IsDefEq<formation::AsType>> {}
+    pub trait Value: Dtt::Value + Term {}
     pub mod elim {
         use super::*;
-        pub trait Motive: Dtt::Motive {}
-        pub trait Matcher: Dtt::Matcher {}
+        pub mod small {
+            use super::*;
+            pub trait Motive: Dtt::SmallMotive {}
+            pub trait Matcher: Dtt::SmallMatcher {}
+        }
     }
 }
 "#;
-    let file = env.out_dir.join("missing_has_elim.rs");
-    fs::write(&file, src).expect("write missing_has_elim fixture");
-    let args = env.compile_args("missing_has_elim", &file, false);
+    let file = env.out_dir.join("missing_small_elim.rs");
+    fs::write(&file, src).expect("write missing_small_elim fixture");
+    let args = env.compile_args("missing_small_elim", &file, false);
     let (ok, diags) = du_t3_driver::run_collecting(&args);
-    assert!(!ok, "domain lacking HasElim must fail compilation");
+    assert!(!ok, "domain lacking elim::small::Elim must fail compilation");
     assert!(
         diags
             .iter()
-            .any(|d| d.kind == DiagKind::MalformedDomain && d.message.contains("HasElim")),
-        "expected MalformedDomain diagnostic mentioning HasElim, got: {diags:#?}"
+            .any(|d| d.kind == DiagKind::MalformedDomain && d.message.contains("SmallEliminator")),
+        "expected MalformedDomain diagnostic mentioning SmallEliminator, got: {diags:#?}"
     );
 }
 
@@ -573,34 +616,39 @@ pub mod BrokenDom {
 #[test]
 fn check_crate_runs_rustc_analysis_and_probe_aliases_crate_name() {
     let svc = du_t3_driver::service::WorkspaceService::new(workspace_root());
-    let lib_rs = workspace_root().join("examples/registry/src/lib.rs");
-    let orig = fs::read_to_string(&lib_rs).expect("read registry lib.rs");
+    let corpus_lib = workspace_root().join("crates/du-t3-corpus/src/lib.rs");
+    let orig = fs::read_to_string(&corpus_lib).expect("read du-t3-corpus lib.rs");
 
     let eq = svc
         .check_eq(
-            "ColKind::ByteWidth::Call<ColKind::Int>",
-            "du_t3::std::TNat::lit!(8)",
-            &["use du_t3_example_registry::ColKind;".to_string()],
-            Some("du-t3-example-registry"),
+            "Double<Nat::Succ<Nat::Zero>>",
+            "Nat::Succ<Nat::Succ<Nat::Zero>>",
+            &["use du_t3_corpus::{Double, Nat};".to_string()],
+            Some("du-t3-corpus"),
         )
         .expect("check_eq with crate-name import");
     assert!(eq.ok && eq.equal, "expected crate-name alias to work: {eq:#?}");
 
     let ev = svc
         .eval(
-            "ColKind::ByteWidth::Call<ColKind::Float>",
-            &["use du_t3_example_registry::ColKind;".to_string()],
-            Some("du-t3-example-registry"),
+            "Fam<Nat::Zero>",
+            &["use du_t3_corpus::{Fam, Nat};".to_string()],
+            Some("du-t3-corpus"),
         )
         .expect("eval with crate-name import");
     assert!(ev.ok, "expected eval with crate-name alias to work: {ev:#?}");
+    assert_eq!(
+        ev.normalized.as_deref(),
+        Some("domains::Nat::AsType"),
+        "expected Fam<Zero> to normalize to domains::Nat::AsType: {ev:#?}"
+    );
 
     let broken = format!("{orig}\npub fn __broken_rustc_body() -> usize {{ \"not_a_usize\" }}\n");
-    svc.with_overlay(lib_rs.clone(), broken);
+    svc.with_overlay(corpus_lib.clone(), broken);
     let res = svc
-        .check_crate(Some("du-t3-example-registry"))
+        .check_crate(Some("du-t3-corpus"))
         .expect("check_crate on broken rust body");
-    svc.clear_overlay(&lib_rs);
+    svc.clear_overlay(&corpus_lib);
 
     assert!(
         !res.ok,
@@ -670,7 +718,7 @@ fn workspace_service_survives_next_solver_pollution_and_path_dep_edits() {
         app_dir.join("src/lib.rs"),
         "du_t3::setup!();\nuse up_dep::Flag;\n\
          du_t3::program! {\n\
-             zfn Flip<F: Flag::AsTrait>: Flag::AsTrait {\n\
+             zfn Flip<F: Flag::Value>: Flag::Value {\n\
                  use Flag::intro::*;\n\
                  match F { Off => On, On => Off }\n\
              }\n\

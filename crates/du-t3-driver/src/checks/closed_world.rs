@@ -1,7 +1,10 @@
 //! Phase 2A, Check 4 — Closed-world domain invariants:
 //! 1. **Closed `InferType`**: rejects any `impl InferType` (local or upstream)
 //!    targeting a DTT domain's `AsType<...>` whose `Self` is not a canonical
-//!    introduction inside `{Dom}::intro` (`Ctor`, `Data`, or `Lambda`).
+//!    introduction inside `{Dom}::intro` (`Ctor`, `Data`, or `Lambda`) or a
+//!    compiler-emitted expression carrier (`ZfnApp`, `PiApp`, `PiAdapter`,
+//!    `Block`, `Match`, `PiMotiveStep`, `PiMotiveLam`, `MatchArm`, or field
+//!    projection).
 //! 2. **Sealed `Gate` / `Sealed`**: rejects any local impl of a DTT domain's
 //!    `formation::Gate` or `formation::seal::Sealed` on a non-canonical type
 //!    (preempting rustc's `E0277`).
@@ -10,7 +13,7 @@ use rustc_middle::ty::{TyCtxt, TyKind};
 
 use crate::compat;
 use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
-use crate::program::Program;
+use crate::program::{ExprKind, Program};
 
 /// Verify closed `InferType` and sealed `Gate` invariants across `Program`.
 pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
@@ -28,11 +31,28 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
             continue;
         };
         let canonical = dom.canonical_intros();
-        let is_canonical = match imp.self_ty.kind() {
-            TyKind::Adt(self_adt, _) => canonical.contains(&self_adt.did()),
+        let is_allowed_infer = match imp.self_ty.kind() {
+            TyKind::Adt(self_adt, _) => {
+                let did = self_adt.did();
+                canonical.contains(&did)
+                    || prog.app_struct_to_zfn.contains_key(&did)
+                    || prog.field_proj_to_zstruct.contains_key(&did)
+                    || matches!(
+                        prog.exprs.get(&did).map(|e| &e.kind),
+                        Some(
+                            ExprKind::PiApp(_)
+                                | ExprKind::PiAdapter(_)
+                                | ExprKind::Block(_)
+                                | ExprKind::Match(_)
+                                | ExprKind::MatchArm(_)
+                                | ExprKind::PiMotiveStep(_)
+                                | ExprKind::PiMotiveLam(_)
+                        )
+                    )
+            }
             _ => false,
         };
-        if !is_canonical {
+        if !is_allowed_infer {
             let dom_name = compat::clean_def_path(tcx, dom_id.def_id());
             let self_str = compat::format_dtt_ty(tcx, prog, imp.self_ty);
             let message = format!(
@@ -58,6 +78,9 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
         let Some(dom) = prog.domain(imp.dom_id) else {
             continue;
         };
+        if tcx.parent(imp.impl_def_id.to_def_id()) == tcx.parent(dom.as_type()) {
+            continue;
+        }
         let canonical = dom.canonical_intros();
         let is_canonical = match imp.self_ty.kind() {
             TyKind::Adt(self_adt, _) => canonical.contains(&self_adt.did()),

@@ -8,15 +8,14 @@
 //! - `du_t3::std::TNat` / `TFin` / `TList` / `TVec` chains (matched strictly by
 //!   `StdDefs` `DefId`s) fold into `TNat::lit!(n)`, `TFin::lit!(i below n)`,
 //!   `TList::lit![T; ...]`, and `TVec::lit![T; ...]`.
-//! - `<() as Fn::CanCall<...>>::Out` projections (matched by
-//!   `Program::can_call_out_to_owner`) render as `Fn::Call<...>`.
-//! - `<Fn::App<...> as Eval>::__DttEvalOut` projections (matched by
-//!   `KernelDefs::eval_out_assoc` + `ExprKind::ZfnApp` / `PiApp`) render as
-//!   `Fn::Call<...>`.
-//! - `<V as Dom::HasElim<...>>::Idx` projections (matched by
-//!   `Program::has_elim_to_domain`) render as `V::Idx`.
+//! - `<Fn<...> as HasEval>::__NF` projections (matched by
+//!   `KernelDefs::nf_assoc` + `ExprKind::ZfnApp` / `PiApp`) render as
+//!   `Fn<...>`.
+//! - `<V as Dom::intro::Intro<...>>::Idx` projections (matched by
+//!   `Program::intro_to_domain`) render as `V::Idx`.
 //! - `ComputeBlock` `let`-binding projections (matched by
-//!   `Program::compute_block_to_block`) render as their local binding name.
+//!   `Program::compute_block_to_block` / `capture_to_block`) render as their
+//!   local binding name.
 //! - `_match_k::Input` projections (matched by `Program::match_input_to_match`)
 //!   render as their surface parameter name (`__Self` → `Self`).
 
@@ -25,7 +24,13 @@ use rustc_middle::ty::{self, GenericArg, GenericArgKind, Ty, TyCtxt, TyKind};
 
 use crate::program::{ExprKind, Program, StdDefs};
 
-const ABI_SEGMENTS: [&str; 4] = ["::intro::", "::formation::", "::elim::", "::conv::"];
+const ABI_SEGMENTS: [&str; 5] = [
+    "::elim::small::",
+    "::intro::",
+    "::formation::",
+    "::elim::",
+    "::conv::",
+];
 
 /// Strip the internal uniform-ABI submodule segments from a formatted Rust
 /// path string.
@@ -189,38 +194,44 @@ fn pretty_alias<'tcx>(
             let assoc = tcx.item_name(def_id);
             let trait_id = tcx.parent(def_id);
 
-            if let Some(&owner) = prog.can_call_out_to_owner.get(&def_id) {
-                let fn_path = clean_def_path(tcx, owner.mod_id());
-                let rendered = render_args(tcx, prog, &alias.args.as_slice()[1..]);
-                return if rendered.is_empty() {
-                    format!("{fn_path}::Call")
-                } else {
-                    format!("{fn_path}::Call<{}>", rendered.join(", "))
-                };
-            }
-
-            if def_id == prog.kernel.eval_out_assoc {
+            if def_id == prog.kernel.nf_assoc {
                 if let TyKind::Adt(self_adt, self_args) = alias.self_ty().kind() {
+                    if prog.app_struct_to_zfn.contains_key(&self_adt.did()) {
+                        return generic_path(
+                            tcx,
+                            prog,
+                            &clean_def_path(tcx, self_adt.did()),
+                            self_args.as_slice(),
+                        );
+                    }
                     if let Some(entry) = prog.exprs.get(&self_adt.did()) {
-                        let callee_mod = match &entry.kind {
-                            ExprKind::ZfnApp(app) => Some(app.fn_term.target.def_id()),
-                            ExprKind::PiApp(app) => Some(app.sig.mod_id.0),
-                            _ => None,
-                        };
-                        if let Some(fn_mod) = callee_mod {
-                            let fn_path = clean_def_path(tcx, fn_mod);
-                            let rendered = render_args(tcx, prog, self_args.as_slice());
-                            return if rendered.is_empty() {
-                                format!("{fn_path}::Call")
-                            } else {
-                                format!("{fn_path}::Call<{}>", rendered.join(", "))
-                            };
+                        if let ExprKind::PiApp(app) = &entry.kind {
+                            let fn_path = clean_def_path(tcx, app.sig.mod_id.0);
+                            return generic_path(tcx, prog, &fn_path, self_args.as_slice());
                         }
                     }
                 }
             }
 
-            if prog.has_elim_to_domain.contains_key(&trait_id) {
+            if matches!(
+                alias.self_ty().kind(),
+                TyKind::Adt(adt, _) if adt.did() == prog.kernel.dtt_evaluator
+            ) {
+                if let Some(parent_mod) = tcx.opt_parent(trait_id) {
+                    if let Some(zfn) = prog.zfns.get(&crate::program::ZfnId(parent_mod)) {
+                        return generic_path(
+                            tcx,
+                            prog,
+                            &clean_def_path(tcx, zfn.display_def_id()),
+                            &alias.args.as_slice()[1..],
+                        );
+                    }
+                }
+            }
+
+            if prog.intro_to_domain.contains_key(&trait_id)
+                || prog.elim_to_domain.contains_key(&trait_id)
+            {
                 return format!("{}::{}", pretty_ty(tcx, prog, alias.self_ty()), assoc);
             }
 
@@ -228,6 +239,9 @@ fn pretty_alias<'tcx>(
                 if prog.blocks.get(&bid).is_some_and(|b| b.return_assoc != def_id) {
                     return assoc.as_str().to_string();
                 }
+            }
+            if prog.capture_to_block.contains_key(&trait_id) {
+                return assoc.as_str().to_string();
             }
 
             if prog.match_input_to_match.contains_key(&trait_id) {

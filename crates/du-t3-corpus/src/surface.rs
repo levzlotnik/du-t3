@@ -1,39 +1,43 @@
 //! Surface-sugar corpus: inferred matches, composable compute blocks, inline
 //! struct literals, unbounded / Rust-trait-bounded parameters, and explicit
-//! `where` clauses.
+//! `where` clauses (non-Pi).
 
 du_t3::setup!();
 use crate::*;
 
 du_t3::program! {
+    use zfn crate::{Add, Double, Inc, InvertConfigMode, IsDoubleZero, VecAppend};
+
     /// Triple a natural number, matching `N` without restating its type.
-    zfn Triple<N: Nat::AsTrait>: Nat::AsTrait {
+    zfn Triple<N: Nat::Value>: Nat::Value {
         use Nat::intro::*;
         match N {
             Zero => Zero,
-            Succ<K: Nat::AsTrait> => Succ<Succ<Succ<Triple::Call<K>>>>,
+            Succ<K: Nat::Value> => Succ<Succ<Succ<Triple<K>>>>,
         }
     }
 
-    /// Nested inferred matches on a polymorphic list of naturals: pairs up
-    /// adjacent elements (dropping a dangling head).
-    zfn PairUp<L: List::AsTrait<Nat::AsType>>: List::AsTrait<Nat::AsType> {
+    /// Nested inferred matches on a polymorphic list of naturals.
+    zfn PairUp<L: List::Value<Nat::AsType>>: List::Value<Nat::AsType> {
         use List::intro::*;
         match L {
             Nil<Nat::AsType> => Cons<Nat::AsType, Nat::Zero, Nil<Nat::AsType>>,
-            Cons<Nat::AsType, Head: Nat::AsTrait, Tail: List::AsTrait<Nat::AsType>> => match Tail {
+            Cons<Nat::AsType, Head: Nat::Value, Tail: List::Value<Nat::AsType>> => match Tail {
                 Nil<Nat::AsType> => Cons<Nat::AsType, Nat::Succ<Head>, Nil<Nat::AsType>>,
-                Cons<Nat::AsType, H2: Nat::AsTrait, T2: List::AsTrait<Nat::AsType>> =>
-                    Cons<Nat::AsType, Add::Call<Head, H2>, PairUp::Call<T2>>,
+                Cons<Nat::AsType, H2: Nat::Value, T2: List::Value<Nat::AsType>> =>
+                    match Add<Head, H2> as Nat::Value {
+                        Nat::Zero => Cons<Nat::AsType, Nat::Zero, PairUp<T2>>,
+                        Nat::Succ<S: Nat::Value> => Cons<Nat::AsType, Nat::Succ<S>, PairUp<T2>>,
+                    },
             },
         }
     }
 
     /// `{ let ...; match ... }`: the tail `match` infers its scrutinee type
     /// from the `let`-bound variable `M`.
-    zfn BlockMatch<N: Nat::AsTrait>: Mode::AsTrait {
+    zfn BlockMatch<N: Nat::Value>: Mode::Value {
         {
-            let M: Mode::AsTrait = IsDoubleZero::Call<N>;
+            let M: Mode::Value = IsDoubleZero<N>;
             match M {
                 Mode::Fast => Mode::Safe,
                 Mode::Safe => Mode::Fast,
@@ -41,12 +45,12 @@ du_t3::program! {
         }
     }
 
-    /// `{ let ...; Dom::AsTrait { ... } }`: a struct literal as the block tail
+    /// `{ let ...; Dom::Value { ... } }`: a struct literal as the block tail
     /// reads the `let`-bound `Tag`.
-    zfn BlockLit<M: Mode::AsTrait>: Config::AsTrait {
+    zfn BlockLit<M: Mode::Value>: Config::Value {
         {
-            let Tag: Mode::AsTrait = M;
-            Config::AsTrait {
+            let Tag: Mode::Value = M;
+            Config::Value {
                 type Tag = Tag;
                 const MAX_RETRIES: usize = 7;
                 fn label() -> &'static str { "block" }
@@ -55,11 +59,11 @@ du_t3::program! {
     }
 
     /// Nested compute blocks: `{ let Sum = ..; { let Twice = ..; expr } }`.
-    zfn NestedBlocks<A: Nat::AsTrait, B: Nat::AsTrait>: Nat::AsTrait {
+    zfn NestedBlocks<A: Nat::Value, B: Nat::Value>: Nat::Value {
         {
-            let Sum: Nat::AsTrait = Add::Call<A, B>;
+            let Sum: Nat::Value = Add<A, B>;
             {
-                let Twice: Nat::AsTrait = Double::Call<Sum>;
+                let Twice: Nat::Value = Double<Sum>;
                 Nat::Succ<Twice>
             }
         }
@@ -68,17 +72,17 @@ du_t3::program! {
     /// A list whose `Full` constructor carries a `Config` term.
     zenum Boxed<T: Type> {
         Empty<T>,
-        Full<T, C: TypeCheck<T>>,
+        Full<T, C: OfType<T>>,
     }
 
     /// A record holding a boxed term.
     zstruct Holder<T: Type> {
-        type Item: Boxed::AsTrait<T>;
+        type Item: Boxed::Value<T>;
     }
 
     /// Inline struct literal inside a constructor argument.
-    zfn MakeFull<U: Unit::AsTrait>: Boxed::AsTrait<Config::AsType> {
-        Boxed::Full<Config::AsType, Config::AsTrait {
+    zfn MakeFull<U: Unit::Value>: Boxed::Value<Config::AsType> {
+        Boxed::Full<Config::AsType, Config::Value {
             type Tag = Mode::Safe;
             const MAX_RETRIES: usize = 2;
             fn label() -> &'static str { "inline" }
@@ -86,8 +90,8 @@ du_t3::program! {
     }
 
     /// Inline struct literal as a call argument.
-    zfn Retag<U: Unit::AsTrait>: Mode::AsTrait {
-        InvertConfigMode::Call<Config::AsTrait {
+    zfn Retag<U: Unit::Value>: Mode::Value {
+        InvertConfigMode<Config::Value {
             type Tag = Mode::Fast;
             const MAX_RETRIES: usize = 0;
             fn label() -> &'static str { "arg" }
@@ -96,14 +100,14 @@ du_t3::program! {
 
     /// Inline struct literal in a `let` right-hand side, projected by the
     /// tail `match`.
-    zfn LetLit<M: Mode::AsTrait>: Mode::AsTrait {
+    zfn LetLit<M: Mode::Value>: Mode::Value {
         {
-            let C: Config::AsTrait = Config::AsTrait {
+            let C: Config::Value = Config::Value {
                 type Tag = M;
                 const MAX_RETRIES: usize = 1;
                 fn label() -> &'static str { "let" }
             };
-            match Config::Tag<C> as Mode::AsTrait {
+            match Config::Tag<C> as Mode::Value {
                 Mode::Fast => Mode::Safe,
                 Mode::Safe => Mode::Fast,
             }
@@ -111,9 +115,9 @@ du_t3::program! {
     }
 
     /// Inline struct literal nested inside a struct literal field.
-    zfn NestedLit<M: Mode::AsTrait>: Holder::AsTrait<Config::AsType> {
-        Holder::AsTrait<Config::AsType> {
-            type Item = Boxed::Full<Config::AsType, Config::AsTrait {
+    zfn NestedLit<M: Mode::Value>: Holder::Value<Config::AsType> {
+        Holder::Value<Config::AsType> {
+            type Item = Boxed::Full<Config::AsType, Config::Value {
                 type Tag = M;
                 const MAX_RETRIES: usize = 3;
                 fn label() -> &'static str { "nested" }
@@ -122,33 +126,33 @@ du_t3::program! {
     }
 
     /// Inline struct literal as an expression scrutinee.
-    zfn ScrutLit<U: Unit::AsTrait>: Mode::AsTrait {
+    zfn ScrutLit<U: Unit::Value>: Mode::Value {
         use Mode::intro::*;
-        match Config::Tag<Config::AsTrait {
+        match Config::Tag<Config::Value {
             type Tag = Mode::Safe;
             const MAX_RETRIES: usize = 4;
             fn label() -> &'static str { "scrut" }
-        }> as Mode::AsTrait {
+        }> as Mode::Value {
             Fast => Safe,
             Safe => Fast,
         }
     }
 
     /// Recovers the boxed `Config` term (a default one for `Empty`).
-    zfn Unbox<B: Boxed::AsTrait<Config::AsType>>: Config::AsTrait {
+    zfn Unbox<B: Boxed::Value<Config::AsType>>: Config::Value {
         use Boxed::intro::*;
         match B {
-            Empty<Config::AsType> => Config::AsTrait {
+            Empty<Config::AsType> => Config::Value {
                 type Tag = Mode::Fast;
                 const MAX_RETRIES: usize = 9;
                 fn label() -> &'static str { "empty" }
             },
-            Full<Config::AsType, C: Config::AsTrait> => C,
+            Full<Config::AsType, C: Config::Value> => C,
         }
     }
 
     /// Projects the item of a `Holder`.
-    zfn HolderItem<H: Holder::AsTrait<Config::AsType>>: Boxed::AsTrait<Config::AsType> {
+    zfn HolderItem<H: Holder::Value<Config::AsType>>: Boxed::Value<Config::AsType> {
         Holder::Item<Config::AsType, H>
     }
 
@@ -161,7 +165,7 @@ du_t3::program! {
     /// Rust-trait-bounded uniform parameter, also used as a constructor coordinate.
     zenum Ring<K: core::fmt::Debug> {
         RingNil<K>,
-        RingCons<K, Head: core::fmt::Debug, Tail: Ring::AsTrait<K>>,
+        RingCons<K, Head: core::fmt::Debug, Tail: Ring::Value<K>>,
     }
 
     /// A record with one unbounded and one Rust-trait-bounded parameter.
@@ -172,7 +176,7 @@ du_t3::program! {
     }
 
     /// Identity on `Wrap<T>` with an inferred scrutinee type.
-    zfn ReWrap<T, W: Wrap::AsTrait<T>>: Wrap::AsTrait<T> {
+    zfn ReWrap<T, W: Wrap::Value<T>>: Wrap::Value<T> {
         use Wrap::intro::*;
         match W {
             Pure<T> => Pure<T>,
@@ -180,27 +184,18 @@ du_t3::program! {
         }
     }
 
-    /// `decl zfn` with a Rust-trait-bounded (non-`Type`) parameter.
-    decl zfn RingOp<K: core::fmt::Debug, R: Ring::AsTrait<K>>: Ring::AsTrait<K>;
-
-    /// Identity on `Ring<K>` attached to `RingOp`.
-    zfn RingId<K: core::fmt::Debug, R: Ring::AsTrait<K>>: Ring::AsTrait<K> {
+    /// Identity on `Ring<K>`.
+    zfn RingId<K: core::fmt::Debug, R: Ring::Value<K>>: Ring::Value<K> {
         use Ring::intro::*;
         match R {
             RingNil<K> => RingNil<K>,
-            RingCons<K, Head: core::fmt::Debug, Tail: Ring::AsTrait<K>> => RingCons<K, Head, Tail>,
+            RingCons<K, Head: core::fmt::Debug, Tail: Ring::Value<K>> => RingCons<K, Head, Tail>,
         }
-    }
-    impl<K: core::fmt::Debug, R: Ring::AsTrait<K>> RingId<K, R> as RingOp(K, R);
-
-    /// Higher-order application of `RingOp`.
-    zfn UseRingOp<K: core::fmt::Debug, R: Ring::AsTrait<K>>: Ring::AsTrait<K> {
-        RingOp::Call<RingOp::Lambda<RingId::AsTerm>, K, R>
     }
 
     /// Builds a `WrapHolder` through a struct literal with runtime items.
-    zfn MakeWrapHolder<T, E: core::fmt::Debug>: WrapHolder::AsTrait<T, E> {
-        WrapHolder::AsTrait<T, E> {
+    zfn MakeWrapHolder<T, E: core::fmt::Debug>: WrapHolder::Value<T, E> {
+        WrapHolder::Value<T, E> {
             type Item = bool;
             const WIDTH: usize = 4;
             fn pass_through(x: T, e: E) -> (T, E) {
@@ -210,66 +205,40 @@ du_t3::program! {
     }
 
     /// `where` with a definitional-equality precondition.
-    zfn AddZeroId<N: Nat::AsTrait>: Nat::AsTrait
+    zfn AddZeroId<N: Nat::Value>: Nat::Value
     where
-        Add::Call<N, Nat::Zero>: IsDefEq<N>,
+        Add<N, Nat::Zero>: IsDefEq<N>,
     {
         N
     }
 
     /// A precondition that is false at every concrete call site.
-    zfn AddOneId<N: Nat::AsTrait>: Nat::AsTrait
+    zfn AddOneId<N: Nat::Value>: Nat::Value
     where
-        Add::Call<N, Nat::Succ<Nat::Zero>>: IsDefEq<N>,
+        Add<N, Nat::Succ<Nat::Zero>>: IsDefEq<N>,
     {
         N
     }
 
-    /// `where` with a Rust trait bound, attached to `NatOp`.
-    zfn Cloned<N: Nat::AsTrait>: Nat::AsTrait
+    /// `where` with a Rust trait bound.
+    zfn Cloned<N: Nat::Value>: Nat::Value
     where
         u8: Clone,
     {
-        Double::Call<N>
+        Double<N>
     }
-    impl<N: Nat::AsTrait> Cloned<N> as NatOp(N)
-    where
-        u8: Clone;
 
     /// `where` riding every clause of a `match`, with recursive self-calls
     /// re-establishing the predicate.
-    zfn SumTo<N: Nat::AsTrait>: Nat::AsTrait
+    zfn SumTo<N: Nat::Value>: Nat::Value
     where
         u8: Clone,
     {
         use Nat::intro::*;
         match N {
             Zero => Zero,
-            Succ<K: Nat::AsTrait> => Add::Call<Succ<K>, SumTo::Call<K>>,
+            Succ<K: Nat::Value> => Add<Succ<K>, SumTo<K>>,
         }
-    }
-
-    /// `decl zfn` with a `where` precondition.
-    decl zfn MkCloned<T>: Config::AsTrait
-    where
-        T: Clone,
-    ;
-
-    /// Implements `MkCloned` via ad-hoc attachment.
-    zfn MkClonedImpl<T: Clone>: Config::AsTrait {
-        Config::AsTrait {
-            type Tag = Mode::Safe;
-            const MAX_RETRIES: usize = 1;
-            fn label() -> &'static str { "cloned" }
-        }
-    }
-    impl<T> MkClonedImpl<T> as MkCloned(T)
-    where
-        T: Clone;
-
-    /// Higher-order application under the signature's `where` clause.
-    zfn UseMkCloned<T: Clone>: Config::AsTrait {
-        MkCloned::Call<MkCloned::Lambda<MkClonedImpl::AsTerm>, T>
     }
 
     /// `zstruct` with a `where` clause.
@@ -279,72 +248,66 @@ du_t3::program! {
     }
 
     /// Builds a `Refined<T>` record.
-    zfn MakeRefined<T: Clone>: Refined::AsTrait<T> {
-        Refined::AsTrait<T> {
+    zfn MakeRefined<T: Clone>: Refined::Value<T> {
+        Refined::Value<T> {
             type Item = bool;
             const CAP: usize = 4;
         }
     }
 
     /// `zstruct` whose `where` clause constrains a DTT parameter.
-    zstruct Refinement<M: Mode::AsTrait> where M: IsDefEq<Mode::Safe> {
-        type Note: Nat::AsTrait;
+    zstruct Refinement<M: Mode::Value> where M: IsDefEq<Mode::Safe> {
+        type Note: Nat::Value;
     }
 
     /// Builds a `Refinement` at `Mode::Safe`.
-    zfn MakeRefinement<U: Unit::AsTrait>: Refinement::AsTrait<Mode::Safe> {
-        Refinement::AsTrait<Mode::Safe> {
+    zfn MakeRefinement<U: Unit::Value>: Refinement::Value<Mode::Safe> {
+        Refinement::Value<Mode::Safe> {
             type Note = Nat::Zero;
         }
     }
 
-    /// An ATB-indexed GADT whose `Tag` index is declared **unbounded**: its
-    /// index associated types on `Motive` / `HasElim` carry no bound, and a
-    /// `match` binds it without a bound too (`Tag = B::Tag`).
+    /// An ATB-indexed GADT whose `Tag` index is declared **unbounded**.
     zenum TagBox<T: Type>: <Tag> -> Type {
-        Tagged<T, L: Type> => TagBox::AsTrait<T, Tag = L>,
+        Tagged<T, L: Type> => TagBox::Value<T, Tag = L>,
     }
 
-    /// Identity on a `TagBox` at an abstract tag, binding the unbounded index
-    /// explicitly through the scrutinee's own projection.
-    zfn TagBoxId<T: Type, B: TagBox::AsTrait<T>>: TagBox::AsTrait<T, Tag = B::Tag> {
+    /// Identity on a `TagBox` at an abstract tag.
+    zfn TagBoxId<T: Type, B: TagBox::Value<T>>: TagBox::Value<T, Tag = B::Tag> {
         use TagBox::intro::*;
-        match B as TagBox::AsTrait<T, Tag = B::Tag> {
+        match B as TagBox::Value<T, Tag = B::Tag> {
             Tagged<T, X: Type> => Tagged<T, X>,
         }
     }
 
     /// Nested compute blocks capturing an unbounded parameter `U` and a
-    /// Rust-trait-bounded parameter `K: core::fmt::Debug`, each mentioned
-    /// inside another capture's bound.
-    zfn BlockUnbounded<U, K: core::fmt::Debug, R: Ring::AsTrait<K>>: Wrap::AsTrait<U> {
+    /// Rust-trait-bounded parameter `K: core::fmt::Debug`.
+    zfn BlockUnbounded<U, K: core::fmt::Debug, R: Ring::Value<K>>: Wrap::Value<U> {
         {
-            let Same: Ring::AsTrait<K> = R;
-            let Boxed: Wrap::AsTrait<U> = Wrap::Pure<U>;
+            let Same: Ring::Value<K> = R;
+            let Boxed: Wrap::Value<U> = Wrap::Pure<U>;
             {
-                let Kept: Ring::AsTrait<K> = Same;
+                let Kept: Ring::Value<K> = Same;
                 Boxed
             }
         }
     }
 
     /// `zstruct` whose `where` clause names a `zfn` call.
-    zstruct Doubled<N: Nat::AsTrait> where N: IsDefEq<Double::Call<Nat::Zero>> {
-        type Note: Nat::AsTrait;
+    zstruct Doubled<N: Nat::Value> where N: IsDefEq<Double<Nat::Zero>> {
+        type Note: Nat::Value;
     }
 
-    /// Builds a `Doubled` record at `Nat::Zero`, the fixed point of `Double`.
-    zfn MakeDoubled<U: Unit::AsTrait>: Doubled::AsTrait<Nat::Zero> {
-        Doubled::AsTrait<Nat::Zero> {
+    /// Builds a `Doubled` record at `Nat::Zero`.
+    zfn MakeDoubled<U: Unit::Value>: Doubled::Value<Nat::Zero> {
+        Doubled::Value<Nat::Zero> {
             type Note = Nat::Zero;
         }
     }
 
-    /// A `Config` whose runtime `fn` uses Rust's own `Self` (the carrier of
-    /// the lowered literal); runtime function bodies are never entered by
-    /// the surface compiler, so this stays ordinary Rust.
-    zfn SelfLabel<U: Unit::AsTrait>: Config::AsTrait {
-        Config::AsTrait {
+    /// A `Config` whose runtime `fn` uses Rust's own `Self` (the carrier).
+    zfn SelfLabel<U: Unit::Value>: Config::Value {
+        Config::Value {
             type Tag = Mode::Safe;
             const MAX_RETRIES: usize = 1;
             fn label() -> &'static str {
@@ -354,23 +317,21 @@ du_t3::program! {
         }
     }
 
-    /// Top-level `let` bindings directly inside a standalone `zfn` (no extra
-    /// braces required), ending in a direct expression.
-    zfn TopLetExpr<A: Nat::AsTrait, B: Nat::AsTrait>: Nat::AsTrait {
-        let Sum: Nat::AsTrait = Add::Call<A, B>;
-        let Doubled: Nat::AsTrait = Double::Call<Sum>;
+    /// Top-level `let` bindings directly inside a standalone `zfn`.
+    zfn TopLetExpr<A: Nat::Value, B: Nat::Value>: Nat::Value {
+        let Sum: Nat::Value = Add<A, B>;
+        let Doubled: Nat::Value = Double<Sum>;
         Nat::Succ<Doubled>
     }
 
-    /// Leading `use` followed by top-level `let` followed by `match`, with a
-    /// nested braced `let` inside a match arm.
-    zfn TopLetUseMatch<N: Nat::AsTrait>: Nat::AsTrait {
+    /// Leading `use` followed by top-level `let` followed by `match`.
+    zfn TopLetUseMatch<N: Nat::Value>: Nat::Value {
         use Nat::intro::*;
-        let PlusOne: Nat::AsTrait = Succ<N>;
+        let PlusOne: Nat::Value = Succ<N>;
         match PlusOne {
             Zero => Zero,
-            Succ<P: Nat::AsTrait> => {
-                let Twice: Nat::AsTrait = Double::Call<P>;
+            Succ<P: Nat::Value> => {
+                let Twice: Nat::Value = Double<P>;
                 Succ<Twice>
             },
         }
@@ -378,34 +339,34 @@ du_t3::program! {
 
     /// Domain testing top-level `let` inside an associated `impl Dom { zfn ... }`.
     zenum Counter {
-        Tick<N: Nat::AsTrait>,
+        Tick<N: Nat::Value>,
     }
 
     impl Counter {
         /// Project the inner count of `Counter`.
-        zfn Get<Self>: Nat::AsTrait {
+        zfn Get<Self>: Nat::Value {
             use Counter::intro::*;
             match Self {
-                Tick<N: Nat::AsTrait> => N,
+                Tick<N: Nat::Value> => N,
             }
         }
 
         /// Associated `zfn` using `Self` inside top-level `let` bindings.
-        zfn AdvanceTwice<Self>: Nat::AsTrait {
-            let Cur: Nat::AsTrait = Counter::Get::Call<Self>;
-            let Next: Nat::AsTrait = Nat::Succ<Cur>;
+        zfn AdvanceTwice<Self>: Nat::Value {
+            let Cur: Nat::Value = Counter::Get<Self>;
+            let Next: Nat::Value = Nat::Succ<Cur>;
             Nat::Succ<Next>
         }
 
         /// Associated `zfn` with leading `use`, top-level `let`, and `match`.
-        zfn DoubleIfNonZero<Self>: Nat::AsTrait {
+        zfn DoubleIfNonZero<Self>: Nat::Value {
             use Nat::intro::*;
-            let Val: Nat::AsTrait = Counter::Get::Call<Self>;
+            let Val: Nat::Value = Counter::Get<Self>;
             match Val {
                 Zero => Zero,
-                Succ<P: Nat::AsTrait> => {
-                    let Step: Nat::AsTrait = Succ<P>;
-                    Double::Call<Step>
+                Succ<P: Nat::Value> => {
+                    let Step: Nat::Value = Succ<P>;
+                    Double<Step>
                 },
             }
         }

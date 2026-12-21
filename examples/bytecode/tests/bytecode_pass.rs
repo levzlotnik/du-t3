@@ -7,7 +7,7 @@ use du_t3::std::{TBool, TNat};
 use du_t3_example_bytecode::*;
 
 /// Definitional equality assertion helper.
-fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 type Zero = TNat::Zero;
 type One = TNat::lit!(1);
@@ -50,44 +50,44 @@ type SwapNop = Instr::Seq<Instr::Swap<Zero>, Instr::Nop<Two>>;
 
 #[test]
 fn type_level_stack_algebra() {
-    assert_defeq::<Instr::OpCount::Call<AddThreeFour>, Three>();
-    assert_defeq::<Instr::OpCount::Call<Product>, Five>();
-    assert_defeq::<Instr::OpCount::Call<SquareSeven>, Three>();
-    assert_defeq::<Instr::OpCount::Call<Reorder>, Four>();
-    assert_defeq::<Instr::OpCount::Call<AddInputs>, One>();
-    assert_defeq::<Instr::OpCount::Call<RoundTrip>, Two>();
-    assert_defeq::<Instr::OpCount::Call<DupThenPop>, Two>();
-    assert_defeq::<Instr::OpCount::Call<SwapNop>, One>();
-    assert_defeq::<Instr::OpCount::Call<Instr::Nop<Two>>, Zero>();
-    assert_defeq::<Instr::OpCount::Call<Instr::Seq<Instr::Nop<Two>, Instr::Nop<Two>>>, Zero>();
+    assert_defeq::<Instr::OpCount<AddThreeFour>, Three>();
+    assert_defeq::<Instr::OpCount<Product>, Five>();
+    assert_defeq::<Instr::OpCount<SquareSeven>, Three>();
+    assert_defeq::<Instr::OpCount<Reorder>, Four>();
+    assert_defeq::<Instr::OpCount<AddInputs>, One>();
+    assert_defeq::<Instr::OpCount<RoundTrip>, Two>();
+    assert_defeq::<Instr::OpCount<DupThenPop>, Two>();
+    assert_defeq::<Instr::OpCount<SwapNop>, One>();
+    assert_defeq::<Instr::OpCount<Instr::Nop<Two>>, Zero>();
+    assert_defeq::<Instr::OpCount<Instr::Seq<Instr::Nop<Two>, Instr::Nop<Two>>>, Zero>();
 
-    assert_defeq::<Instr::IsBalanced::Call<RoundTrip>, TBool::True>();
-    assert_defeq::<Instr::IsBalanced::Call<DupThenPop>, TBool::True>();
-    assert_defeq::<Instr::IsBalanced::Call<SwapNop>, TBool::True>();
-    assert_defeq::<Instr::IsBalanced::Call<Instr::Nop<Two>>, TBool::True>();
-    assert_defeq::<Instr::IsBalanced::Call<Product>, TBool::False>();
-    assert_defeq::<Instr::IsBalanced::Call<AddInputs>, TBool::False>();
-    assert_defeq::<Instr::IsBalanced::Call<Unbalanced>, TBool::False>();
-    assert_defeq::<Instr::IsBalanced::Call<Instr::Push<Two>>, TBool::False>();
+    assert_defeq::<Instr::IsBalanced<RoundTrip>, TBool::True>();
+    assert_defeq::<Instr::IsBalanced<DupThenPop>, TBool::True>();
+    assert_defeq::<Instr::IsBalanced<SwapNop>, TBool::True>();
+    assert_defeq::<Instr::IsBalanced<Instr::Nop<Two>>, TBool::True>();
+    assert_defeq::<Instr::IsBalanced<Product>, TBool::False>();
+    assert_defeq::<Instr::IsBalanced<AddInputs>, TBool::False>();
+    assert_defeq::<Instr::IsBalanced<Unbalanced>, TBool::False>();
+    assert_defeq::<Instr::IsBalanced<Instr::Push<Two>>, TBool::False>();
 }
 
 #[test]
 fn atb_index_projections() {
-    assert_defeq::<<Product as Instr::HasElim>::In, Zero>();
-    assert_defeq::<<Product as Instr::HasElim>::Out, One>();
-    assert_defeq::<<Reorder as Instr::HasElim>::In, Zero>();
-    assert_defeq::<<Reorder as Instr::HasElim>::Out, One>();
-    assert_defeq::<<AddInputs as Instr::HasElim>::In, Two>();
-    assert_defeq::<<AddInputs as Instr::HasElim>::Out, One>();
+    assert_defeq::<<Product as Instr::Intro>::In, Zero>();
+    assert_defeq::<<Product as Instr::Intro>::Out, One>();
+    assert_defeq::<<Reorder as Instr::Intro>::In, Zero>();
+    assert_defeq::<<Reorder as Instr::Intro>::Out, One>();
+    assert_defeq::<<AddInputs as Instr::Intro>::In, Two>();
+    assert_defeq::<<AddInputs as Instr::Intro>::Out, One>();
 
-    assert_defeq::<<Instr::Push<Two> as Instr::HasElim>::In, Two>();
-    assert_defeq::<<Instr::Push<Two> as Instr::HasElim>::Out, Three>();
-    assert_defeq::<<Instr::Pop<Two> as Instr::HasElim>::In, Three>();
-    assert_defeq::<<Instr::Pop<Two> as Instr::HasElim>::Out, Two>();
-    assert_defeq::<<Instr::Swap<Zero> as Instr::HasElim>::In, Two>();
-    assert_defeq::<<Instr::Swap<Zero> as Instr::HasElim>::Out, Two>();
-    assert_defeq::<<Instr::Nop<Two> as Instr::HasElim>::In, Two>();
-    assert_defeq::<<Instr::Nop<Two> as Instr::HasElim>::Out, Two>();
+    assert_defeq::<<Instr::Push<Two> as Instr::Intro>::In, Two>();
+    assert_defeq::<<Instr::Push<Two> as Instr::Intro>::Out, Three>();
+    assert_defeq::<<Instr::Pop<Two> as Instr::Intro>::In, Three>();
+    assert_defeq::<<Instr::Pop<Two> as Instr::Intro>::Out, Two>();
+    assert_defeq::<<Instr::Swap<Zero> as Instr::Intro>::In, Two>();
+    assert_defeq::<<Instr::Swap<Zero> as Instr::Intro>::Out, Two>();
+    assert_defeq::<<Instr::Nop<Two> as Instr::Intro>::In, Two>();
+    assert_defeq::<<Instr::Nop<Two> as Instr::Intro>::Out, Two>();
 }
 
 #[test]

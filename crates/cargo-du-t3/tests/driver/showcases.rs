@@ -37,54 +37,56 @@ du_t3::setup!();
 use du_t3::std::{TBool, TFin, TList, TNat, TOption, TPair, TResult, TVec};
 
 du_t3::program! {
+    use zfn TNat::Add as _;
+
     /// The sum of a downstream vector of natural numbers.
-    zfn Total<V: TVec::AsTrait<TNat::AsType>>: TNat::AsTrait {
+    zfn Total<V: TVec::Value<TNat::AsType>>: TNat::Value {
         use du_t3::std::TVec::intro::*;
-        match V as TVec::AsTrait<TNat::AsType, N: TNat::AsTrait = V::N> {
+        match V as TVec::Value<TNat::AsType, N: TNat::Value = V::N> {
             VNil<TNat::AsType> => TNat::Zero,
-            VCons<TNat::AsType, Head: TNat::AsTrait, Tail: TVec::AsTrait<TNat::AsType>> =>
-                TNat::Add::Call<Head, Total::Call<Tail>>,
+            VCons<TNat::AsType, Head: TNat::Value, Tail: TVec::Value<TNat::AsType>> =>
+                TNat::Add<Head, Total<Tail>>,
         }
     }
 }
 
-fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 pub fn checks() {
     type Two = TNat::lit!(2);
     type Three = TNat::lit!(3);
-    assert_defeq::<TNat::Add::Call<Two, Three>, TNat::lit!(5)>();
-    assert_defeq::<TNat::Mul::Call<Two, Three>, TNat::lit!(6)>();
-    assert_defeq::<TNat::Sub::Call<TNat::lit!(5), Two>, Three>();
-    assert_defeq::<TNat::Lt::Call<Two, Three>, TBool::True>();
-    assert_defeq::<TNat::EqNat::Call<Two, Two>, TBool::True>();
+    assert_defeq::<TNat::Add<Two, Three>, TNat::lit!(5)>();
+    assert_defeq::<TNat::Mul<Two, Three>, TNat::lit!(6)>();
+    assert_defeq::<TNat::Sub<TNat::lit!(5), Two>, Three>();
+    assert_defeq::<TNat::Lt<Two, Three>, TBool::True>();
+    assert_defeq::<TNat::EqNat<Two, Two>, TBool::True>();
 
     type Evens = TList::lit![TNat::AsType; TNat::Zero, Two];
-    assert_defeq::<TList::Reverse::Call<TNat::AsType, Evens>, TList::lit![TNat::AsType; Two, TNat::Zero]>();
+    assert_defeq::<TList::Reverse<TNat::AsType, Evens>, TList::lit![TNat::AsType; Two, TNat::Zero]>();
 
     type Ab = TVec::lit![TNat::AsType; TNat::lit!(9), TNat::lit!(8)];
     type Ba = TVec::lit![TNat::AsType; TNat::lit!(8), TNat::lit!(9)];
-    assert_defeq::<TVec::Reverse::Call<TNat::AsType, Ab>, Ba>();
-    assert_defeq::<TVec::Index::Call<TNat::AsType, Ab, TFin::lit!(1 below 2)>, TNat::lit!(8)>();
-    assert_defeq::<TVec::Index::Call<TNat::AsType, Ba, TFin::lit!(1 below 2)>, TNat::lit!(9)>();
+    assert_defeq::<TVec::Reverse<TNat::AsType, Ab>, Ba>();
+    assert_defeq::<TVec::Index<TNat::AsType, Ab, TFin::lit!(1 below 2)>, TNat::lit!(8)>();
+    assert_defeq::<TVec::Index<TNat::AsType, Ba, TFin::lit!(1 below 2)>, TNat::lit!(9)>();
     assert_defeq::<
-        TVec::Index::Call<TNat::AsType, TVec::Append::Call<TNat::AsType, Ab, Ba>, TFin::lit!(2 below 4)>,
+        TVec::Index<TNat::AsType, TVec::Append<TNat::AsType, Ab, Ba>, TFin::lit!(2 below 4)>,
         TNat::lit!(8),
     >();
-    assert_defeq::<Total::Call<Ab>, TNat::lit!(17)>();
+    assert_defeq::<Total<Ab>, TNat::lit!(17)>();
 
-    assert_defeq::<TOption::IsSome::Call<TNat::AsType, TOption::Some<TNat::AsType, Two>>, TBool::True>();
-    assert_defeq::<TOption::UnwrapOr::Call<TNat::AsType, TOption::None<TNat::AsType>, Two>, Two>();
+    assert_defeq::<TOption::IsSome<TNat::AsType, TOption::Some<TNat::AsType, Two>>, TBool::True>();
+    assert_defeq::<TOption::UnwrapOr<TNat::AsType, TOption::None<TNat::AsType>, Two>, Two>();
     assert_defeq::<
-        TResult::IsOk::Call<TNat::AsType, TBool::AsType, TResult::Err<TNat::AsType, TBool::AsType, TBool::True>>,
+        TResult::IsOk<TNat::AsType, TBool::AsType, TResult::Err<TNat::AsType, TBool::AsType, TBool::True>>,
         TBool::False,
     >();
 
     type Vec1 = TVec::lit![TNat::AsType; One];
     type Vec3 = TVec::lit![TNat::AsType; Three];
     type PairNat = TPair::AsType<TNat::AsType, TNat::AsType>;
-    type Zipped = TVec::Zip::Call<TNat::AsType, TNat::AsType, Vec3, Vec1>;
-    type ZHead = TVec::Head::Call<PairNat, TNat::Zero, Zipped>;
-    type Swapped = TPair::Swap::Call<TNat::AsType, TNat::AsType, ZHead>;
+    type Zipped = TVec::Zip<TNat::AsType, TNat::AsType, Vec3, Vec1>;
+    type ZHead = TVec::Head<PairNat, TNat::Zero, Zipped>;
+    type Swapped = TPair::Swap<TNat::AsType, TNat::AsType, ZHead>;
     assert_defeq::<TPair::Fst<TNat::AsType, TNat::AsType, Swapped>, Three>();
     assert_defeq::<TPair::Snd<TNat::AsType, TNat::AsType, Swapped>, One>();
 }
@@ -106,10 +108,10 @@ du_t3::setup!();
 use du_t3::std::{TNat, TOption};
 
 du_t3::program! {
-    zfn Partial<O: TOption::AsTrait<TNat::AsType>>: TNat::AsTrait {
+    zfn Partial<O: TOption::Value<TNat::AsType>>: TNat::Value {
         use du_t3::std::TOption::intro::*;
-        match O as TOption::AsTrait<TNat::AsType> {
-            Some<TNat::AsType, Val: TNat::AsTrait> => Val,
+        match O as TOption::Value<TNat::AsType> {
+            Some<TNat::AsType, Val: TNat::Value> => Val,
         }
     }
 }
@@ -136,11 +138,11 @@ du_t3::setup!();
 use du_t3::std::{TNat, TVec};
 
 du_t3::program! {
-    zfn Length<V: TVec::AsTrait<TNat::AsType>>: TNat::AsTrait {
+    zfn Length<V: TVec::Value<TNat::AsType>>: TNat::Value {
         use du_t3::std::TVec::intro::*;
-        match V as TVec::AsTrait<TNat::AsType> {
+        match V as TVec::Value<TNat::AsType> {
             VNil<TNat::AsType> => TNat::Zero,
-            VCons<TNat::AsType, Head: TNat::AsTrait, Tail: TVec::AsTrait<TNat::AsType>> => TNat::Zero,
+            VCons<TNat::AsType, Head: TNat::Value, Tail: TVec::Value<TNat::AsType>> => TNat::Zero,
         }
     }
 }

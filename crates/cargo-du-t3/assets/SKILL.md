@@ -6,10 +6,11 @@ description: Write, verify, and interactively develop dependent-type-level Rust 
 # `du-t3` Userspace Handbook & Workflow
 
 `du-t3` (**Dependent Uniform Type Theory in Traits**) lowers `du_t3::program!`
-into pure Rust traits so `rustc`'s trait solver performs type checking,
-normalization, exhaustiveness, closure sealing, and determinism checks, while
-`cargo-du-t3` adds proactive diagnostics, Size-Change Termination (SCT),
-`IsDefEq` checks, and interactive named typed holes (`?name`).
+into pure Rust traits under an MLTT + Normalization-by-Evaluation (NbE) ABI so
+`rustc`'s trait solver performs type checking, normalization, exhaustiveness,
+closure sealing, and determinism checks, while `cargo-du-t3` adds proactive
+diagnostics, Size-Change Termination (SCT), `IsDefEq` checks, and interactive
+named typed holes (`?name`).
 
 ## Project Setup & Idioms
 
@@ -40,15 +41,15 @@ normalization, exhaustiveness, closure sealing, and determinism checks, while
   ```rust
   zenum TList<T: Type> {
       Nil<T>,
-      Cons<T, Head: TypeCheck<T>, Tail: TList::AsTrait<T>>,
+      Cons<T, Head: OfType<T>, Tail: TList::Value<T>>,
   }
   ```
 - **ATB-indexed GADT (`<Indices...> -> Type`)**:
   ```rust
-  zenum TVec<T: Type>: <N: TNat::AsTrait> -> Type {
-      VNil<T> => TVec::AsTrait<T, N = TNat::Zero>,
-      VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T, N = NPrev>>
-          => TVec::AsTrait<T, N = TNat::Succ<NPrev>>,
+  zenum TVec<T: Type>: <N: TNat::Value> -> Type {
+      VNil<T> => TVec::Value<T, N = TNat::Zero>,
+      VCons<T, Head: OfType<T>, Tail: TVec::Value<T, N = NPrev>>
+          => TVec::Value<T, N = TNat::Succ<NPrev>>,
   }
   ```
   Fresh index identifiers like `NPrev` inside a field bound desugar
@@ -57,16 +58,17 @@ normalization, exhaustiveness, closure sealing, and determinism checks, while
   Any constructor (plain, parameterized, or indexed GADT) may carry named
   runtime fields in `{ field: Ty, ... }`:
   ```rust
-  zenum Row: <S: TVec::AsTrait<ColSpec::AsType>> -> Type {
-      Empty => Row::AsTrait<S = TVec::VNil<ColSpec::AsType>>,
+  zenum Row: <S: TVec::Value<ColSpec::AsType>> -> Type {
+      Empty => Row::Value<S = TVec::VNil<ColSpec::AsType>>,
       Cons<
-          Head: ColSpec::AsTrait,
-          Tail: TVec::AsTrait<ColSpec::AsType>,
-          Rest: Row::AsTrait<S = Tail>,
+          Head: ColSpec::Value,
+          Tail: TVec::Value<ColSpec::AsType>,
+          Rest: Row::Value<S = Tail>,
+          Cell: Sized,
       > {
-          value: CellOf<Head>,
+          value: Cell,
           rest: Rest,
-      } => Row::AsTrait<S = TVec::VCons<ColSpec::AsType, Head, Tail>>,
+      } => Row::Value<S = TVec::VCons<ColSpec::AsType, Head, Tail>>,
   }
   ```
   - Emits `pub struct Cons<...> { pub value: ..., pub rest: ..., _dtt_phantom: ... }`
@@ -74,8 +76,10 @@ normalization, exhaustiveness, closure sealing, and determinism checks, while
     `_dtt_phantom`.
   - Constructors without `{ ... }` remain ZST unit/tuple structs (`Row::Empty`).
 - **Emitted domain paths**:
-  - `Dom::AsType<Params..., Indices...>` — reflected type term (for `TypeCheck<...>`)
-  - `Dom::AsTrait<Params..., Idx = Val>` — trait judgement (carries index ATBs `Self::Idx`)
+  - `Dom::AsType<Params..., Indices...>` — reflected type term (for `OfType<...>`)
+  - `Dom::Value<Params..., Idx = Val>` — main surface value judgement (`Term + HasEval<__NF: Canonical>`)
+  - `Dom::Canonical<Params..., Idx = Val>` — canonical normal-form judgement (carries index ATBs `Self::Idx`)
+  - `Dom::Term<Params...>` — syntactic typing judgement (`InferType<Type: IsDefEq<Dom::AsType<...>>>`)
   - `Dom::intro::*` — constructors (also re-exported directly as `Dom::Ctor`)
 
 ### 2. Dependent Records (`zstruct`)
@@ -85,8 +89,8 @@ default `const`s, and runtime `fn` items (with optional default bodies):
 
 ```rust
 zstruct ColRepr {
-    type Kind: ColKind::AsTrait;     // DTT-bounded associated type
-    type Nullable: TBool::AsTrait;
+    type Kind: ColKind::Value;       // DTT-bounded associated type
+    type Nullable: TBool::Value;
     type CellTy;                     // Unbounded Rust type (verbatim)
     const KIND_TAG: &'static str;    // Required const (or `= default;`)
     const VERSION: u32 = 1;          // Optional default const
@@ -110,41 +114,46 @@ zstruct ColumnView {
 - **Emitted items for `zstruct Dom<Params...>`**:
   - `Dom::Interface<Params...>` — implement this for your concrete Rust struct `MyImpl`.
   - `Dom::Data<Params..., MyImpl>` — newtype wrapper (`::new(inner)`, `.into_inner()`,
-    `.as_inner()`, `.as_inner_mut()`) implementing `Dom::AsTrait<Params...>`.
-  - `Dom::AsTrait<Params...>` — DTT judgement trait exposing every `type`, `const`, and `fn`.
+    `.as_inner()`, `.as_inner_mut()`) implementing `Dom::Value<Params...>` & `Dom::Canonical<Params...>`.
+  - `Dom::Value<Params...>` / `Dom::Canonical<Params...>` — DTT judgement traits exposing every `type`, `const`, and `fn`.
   - `Dom::AsDynTrait<Params...>` — auto-emitted object-safe trait containing
     every dyn-compatible `&self` / `&mut self` non-generic method whose signature
-    does not mention `Self` (blanket-implemented for all `T: Dom::AsTrait`).
+    does not mention `Self` (blanket-implemented for all `T: Dom::Canonical`).
   - Top-level projections: `Dom::Field<Params..., D>` (and `Dom::Obj<Params..., D, X>`
     for GATs).
 - **Lifetimes on `zstruct` `fn` items**: prefer **elided lifetimes**
   (`fn get(cols: &Cols) -> &ColumnBuf<Self::Col>;`) over explicit late-bound
-  `< 'a >` generics (explicit late-bound lifetimes fail turbofish forwarding
+  `<'a>` generics (explicit late-bound lifetimes fail turbofish forwarding
   with `E0794`). For callbacks, use `<F: FnMut(&dyn ColumnView::AsDynTrait)>`.
 
-### 3. Functions (`zfn`) & Domain Methods (`impl Dom { ... }`)
+### 3. Functions (`zfn`), `use zfn`, & Domain Methods (`impl Dom { ... }`)
 
 - **Top-level `zfn`** (DTT-bounded, Rust-trait-bounded, or unbounded params):
   ```rust
-  zfn WrapType<T: ::core::fmt::Display, Nullable: TBool::AsTrait>: NullableType::AsTrait {
+  zfn WrapType<T: ::core::fmt::Display, Nullable: TBool::Value>: NullableType::Value {
       match Nullable { ... }
   }
   ```
 - **Module-attached `impl Dom { ... }`** (and parameterized `impl<T: Type> Dom<T> { ... }`):
   ```rust
   impl ColKind {
-      zfn ByteWidth<Self>: TNat::AsTrait { ... }
+      zfn ByteWidth<Self>: TNat::Value { ... }
   }
   impl<T: Type> TVec<T> {
-      zfn Head<K: TNat::AsTrait, Self<N = TNat::Succ<K>>>: TypeCheck<T> { ... }
+      zfn Head<K: TNat::Value, Self<N = TNat::Succ<K>>>: OfType<T> { ... }
   }
   ```
   `impl Dom { ... }` may also include pass-through Rust items (`pub macro_rules!`,
   `pub const fn`, helper types).
+- **Importing external `zfn`s inside `program!`**:
+  Bring cross-block or cross-crate `zfn`s into scope with **`use zfn Path::Fn;`**
+  (or `use zfn TNat::Add as _;` when keeping the qualified path `TNat::Add<A, B>`)
+  so the compiler threads `{Fn}__CanCall` automatically through `Dtt::Evaluator`.
 - **Calling from DTT or Rust**:
-  - Result expression: `MyFn::Call<Args...>` (or `Dom::Method::Call<Receiver, Args...>`).
-  - In generic Rust `where` clauses, add **`(): MyFn::CanCall<Args...>`** whenever
-    `MyFn::Call<Args...>` appears under generic parameters.
+  - Result expression is a bare application: **`MyFn<Args...>`** (or `Dom::Method<Receiver, Args...>`).
+  - Project the normalized value with **`Eval<MyFn<Args...>>`** (using `HasEval`).
+  - In generic Rust `where` clauses, add **`Dtt::Evaluator: MyFn__CanCall<Args...>`**
+    (or `MyFn<Args...>: HasEval`) whenever `MyFn<Args...>` is evaluated under generic parameters.
 
 ### 4. Pattern Matching (`match`), ATB Index Refinement & `=> !`
 
@@ -158,14 +167,14 @@ zstruct ColumnView {
       Flag => TNat::lit!(1),
   }
   ```
-- **Expression scrutinee or indexed GADT**: **must** annotate `as Dom::AsTrait<...>`
+- **Expression scrutinee or indexed GADT**: **must** annotate `as Dom::Value<...>`
   and bind **every** ATB index on the scrutinee:
   ```rust
   use du_t3::std::TVec::intro::*;
-  match S as TVec::AsTrait<ColSpec::AsType, N: TNat::AsTrait = S::N> {
+  match S as TVec::Value<ColSpec::AsType, N: TNat::Value = S::N> {
       VNil<ColSpec::AsType> => TNat::Zero,
-      VCons<ColSpec::AsType, Head: ColSpec::AsTrait, Tail: TVec::AsTrait<ColSpec::AsType>> =>
-          TNat::Add::Call<ColKind::ByteWidth::Call<<Head::Repr as ColRepr::AsTrait>::Kind>, RowWidth::Call<Tail>>,
+      VCons<ColSpec::AsType, Head: ColSpec::Value, Tail: TVec::Value<ColSpec::AsType>> =>
+          TNat::Add<ColKind::ByteWidth<<Head::Repr as ColRepr::Canonical>::Kind>, RowWidth<Tail>>,
   }
   ```
 - **Arm pattern rules**:
@@ -175,16 +184,16 @@ zstruct ColumnView {
   - When the scrutinee index rules out a constructor (e.g. `N = TNat::Succ<K>`
     rules out `VNil`), discharge it with **`=> !`**:
     ```rust
-    match S as TVec::AsTrait<ColSpec::AsType, N: TNat::AsTrait = TNat::Succ<K>> {
+    match S as TVec::Value<ColSpec::AsType, N: TNat::Value = TNat::Succ<K>> {
         VNil<ColSpec::AsType> => !,
-        VCons<ColSpec::AsType, Head: ColSpec::AsTrait, Tail: TVec::AsTrait<ColSpec::AsType>> => ...,
+        VCons<ColSpec::AsType, Head: ColSpec::Value, Tail: TVec::Value<ColSpec::AsType>> => ...,
     }
     ```
     Inside the `VCons` arm, `Tail::N == K` is automatically unified in scope!
-  - **Indexing a `TVec` with a `TFin`**: match on **`I: TFin::AsTrait`** *first*
+  - **Indexing a `TVec` with a `TFin`**: match on **`I: TFin::Value`** *first*
     (`FZero<K>` / `FSucc<Prev>`), then delegate to helper `zfn`s parameterized
-    by a **bare** `K: TNat::AsTrait` (`S: TVec::AsTrait<..., N = TNat::Succ<K>>`
-    and `Prev: TFin::AsTrait<N = K>`) — bare `K` unifies automatically with
+    by a **bare** `K: TNat::Value` (`S: TVec::Value<..., N = TNat::Succ<K>>`
+    and `Prev: TFin::Value<N = K>`) — bare `K` unifies automatically with
     `Tail::N` inside the `VCons` arm, while `VNil => !` is discharged as
     impossible.
   - Use **`du_t3_mcp_suggest_arms`** (or `cargo du-t3 suggest-arms <Dom>`) to get
@@ -198,72 +207,70 @@ zstruct ColumnView {
   a `match` arm, wrap them in `{ ... }`:
   ```rust
   Int => {
-      let NullTy: NullableType::AsTrait = WrapType::Call<i64, Nullable>;
-      ColRepr::AsTrait {
+      let NullTy: NullableType::Value = WrapType<i64, Nullable>;
+      ColRepr::Value {
           type Kind = Int;
           type Nullable = Nullable;
           type CellTy = NullableType::Ty<NullTy>;
           const KIND_TAG: &'static str = "Int";
-          const IS_NULLABLE: bool = <NullTy as NullableType::AsTrait>::IS_NULLABLE;
+          const IS_NULLABLE: bool = <NullTy as NullableType::Canonical>::IS_NULLABLE;
           fn format_value(cell: &Self::CellTy) -> String {
-              <NullTy as NullableType::AsTrait>::format_value(cell)
+              <NullTy as NullableType::Canonical>::format_value(cell)
           }
       }
   },
   ```
-- **Inline struct literals** (`Dom::AsTrait<TArgs...> { type ...; const ...; fn ... }`)
+- **Inline struct literals** (`Dom::Value<TArgs...> { type ...; const ...; fn ... }`)
   capture ambient and `let`-bound variables across `type`, `const`, and `fn`
   items automatically.
 - **Mixing inline literals and external `Data<...>` witnesses in one `zfn`**:
   ```rust
-  match S as TVec::AsTrait<ColSpec::AsType, N: TNat::AsTrait = S::N> {
-      VNil<ColSpec::AsType> => SchemaOps::AsTrait<TVec::VNil<ColSpec::AsType>> {
+  match S as TVec::Value<ColSpec::AsType, N: TNat::Value = S::N> {
+      VNil<ColSpec::AsType> => SchemaOps::Value<TVec::VNil<ColSpec::AsType>> {
           type Cols = Columns::Empty;
           type Row = Row::Empty;
           fn new_cols() -> Columns::Empty { Columns::Empty }
           ...
       },
-      VCons<ColSpec::AsType, Head: ColSpec::AsTrait, Tail: TVec::AsTrait<ColSpec::AsType>> =>
+      VCons<ColSpec::AsType, Head: ColSpec::Value, Tail: TVec::Value<ColSpec::AsType>> =>
           SchemaOps::Data<
               TVec::VCons<ColSpec::AsType, Head, Tail>,
-              ConsSchemaOps<Head, Tail, BuildSchemaOps::Call<Tail>>,
+              ConsSchemaOps<Head, Tail, BuildSchemaOps<Tail>>,
           >,
   }
   ```
 
-### 6. First-Class Pi Signatures (`decl zfn`) & Attachments (`impl ... as ...`)
+### 6. First-Class Pi Signatures (`decl zfn`) & Attachments (`impl zfn ...`)
 
-- **Signature declaration** (single `<...>` telescope — never `(...)`):
+- **Signature declaration** (`{ TArgs... }` type-level parameters + `<IArgs...>` call arguments + `-> Ret`):
   ```rust
-  decl zfn BinOp<T: Type, X: TypeCheck<T>, Y: TypeCheck<T>>: TypeCheck<T>;
+  decl zfn BinOp { T: Type } <X: OfType<T>, Y: OfType<T>> -> OfType<T>;
   ```
-- **Ad-hoc attachment** of a `zfn` to a `decl zfn` signature:
+- **Named attachment** of a `zfn` expression to a `decl zfn` signature:
   ```rust
-  impl<X: TypeCheck<TNat::AsType>> Inc<X> as TFn<A = TNat::AsType, B = TNat::AsType>(X)
-  where
-      X: TNat::AsTrait;
+  impl zfn TFn { A = TNat::AsType, B = TNat::AsType } <X> for IncFn = Inc<X>;
   ```
 - **Passing & calling Pi terms**:
-  `TFn::Lambda<TNat::AsType, TNat::AsType, Inc::AsTerm>` and
-  `TFn::Call<A, B, F, X>`.
+  `IncFn` implements `TFn::Value<TNat::AsType, TNat::AsType>` and is called via
+  `TFn::App<A, B, F, X>` (bring external `decl zfn`s in with `use decl zfn TFn;`).
 
 ### 7. Definitional Equality & Standard Library (`du_t3::std::*`)
 
 - Assert definitional equality in tests:
   ```rust
-  fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+  fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
   ```
 - **`du_t3::std` quick reference**:
   - `TBool`: `True`, `False`, `Not`, `And`, `Or`, `Reify` / `TBool::to_bool::<B>()`
   - `TNat`: `Zero`, `Succ<N>`, `TNat::lit!(n)`, `Add`, `Sub`, `Mul`, `EqNat`, `Reify` / `TNat::to_usize::<N>()`
   - `TOrdering`: `Less`, `Equal`, `Greater`
-  - `TFin`: `<N: TNat::AsTrait> -> Type`, `FZero<K>`, `FSucc<I>`, `TFin::lit!(i below n)`, `Reify` / `TFin::to_usize::<I>()`
+  - `TFin`: `<N: TNat::Value> -> Type`, `FZero<K>`, `FSucc<I>`, `TFin::lit!(i below n)`, `Reify` / `TFin::to_usize::<I>()`
   - `TOption<T>`: `None<T>`, `Some<T, Val>`
   - `TResult<T, E>`: `Ok<T, E, Val>`, `Err<T, E, ErrVal>`
-  - `TPair<A, B>`: `zstruct` with `type Fst: TypeCheck<A>; type Snd: TypeCheck<B>;`
+  - `TPair<A, B>`: `zstruct` with `type Fst: OfType<A>; type Snd: OfType<B>;`
   - `TList<T>`: `Nil<T>`, `Cons<T, Head, Tail>`, `TList::lit![T; a, b]`, `Map`, `Append`
-  - `TVec<T>`: `<N: TNat::AsTrait> -> Type`, `VNil<T>`, `VCons<T, Head, Tail>`, `TVec::lit![T; a, b]`, `Head`, `Tail`, `Index`, `Append`, `Zip`, `Map`, `Snoc`, `Reverse`
-  - `TFn`: `decl zfn TFn<A: Type, B: Type, X: TypeCheck<A>>: TypeCheck<B>;` (`TFn::Lambda`, `TFn::Call`)
+  - `TVec<T>`: `<N: TNat::Value> -> Type`, `VNil<T>`, `VCons<T, Head, Tail>`, `TVec::lit![T; a, b]`, `Head`, `Tail`, `Index`, `Append`, `Zip`, `Map`, `Snoc`, `Reverse`
+  - `TFn`: `decl zfn TFn { A: Type, B: Type } <X: OfType<A>> -> OfType<B>;` (`TFn::Lambda`, `TFn::App`)
 
 ---
 
@@ -308,7 +315,7 @@ authoritative check, equivalent to `cargo du-t3 check` from the shell).
 ## Stable `rustc` Error-Code Quick Map
 
 - **`E0046`** — Non-exhaustive `match` (missing arm) or missing `zstruct` item.
-- **`E0277`** — Type mismatch, closed-world seal violation, missing `CanCall`
+- **`E0277`** — Type mismatch, closed-world seal violation, missing `__CanCall`
   bound, or unfilled `?name` typed hole.
 - **`E0271`** — Arm field bound or ATB index projection mismatch (`N = ...`).
 - **`E0119`** — Duplicate/overlapping match arm (determinism).

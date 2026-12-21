@@ -6,7 +6,7 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    zfn TopEmptyLetBound<N: Nat::AsTrait>: Nat::AsTrait {
+    zfn TopEmptyLetBound<N: Nat::Value>: Nat::Value {
         let X: = N;
         X
     }

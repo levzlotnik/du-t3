@@ -1,4 +1,4 @@
-//! The `Void` kernel domain (`zenum Void {}` ABI plus `Absurd`).
+//! The `Void` kernel domain (`zenum Void {}` MLTT ABI with `elim::{small, large}` plus `Absurd`).
 
 use super::*;
 
@@ -6,7 +6,7 @@ use super::*;
 pub mod formation {
     use super::*;
 
-    /// The domain seal — `AsTrait` points are exactly the constructors (none).
+    /// The domain seal — canonical values are exactly the constructors (none).
     pub(super) mod seal {
         /// The seal trait: implemented only by this domain's constructors (none).
         pub trait Sealed {}
@@ -14,6 +14,9 @@ pub mod formation {
 
     /// The pub+sealed gate: public to name, sealed to implement.
     pub trait Gate: seal::Sealed {}
+
+    /// Every sealed constructor passes the gate (none).
+    impl<T: seal::Sealed> Gate for T {}
 
     /// The void type former.
     pub struct AsType;
@@ -24,8 +27,8 @@ pub mod formation {
     }
 
     /// The void type former is already in normal form.
-    impl Eval for AsType {
-        type __DttEvalOut = Self;
+    impl HasEval for AsType {
+        type __NF = Self;
     }
 
     /// The void type is a type.
@@ -34,42 +37,150 @@ pub mod formation {
 
 pub use formation::AsType;
 
-/// The introduction position: empty — `zenum Void {}` has no constructors.
-pub mod intro {}
+/// The introduction position: uninhabited (`zenum Void {}` has no constructors).
+pub mod intro {
+    use super::*;
 
-/// The elimination position: the motive, the zero-arm matcher, and the
-/// eliminator.
+    /// The introduction judgement for `Void` (uninhabited).
+    pub trait Intro: Dtt::Intro + InferType<Type = AsType> {}
+}
+
+pub use intro::Intro;
+
+/// The elimination position: both `small` (term-returning) and `large`
+/// (universe-bumped `Type`-returning) zero-arm eliminators.
 pub mod elim {
     use super::*;
 
-    /// The motive family over void points.
-    pub trait Motive: Dtt::Motive {
-        /// The motive's value at a point.
-        type At<P: HasElim>: Type;
+    /// Term-level (small) elimination into `Type`.
+    pub mod small {
+        use super::*;
+
+        /// The motive family over void points.
+        pub trait Motive: Dtt::SmallMotive {
+            /// The motive's value at a point.
+            type At<P: self::Elim>: Type;
+        }
+
+        /// The match arms record — zero constructor arms.
+        pub trait Matcher: Dtt::SmallMatcher {
+            /// The matcher's motive.
+            type Motive: self::Motive;
+        }
+
+        /// The small eliminator: every void point eliminates (inherits
+        /// `large::Elim` so small motives can invoke large elimination).
+        pub trait Elim: super::large::Elim + Dtt::SmallEliminator + Sized {
+            /// The eliminator's recursion, checked at the motive's value on `Self`.
+            type Rec<M: self::Matcher>: OfType<<M::Motive as self::Motive>::At<Self>>;
+        }
     }
 
-    /// The match arms record — zero constructor arms.
-    pub trait Matcher: Dtt::Matcher {
-        /// The matcher's motive.
-        type Motive: Motive;
+    /// Type-level (large) elimination into `LargerType` (`SortBump` / `SortWrap`).
+    pub mod large {
+        use core::marker::PhantomData;
+
+        use super::*;
+
+        /// The large-universe seal for `SortBump`.
+        pub(super) mod seal {
+            /// The seal trait: implemented only by `SortBump`.
+            pub trait Sealed {}
+        }
+
+        /// The pub+sealed gate on `LargerType`.
+        pub trait Gate: seal::Sealed {}
+        impl<T: seal::Sealed> Gate for T {}
+
+        /// The lifted universe sort for large elimination of `Void`.
+        pub trait LargerType: Type + Gate + Dtt::LargerType {}
+
+        /// The unique canonical sort inhabitant of `LargerType`.
+        pub struct SortBump;
+
+        impl Expr for SortBump {
+            type __DttExprKind = Dtt::ExprKind::SortBump<AsType>;
+        }
+        impl HasEval for SortBump {
+            type __NF = Self;
+        }
+        impl Type for SortBump {}
+        impl seal::Sealed for SortBump {}
+        impl LargerType for SortBump {}
+
+        /// A Tarski-style code in `LType: LargerType` decoding via `__DttUnwrap: Type`.
+        pub trait LargeInfer<LType: LargerType>: InferType<Type: IsDefEq<LType>> + Dtt::LargeInfer {
+            /// The decoded `Type` produced by large elimination.
+            type __DttUnwrap: Type;
+        }
+
+        /// Canonical wrapper encoding any `OutTy: Type` into `SortBump`.
+        pub struct SortWrap<OutTy>(PhantomData<fn() -> OutTy>);
+
+        impl<OutTy> Expr for SortWrap<OutTy> {
+            type __DttExprKind = Dtt::ExprKind::SortWrap<AsType>;
+        }
+        impl<OutTy: Type> InferType for SortWrap<OutTy> {
+            type Type = SortBump;
+        }
+        impl<OutTy: Type> LargeInfer<SortBump> for SortWrap<OutTy> {
+            type __DttUnwrap = OutTy;
+        }
+
+        /// The large motive family over void points.
+        pub trait Motive: Dtt::LargeMotive {
+            /// The motive's lifted sort at a point.
+            type At<P: self::Elim>: LargerType;
+        }
+
+        /// The zero-arm large match-arms record.
+        pub trait Matcher: Dtt::LargeMatcher {
+            /// The matcher's large motive.
+            type Motive: self::Motive;
+        }
+
+        /// The large eliminator: every void point eliminates into `LargeInfer`.
+        pub trait Elim: Intro + Dtt::LargeEliminator + Sized {
+            /// The eliminator's large recursion.
+            type Rec<M: self::Matcher>: LargeInfer<<M::Motive as self::Motive>::At<Self>>;
+        }
+
+        /// Default large motive mapping every point to `SortBump`.
+        pub struct DefaultMotive;
+
+        impl Expr for DefaultMotive {
+            type __DttExprKind = Dtt::ExprKind::DefaultMotive<AsType>;
+        }
+        impl Motive for DefaultMotive {
+            type At<P: self::Elim> = SortBump;
+        }
     }
 
-    /// The eliminator: every void point eliminates.
-    pub trait HasElim: Dtt::HasElim + Sized {
-        /// The eliminator's output, checked at the motive's value on
-        /// `Self`.
-        type Elim<M: Matcher>: TypeCheck<<M::Motive as Motive>::At<Self>>;
-    }
+    pub use small::{Elim, Matcher, Motive};
 }
 
-pub use elim::{HasElim, Matcher, Motive};
+pub use elim::{Elim, Matcher, Motive};
 
-/// The point judgement: gate, checking judgement, eliminator, and evaluation
-/// together.
-pub trait AsTrait: Dtt::AsTrait + formation::Gate + TypeCheck<AsType> + HasElim + Eval {}
+/// Canonical normal-form values (sealed; uninhabited).
+pub trait Canonical:
+    Dtt::Canonical + Elim + HasEval<__NF = Self> + formation::Gate
+{
+}
 
-/// The blanket witness of the point judgement (uninhabited).
-impl<Term: formation::Gate + TypeCheck<AsType> + HasElim + Eval> AsTrait for Term {}
+/// The blanket witness of the canonical judgement (uninhabited).
+impl<__Term: Elim + HasEval<__NF = Self> + formation::Gate> Canonical for __Term {}
+
+/// Pure syntactic well-typed terms (no evaluation bound on `Self`).
+pub trait Term: Dtt::Term + Intro + InferType<Type: IsDefEq<AsType>> {}
+
+/// The blanket witness of the syntactic term judgement (uninhabited).
+impl<__Term: Intro + InferType<Type: IsDefEq<AsType>>> Term for __Term {}
+
+/// Computable terms (normalization by evaluation; uninhabited).
+pub trait Value: Dtt::Value + Term + HasEval<__NF: Canonical> {}
+
+/// The blanket witness of the computable value judgement (uninhabited).
+impl<__Term: Term + HasEval<__NF: Canonical>> Value for __Term {}
 
 /// The conversion position: empty — no constructors.
 pub mod conv {}
@@ -83,8 +194,8 @@ impl<T: Type> Expr for AbsurdMotive<T> {
 }
 
 /// `AbsurdMotive<T>` maps every void point to `T`.
-impl<T: Type> elim::Motive for AbsurdMotive<T> {
-    type At<P: elim::HasElim> = T;
+impl<T: Type> elim::small::Motive for AbsurdMotive<T> {
+    type At<P: elim::small::Elim> = T;
 }
 
 /// The ex falso matcher: pairs `AbsurdMotive<T>` into `Void::Matcher`.
@@ -96,10 +207,14 @@ impl<T: Type> Expr for AbsurdMatcher<T> {
 }
 
 /// `AbsurdMatcher<T>` satisfies `Void::Matcher` vacuously (zero arms).
-impl<T: Type> elim::Matcher for AbsurdMatcher<T> {
+impl<T: Type> elim::small::Matcher for AbsurdMatcher<T> {
     type Motive = AbsurdMotive<T>;
 }
 
-/// Ex falso quodlibet: eliminates any `V: Void::AsTrait` into a term
-/// satisfying `TypeCheck<T>` for any `T: Type`.
-pub type Absurd<T: Type, V: AsTrait> = <V as elim::HasElim>::Elim<AbsurdMatcher<T>>;
+/// Ex falso quodlibet: eliminates any normalized void value into a term
+/// satisfying `OfType<T>` for any `T: Type`.
+pub type Absurd<T: Type, V: Value> = <Eval<V> as elim::small::Elim>::Rec<AbsurdMatcher<T>>;
+
+/// Negative-polarity alias for `Void::Absurd`.
+#[doc(hidden)]
+pub type Absurd__LocalEval<T: Type, V: Value> = Absurd<T, V>;

@@ -1,5 +1,5 @@
 //! Non-vacuity control: a false `IsDefEq` fails with `E0271` after
-//! genuinely normalizing the recursive higher-order `MapNat` call.
+//! genuinely normalizing the recursive `DoubleAll` call.
 //! EXPECT_ERROR: E0271
 //! EXPECT_SUBSTRING: IsDefEq
 
@@ -15,8 +15,8 @@ type List012 = List::Cons<
     List::Cons<Nat::AsType, One, List::Cons<Nat::AsType, Two, List::Nil<Nat::AsType>>>,
 >;
 
-fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 pub fn wrong_assertion() {
-    assert_defeq::<MapNat::Call<NatOp::Lambda<Double::AsTerm>, List012>, List012>();
+    assert_defeq::<DoubleAll<List012>, List012>();
 }

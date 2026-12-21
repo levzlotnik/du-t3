@@ -6,7 +6,7 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    zfn BadWhere<N: Nat::AsTrait>: Nat::AsTrait
+    zfn BadWhere<N: Nat::Value>: Nat::Value
     where
         IsDefEq<N, Nat::Zero>,
     {

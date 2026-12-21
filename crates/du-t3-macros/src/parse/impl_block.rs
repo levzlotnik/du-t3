@@ -1,22 +1,19 @@
 //! Parser for `impl` items: distinguishes module-attached `impl Dom { ... }`
-//! blocks from ad-hoc signature attachments
-//! `impl<...> [Name =] Zfn<...> as Sig<'a..., TypeCell = Expr>(TermCell, ...) [where ...];`.
+//! blocks from Pi signature attachments
+//! `impl[<...>] zfn SigPath { TArg = Expr, ... } [: <Idx = Expr, ...>] [<IArgs...>] for [Adapter =] TargetExpr [where ...];`.
 
-use proc_macro2::{Delimiter, Ident, Span, TokenStream, TokenTree};
+use proc_macro2::{Ident, Span, TokenStream, TokenTree};
 
 use crate::diagnostics::Error;
 use crate::parse::common::{parse_generics, parse_path, parse_where};
 use crate::parse::cursor::Cur;
 use crate::parse::rust_item::take_rust_item;
 use crate::parse::zfn::parse_zfn;
-use crate::syntax::{
-    Attach, ImplBlock, ImplItem, Item, LifetimeParam, MacroDef, Param, RustItem, TermCellBinding,
-    TypeCellBinding,
-};
-use crate::tokens::{is_lifetime, split_commas};
+use crate::syntax::{Attach, ImplBlock, ImplItem, Item, LifetimeParam, MacroDef, Param, RustItem};
+use crate::tokens::{leading_path, single_ident, split_commas};
 
-/// Parse either an `impl Dom { ... }` block or an `impl ... as Sig...;`
-/// attachment once the leading `impl` keyword has been consumed.
+/// Parse either an `impl Dom { ... }` block or an `impl[<...>] zfn Sig ...;`
+/// Pi attachment once the leading `impl` keyword has been consumed.
 pub fn parse_impl_or_attach(c: &mut Cur, span: Span, attrs: TokenStream) -> Result<Item, Error> {
     let (lifetimes, params) = if c.peek_punct('<') {
         parse_generics(c)?
@@ -24,16 +21,11 @@ pub fn parse_impl_or_attach(c: &mut Cur, span: Span, attrs: TokenStream) -> Resu
         (Vec::new(), Vec::new())
     };
 
-    let is_named_attach = matches!(c.peek(), Some(TokenTree::Ident(_)))
-        && matches!(c.toks.get(c.pos + 1), Some(TokenTree::Punct(p)) if p.as_char() == '=');
-    if is_named_attach {
-        let handle = c.expect_next_ident("expected attachment handle name")?;
-        c.expect_punct('=', "after attachment handle name")?;
-        return parse_attach_tail(c, span, attrs, lifetimes, params, Some(handle))
-            .map(Item::Attach);
+    if c.eat_ident("zfn") {
+        return parse_impl_zfn_attach(c, span, attrs, lifetimes, params).map(Item::Attach);
     }
 
-    let path = parse_path(c, "expected the `impl` target domain or `zfn` path")?;
+    let path = parse_path(c, "expected the `impl` target domain (or `zfn` for a Pi attachment)")?;
     let angle_args: Vec<TokenStream> = if c.peek_punct('<') {
         let sp = c.span();
         let inner = c.take_angle().ok_or_else(|| {
@@ -47,17 +39,10 @@ pub fn parse_impl_or_attach(c: &mut Cur, span: Span, attrs: TokenStream) -> Resu
         Vec::new()
     };
 
-    if c.peek_ident("as") {
-        return parse_attach_after_zfn(
-            c, span, attrs, lifetimes, params, None, path, angle_args,
-        )
-        .map(Item::Attach);
-    }
-
     if path.len() != 1 {
         return Err(Error::new(
             span,
-            "du_t3::program!: `impl Dom { ... }` target must be a bare domain identifier (or write `as Sig...;` for an attachment)",
+            "du_t3::program!: `impl Dom { ... }` target must be a bare domain identifier (or write `impl zfn Sig { ... } for ...;` for a Pi attachment)",
         ));
     }
     let target = path.into_iter().next().expect("len 1");
@@ -81,129 +66,171 @@ pub fn parse_impl_or_attach(c: &mut Cur, span: Span, attrs: TokenStream) -> Resu
     }))
 }
 
-/// Parse `ZfnPath[<Args...>] as SigPath[<...>](...) [where ...];` after `Name =`.
-fn parse_attach_tail(
+/// Parse `SigPath { TArg = Expr, ... } [: <Idx = Expr, ...>] [<IArgs...>] for [Adapter =] TargetExpr [where ...];`
+/// after `impl[<...>] zfn`.
+fn parse_impl_zfn_attach(
     c: &mut Cur,
     span: Span,
     attrs: TokenStream,
     lifetimes: Vec<LifetimeParam>,
     params: Vec<Param>,
-    handle: Option<Ident>,
 ) -> Result<Attach, Error> {
-    let zfn_path = parse_path(c, "expected `zfn` path after `=` in attachment")?;
-    let zfn_args = if c.peek_punct('<') {
+    let sig_path = parse_path(c, "expected Pi signature path after `impl zfn`")?;
+    let brace_inner = c.expect_brace("expected `{ TArg = Expr, ... }` after Pi signature path")?;
+    let mut sig_targs = Vec::new();
+    for frag in split_commas(&brace_inner) {
+        if frag.is_empty() {
+            continue;
+        }
+        let mut fc = Cur::new(frag.clone());
+        let is_named = matches!(fc.peek(), Some(TokenTree::Ident(_)))
+            && matches!(fc.toks.get(fc.pos + 1), Some(TokenTree::Punct(p)) if p.as_char() == '=');
+        if is_named {
+            let k = fc.expect_next_ident("expected parameter name in `{ ... }`")?;
+            fc.expect_punct('=', "after parameter name in `{ ... }`")?;
+            let expr = fc.take_rest();
+            if expr.is_empty() {
+                return Err(Error::new(
+                    k.span(),
+                    "expected type expression after `=` in `impl zfn` `{ ... }`",
+                ));
+            }
+            sig_targs.push((Some(k), expr));
+        } else {
+            sig_targs.push((None, frag));
+        }
+    }
+
+    let mut sig_indices = Vec::new();
+    if c.eat_punct(':') {
         let sp = c.span();
         let inner = c
             .take_angle()
-            .ok_or_else(|| Error::new(sp, "unbalanced `<...>` in attachment `zfn` arguments"))?;
-        split_commas(&inner)
-            .into_iter()
-            .filter(|a| !a.is_empty())
-            .collect()
-    } else {
-        Vec::new()
-    };
-    parse_attach_after_zfn(
-        c, span, attrs, lifetimes, params, handle, zfn_path, zfn_args,
-    )
-}
-
-/// Parse `as SigPath[<'a..., TypeCell = Expr, ...>](TermCell [= Param], ...) [where ...];`.
-#[allow(clippy::too_many_arguments)]
-fn parse_attach_after_zfn(
-    c: &mut Cur,
-    span: Span,
-    attrs: TokenStream,
-    lifetimes: Vec<LifetimeParam>,
-    params: Vec<Param>,
-    handle: Option<Ident>,
-    zfn_path: Vec<Ident>,
-    zfn_args: Vec<TokenStream>,
-) -> Result<Attach, Error> {
-    c.expect_ident("as", "in signature attachment")?;
-    let sig_path = parse_path(c, "expected signature path after `as`")?;
-
-    let mut sig_lifetimes = Vec::new();
-    let mut type_bindings = Vec::new();
-    if c.peek_punct('<') {
-        let sp = c.span();
-        let inner = c.take_angle().ok_or_else(|| {
-            Error::new(sp, "unbalanced `<...>` in attachment signature arguments")
-        })?;
-        for part in split_commas(&inner) {
-            if part.is_empty() {
+            .ok_or_else(|| Error::new(sp, "expected `<Idx = Expr, ...>` after `:` in `impl zfn`"))?;
+        for frag in split_commas(&inner) {
+            if frag.is_empty() {
                 continue;
             }
-            if is_lifetime(&part) {
-                sig_lifetimes.push(part);
-                continue;
-            }
-            let mut pc = Cur::new(part);
-            let cell = pc.expect_next_ident(
-                "expected `TypeCell = Expr` binding in attachment signature `<...>`",
-            )?;
-            pc.expect_punct('=', "after type cell name in attachment signature `<...>`")?;
-            let expr = pc.take_until_punct(';');
+            let mut fc = Cur::new(frag);
+            let k = fc.expect_next_ident("expected index name in `: <Idx = Expr>`")?;
+            fc.expect_punct('=', "after index name in `: <Idx = Expr>`")?;
+            let expr = fc.take_rest();
             if expr.is_empty() {
                 return Err(Error::new(
-                    cell.span(),
-                    "du_t3::program!: expected type expression after `=` in attachment signature",
+                    k.span(),
+                    "expected index expression after `=` in `: <Idx = Expr>`",
                 ));
             }
-            type_bindings.push(TypeCellBinding { cell, expr });
+            sig_indices.push((k, expr));
         }
     }
 
-    let paren_ts = match c.peek() {
-        Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
-            let s = g.stream();
-            c.pos += 1;
-            s
+    let mut explicit_iargs: Option<Vec<Ident>> = None;
+    if c.peek_punct('<') {
+        let sp = c.span();
+        let inner = c
+            .take_angle()
+            .ok_or_else(|| Error::new(sp, "unbalanced `<IArgs...>` in `impl zfn`"))?;
+        let mut names = Vec::new();
+        for frag in split_commas(&inner) {
+            if frag.is_empty() {
+                continue;
+            }
+            let mut fc = Cur::new(frag);
+            let id = fc.expect_next_ident("expected argument identifier in `impl zfn` `<...>`")?;
+            if !fc.eof() {
+                return Err(Error::new(
+                    fc.span(),
+                    "expected bare argument name (no bounds) in `impl zfn` `<...>`",
+                ));
+            }
+            names.push(id);
         }
-        _ => {
-            return Err(Error::new(
-                c.span(),
-                "du_t3::program!: expected `(TermCell, ...)` term argument list in attachment",
-            ));
-        }
+        explicit_iargs = Some(names);
+    }
+
+    c.expect_ident("for", "before target `zfn` in `impl zfn`")?;
+
+    let is_named_adapter = matches!(c.peek(), Some(TokenTree::Ident(_)))
+        && matches!(c.toks.get(c.pos + 1), Some(TokenTree::Punct(p)) if p.as_char() == '=');
+    let adapter = if is_named_adapter {
+        let a = c.expect_next_ident("expected adapter name before `=` in `impl zfn`")?;
+        c.expect_punct('=', "after adapter name in `impl zfn`")?;
+        Some(a)
+    } else {
+        None
     };
 
-    let mut term_bindings = Vec::new();
-    for part in split_commas(&paren_ts) {
-        if part.is_empty() {
-            continue;
-        }
-        let mut pc = Cur::new(part);
-        let cell = pc.expect_next_ident("expected term cell name in attachment `(...)`")?;
-        let param = if pc.eat_punct('=') {
-            pc.expect_next_ident("expected parameter identifier after `=` in attachment `(...)`")?
-        } else {
-            cell.clone()
-        };
-        if !pc.eof() {
+    let target_expr = c.take_until_ident_or_punct("where", ';');
+    if target_expr.is_empty() {
+        return Err(Error::new(
+            c.span(),
+            "expected target expression after `for` in `impl zfn`",
+        ));
+    }
+    let where_preds = parse_where(c, |cur| cur.take_until_punct(';'));
+    c.expect_punct(';', "at end of `impl zfn` attachment")?;
+
+    let toks: Vec<TokenTree> = target_expr.clone().into_iter().collect();
+    let (target_path, consumed) = leading_path(&toks).ok_or_else(|| {
+        Error::new(
+            span,
+            "du_t3::program!: `impl zfn ... for ...` target must begin with a `zfn` path",
+        )
+    })?;
+
+    let iarg_names = if let Some(names) = explicit_iargs {
+        if names.is_empty() {
             return Err(Error::new(
-                pc.span(),
-                "du_t3::program!: unexpected trailing tokens in attachment term cell",
+                span,
+                "du_t3::program!: `impl zfn` requires at least one applied argument in `<...>`",
             ));
         }
-        term_bindings.push(TermCellBinding { cell, param });
-    }
-
-    let where_preds = parse_where(c, |cur| cur.take_until_punct(';'));
-    c.expect_punct(';', "at end of signature attachment")?;
+        names
+    } else {
+        if adapter.is_some() {
+            return Err(Error::new(
+                span,
+                "du_t3::program!: named adapter `for Name = Expr` requires explicit `<Arg, ...>` before `for`",
+            ));
+        }
+        let mut tail_cur = Cur::new(toks[consumed..].iter().cloned().collect());
+        let args_inner = tail_cur.take_angle().ok_or_else(|| {
+            Error::new(
+                span,
+                "du_t3::program!: expected `<Args...>` on target `zfn` (or specify `<Args...>` before `for`)",
+            )
+        })?;
+        let param_names: Vec<String> = params.iter().map(|p| p.name.to_string()).collect();
+        let mut inferred = Vec::new();
+        for frag in split_commas(&args_inner) {
+            if let Some(id) = single_ident(&frag) {
+                if !param_names.contains(&id.to_string()) {
+                    inferred.push(id);
+                }
+            }
+        }
+        if inferred.is_empty() {
+            return Err(Error::new(
+                span,
+                "du_t3::program!: could not infer applied arguments from target; specify `<Arg, ...>` before `for`",
+            ));
+        }
+        inferred
+    };
 
     Ok(Attach {
         attrs,
         span,
         lifetimes,
         params,
-        handle,
-        zfn_path,
-        zfn_args,
         sig_path,
-        sig_lifetimes,
-        type_bindings,
-        term_bindings,
+        sig_targs,
+        sig_indices,
+        iarg_names,
+        adapter,
+        target_path,
+        target_expr,
         where_preds,
     })
 }

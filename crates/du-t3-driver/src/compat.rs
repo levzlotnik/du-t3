@@ -547,7 +547,25 @@ pub fn all_traits_in_crate_graph(tcx: TyCtxt<'_>) -> Vec<DefId> {
 }
 
 /// Return the direct supertrait `DefId`s explicitly declared on `trait_did`.
+///
+/// For local traits, reads resolved `GenericBound::Trait` paths directly from
+/// HIR so mutually recursive `__CanCall` supertrait cycles (`Ping <-> Pong`)
+/// never trigger rustc's fatal `E0391` query cycle before SCT runs.
 pub fn explicit_supertrait_def_ids(tcx: TyCtxt<'_>, trait_did: DefId) -> Vec<DefId> {
+    if let Some(local_id) = trait_did.as_local() {
+        let item = tcx.hir_expect_item(local_id);
+        if let ItemKind::Trait { bounds, .. } = item.kind {
+            let mut out = Vec::new();
+            for bound in bounds {
+                if let rustc_hir::GenericBound::Trait(poly) = bound {
+                    if let Some(did) = poly.trait_ref.path.res.opt_def_id() {
+                        out.push(did);
+                    }
+                }
+            }
+            return out;
+        }
+    }
     tcx.explicit_super_clauses_of(trait_did)
         .iter_identity_copied()
         .filter_map(|item| {

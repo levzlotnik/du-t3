@@ -238,11 +238,11 @@ du_t3::program! {
     /// Peano natural numbers.
     zenum Nat {
         Zero,
-        Succ<N: Nat::AsTrait>,
+        Succ<N: Nat::Value>,
     }
 }
 
-fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 pub fn check() {
     assert_defeq::<Nat::Zero, Nat::Zero>();
@@ -256,11 +256,11 @@ du_t3::program! {
     /// Peano natural numbers.
     zenum Nat {
         Zero,
-        Succ<N: Nat::AsTrait>,
+        Succ<N: Nat::Value>,
     }
 
     /// A deliberately non-exhaustive match: the `Succ` arm is missing.
-    zfn OnlyZero<N: Nat::AsTrait>: Nat::AsTrait {
+    zfn OnlyZero<N: Nat::Value>: Nat::Value {
         use Nat::intro::*;
         match N {
             Zero => Zero,
@@ -322,16 +322,18 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
+    use zfn TNat::Add as _;
+
     zenum Shape {
         Circle,
         Square,
     }
 
-    zfn Double<N: TNat::AsTrait>: TNat::AsTrait {
-        TNat::Add::Call<N, N>
+    zfn Double<N: TNat::Value>: TNat::Value {
+        TNat::Add<N, N>
     }
 
-    zfn Todo<N: TNat::AsTrait>: TNat::AsTrait {
+    zfn Todo<N: TNat::Value>: TNat::Value {
         TNat::Succ<?inner>
     }
 }
@@ -376,7 +378,7 @@ du_t3::program! {
     assert_eq!(hole["owner"], "Todo");
     assert_eq!(
         hole["goal"]["direct"][0],
-        "du_t3::std::TNat::AsTrait"
+        "du_t3::std::TNat::Value"
     );
 
     let check_out = pkg.cargo_du_t3(&["du-t3", "check", "--json"]);
@@ -395,7 +397,7 @@ du_t3::program! {
     let eval_out = pkg.cargo_du_t3(&[
         "du-t3",
         "eval",
-        "Double::Call<TNat::lit!(3)>",
+        "Double<TNat::lit!(3)>",
         "--json",
     ]);
     assert!(
@@ -412,7 +414,7 @@ du_t3::program! {
     let eq_ok = pkg.cargo_du_t3(&[
         "du-t3",
         "check-eq",
-        "Double::Call<TNat::lit!(2)>",
+        "Double<TNat::lit!(2)>",
         "TNat::lit!(4)",
         "--json",
     ]);
@@ -423,7 +425,7 @@ du_t3::program! {
     let eq_no = pkg.cargo_du_t3(&[
         "du-t3",
         "check-eq",
-        "Double::Call<TNat::lit!(2)>",
+        "Double<TNat::lit!(2)>",
         "TNat::lit!(5)",
         "--json",
     ]);
@@ -440,7 +442,7 @@ du_t3::program! {
     let arms_json: Value = serde_json::from_slice(&arms_out.stdout).expect("parse arms json");
     assert_eq!(arms_json["arms"].as_array().expect("arms").len(), 2);
 
-    let loc = format!("{}:16:10", pkg.root().join("src/lib.rs").display());
+    let loc = format!("{}:18:10", pkg.root().join("src/lib.rs").display());
     let goal_out = pkg.cargo_du_t3(&["du-t3", "inspect-goal", &loc, "--json"]);
     assert!(
         goal_out.status.success(),
@@ -572,6 +574,8 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
+    use zfn TNat::Add as _;
+
     /// Execution mode.
     zenum Mode {
         Fast,
@@ -580,16 +584,16 @@ du_t3::program! {
 
     /// Record with a mode tag.
     zstruct Config {
-        type Tag: Mode::AsTrait;
+        type Tag: Mode::Value;
     }
 
     /// Double a type-level natural number.
-    zfn Double<N: TNat::AsTrait>: TNat::AsTrait {
-        TNat::Add::Call<N, N>
+    zfn Double<N: TNat::Value>: TNat::Value {
+        TNat::Add<N, N>
     }
 
     /// Unfinished function with a named typed hole.
-    zfn Todo<N: TNat::AsTrait>: TNat::AsTrait {
+    zfn Todo<N: TNat::Value>: TNat::Value {
         TNat::Succ<?inner>
     }
 }
@@ -600,7 +604,7 @@ du_t3::program! {
     let block_let = pkg.cargo_du_t3(&[
         "du-t3",
         "eval",
-        "{ let A: TNat::AsTrait = TNat::lit!(2); let B: TNat::AsTrait = TNat::lit!(3); TNat::Add::Call<A, B> }",
+        "{ let A: TNat::Value = TNat::lit!(2); let B: TNat::Value = TNat::lit!(3); TNat::Add<A, B> }",
         "--json",
     ]);
     assert!(
@@ -621,7 +625,7 @@ du_t3::program! {
     let unbraced_let = pkg.cargo_du_t3(&[
         "du-t3",
         "eval",
-        "let A: TNat::AsTrait = TNat::lit!(2); TNat::Add::Call<A, A>",
+        "let A: TNat::Value = TNat::lit!(2); TNat::Add<A, A>",
         "--json",
     ]);
     assert!(
@@ -640,7 +644,7 @@ du_t3::program! {
     let block_match = pkg.cargo_du_t3(&[
         "du-t3",
         "eval",
-        "{ let A: TNat::AsTrait = TNat::lit!(2); match A as TNat::AsTrait { TNat::Zero => TNat::Zero, TNat::Succ<P: TNat::AsTrait> => Double::Call<P> } }",
+        "{ let A: TNat::Value = TNat::lit!(2); match A as TNat::Value { TNat::Zero => TNat::Zero, TNat::Succ<P: TNat::Value> => Double<P> } }",
         "--json",
     ]);
     assert!(
@@ -658,7 +662,7 @@ du_t3::program! {
     let block_struct = pkg.cargo_du_t3(&[
         "du-t3",
         "eval",
-        "{ let C: Config::AsTrait = Config::AsTrait { type Tag = Mode::Safe; }; Config::Tag<C> }",
+        "{ let C: Config::Value = Config::Value { type Tag = Mode::Safe; }; Config::Tag<C> }",
         "--json",
     ]);
     assert!(
@@ -686,8 +690,8 @@ du_t3::program! {
     assert_eq!(def_json["kind"], "zfn");
     let def_src = def_json["source"].as_str().expect("source snippet");
     assert!(def_src.contains("/// Double a type-level natural number."));
-    assert!(def_src.contains("zfn Double<N: TNat::AsTrait>: TNat::AsTrait"));
-    assert!(def_src.contains("TNat::Add::Call<N, N>"));
+    assert!(def_src.contains("zfn Double<N: TNat::Value>: TNat::Value"));
+    assert!(def_src.contains("TNat::Add<N, N>"));
 
     let bad_fill = pkg.cargo_du_t3(&[
         "du-t3",
@@ -732,7 +736,7 @@ du_t3::program! {
     assert_eq!(refine_json["applied"], Value::Bool(false));
     assert_eq!(
         refine_json["remaining_holes"]["Todo::rest"]["goal"]["direct"][0],
-        "du_t3::std::TNat::AsTrait"
+        "du_t3::std::TNat::Value"
     );
 
     let good_fill = pkg.cargo_du_t3(&[

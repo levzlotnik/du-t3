@@ -1,22 +1,17 @@
-//! An ATB index binding written without `: Bound` on an index that `Vec`
-//! declares *with* a bound (`N = V::N` against `<N: Nat::AsTrait>`) leaves the
-//! exhaustiveness witness's motive parameter unbounded. rustc then reports the
-//! declared bound at the witness's `type N = N`: nothing is inferred from the
-//! written value, and `Vec::Motive`'s own `type N: Nat::AsTrait` does the
-//! checking. Write `N: Nat::AsTrait = V::N` (or bind an index declared
-//! unbounded) instead.
-//! EXPECT_ERROR: E0277
-//! EXPECT_SUBSTRING: Nat::AsTrait
+//! An ATB index binding written without `: Bound` on an external indexed
+//! domain (`N = V::N`) is rejected at macro-expansion time with a spanned
+//! `compile_error!`.
+//! EXPECT_SUBSTRING: missing index bound metadata
 
 du_t3::setup!();
 use du_t3_corpus::Nat;
 
 du_t3::program! {
-    zfn MissingIndexBound<T: Type, V: du_t3_corpus::Vec::AsTrait<T>>: Nat::AsTrait {
+    zfn MissingIndexBound<T: Type, V: du_t3_corpus::Vec::Value<T>>: Nat::Value {
         use du_t3_corpus::Vec::intro::*;
-        match V as du_t3_corpus::Vec::AsTrait<T, N = V::N> {
+        match V as du_t3_corpus::Vec::Value<T, N = V::N> {
             VNil<T> => Nat::Zero,
-            VCons<T, Head: TypeCheck<T>, Tail: du_t3_corpus::Vec::AsTrait<T>> => Nat::Zero,
+            VCons<T, Head: OfType<T>, Tail: du_t3_corpus::Vec::Value<T>> => Nat::Zero,
         }
     }
 }

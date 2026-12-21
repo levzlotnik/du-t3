@@ -1,23 +1,12 @@
-//! Passing integration tests for the core domains of `du_t3::std`, compiled as
-//! a downstream crate that depends on the `du-t3` facade alone and carries no
-//! crate-level `#![allow(...)]`.
-//!
-//! Every operation of `TBool` (`Not`, `And`, `Or`, `If`, `IfType`),
-//! `TOrdering` (`IsLess`, `IsEqual`, `IsGreater`, `Reverse`), `TNat` (`lit!`,
-//! `Add`, `Mul`, `Sub`, `Pred`, `Cmp`, `EqNat`, `Lt`, `Le`, `Min`, `Max`),
-//! `TFin` (`lit!`), `TOption` (`IsSome`, `Map`, `UnwrapOr`), `TResult` (`IsOk`,
-//! `Map`, `MapErr`), and `TPair` (`Swap`) is checked with `IsDefEq` through
-//! `du_t3::std::...`. The `Map` operations take their function at the shared
-//! `TFn` signature, authored via ad-hoc `impl ... as TFn` attachments inside
-//! `du_t3::program!`. Pairs are compared through their projections: two
-//! `zstruct` terms built from different witnesses are distinct types even when
-//! their fields agree.
+//! Passing integration tests for the core non-Pi domains of `du_t3::std`,
+//! compiled as a downstream crate that depends on the `du-t3` facade alone and
+//! carries no crate-level `#![allow(...)]`.
 
 #![cfg(feature = "std")]
 
 du_t3::setup!();
 
-use du_t3::std::{TBool, TFin, TFn, TNat, TOption, TOrdering, TPair, TResult};
+use du_t3::std::{TBool, TFin, TNat, TOption, TOrdering, TPair, TResult};
 
 type Zero = TNat::Zero;
 type One = TNat::Succ<Zero>;
@@ -40,54 +29,8 @@ type FstOf<P> = TPair::Fst<TNat::AsType, TNat::AsType, P>;
 /// Project the second component of a `TPair<TNat, TNat>` term `P`.
 type SndOf<P> = TPair::Snd<TNat::AsType, TNat::AsType, P>;
 
-du_t3::program! {
-    /// A `TFn<TNat, TNat>` term doubling its argument.
-    zfn Double<X: TNat::AsTrait>: TNat::AsTrait {
-        TNat::Add::Call<X, X>
-    }
-    impl<X: TypeCheck<TNat::AsType>> Double<X> as TFn<A = TNat::AsType, B = TNat::AsType>(X)
-    where
-        X: TNat::AsTrait;
-
-    /// A `TFn<TNat, TNat>` term taking the successor of its argument.
-    zfn Succ<X: TNat::AsTrait>: TNat::AsTrait {
-        TNat::Succ<X>
-    }
-    impl<X: TypeCheck<TNat::AsType>> Succ<X> as TFn<A = TNat::AsType, B = TNat::AsType>(X)
-    where
-        X: TNat::AsTrait;
-
-    /// A `TFn<TNat, TBool>` term telling whether its argument is `Zero`.
-    zfn IsZero<X: TNat::AsTrait>: TBool::AsTrait {
-        TNat::EqNat::Call<X, TNat::Zero>
-    }
-    impl<X: TypeCheck<TNat::AsType>> IsZero<X> as TFn<A = TNat::AsType, B = TBool::AsType>(X)
-    where
-        X: TNat::AsTrait;
-
-    /// A `TFn<TBool, TBool>` term negating its argument.
-    zfn Negate<X: TBool::AsTrait>: TBool::AsTrait {
-        TBool::Not::Call<X>
-    }
-    impl<X: TypeCheck<TBool::AsType>> Negate<X> as TFn<A = TBool::AsType, B = TBool::AsType>(X)
-    where
-        X: TBool::AsTrait;
-
-    /// A `TFn<TBool, TNat>` term mapping any Boolean to `Zero`.
-    zfn ToZero<X: TypeCheck<TBool::AsType>>: TypeCheck<TNat::AsType> {
-        TNat::Zero
-    }
-    impl<X: TypeCheck<TBool::AsType>> ToZero<X> as TFn<A = TBool::AsType, B = TNat::AsType>(X);
-}
-
-type DoubleFn = TFn::Lambda<TNat::AsType, TNat::AsType, Double::AsTerm>;
-type SuccFn = TFn::Lambda<TNat::AsType, TNat::AsType, Succ::AsTerm>;
-type IsZeroFn = TFn::Lambda<TNat::AsType, TBool::AsType, IsZero::AsTerm>;
-type NegateFn = TFn::Lambda<TBool::AsType, TBool::AsType, Negate::AsTerm>;
-type ToZeroFn = TFn::Lambda<TBool::AsType, TNat::AsType, ToZero::AsTerm>;
-
 /// Definitional equality assertion.
-fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 #[test]
 fn nat_literals() {
@@ -103,169 +46,169 @@ fn nat_literals() {
 
 #[test]
 fn nat_arithmetic() {
-    type Sum = TNat::Add::Call<Two, Three>;
-    type Product = TNat::Mul::Call<Two, Three>;
-    type Difference = TNat::Sub::Call<Five, Two>;
-    type Saturated = TNat::Sub::Call<Two, Five>;
-    type Predecessor = TNat::Pred::Call<Three>;
-    type Minimum = TNat::Min::Call<Two, Five>;
-    type Maximum = TNat::Max::Call<Two, Five>;
+    type Sum = TNat::Add<Two, Three>;
+    type Product = TNat::Mul<Two, Three>;
+    type Difference = TNat::Sub<Five, Two>;
+    type Saturated = TNat::Sub<Two, Five>;
+    type Predecessor = TNat::Pred<Three>;
+    type Minimum = TNat::Min<Two, Five>;
+    type Maximum = TNat::Max<Two, Five>;
     assert_defeq::<Sum, Five>();
-    assert_defeq::<TNat::Add::Call<Zero, Four>, Four>();
-    assert_defeq::<TNat::Add::Call<Four, Zero>, Four>();
+    assert_defeq::<TNat::Add<Zero, Four>, Four>();
+    assert_defeq::<TNat::Add<Four, Zero>, Four>();
     assert_defeq::<Product, Six>();
-    assert_defeq::<TNat::Mul::Call<Zero, Five>, Zero>();
-    assert_defeq::<TNat::Mul::Call<Three, One>, Three>();
+    assert_defeq::<TNat::Mul<Zero, Five>, Zero>();
+    assert_defeq::<TNat::Mul<Three, One>, Three>();
     assert_defeq::<Difference, Three>();
     assert_defeq::<Saturated, Zero>();
-    assert_defeq::<TNat::Sub::Call<Three, Three>, Zero>();
-    assert_defeq::<TNat::Sub::Call<Three, Zero>, Three>();
-    assert_defeq::<TNat::Sub::Call<Zero, One>, Zero>();
-    assert_defeq::<TNat::Pred::Call<Zero>, Zero>();
+    assert_defeq::<TNat::Sub<Three, Three>, Zero>();
+    assert_defeq::<TNat::Sub<Three, Zero>, Three>();
+    assert_defeq::<TNat::Sub<Zero, One>, Zero>();
+    assert_defeq::<TNat::Pred<Zero>, Zero>();
     assert_defeq::<Predecessor, Two>();
     assert_defeq::<Minimum, Two>();
-    assert_defeq::<TNat::Min::Call<Five, Two>, Two>();
-    assert_defeq::<TNat::Min::Call<Three, Three>, Three>();
-    assert_defeq::<TNat::Min::Call<Zero, Two>, Zero>();
+    assert_defeq::<TNat::Min<Five, Two>, Two>();
+    assert_defeq::<TNat::Min<Three, Three>, Three>();
+    assert_defeq::<TNat::Min<Zero, Two>, Zero>();
     assert_defeq::<Maximum, Five>();
-    assert_defeq::<TNat::Max::Call<Five, Two>, Five>();
-    assert_defeq::<TNat::Max::Call<Zero, Zero>, Zero>();
+    assert_defeq::<TNat::Max<Five, Two>, Five>();
+    assert_defeq::<TNat::Max<Zero, Zero>, Zero>();
 
     /// `Zero` is a left identity of addition, for every natural number.
-    fn add_zero_left<A: TNat::AsTrait>() {
-        assert_defeq::<TNat::Add::Call<Zero, A>, A>();
+    fn add_zero_left<A: TNat::Value>() {
+        assert_defeq::<TNat::Add<Zero, A>, A>();
     }
     add_zero_left::<Three>();
 }
 
 #[test]
 fn nat_comparisons() {
-    type CmpEE = TNat::Cmp::Call<Two, Two>;
-    type CmpLT = TNat::Cmp::Call<One, Three>;
-    type CmpGT = TNat::Cmp::Call<Three, Two>;
-    assert_defeq::<TNat::Cmp::Call<Zero, Zero>, TOrdering::Equal>();
+    type CmpEE = TNat::Cmp<Two, Two>;
+    type CmpLT = TNat::Cmp<One, Three>;
+    type CmpGT = TNat::Cmp<Three, Two>;
+    assert_defeq::<TNat::Cmp<Zero, Zero>, TOrdering::Equal>();
     assert_defeq::<CmpEE, TOrdering::Equal>();
-    assert_defeq::<TNat::Cmp::Call<Zero, One>, TOrdering::Less>();
+    assert_defeq::<TNat::Cmp<Zero, One>, TOrdering::Less>();
     assert_defeq::<CmpLT, TOrdering::Less>();
-    assert_defeq::<TNat::Cmp::Call<One, Zero>, TOrdering::Greater>();
+    assert_defeq::<TNat::Cmp<One, Zero>, TOrdering::Greater>();
     assert_defeq::<CmpGT, TOrdering::Greater>();
 
-    type EqTT = TNat::EqNat::Call<Two, Two>;
-    type EqTF = TNat::EqNat::Call<Two, Three>;
+    type EqTT = TNat::EqNat<Two, Two>;
+    type EqTF = TNat::EqNat<Two, Three>;
     assert_defeq::<EqTT, TBool::True>();
-    assert_defeq::<TNat::EqNat::Call<Zero, Zero>, TBool::True>();
+    assert_defeq::<TNat::EqNat<Zero, Zero>, TBool::True>();
     assert_defeq::<EqTF, TBool::False>();
-    assert_defeq::<TNat::EqNat::Call<Zero, One>, TBool::False>();
+    assert_defeq::<TNat::EqNat<Zero, One>, TBool::False>();
 
-    type Lt12 = TNat::Lt::Call<One, Two>;
-    type Lt22 = TNat::Lt::Call<Two, Two>;
+    type Lt12 = TNat::Lt<One, Two>;
+    type Lt22 = TNat::Lt<Two, Two>;
     assert_defeq::<Lt12, TBool::True>();
-    assert_defeq::<TNat::Lt::Call<Zero, Five>, TBool::True>();
+    assert_defeq::<TNat::Lt<Zero, Five>, TBool::True>();
     assert_defeq::<Lt22, TBool::False>();
-    assert_defeq::<TNat::Lt::Call<Three, Two>, TBool::False>();
+    assert_defeq::<TNat::Lt<Three, Two>, TBool::False>();
 
-    type Le12 = TNat::Le::Call<One, Two>;
-    type Le32 = TNat::Le::Call<Three, Two>;
+    type Le12 = TNat::Le<One, Two>;
+    type Le32 = TNat::Le<Three, Two>;
     assert_defeq::<Le12, TBool::True>();
-    assert_defeq::<TNat::Le::Call<Two, Two>, TBool::True>();
-    assert_defeq::<TNat::Le::Call<Zero, Zero>, TBool::True>();
+    assert_defeq::<TNat::Le<Two, Two>, TBool::True>();
+    assert_defeq::<TNat::Le<Zero, Zero>, TBool::True>();
     assert_defeq::<Le32, TBool::False>();
 }
 
 #[test]
 fn bool_operations() {
-    type NotT = TBool::Not::Call<TBool::True>;
-    type NotF = TBool::Not::Call<TBool::False>;
+    type NotT = TBool::Not<TBool::True>;
+    type NotF = TBool::Not<TBool::False>;
     assert_defeq::<NotT, TBool::False>();
     assert_defeq::<NotF, TBool::True>();
 
-    type AndTT = TBool::And::Call<TBool::True, TBool::True>;
-    type AndTF = TBool::And::Call<TBool::True, TBool::False>;
-    type AndFT = TBool::And::Call<TBool::False, TBool::True>;
-    type AndFF = TBool::And::Call<TBool::False, TBool::False>;
+    type AndTT = TBool::And<TBool::True, TBool::True>;
+    type AndTF = TBool::And<TBool::True, TBool::False>;
+    type AndFT = TBool::And<TBool::False, TBool::True>;
+    type AndFF = TBool::And<TBool::False, TBool::False>;
     assert_defeq::<AndTT, TBool::True>();
     assert_defeq::<AndTF, TBool::False>();
     assert_defeq::<AndFT, TBool::False>();
     assert_defeq::<AndFF, TBool::False>();
 
-    type OrTF = TBool::Or::Call<TBool::True, TBool::False>;
-    type OrFT = TBool::Or::Call<TBool::False, TBool::True>;
-    type OrFF = TBool::Or::Call<TBool::False, TBool::False>;
+    type OrTF = TBool::Or<TBool::True, TBool::False>;
+    type OrFT = TBool::Or<TBool::False, TBool::True>;
+    type OrFF = TBool::Or<TBool::False, TBool::False>;
     assert_defeq::<OrTF, TBool::True>();
     assert_defeq::<OrFT, TBool::True>();
     assert_defeq::<OrFF, TBool::False>();
-    assert_defeq::<TBool::Or::Call<TBool::True, TBool::True>, TBool::True>();
+    assert_defeq::<TBool::Or<TBool::True, TBool::True>, TBool::True>();
 
-    type IfT = TBool::If::Call<TNat::AsType, TBool::True, One, Two>;
-    type IfF = TBool::If::Call<TNat::AsType, TBool::False, One, Two>;
-    type IfBool = TBool::If::Call<TBool::AsType, TBool::True, TBool::False, TBool::True>;
+    type IfT = TBool::If<TNat::AsType, TBool::True, One, Two>;
+    type IfF = TBool::If<TNat::AsType, TBool::False, One, Two>;
+    type IfBool = TBool::If<TBool::AsType, TBool::True, TBool::False, TBool::True>;
     assert_defeq::<IfT, One>();
     assert_defeq::<IfF, Two>();
     assert_defeq::<IfBool, TBool::False>();
 
     /// The conditional on `True` produces a term of its branch type for any
     /// branches.
-    fn if_true_is_well_typed<T: Type, X: TypeCheck<T>, Y: TypeCheck<T>>()
+    fn if_true_is_well_typed<T: Type, X: OfType<T>, Y: OfType<T>>()
     where
-        TBool::If::Call<T, TBool::True, X, Y>: TypeCheck<T>,
+        TBool::If<T, TBool::True, X, Y>: OfType<T>,
     {
     }
     if_true_is_well_typed::<TNat::AsType, One, Two>();
 
-    type IfTypeT = TBool::IfType::Call<TBool::True, TNat::AsType, TBool::AsType>;
-    type IfTypeF = TBool::IfType::Call<TBool::False, TNat::AsType, TBool::AsType>;
+    type IfTypeT = TBool::IfType<TBool::True, TNat::AsType, TBool::AsType>;
+    type IfTypeF = TBool::IfType<TBool::False, TNat::AsType, TBool::AsType>;
     assert_defeq::<IfTypeT, TNat::AsType>();
     assert_defeq::<IfTypeF, TBool::AsType>();
 }
 
 #[test]
 fn ordering_operations() {
-    type IsLessL = TOrdering::IsLess::Call<TOrdering::Less>;
-    type IsLessE = TOrdering::IsLess::Call<TOrdering::Equal>;
-    type IsLessG = TOrdering::IsLess::Call<TOrdering::Greater>;
+    type IsLessL = TOrdering::IsLess<TOrdering::Less>;
+    type IsLessE = TOrdering::IsLess<TOrdering::Equal>;
+    type IsLessG = TOrdering::IsLess<TOrdering::Greater>;
     assert_defeq::<IsLessL, TBool::True>();
     assert_defeq::<IsLessE, TBool::False>();
     assert_defeq::<IsLessG, TBool::False>();
 
-    type IsEqualL = TOrdering::IsEqual::Call<TOrdering::Less>;
-    type IsEqualE = TOrdering::IsEqual::Call<TOrdering::Equal>;
-    type IsEqualG = TOrdering::IsEqual::Call<TOrdering::Greater>;
+    type IsEqualL = TOrdering::IsEqual<TOrdering::Less>;
+    type IsEqualE = TOrdering::IsEqual<TOrdering::Equal>;
+    type IsEqualG = TOrdering::IsEqual<TOrdering::Greater>;
     assert_defeq::<IsEqualL, TBool::False>();
     assert_defeq::<IsEqualE, TBool::True>();
     assert_defeq::<IsEqualG, TBool::False>();
 
-    type IsGreaterL = TOrdering::IsGreater::Call<TOrdering::Less>;
-    type IsGreaterE = TOrdering::IsGreater::Call<TOrdering::Equal>;
-    type IsGreaterG = TOrdering::IsGreater::Call<TOrdering::Greater>;
+    type IsGreaterL = TOrdering::IsGreater<TOrdering::Less>;
+    type IsGreaterE = TOrdering::IsGreater<TOrdering::Equal>;
+    type IsGreaterG = TOrdering::IsGreater<TOrdering::Greater>;
     assert_defeq::<IsGreaterL, TBool::False>();
     assert_defeq::<IsGreaterE, TBool::False>();
     assert_defeq::<IsGreaterG, TBool::True>();
 
-    type ReverseL = TOrdering::Reverse::Call<TOrdering::Less>;
-    type ReverseE = TOrdering::Reverse::Call<TOrdering::Equal>;
-    type ReverseG = TOrdering::Reverse::Call<TOrdering::Greater>;
+    type ReverseL = TOrdering::Reverse<TOrdering::Less>;
+    type ReverseE = TOrdering::Reverse<TOrdering::Equal>;
+    type ReverseG = TOrdering::Reverse<TOrdering::Greater>;
     assert_defeq::<ReverseL, TOrdering::Greater>();
     assert_defeq::<ReverseE, TOrdering::Equal>();
     assert_defeq::<ReverseG, TOrdering::Less>();
 
     /// Reversing a comparison is comparing the other way round.
-    type ReversedLT = TOrdering::Reverse::Call<TNat::Cmp::Call<One, Three>>;
-    type ReversedGT = TOrdering::Reverse::Call<TNat::Cmp::Call<Three, One>>;
-    type ReversedEQ = TOrdering::Reverse::Call<TNat::Cmp::Call<Two, Two>>;
-    assert_defeq::<ReversedLT, TNat::Cmp::Call<Three, One>>();
-    assert_defeq::<ReversedGT, TNat::Cmp::Call<One, Three>>();
-    assert_defeq::<ReversedEQ, TNat::Cmp::Call<Two, Two>>();
+    type ReversedLT = TOrdering::Reverse<TNat::Cmp<One, Three>>;
+    type ReversedGT = TOrdering::Reverse<TNat::Cmp<Three, One>>;
+    type ReversedEQ = TOrdering::Reverse<TNat::Cmp<Two, Two>>;
+    assert_defeq::<ReversedLT, TNat::Cmp<Three, One>>();
+    assert_defeq::<ReversedGT, TNat::Cmp<One, Three>>();
+    assert_defeq::<ReversedEQ, TNat::Cmp<Two, Two>>();
 }
 
 #[test]
 fn fin_literals() {
-    fn check_fin5<I: TFin::AsTrait<N = Five>>() {}
+    fn check_fin5<I: TFin::Value<N = Five>>() {}
     check_fin5::<TFin::lit!(0 below 5)>();
     check_fin5::<TFin::lit!(1 below 5)>();
     check_fin5::<TFin::lit!(2 below 5)>();
     check_fin5::<TFin::lit!(4 below 5)>();
 
-    fn check_fin1<I: TFin::AsTrait<N = One>>() {}
+    fn check_fin1<I: TFin::Value<N = One>>() {}
     check_fin1::<TFin::lit!(0 below 1)>();
 
     type FirstOfOne = TFin::lit!(0 below 1);
@@ -276,7 +219,7 @@ fn fin_literals() {
     assert_defeq::<ThirdOfFive, TFin::FSucc<TFin::FSucc<TFin::FZero<Two>>>>();
 
     /// Every index of `TFin<3>` checks against the same bound.
-    fn check_fin3<I: TFin::AsTrait<N = Three>>() {}
+    fn check_fin3<I: TFin::Value<N = Three>>() {}
     check_fin3::<TFin::lit!(0 below 3)>();
     check_fin3::<TFin::lit!(1 below 3)>();
     check_fin3::<TFin::lit!(2 below 3)>();
@@ -286,34 +229,16 @@ fn fin_literals() {
 fn option_operations() {
     type Some2 = TOption::Some<TNat::AsType, Two>;
     type None = TOption::None<TNat::AsType>;
-    type SomeTrue = TOption::Some<TBool::AsType, TBool::True>;
-    type Some4 = TOption::Some<TNat::AsType, Four>;
-    type SomeFalse = TOption::Some<TBool::AsType, TBool::False>;
 
-    type IsSome2 = TOption::IsSome::Call<TNat::AsType, Some2>;
-    type IsNone = TOption::IsSome::Call<TNat::AsType, None>;
+    type IsSome2 = TOption::IsSome<TNat::AsType, Some2>;
+    type IsNone = TOption::IsSome<TNat::AsType, None>;
     assert_defeq::<IsSome2, TBool::True>();
     assert_defeq::<IsNone, TBool::False>();
 
-    type MappedSome = TOption::Map::Call<TNat::AsType, TNat::AsType, DoubleFn, Some2>;
-    type MappedNone = TOption::Map::Call<TNat::AsType, TNat::AsType, DoubleFn, None>;
-    type MappedTrue = TOption::Map::Call<TBool::AsType, TBool::AsType, NegateFn, SomeTrue>;
-    assert_defeq::<MappedSome, Some4>();
-    assert_defeq::<MappedNone, None>();
-    assert_defeq::<MappedTrue, SomeFalse>();
-
-    type UnwrappedSome = TOption::UnwrapOr::Call<TNat::AsType, Some2, Five>;
-    type UnwrappedNone = TOption::UnwrapOr::Call<TNat::AsType, None, Five>;
+    type UnwrappedSome = TOption::UnwrapOr<TNat::AsType, Some2, Five>;
+    type UnwrappedNone = TOption::UnwrapOr<TNat::AsType, None, Five>;
     assert_defeq::<UnwrappedSome, Two>();
     assert_defeq::<UnwrappedNone, Five>();
-
-    /// Mapping a function over `None` is `None`, for every element type.
-    fn map_none_is_none<T: Type, U: Type, F: TFn::AsTrait<T, U>>()
-    where
-        TOption::Map::Call<T, U, F, TOption::None<T>>: IsDefEq<TOption::None<U>>,
-    {
-    }
-    map_none_is_none::<TNat::AsType, TBool::AsType, IsZeroFn>();
 }
 
 #[test]
@@ -322,20 +247,10 @@ fn result_operations() {
     type Ok2 = TResult::Ok<TNat::AsType, E, Two>;
     type ErrF = TResult::Err<TNat::AsType, E, TBool::False>;
 
-    type IsOk2 = TResult::IsOk::Call<TNat::AsType, E, Ok2>;
-    type IsErrF = TResult::IsOk::Call<TNat::AsType, E, ErrF>;
+    type IsOk2 = TResult::IsOk<TNat::AsType, E, Ok2>;
+    type IsErrF = TResult::IsOk<TNat::AsType, E, ErrF>;
     assert_defeq::<IsOk2, TBool::True>();
     assert_defeq::<IsErrF, TBool::False>();
-
-    type MappedOk = TResult::Map::Call<TNat::AsType, E, TNat::AsType, SuccFn, Ok2>;
-    type MappedErr = TResult::Map::Call<TNat::AsType, E, TNat::AsType, SuccFn, ErrF>;
-    assert_defeq::<MappedOk, TResult::Ok<TNat::AsType, E, Three>>();
-    assert_defeq::<MappedErr, TResult::Err<TNat::AsType, E, TBool::False>>();
-
-    type RemappedErr = TResult::MapErr::Call<TNat::AsType, E, TNat::AsType, ToZeroFn, ErrF>;
-    type KeptOk = TResult::MapErr::Call<TNat::AsType, E, TNat::AsType, ToZeroFn, Ok2>;
-    assert_defeq::<RemappedErr, TResult::Err<TNat::AsType, TNat::AsType, Zero>>();
-    assert_defeq::<KeptOk, TResult::Ok<TNat::AsType, TNat::AsType, Two>>();
 }
 
 #[test]
@@ -343,11 +258,11 @@ fn pair_swap() {
     assert_defeq::<FstOf<Pair12>, One>();
     assert_defeq::<SndOf<Pair12>, Two>();
 
-    type Swapped = TPair::Swap::Call<TNat::AsType, TNat::AsType, Pair12>;
+    type Swapped = TPair::Swap<TNat::AsType, TNat::AsType, Pair12>;
     assert_defeq::<FstOf<Swapped>, Two>();
     assert_defeq::<SndOf<Swapped>, One>();
 
-    type RoundTrip = TPair::Swap::Call<TNat::AsType, TNat::AsType, Swapped>;
+    type RoundTrip = TPair::Swap<TNat::AsType, TNat::AsType, Swapped>;
     assert_defeq::<FstOf<RoundTrip>, One>();
     assert_defeq::<SndOf<RoundTrip>, Two>();
 }

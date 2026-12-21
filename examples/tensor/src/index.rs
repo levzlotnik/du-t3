@@ -4,16 +4,19 @@
 du_t3::setup!();
 use du_t3::std::{TBool, TNat, TVec};
 
-use crate::size::{NatSuccToSize, NatToUSize, Size, USize};
+use crate::size::{Size, USize};
 
 du_t3::program! {
+    use zfn TNat::{Add as _, Le as _};
+    use zfn crate::size::{NatSuccToSize, NatToUSize};
+
     /// A 0-based index strictly below a positive dimension `S: Size` (`0 .. S`).
-    zenum DimIdx: <S: Size::AsTrait> -> Type {
+    zenum DimIdx: <S: Size::Value> -> Type {
         /// Index `0` below any positive dimension `S`.
-        IZero<S: Size::AsTrait> => DimIdx::AsTrait<S = S>,
+        IZero<S: Size::Value> => DimIdx::Value<S = S>,
         /// Index `I + 1` below `Succ<K>`, given `I` below `K`.
-        ISucc<K: Size::AsTrait, I: DimIdx::AsTrait<S = K>>
-            => DimIdx::AsTrait<S = Size::Succ<K>>,
+        ISucc<K: Size::Value, I: DimIdx::Value<S = K>>
+            => DimIdx::Value<S = Size::Succ<K>>,
     }
 
     impl DimIdx {
@@ -153,18 +156,18 @@ du_t3::program! {
         }
 
         /// Converts a bounded index `0 .. S` into its Peano natural value.
-        zfn ToNat<Self>: TNat::AsTrait {
+        zfn ToNat<Self>: TNat::Value {
             use DimIdx::intro::*;
-            match Self as DimIdx::AsTrait<S: Size::AsTrait = Self::S> {
-                IZero<S: Size::AsTrait> => TNat::Zero,
-                ISucc<K: Size::AsTrait, I: DimIdx::AsTrait<S = K>> =>
-                    TNat::Succ<ToNat::Call<I>>,
+            match Self as DimIdx::Value<S: Size::Value = Self::S> {
+                IZero<S: Size::Value> => TNat::Zero,
+                ISucc<K: Size::Value, I: DimIdx::Value<S = K>> =>
+                    TNat::Succ<ToNat<I>>,
             }
         }
 
         /// Converts a bounded index `0 .. S` into a [`USize`] carrier.
-        zfn ToUSize<Self>: USize::AsTrait {
-            NatToUSize::Call<DimIdx::ToNat::Call<Self>>
+        zfn ToUSize<Self>: USize::Value {
+            NatToUSize<DimIdx::ToNat<Self>>
         }
 
         /// Ordering proof: index `Start` lies at or before index `End`, both
@@ -172,14 +175,14 @@ du_t3::program! {
         ///
         /// Collapsing the two `DimIdx::ToNat` projections into one named
         /// judgement lets [`crate::span::Span`] state its
-        /// `Start <= End` side condition without mentioning a nested `Call`
+        /// `Start <= End` side condition without mentioning a nested
         /// projection in its own `where` clause.
         zfn InOrder<
-            Start: DimIdx::AsTrait<S = B>,
-            End: DimIdx::AsTrait<S = B>,
-            B: Size::AsTrait,
-        >: TBool::AsTrait {
-            TNat::Le::Call<DimIdx::ToNat::Call<Start>, DimIdx::ToNat::Call<End>>
+            Start: DimIdx::Value<S = B>,
+            End: DimIdx::Value<S = B>,
+            B: Size::Value,
+        >: TBool::Value {
+            TNat::Le<DimIdx::ToNat<Start>, DimIdx::ToNat<End>>
         }
 
         /// Builds the unique bounded index with value `Off` and bound
@@ -195,15 +198,15 @@ du_t3::program! {
         /// normalizes to `BufLen` exactly when `Off < BufLen`, and saturates
         /// into a *larger* bound (rejected by [`crate::buffer::Buffer::get`])
         /// otherwise.
-        zfn FromOffsetAndSlack<Off: TNat::AsTrait, Slack: TNat::AsTrait>:
-            DimIdx::AsTrait<S = NatSuccToSize::Call<TNat::Add::Call<Off, Slack>>>
+        zfn FromOffsetAndSlack<Off: TNat::Value, Slack: TNat::Value>:
+            DimIdx::Value<S = NatSuccToSize<TNat::Add<Off, Slack>>>
         {
             use TNat::intro::*;
             match Off {
-                Zero => DimIdx::IZero<NatSuccToSize::Call<Slack>>,
-                Succ<K: TNat::AsTrait> => DimIdx::ISucc<
-                    NatSuccToSize::Call<TNat::Add::Call<K, Slack>>,
-                    FromOffsetAndSlack::Call<K, Slack>,
+                Zero => DimIdx::IZero<NatSuccToSize<Slack>>,
+                Succ<K: TNat::Value> => DimIdx::ISucc<
+                    NatSuccToSize<TNat::Add<K, Slack>>,
+                    FromOffsetAndSlack<K, Slack>,
                 >,
             }
         }
@@ -211,18 +214,18 @@ du_t3::program! {
 
     /// A multi-dimensional coordinate statically proven to lie in-bounds for
     /// `Shape` of rank `N`.
-    zenum Coord: <N: TNat::AsTrait, Shape: TVec::AsTrait<Size::AsType>> -> Type {
+    zenum Coord: <N: TNat::Value, Shape: TVec::Value<Size::AsType>> -> Type {
         /// The unique coordinate of a 0-dimensional (scalar) tensor.
-        CNil => Coord::AsTrait<N = TNat::Zero, Shape = TVec::VNil<Size::AsType>>,
+        CNil => Coord::Value<N = TNat::Zero, Shape = TVec::VNil<Size::AsType>>,
         /// Prepends a bounded axis index `Idx` (below `D`) onto a coordinate
         /// for the remaining axes `Rest`.
         CCons<
-            K: TNat::AsTrait,
-            D: Size::AsTrait,
-            Rest: TVec::AsTrait<Size::AsType, N = K>,
-            Idx: DimIdx::AsTrait<S = D>,
-            Tail: Coord::AsTrait<N = K, Shape = Rest>,
-        > => Coord::AsTrait<
+            K: TNat::Value,
+            D: Size::Value,
+            Rest: TVec::Value<Size::AsType, N = K>,
+            Idx: DimIdx::Value<S = D>,
+            Tail: Coord::Value<N = K, Shape = Rest>,
+        > => Coord::Value<
             N = TNat::Succ<K>,
             Shape = TVec::VCons<Size::AsType, D, Rest>,
         >,
@@ -271,14 +274,14 @@ du_t3::program! {
 /// Runtime `usize` value of the bounded index `I`.
 ///
 /// The value is projected through [`DimIdx::ToUSize`], so every caller needs
-/// exactly one proof obligation (`(): DimIdx::ToUSize::CanCall<I>`, discharged
-/// by the solver for any `I: DimIdx::AsTrait`) and no hand-written reification
+/// exactly one proof obligation (`DimIdx::ToUSize<I>: USize::Value`, discharged
+/// by the solver for any `I: DimIdx::Value`) and no hand-written reification
 /// trait.
 #[inline]
 pub fn idx_of<I>() -> usize
 where
-    I: DimIdx::AsTrait,
-    (): DimIdx::ToUSize::CanCall<I>,
+    I: DimIdx::Value,
+    DimIdx::ToUSize<I>: USize::Value,
 {
-    <DimIdx::ToUSize::Call<I> as USize::AsTrait>::SIZE
+    <DimIdx::ToUSize<I> as USize::Value>::SIZE
 }

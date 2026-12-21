@@ -1,192 +1,279 @@
 //! Surface AST -> IR lowering: builds the same-block `DomainIndexTable` and
-//! lowers `decl zfn`, `zfn`, and ad-hoc `impl ... as Sig` attachments into `ir/`.
+//! lowers standalone and associated `zfn`s into `ir::CascadeSpec`.
 
-mod attach;
 mod body;
 mod carrier;
 mod holes;
 mod match_;
-mod pi;
-mod precond;
+mod match_arm;
+mod match_atb;
+mod pi_motive;
+pub(crate) mod ret;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::format_ident;
 
+use crate::analyze::recursion::RecContext;
 use crate::analyze::{
-    Oblig, collect_self_call_args, ctor_view, dedup_obligs, first_receiver_span,
-    first_receiver_span_body, scrut_has_elim_no_atbs, split_scrut_type, subst_param,
+    ctor_view, dedup_obligs, first_receiver_span, first_receiver_span_body, split_scrut_type,
 };
 use crate::diagnostics::Error;
-use crate::emit::oblig::user_where_obligs;
+use crate::emit::oblig::normalize_where_pred;
 use crate::ir::{
     CascadeBody, CascadeSpec, ChildMod, CtorIndexInfo, DomainIndexInfo, DomainIndexTable, HoleSpec,
-    PiSigSpec, ScopeNesting, Telescope,
+    RetSpec, ScopeNesting, Telescope, TypeParam,
 };
-use crate::syntax::{Body, DeclZfn, Item, LifetimeParam, Param, Zfn};
+use crate::syntax::{Body, Item, LifetimeParam, Param, Zfn};
 use crate::tokens::{first_span, single_ident};
 
-pub use attach::lower_attach;
-pub use pi::lower_decl_zfn;
-
-/// Build the same-block `DomainIndexTable` from every indexed `zenum` in
-/// `items`.
-pub fn build_domain_index_table(items: &[Item]) -> DomainIndexTable {
-    let mut domains = Vec::new();
-    for item in items {
-        let Item::Zenum(z) = item else { continue };
-        if z.indices.is_empty() {
-            continue;
-        }
-        let mut ctors = Vec::new();
-        for c in &z.ctors {
-            let Some(view) = ctor_view(z, c) else {
-                continue;
-            };
-            let fields = view.fields.iter().map(|(n, _)| n.to_string()).collect();
-            let ret_indices = view
-                .ret_indices
-                .iter()
-                .map(|(n, v)| (n.to_string(), v.clone()))
-                .collect();
-            ctors.push(CtorIndexInfo {
-                name: c.name.to_string(),
-                fields,
-                ret_indices,
-            });
-        }
-        domains.push(DomainIndexInfo {
-            name: z.name.to_string(),
-            ctors,
-        });
-    }
-    DomainIndexTable { domains }
-}
-
-/// Signature information of the enclosing top-level `zfn` for instantiating
-/// its signature obligations (return preconditions + user `where`) at
-/// recursive self-call sites.
+/// One ambient variable in scope during lowering.
 #[derive(Clone)]
-pub(crate) struct Recursion {
-    /// Owning `zfn` module name.
-    pub name: String,
-    /// Owning `zfn` lifetime parameters.
-    pub lifetimes: Vec<LifetimeParam>,
-    /// Owning `zfn` telescope parameter names and optional qualifying traits.
-    params: Vec<(String, Option<TokenStream>)>,
-    /// Enclosing `zfn` obligations to instantiate at self-calls.
-    obligs: Vec<Oblig>,
+pub(crate) struct Amb {
+    /// Variable name.
+    pub name: Ident,
+    /// Surface bound (or weakened bound for `let` bindings).
+    pub bound: TokenStream,
+    /// Canonical bound for `let`-bound DTT values (used to re-establish
+    /// `NormalForm<__NF: Canon>` on nested matches and struct literals).
+    pub canon: Option<TokenStream>,
+    /// Whether this entry originated from a `let` binding in a `ComputeBlock`.
+    pub is_let: bool,
 }
 
-impl Recursion {
-    /// Build the recursion signature of a top-level `zfn`.
-    pub fn new(
-        name: &Ident,
-        lifetimes: &[LifetimeParam],
-        telescope: &[(Ident, TokenStream)],
-        obligs: Vec<Oblig>,
-    ) -> Self {
-        let params = telescope
-            .iter()
-            .map(|(n, b)| {
-                let qual = split_scrut_type(b).map(|st| scrut_has_elim_no_atbs(&st));
-                (n.to_string(), qual)
-            })
-            .collect();
-        Self {
-            name: name.to_string(),
-            lifetimes: lifetimes.to_vec(),
-            params,
-            obligs,
-        }
+impl Amb {
+    /// Convert a slice of `Amb` into `(Ident, TokenStream)` pairs.
+    pub fn as_pairs(amb: &[Amb]) -> Vec<(Ident, TokenStream)> {
+        amb.iter()
+            .map(|a| (a.name.clone(), a.bound.clone()))
+            .collect()
     }
+}
 
-    /// Instantiate `self.obligs` for every recursive self-call
-    /// `SelfName::Call<args...>` or `__fn::Call<args...>` inside `ts`.
-    pub fn instantiate(&self, ts: &TokenStream) -> Vec<Oblig> {
-        if self.obligs.is_empty() {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        let lifetime_count = self.lifetimes.len();
-        for call_args in collect_self_call_args(ts, &self.name) {
-            let args = if call_args.len() == self.params.len() + lifetime_count {
-                &call_args[lifetime_count..]
-            } else {
-                &call_args[..]
-            };
-            if args.len() != self.params.len() {
-                continue;
-            }
-            for ob in &self.obligs {
-                let mut pred = ob.pred.clone();
-                for ((pname, pqual), arg) in self.params.iter().zip(args.iter()) {
-                    pred = subst_param(&pred, pname, arg, pqual.as_ref());
+/// Build the same-block `DomainIndexTable` from every `zenum`, `zfn`, `impl`,
+/// and `use zfn` item in `items`.
+pub fn build_domain_index_table(items: &[Item]) -> DomainIndexTable {
+    let mut table = DomainIndexTable::default();
+    for item in items {
+        match item {
+            Item::Zenum(z) => {
+                let params: Vec<TypeParam> = z
+                    .params
+                    .iter()
+                    .map(|p| TypeParam {
+                        name: p.name.clone(),
+                        bound: (!p.bound.is_empty()).then(|| p.bound.clone()),
+                    })
+                    .collect();
+                let indices: Vec<TypeParam> = z
+                    .indices
+                    .iter()
+                    .map(|p| TypeParam {
+                        name: p.name.clone(),
+                        bound: (!p.bound.is_empty()).then(|| p.bound.clone()),
+                    })
+                    .collect();
+                let mut ctors = Vec::new();
+                for c in &z.ctors {
+                    let Some(view) = ctor_view(z, c) else {
+                        continue;
+                    };
+                    let fields = view.fields.iter().map(|(n, _)| n.to_string()).collect();
+                    let ret_indices = view
+                        .ret_indices
+                        .iter()
+                        .map(|(n, v)| (n.to_string(), v.clone()))
+                        .collect();
+                    ctors.push(CtorIndexInfo {
+                        name: c.name.to_string(),
+                        fields,
+                        ret_indices,
+                    });
                 }
-                out.push(Oblig { pred });
+                table.domains.push(DomainIndexInfo {
+                    name: z.name.to_string(),
+                    params,
+                    indices,
+                    ctors,
+                });
             }
+            Item::Zstruct(s) => {
+                for si in &s.items {
+                    if let crate::syntax::StructItem::Type {
+                        name,
+                        generic_args,
+                        where_clause,
+                        bound,
+                        ..
+                    } = si
+                    {
+                        if generic_args.is_empty()
+                            && where_clause.is_empty()
+                            && (crate::analyze::has_value_conjunct(bound)
+                                || crate::analyze::has_typecheck_conjunct(bound))
+                        {
+                            table.register_projection(format!("{}::{}", s.name, name));
+                        }
+                    }
+                }
+            }
+            Item::DeclZfn(d) => {
+                table.register_zfn(format!("{}::{}", d.name, crate::convention::names::PI_APP));
+                if !d.indices.is_empty() {
+                    let params: Vec<TypeParam> = d
+                        .targs
+                        .iter()
+                        .map(|p| TypeParam {
+                            name: p.name.clone(),
+                            bound: (!p.bound.is_empty()).then(|| p.bound.clone()),
+                        })
+                        .collect();
+                    let indices: Vec<TypeParam> = d
+                        .indices
+                        .iter()
+                        .map(|p| TypeParam {
+                            name: p.name.clone(),
+                            bound: (!p.bound.is_empty()).then(|| p.bound.clone()),
+                        })
+                        .collect();
+                    table.domains.push(DomainIndexInfo {
+                        name: d.name.to_string(),
+                        params,
+                        indices,
+                        ctors: Vec::new(),
+                    });
+                }
+            }
+            Item::Use(u) if u.kind == crate::syntax::UseKind::DeclZfn => {
+                let app_seg = crate::convention::names::PI_APP;
+                for leaf in &u.leaves {
+                    let local = leaf.alias.as_ref().unwrap_or(&leaf.name);
+                    if local != "_" {
+                        table.register_zfn(format!("{local}::{app_seg}"));
+                    }
+                    if let Some(prev) = leaf.prefix.last() {
+                        table.register_zfn(format!("{prev}::{}::{app_seg}", leaf.name));
+                    }
+                    if !leaf.prefix.is_empty() {
+                        let mut parts: Vec<String> =
+                            leaf.prefix.iter().map(ToString::to_string).collect();
+                        parts.push(leaf.name.to_string());
+                        parts.push(app_seg.to_string());
+                        table.register_zfn(parts.join("::"));
+                    }
+                }
+            }
+            Item::Zfn(f) => {
+                table.register_zfn(f.name.to_string());
+            }
+            Item::Impl(block) => {
+                for ii in &block.items {
+                    if let crate::syntax::ImplItem::Zfn(f) = ii {
+                        table.register_zfn(format!("{}::{}", block.target, f.name));
+                    }
+                }
+            }
+            Item::Use(u) if u.kind == crate::syntax::UseKind::Zfn => {
+                for leaf in &u.leaves {
+                    let local = leaf.alias.as_ref().unwrap_or(&leaf.name);
+                    if local != "_" {
+                        table.register_zfn(local.to_string());
+                    }
+                    if let Some(prev) = leaf.prefix.last() {
+                        table.register_zfn(format!("{prev}::{}", leaf.name));
+                    }
+                    if !leaf.prefix.is_empty() {
+                        let mut parts: Vec<String> =
+                            leaf.prefix.iter().map(ToString::to_string).collect();
+                        parts.push(leaf.name.to_string());
+                        table.register_zfn(parts.join("::"));
+                    }
+                }
+            }
+            _ => {}
         }
-        out
     }
+    table
+}
+
+/// Signature information of the enclosing top-level `zfn` for emitting
+/// non-vacuous recursive self-call evaluation obligations.
+#[derive(Clone)]
+pub(crate) struct SelfCallInfo {
+    /// Owning `zfn` struct name.
+    pub name: Ident,
+    /// Enclosing domain name when inside `impl Dom { ... }`.
+    pub dom: Option<Ident>,
+    /// Number of lifetime parameters on the `zfn`.
+    pub lifetimes_count: usize,
+    /// Type/term parameters of the `zfn`.
+    pub params: Vec<(Ident, TokenStream)>,
+    /// Parsed return specification of the `zfn`.
+    pub ret: RetSpec,
+    /// Validated user `where` predicates of the `zfn`.
+    pub user_where: Vec<TokenStream>,
 }
 
 /// Shared lowering state for one module: minted child-module counters, child
 /// sink, per-`zfn` hole registry, module path from `__fn`, current enclosing
-/// hole carrier, recursion signature, and same-block domain index table.
+/// hole carrier, recursive self-call info, recursive arm fields, and same-block
+/// domain table.
 pub(crate) struct LowerCtx<'a> {
-    pub match_counter: usize,
-    pub block_counter: usize,
-    pub struct_counter: usize,
+    pub match_counter: Rc<Cell<usize>>,
+    pub block_counter: Rc<Cell<usize>>,
+    pub struct_counter: Rc<Cell<usize>>,
     pub child_mods: Vec<ChildMod>,
     pub mod_path: Vec<Ident>,
     pub hole_enclosing: TokenStream,
-    pub hole_enclosing_obligs: Vec<Oblig>,
     holes: Rc<RefCell<Vec<HoleSpec>>>,
-    pub recursion: Recursion,
+    pub self_call: SelfCallInfo,
+    pub eval_fields: Vec<Ident>,
+    pub rec: RecContext,
     pub domain_table: &'a DomainIndexTable,
 }
 
 impl<'a> LowerCtx<'a> {
-    /// Fresh lowering context for a module.
+    /// Fresh lowering context for a top-level `zfn`.
     pub fn new(
-        recursion: Recursion,
+        self_call: SelfCallInfo,
         domain_table: &'a DomainIndexTable,
         hole_enclosing: TokenStream,
-        hole_enclosing_obligs: Vec<Oblig>,
     ) -> Self {
         Self {
-            match_counter: 0,
-            block_counter: 0,
-            struct_counter: 0,
+            match_counter: Rc::new(Cell::new(0)),
+            block_counter: Rc::new(Cell::new(0)),
+            struct_counter: Rc::new(Cell::new(0)),
             child_mods: Vec::new(),
             mod_path: Vec::new(),
             hole_enclosing,
-            hole_enclosing_obligs,
             holes: Rc::new(RefCell::new(Vec::new())),
-            recursion,
+            self_call,
+            eval_fields: Vec::new(),
+            rec: RecContext::none(),
             domain_table,
         }
     }
 
     /// Spawn a child lowering context for a nested module (`_match_k`,
-    /// `_block_k`, `_struct_k`) sharing the same per-`zfn` hole registry,
-    /// recursion signature, and domain table, with its own local child-module
-    /// sink.
+    /// `_block_k`, `_struct_k`) sharing the same per-`zfn` monotonic counters,
+    /// hole registry, self-call info, and domain table, with its own local
+    /// child-module sink.
     pub fn child(&self, mod_name: Ident) -> LowerCtx<'a> {
         let mut mod_path = self.mod_path.clone();
         mod_path.push(mod_name);
         LowerCtx {
-            match_counter: 1,
-            block_counter: 0,
-            struct_counter: 0,
+            match_counter: Rc::clone(&self.match_counter),
+            block_counter: Rc::clone(&self.block_counter),
+            struct_counter: Rc::clone(&self.struct_counter),
             child_mods: Vec::new(),
             mod_path,
             hole_enclosing: self.hole_enclosing.clone(),
-            hole_enclosing_obligs: self.hole_enclosing_obligs.clone(),
             holes: Rc::clone(&self.holes),
-            recursion: self.recursion.clone(),
+            self_call: self.self_call.clone(),
+            eval_fields: self.eval_fields.clone(),
+            rec: self.rec.clone(),
             domain_table: self.domain_table,
         }
     }
@@ -219,24 +306,24 @@ impl<'a> LowerCtx<'a> {
         std::mem::take(&mut *self.holes.borrow_mut())
     }
 
-    /// Mint the next `_match_k` index and identifier.
-    pub fn next_match(&mut self) -> (usize, Ident) {
-        let k = self.match_counter;
-        self.match_counter += 1;
-        (k, format_ident!("_match_{k}"))
+    /// Mint the next `_match_k` identifier.
+    pub fn next_match(&mut self) -> Ident {
+        let k = self.match_counter.get();
+        self.match_counter.set(k + 1);
+        format_ident!("_match_{k}")
     }
 
     /// Mint the next `_block_k` identifier.
     pub fn next_block(&mut self) -> Ident {
-        let k = self.block_counter;
-        self.block_counter += 1;
+        let k = self.block_counter.get();
+        self.block_counter.set(k + 1);
         format_ident!("_block_{k}")
     }
 
     /// Mint the next `_struct_k` identifier.
     pub fn next_struct(&mut self) -> Ident {
-        let k = self.struct_counter;
-        self.struct_counter += 1;
+        let k = self.struct_counter.get();
+        self.struct_counter.set(k + 1);
         format_ident!("_struct_{k}")
     }
 }
@@ -292,7 +379,7 @@ pub fn lower_zfn_in(
     )
 }
 
-/// Lower a standalone `zfn` into `CascadeSpec`.
+/// Lower a standalone or associated `zfn` into `CascadeSpec`.
 fn lower_standalone_zfn(
     f: &Zfn,
     nesting: ScopeNesting,
@@ -300,35 +387,63 @@ fn lower_standalone_zfn(
 ) -> Result<CascadeSpec, Error> {
     let tel_pairs = Param::telescope(&f.args);
     let telescope = Telescope::from_pairs(f.lifetimes.clone(), &tel_pairs);
-    let user_obligs = user_where_obligs(&tel_pairs, &f.where_preds)?;
+    let mut where_preds = Vec::with_capacity(f.where_preds.len());
+    for wp in &f.where_preds {
+        where_preds.push(normalize_where_pred(wp)?);
+    }
 
-    let self_map = precond::named_self_map(&tel_pairs);
-    let input_plain_preds = precond::input_preds(&tel_pairs, &user_obligs);
-
-    let ret = precond::extract_ret_spec(&f.ret, &self_map);
-
-    let mut rec_obligs = input_plain_preds.clone();
-    rec_obligs.extend(ret.plain_precond_obligs.iter().cloned());
-    let recursion = Recursion::new(&f.name, &f.lifetimes, &tel_pairs, dedup_obligs(rec_obligs));
-    let app_id = Ident::new(crate::convention::names::APP, f.name.span());
+    let mut ret = ret::parse_ret_spec(&f.ret, domain_table);
+    if let (crate::ir::RetKind::Value(info), Body::Match(m)) = (&mut ret.kind, &f.body) {
+        if let Some(ty) = &m.ty {
+            if let Some(st) = split_scrut_type(ty) {
+                let ret_dom = info.dom_segs.last().map(|i| i.to_string());
+                let scrut_dom = st.dom.last().map(|i| i.to_string());
+                if ret_dom == scrut_dom {
+                    for idx in &mut info.indices {
+                        if idx.bound.is_none() {
+                            if let Some(a) = st.atbs.iter().find(|a| a.name == idx.name) {
+                                idx.bound = a.bound.clone();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let dom_opt = match &nesting {
+        ScopeNesting::InDomain { dom } => Some(dom.clone()),
+        _ => None,
+    };
+    let self_call = SelfCallInfo {
+        name: f.name.clone(),
+        dom: dom_opt,
+        lifetimes_count: f.lifetimes.len(),
+        params: tel_pairs.clone(),
+        ret: ret.clone(),
+        user_where: where_preds.clone(),
+    };
     let tel_idents: Vec<Ident> = tel_pairs.iter().map(|(n, _)| n.clone()).collect();
-    let app_enclosing = holes::carrier_in_path(&[], &app_id, &f.lifetimes, &tel_idents);
-    let mut ctx = LowerCtx::new(
-        recursion,
-        domain_table,
-        app_enclosing,
-        input_plain_preds.clone(),
-    );
+    let app_enclosing = holes::carrier_in_path(&[], &f.name, &f.lifetimes, &tel_idents);
+    let mut ctx = LowerCtx::new(self_call, domain_table, app_enclosing);
+
+    let top_amb: Vec<Amb> = tel_pairs
+        .iter()
+        .map(|(n, b)| Amb {
+            name: n.clone(),
+            bound: b.clone(),
+            canon: None,
+            is_let: false,
+        })
+        .collect();
+    let is_block_body = matches!(&f.body, Body::Lets(lets, _) if !lets.is_empty());
 
     let body = lower_top_body(
         &f.body,
         f.name.span(),
         &f.lifetimes,
-        &tel_pairs,
+        &top_amb,
         &f.ret,
-        &ret,
-        &input_plain_preds,
-        &user_obligs,
+        &where_preds,
         &mut ctx,
     )?;
     let holes = ctx.take_holes();
@@ -340,65 +455,80 @@ fn lower_standalone_zfn(
         nesting,
         uses: f.uses.clone(),
         telescope,
-        input_plain_preds,
+        where_preds,
         ret,
+        is_block_body,
         body,
         child_mods: ctx.child_mods,
         holes,
     })
 }
 
-/// Lower the top-level body of a standalone `zfn` into a `CascadeBody`
-/// (`CascadeBody::Match` for a top-level parameter `match`, or
-/// `CascadeBody::Direct` for expressions, expression matches, `let` blocks,
-/// and struct literals).
+/// Lower the top-level body of a `zfn` into `CascadeBody::Match` (for a
+/// top-level parameter `match`) or `CascadeBody::Direct`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn lower_top_body(
+fn lower_top_body(
     b: &Body,
     fn_span: Span,
     lifetimes: &[LifetimeParam],
-    tel_pairs: &[(Ident, TokenStream)],
+    top_amb: &[Amb],
     raw_ret: &TokenStream,
-    ret_spec: &crate::ir::RetSpec,
-    enclosing_sig_obligs: &[Oblig],
-    user_obligs: &[Oblig],
+    user_where: &[TokenStream],
     ctx: &mut LowerCtx<'_>,
 ) -> Result<CascadeBody, Error> {
     if let Body::Match(m) = b {
-        let is_param = single_ident(&m.scrut)
-            .and_then(|id| tel_pairs.iter().position(|(n, _)| *n == id));
-        if is_param.is_some() {
+        let is_param =
+            single_ident(&m.scrut).and_then(|id| top_amb.iter().position(|a| a.name == id));
+        if let Some(scrut_pos) = is_param {
+            let amb_pairs = Amb::as_pairs(top_amb);
+            let use_pi_motive = if let Ok(resolved) = crate::analyze::resolve_scrut(m, &amb_pairs) {
+                !matches!(ctx.self_call.ret.kind, crate::ir::RetKind::Type)
+                    && !m.arms.iter().any(|a| matches!(a.body, Body::Impossible(_)))
+                    && crate::analyze::recursion::classify_top_match(
+                        m,
+                        &resolved.parsed,
+                        &ctx.self_call,
+                        scrut_pos,
+                    ) == crate::analyze::recursion::RecStrategy::PiMotive
+            } else {
+                false
+            };
+            if use_pi_motive {
+                let pi_mod =
+                    pi_motive::lower_pi_motive_match(m, lifetimes, top_amb, raw_ret, ctx)?;
+                return Ok(CascadeBody::PiMatch {
+                    span: m.span,
+                    pi_mod: Box::new(pi_mod),
+                });
+            }
             let (match_mod, delegation) = match_::lower_top_match(
                 m,
                 lifetimes,
-                tel_pairs,
+                top_amb,
                 raw_ret,
-                enclosing_sig_obligs,
-                user_obligs,
+                user_where,
                 ctx,
             )?;
             return Ok(CascadeBody::Match {
                 span: m.span,
                 scrut_expr: delegation.scrut_expr,
-                dom_has_elim: delegation.dom_has_elim,
+                dom_path: delegation.dom_path,
+                dom_elim: delegation.dom_elim,
+                dom_params: delegation.dom_params,
+                scrut_indices: delegation.scrut_indices,
                 matcher_args: delegation.matcher_args,
+                kind: match_mod.kind,
                 obligs: delegation.obligs,
                 match_mod: Box::new(match_mod),
             });
         }
     }
 
-    let lowered = body::lower_body(b, lifetimes, tel_pairs, raw_ret, ctx)?;
-    let mut obligs = lowered.obligs;
-    obligs.extend(ret_spec.plain_precond_obligs.iter().cloned());
+    let lowered = body::lower_body(b, lifetimes, top_amb, raw_ret, ctx)?;
     Ok(CascadeBody::Direct {
         span: body_span(b, fn_span),
         expr: lowered.expr,
-        obligs: dedup_obligs(obligs),
+        cancalls: lowered.cancalls,
+        obligs: dedup_obligs(lowered.obligs),
     })
-}
-
-/// Re-export `DeclZfn` lowering signature cleanly.
-pub fn lower_pi(d: &DeclZfn) -> Result<PiSigSpec, Error> {
-    lower_decl_zfn(d)
 }

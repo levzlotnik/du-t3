@@ -1,15 +1,17 @@
 //! `TList<T>`: polymorphic cons-lists with literals, `Append`, `Length`,
-//! `Map`, `Snoc`, and `Reverse`.
+//! `Snoc`, and `Reverse`.
 
 use du_t3_core::prelude::*;
 
 use super::{TFn, TNat};
 
 du_t3_macros::program! {
+    use decl zfn TFn;
+
     /// A polymorphic cons-list.
     zenum TList<T: Type> {
         Nil<T>,
-        Cons<T, Head: TypeCheck<T>, Tail: TList::AsTrait<T>>,
+        Cons<T, Head: OfType<T>, Tail: TList::Value<T>>,
     }
 
     impl TList {
@@ -30,52 +32,52 @@ du_t3_macros::program! {
 
     impl<T: Type> TList<T> {
         /// The receiver followed by `L2`.
-        zfn Append<Self, L2: TList::AsTrait<T>>: TList::AsTrait<T> {
+        zfn Append<Self, L2: TList::Value<T>>: TList::Value<T> {
             use TList::intro::*;
             match Self {
                 Nil<T> => L2,
-                Cons<T, Head: TypeCheck<T>, Tail: TList::AsTrait<T>> =>
-                    Cons<T, Head, Append::Call<T, Tail, L2>>,
+                Cons<T, Head: OfType<T>, Tail: TList::Value<T>> =>
+                    Cons<T, Head, Append<T, Tail, L2>>,
             }
         }
 
         /// The number of elements of the receiver.
-        zfn Length<Self>: TNat::AsTrait {
+        zfn Length<Self>: TNat::Value {
             use TList::intro::*;
             match Self {
                 Nil<T> => TNat::Zero,
-                Cons<T, Head: TypeCheck<T>, Tail: TList::AsTrait<T>> =>
-                    TNat::Succ<Length::Call<T, Tail>>,
-            }
-        }
-
-        /// Apply `F` to every element of the receiver.
-        zfn Map<U: Type, F: TFn::AsTrait<T, U>, Self>: TList::AsTrait<U> {
-            use TList::intro::*;
-            match Self {
-                Nil<T> => Nil<U>,
-                Cons<T, Head: TypeCheck<T>, Tail: TList::AsTrait<T>> =>
-                    Cons<U, TFn::Call<T, U, F, Head>, Map::Call<T, U, F, Tail>>,
+                Cons<T, Head: OfType<T>, Tail: TList::Value<T>> =>
+                    TNat::Succ<Length<T, Tail>>,
             }
         }
 
         /// The receiver with `X` appended at its end.
-        zfn Snoc<Self, X: TypeCheck<T>>: TList::AsTrait<T> {
+        zfn Snoc<Self, X: OfType<T>>: TList::Value<T> {
             use TList::intro::*;
             match Self {
                 Nil<T> => Cons<T, X, Nil<T>>,
-                Cons<T, Head: TypeCheck<T>, Tail: TList::AsTrait<T>> =>
-                    Cons<T, Head, Snoc::Call<T, Tail, X>>,
+                Cons<T, Head: OfType<T>, Tail: TList::Value<T>> =>
+                    Cons<T, Head, Snoc<T, Tail, X>>,
             }
         }
 
         /// The receiver with its elements in reverse order.
-        zfn Reverse<Self>: TList::AsTrait<T> {
+        zfn Reverse<Self>: TList::Value<T> {
             use TList::intro::*;
             match Self {
                 Nil<T> => Nil<T>,
-                Cons<T, Head: TypeCheck<T>, Tail: TList::AsTrait<T>> =>
-                    TList::Snoc::Call<T, Reverse::Call<T, Tail>, Head>,
+                Cons<T, Head: OfType<T>, Tail: TList::Value<T>> =>
+                    TList::Snoc<T, Reverse<T, Tail>, Head>,
+            }
+        }
+
+        /// Apply `F: TFn<T, U>` to every element of the receiver.
+        zfn Map<Self, U: Type, F: TFn::Value<T, U>>: TList::Value<U> {
+            use TList::intro::*;
+            match Self {
+                Nil<T> => Nil<U>,
+                Cons<T, Head: OfType<T>, Tail: TList::Value<T>> =>
+                    Cons<U, TFn::App<T, U, F, Head>, Map<T, Tail, U, F>>,
             }
         }
     }

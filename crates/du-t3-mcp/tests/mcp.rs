@@ -47,12 +47,12 @@ du_t3::program! {
     /// A small local inductive domain.
     zenum Shape {
         Dot,
-        Line<N: TNat::AsTrait>,
+        Line<N: TNat::Value>,
     }
 
     /// A stateful local record with a type-level tag, a const, and methods.
     zstruct Config {
-        type Tag: TBool::AsTrait;
+        type Tag: TBool::Value;
         const LIMIT: usize;
         fn label() -> &'static str;
         fn bump(&mut self, by: usize) -> usize {
@@ -61,30 +61,30 @@ du_t3::program! {
     }
 
     /// A first-class unary signature.
-    decl zfn Step<N: TNat::AsTrait>: TNat::AsTrait;
+    decl zfn Step {} <N: TNat::Value> -> TNat::Value;
 
     /// Doubling on Peano numerals.
-    zfn Double<N: TNat::AsTrait>: TNat::AsTrait {
+    zfn Double<N: TNat::Value>: TNat::Value {
         use TNat::intro::*;
         match N {
             TNat::Zero => TNat::Zero,
-            TNat::Succ<K: TNat::AsTrait> => TNat::Succ<TNat::Succ<Double::Call<K>>>,
+            TNat::Succ<K: TNat::Value> => TNat::Succ<TNat::Succ<Double<K>>>,
         }
     }
 
     /// An implementation of the `Step` signature via ad-hoc attachment.
-    zfn StepImpl<N: TNat::AsTrait>: TNat::AsTrait {
+    zfn StepImpl<N: TNat::Value>: TNat::Value {
         TNat::Succ<N>
     }
-    impl<N: TNat::AsTrait> StepImpl<N> as Step(N);
+    impl zfn Step {} <N> for StepAdapter = StepImpl<N>;
 
     /// The length of a `du_t3::std::TVec`, matching an indexed upstream domain.
-    zfn VLen<T: Type, V: TVec::AsTrait<T>>: TNat::AsTrait {
+    zfn VLen<T: Type, V: TVec::Value<T>>: TNat::Value {
         use du_t3::std::TVec::intro::*;
-        match V as TVec::AsTrait<T, N: TNat::AsTrait = V::N> {
+        match V as TVec::Value<T, N: TNat::Value = V::N> {
             VNil<T> => TNat::Zero,
-            VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T>> =>
-                TNat::Succ<VLen::Call<T, Tail>>,
+            VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> =>
+                TNat::Succ<VLen<T, Tail>>,
         }
     }
 }
@@ -99,12 +99,12 @@ du_t3::program! {
     /// A small local inductive domain.
     zenum Shape {
         Dot,
-        Line<N: TNat::AsTrait>,
+        Line<N: TNat::Value>,
     }
 
     /// A stateful local record with a type-level tag, a const, and methods.
     zstruct Config {
-        type Tag: TBool::AsTrait;
+        type Tag: TBool::Value;
         const LIMIT: usize;
         fn label() -> &'static str;
         fn bump(&mut self, by: usize) -> usize {
@@ -113,10 +113,10 @@ du_t3::program! {
     }
 
     /// A first-class unary signature.
-    decl zfn Step<N: TNat::AsTrait>: TNat::AsTrait;
+    decl zfn Step {} <N: TNat::Value> -> TNat::Value;
 
     /// Doubling on Peano numerals — the `Succ` arm is deliberately missing.
-    zfn Double<N: TNat::AsTrait>: TNat::AsTrait {
+    zfn Double<N: TNat::Value>: TNat::Value {
         use TNat::intro::*;
         match N {
             TNat::Zero => TNat::Zero,
@@ -124,18 +124,18 @@ du_t3::program! {
     }
 
     /// An implementation of the `Step` signature via ad-hoc attachment.
-    zfn StepImpl<N: TNat::AsTrait>: TNat::AsTrait {
+    zfn StepImpl<N: TNat::Value>: TNat::Value {
         TNat::Succ<N>
     }
-    impl<N: TNat::AsTrait> StepImpl<N> as Step(N);
+    impl zfn Step {} <N> for StepAdapter = StepImpl<N>;
 
     /// The length of a `du_t3::std::TVec`, matching an indexed upstream domain.
-    zfn VLen<T: Type, V: TVec::AsTrait<T>>: TNat::AsTrait {
+    zfn VLen<T: Type, V: TVec::Value<T>>: TNat::Value {
         use du_t3::std::TVec::intro::*;
-        match V as TVec::AsTrait<T, N: TNat::AsTrait = V::N> {
+        match V as TVec::Value<T, N: TNat::Value = V::N> {
             VNil<T> => TNat::Zero,
-            VCons<T, Head: TypeCheck<T>, Tail: TVec::AsTrait<T>> =>
-                TNat::Succ<VLen::Call<T, Tail>>,
+            VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> =>
+                TNat::Succ<VLen<T, Tail>>,
         }
     }
 }
@@ -372,7 +372,7 @@ async fn mcp_in_process_duplex_all_tools() {
         &client,
         "eval",
         json!({
-            "expr": "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>",
+            "expr": "TNat::Add<TNat::lit!(2), TNat::lit!(3)>",
             "imports": imports,
         }),
     )
@@ -395,7 +395,7 @@ async fn mcp_in_process_duplex_all_tools() {
         &client,
         "check_eq",
         json!({
-            "lhs": "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>",
+            "lhs": "TNat::Add<TNat::lit!(2), TNat::lit!(3)>",
             "rhs": "TNat::lit!(5)",
             "imports": imports,
         }),
@@ -462,7 +462,7 @@ async fn mcp_in_process_duplex_all_tools() {
 
     let double_line = CLEAN_SOURCE
         .lines()
-        .position(|line| line.contains("Double::Call<K>"))
+        .position(|line| line.contains("Double<K>"))
         .expect("Double body line")
         + 1;
     let goal = call_json(
@@ -484,7 +484,7 @@ async fn mcp_in_process_duplex_all_tools() {
     assert!(
         goal["return_bound"]
             .as_str()
-            .is_some_and(|bound| bound.contains("TNat::AsTrait")),
+            .is_some_and(|bound| bound.contains("TNat::Value")),
         "expected the Nat return bound in {goal:#?}"
     );
     assert!(
@@ -524,7 +524,7 @@ async fn mcp_concurrent_tool_calls_serialize() {
             &client,
             "eval",
             json!({
-                "expr": "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>",
+                "expr": "TNat::Add<TNat::lit!(2), TNat::lit!(3)>",
                 "imports": imports,
             }),
         ),
@@ -532,7 +532,7 @@ async fn mcp_concurrent_tool_calls_serialize() {
             &client,
             "check_eq",
             json!({
-                "lhs": "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>",
+                "lhs": "TNat::Add<TNat::lit!(2), TNat::lit!(3)>",
                 "rhs": "TNat::lit!(5)",
                 "imports": imports,
             }),
@@ -628,23 +628,25 @@ du_t3::setup!();
 use du_t3::std::{TBool, TNat, TPair};
 
 du_t3::program! {
-    zfn Direct<N: TNat::AsTrait>: TNat::AsTrait {
+    use zfn TNat::Add as _;
+
+    zfn Direct<N: TNat::Value>: TNat::Value {
         ?rhs
     }
 
-    zfn OtherDirect<B: TBool::AsTrait>: TBool::AsTrait {
+    zfn OtherDirect<B: TBool::Value>: TBool::Value {
         ?rhs
     }
 
-    zfn Step<A: TNat::AsTrait, B: TNat::AsTrait>: TNat::AsTrait {
+    zfn Step<A: TNat::Value, B: TNat::Value>: TNat::Value {
         match A {
             TNat::Zero => ?base,
-            TNat::Succ<P: TNat::AsTrait> => TNat::Add::Call<?lhs, B>,
+            TNat::Succ<P: TNat::Value> => TNat::Add<?lhs, B>,
         }
     }
 
-    zfn PairHole<U: Unit::AsTrait>: TPair::AsTrait<TNat::AsType, TBool::AsType> {
-        TPair::AsTrait<TNat::AsType, TBool::AsType> {
+    zfn PairHole<U: Unit::Value>: TPair::Value<TNat::AsType, TBool::AsType> {
+        TPair::Value<TNat::AsType, TBool::AsType> {
             type Fst = ?fst;
             type Snd = TBool::True;
         }
@@ -668,7 +670,7 @@ du_t3::program! {
     assert_eq!(
         direct_hole.goal,
         GoalView {
-            direct: vec!["du_t3::std::TNat::AsTrait".into()],
+            direct: vec!["du_t3::std::TNat::Value".into()],
             indirect: vec![],
         }
     );
@@ -677,7 +679,7 @@ du_t3::program! {
         direct_hole.context,
         vec![HoleContextEntry {
             name: "N".into(),
-            bounds: vec!["du_t3::std::TNat::AsTrait".into()],
+            bounds: vec!["du_t3::std::TNat::Value".into()],
         }]
     );
 
@@ -695,22 +697,22 @@ du_t3::program! {
     assert_eq!(
         summary.holes["OtherDirect::rhs"].goal,
         GoalView {
-            direct: vec!["du_t3::std::TBool::AsTrait".into()],
+            direct: vec!["du_t3::std::TBool::Value".into()],
             indirect: vec![],
         }
     );
     assert_eq!(
         summary.holes["PairHole::fst"].goal,
         GoalView {
-            direct: vec!["du_t3::TypeCheck<du_t3::std::TNat::AsType>".into()],
+            direct: vec!["du_t3::OfType<du_t3::std::TNat::AsType>".into()],
             indirect: vec![],
         }
     );
     assert_eq!(
         summary.holes["Step::lhs"].goal,
         GoalView {
-            direct: vec!["du_t3::std::TNat::AsTrait".into()],
-            indirect: vec!["(): du_t3::std::TNat::Add::CanCall<?lhs, B>".into()],
+            direct: vec!["du_t3::std::TNat::Value".into()],
+            indirect: vec!["du_t3::std::TNat::Add<?lhs, B>: NormalForm".into()],
         }
     );
     assert_eq!(
@@ -718,11 +720,11 @@ du_t3::program! {
         vec![
             HoleContextEntry {
                 name: "B".into(),
-                bounds: vec!["du_t3::std::TNat::AsTrait".into()],
+                bounds: vec!["du_t3::std::TNat::Canonical".into()],
             },
             HoleContextEntry {
                 name: "P".into(),
-                bounds: vec!["du_t3::std::TNat::AsTrait".into()],
+                bounds: vec!["du_t3::std::TNat::Canonical".into()],
             },
         ]
     );
@@ -747,7 +749,7 @@ du_t3::program! {
     assert!(
         def["source"]
             .as_str()
-            .is_some_and(|s| s.contains("zfn Step<A: TNat::AsTrait, B: TNat::AsTrait>")),
+            .is_some_and(|s| s.contains("zfn Step<A: TNat::Value, B: TNat::Value>")),
         "unexpected show_definition output: {def:#?}"
     );
 

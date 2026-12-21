@@ -1,479 +1,739 @@
-//! Emission for `decl zfn` first-class function signatures under the
-//! `Expr` + `Eval` + `HasElim<ApplyMatcher>` + `CanCall` ABI.
+//! Pi signature (`decl zfn`) emitter under the `#15 + flip_value_eq` ABI:
+//! emits `formation::{AsType, Gate}`, `intro::{__Arg_k, __ApplyWhere, Interface, Intro, Lambda}`,
+//! `Canonical`, `Term`, `Value`, `App`, `App__CanCall`, `App__LocalEval`, and `HasEval`.
 
 use proc_macro2::{Ident, Span, TokenStream};
-use quote::{quote, quote_spanned};
+use quote::{format_ident, quote, quote_spanned};
 
-use crate::analyze::{Oblig, dedup_obligs};
-use crate::convention::names as abi;
-use crate::emit::domain::formation::emit_formation_mod;
-use crate::emit::render::{
-    angle, assoc_type_decl, decls_with_lifetimes, impl_head, life_decls, life_names,
-    life_phantoms, module_allow, phantom_tuple, ts_decls, where_ts,
+use crate::analyze::cancall::{bridge_param_arg, lower_cancall_expr};
+use crate::analyze::{
+    BoundMode, Oblig, bound_implies_has_eval, canonical_field_bound, dedup_obligs, subst_idents,
+    translate_bound, translate_where_pred,
 };
-use crate::ir::{PiSigSpec, TypeParam};
-use crate::tokens::app;
+use crate::convention::names as abi;
+use crate::diagnostics::compile_error;
+use crate::emit::render::{
+    angle, decls_with_lifetimes, impl_head, life_names, life_phantoms, module_allow, phantom_tuple,
+    where_ts,
+};
+use crate::ir::{DomainIndexTable, RetKind};
+use crate::lower::ret::{index_where_preds, parse_ret_spec, ret_canon_bound_for_cancall};
+use crate::syntax::DeclZfn;
+use crate::tokens::{app, path_ts};
 
-/// Project `TypeParam` slice into `(Ident, TokenStream)` pairs.
-fn pairs(params: &[TypeParam]) -> Vec<(Ident, TokenStream)> {
-    params
-        .iter()
-        .map(|p| (p.name.clone(), p.bound.clone().unwrap_or_default()))
-        .collect()
+/// Substitute bare index identifiers inside a bound without clobbering
+/// associated-type labels (`N = ...` or `N: ...`).
+fn subst_idx_in_bound(ts: &TokenStream, map: &[(String, TokenStream)]) -> TokenStream {
+    let mut cur = ts.clone();
+    for (k, repl) in map {
+        cur = crate::analyze::subst_param_with_indices(&cur, k, repl, None, &[]);
+    }
+    cur
 }
 
-/// Emit one `decl zfn` signature module from its lowered `PiSigSpec`,
-/// optionally embedding same-block attachment adapters (`adapters`).
-pub fn emit_pi(spec: &PiSigSpec, adapters: &TokenStream) -> TokenStream {
-    let dom = &spec.name;
-    let dom_str = dom.to_string();
-    let span = spec.span;
-    let lifetimes = &spec.lifetimes;
-    let life_decl = life_decls(lifetimes);
-    let life_generics = angle(&life_decl);
+/// Emit the full Pi signature module for one `decl zfn` item.
+pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
+    let attrs = &d.attrs;
+    let name = &d.name;
+    let span = name.span();
+    let lint = module_allow();
+
+    let lifetimes = &d.lifetimes;
     let life_args = life_names(lifetimes);
-
-    let type_pairs = pairs(&spec.type_params);
-    let term_pairs = pairs(&spec.term_params);
-
-    let targ_decl = decls_with_lifetimes(lifetimes, &type_pairs);
-    let targ_generics = angle(&targ_decl);
-    let targ_head = impl_head(&targ_decl);
-    let mut all_targs: Vec<TokenStream> = life_args.clone();
-    all_targs.extend(spec.type_params.iter().map(|p| {
-        let n = &p.name;
-        quote! { #n }
-    }));
-
-    let term_decl = ts_decls(&term_pairs);
-    let term_generics = angle(&term_decl);
-    let term_names: Vec<TokenStream> = spec
-        .term_params
+    let targ_raw: Vec<(Ident, TokenStream)> = d
+        .targs
         .iter()
-        .map(|p| {
-            let n = &p.name;
-            quote! { #n }
-        })
+        .map(|p| (p.name.clone(), p.bound.clone()))
+        .collect();
+    let idx_raw: Vec<(Ident, TokenStream)> = d
+        .indices
+        .iter()
+        .map(|p| (p.name.clone(), p.bound.clone()))
+        .collect();
+    let iarg_raw: Vec<(Ident, TokenStream)> = d
+        .iargs
+        .iter()
+        .map(|p| (p.name.clone(), p.bound.clone()))
         .collect();
 
-    let mut targ_phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
-    targ_phantoms.extend(spec.type_params.iter().map(|p| {
-        let n = &p.name;
-        quote! { #n }
-    }));
-
-    let formation = emit_formation_mod(
-        &dom_str,
-        span,
-        "lambdas",
-        abi::EXPR_KIND_PI,
-        lifetimes,
-        &type_pairs,
-        &[],
-        &targ_phantoms,
-        &TokenStream::new(),
-    );
-
-    let as_type = app(quote! { AsType }, &all_targs);
-    let motive = app(quote! { Motive }, &all_targs);
-    let matcher = app(quote! { Matcher }, &all_targs);
-    let has_elim = app(quote! { HasElim }, &all_targs);
-    let as_trait = app(quote! { AsTrait }, &all_targs);
-    let iface_ref = app(quote! { Interface }, &all_targs);
-
-    let input_ref = app(quote! { Input }, &life_args);
-    let return_check_id = Ident::new(abi::RETURN_CHECK, span);
-    let apply_as_type_id = Ident::new(abi::APPLY_AS_TYPE, span);
-    let apply_motive_id = Ident::new(abi::APPLY_MOTIVE, span);
-    let apply_matcher_id = Ident::new(abi::APPLY_MATCHER, span);
-
-    let cell_decls: Vec<TokenStream> = spec
-        .all_params
+    let targ_unb: Vec<(Ident, TokenStream)> = targ_raw
         .iter()
-        .zip(spec.self_input_bounds.iter())
-        .map(|(p, b)| {
-            let bound = b.clone().unwrap_or_default();
-            assoc_type_decl(&p.name, &bound, p.name.span())
-        })
+        .map(|(n, _)| (n.clone(), TokenStream::new()))
+        .collect();
+    let targ_typed: Vec<(Ident, TokenStream)> = targ_raw
+        .iter()
+        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))))
+        .collect();
+    let targ_nf: Vec<(Ident, TokenStream)> = targ_raw
+        .iter()
+        .map(|(n, _)| (n.clone(), quote! { HasEval }))
         .collect();
 
-    let mut cell_eq_args: Vec<TokenStream> = life_args.clone();
-    for p in &spec.all_params {
-        let n = &p.name;
-        cell_eq_args.push(quote! { #n = #n });
+    let targ_unb_decl = decls_with_lifetimes(lifetimes, &targ_unb);
+    let targ_typed_decl = decls_with_lifetimes(lifetimes, &targ_typed);
+    let targ_generics = angle(&targ_typed_decl);
+    let _ = targ_unb_decl;
+
+    let mut targ_names: Vec<TokenStream> = life_args.clone();
+    targ_names.extend(targ_raw.iter().map(|(n, _)| quote! { #n }));
+
+    let mut all_unb = targ_unb.clone();
+    let mut all_typed = targ_typed.clone();
+    let mut all_nf = targ_nf.clone();
+    for (n, b) in &idx_raw {
+        all_unb.push((n.clone(), TokenStream::new()));
+        all_typed.push((n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))));
+        all_nf.push((n.clone(), quote! { HasEval }));
     }
-    let input_eq_ref = app(quote! { Input }, &cell_eq_args);
+    let all_unb_decl = decls_with_lifetimes(lifetimes, &all_unb);
+    let all_typed_decl = decls_with_lifetimes(lifetimes, &all_typed);
+    let all_nf_decl = decls_with_lifetimes(lifetimes, &all_nf);
+    let all_unb_head = impl_head(&all_unb_decl);
+    let all_typed_head = impl_head(&all_typed_decl);
+    let all_nf_head = impl_head(&all_nf_decl);
 
-    let ret_self = &spec.ret.self_bound;
-    let raw_ret = &spec.ret.raw_bound;
-    let call_ret = &spec.ret.call_bound;
-
-    let mut rc_extra = spec.self_user_preds.clone();
-    rc_extra.extend(spec.ret.self_precond_obligs.iter().cloned());
-    let return_check_decl = if rc_extra.is_empty() {
-        quote! {
-            #[doc = "Strictly 0-generic definition-time return-type check trait."]
-            pub trait #return_check_id #life_generics : Dtt::ReturnCheck + #input_ref + Dtt::Eval<__DttEvalOut: #ret_self> {}
-        }
-    } else {
-        rc_extra.push(Oblig {
-            pred: quote! { Self::__DttEvalOut: #ret_self },
-        });
-        let rc_where = where_ts(&dedup_obligs(rc_extra));
-        quote! {
-            #[doc = "Strictly 0-generic definition-time return-type check trait."]
-            pub trait #return_check_id #life_generics : Dtt::ReturnCheck + #input_ref + Dtt::Eval #rc_where {}
-        }
-    };
-
-    let apply_as_type_unbounded: Vec<(Ident, TokenStream)> = spec
-        .type_params
-        .iter()
-        .map(|p| (p.name.clone(), TokenStream::new()))
-        .collect();
-    let apply_as_type_struct_decl = decls_with_lifetimes(lifetimes, &apply_as_type_unbounded);
-    let apply_as_type_struct_head = impl_head(&apply_as_type_struct_decl);
-    let apply_as_type_app = app(quote! { #apply_as_type_id }, &all_targs);
-    let mut apply_as_type_eval_out: Vec<TokenStream> = life_args.clone();
-    apply_as_type_eval_out.extend(spec.type_params.iter().map(|p| {
-        let n = &p.name;
-        quote! { <#n as Dtt::Eval>::__DttEvalOut }
-    }));
-    let apply_as_type_eval_app = app(quote! { #apply_as_type_id }, &apply_as_type_eval_out);
-    let apply_as_type_struct = if all_targs.is_empty() {
-        quote! { pub struct #apply_as_type_id; }
-    } else {
-        let tuple = phantom_tuple(&targ_phantoms);
-        quote! { pub struct #apply_as_type_id<#apply_as_type_struct_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
-    };
-
-    let apply_b4_preds: Vec<Oblig> = {
-        let all_pairs = pairs(&spec.all_params);
-        let mut out = Vec::new();
-        for (_, b) in &all_pairs {
-            if !b.is_empty() {
-                out.extend(crate::analyze::collect_calls(b, &all_pairs));
-            }
-        }
-        dedup_obligs(out)
-    };
-    let apply_b4_where = where_ts(&apply_b4_preds);
-    let plain_where = where_ts(&spec.input_plain_preds);
-
-    let i_ident = Ident::new("I", Span::call_site());
-    let mut lam_pairs = type_pairs.clone();
-    lam_pairs.push((i_ident.clone(), iface_ref.clone()));
-    let lam_decl = decls_with_lifetimes(lifetimes, &lam_pairs);
-    let mut lam_names: Vec<TokenStream> = all_targs.clone();
-    lam_names.push(quote! { #i_ident });
-    let lam_app = app(quote! { Lambda }, &lam_names);
-    let mut lam_phantoms = targ_phantoms.clone();
-    lam_phantoms.push(quote! { #i_ident });
-    let lam_tuple = phantom_tuple(&lam_phantoms);
-    let lam_head = impl_head(&lam_decl);
-
-    let intro = quote! {
-        #[doc = "The introduction position: the attachment interface and the lambda carrier."]
-        pub mod intro {
-            use super::formation::{seal, Gate};
-            use super::*;
-
-            #[doc = "The attachment interface: maps term arguments to an attached `Expr` carrying `Input`."]
-            pub trait Interface #targ_generics : Dtt::Interface {
-                #[doc = "The attached expression for this signature's term arguments."]
-                type Apply #term_generics : #input_eq_ref + TypeCheck<#apply_as_type_app> #apply_b4_where;
-            }
-
-            #[doc = "The lambda carrier of an attached function."]
-            pub struct Lambda<#lam_decl>(::core::marker::PhantomData<fn() -> #lam_tuple>);
-
-            #[doc = "The lambda is sealed."]
-            #lam_head seal::Sealed for #lam_app {}
-
-            #[doc = "The lambda passes the gate."]
-            #lam_head Gate for #lam_app {}
-
-            #[doc = "The lambda is an expression."]
-            #lam_head Dtt::Expr for #lam_app {
-                type __DttExprKind = Dtt::ExprKind::PiLambda<#as_type>;
-            }
-
-            #[doc = "The lambda is already in normal form."]
-            #lam_head Dtt::Eval for #lam_app {
-                type __DttEvalOut = Self;
-            }
-
-            #[doc = "The lambda infers the signature type."]
-            #lam_head InferType for #lam_app {
-                type Type = #as_type;
-            }
-        }
-    };
-
-    let elim = quote! {
-        #[doc = "The elimination position: the motive, the matcher record with the inlined lambda arm, and the eliminator."]
-        pub mod elim {
-            use super::*;
-
-            #[doc = "The motive family over points of the signature."]
-            pub trait Motive #targ_generics : Dtt::Motive {
-                #[doc = "The motive's value at a point."]
-                type At<P: #has_elim>: Type;
-            }
-
-            #[doc = "The match arms record: the single lambda arm, at the interface witness."]
-            pub trait Matcher #targ_generics : Dtt::Matcher {
-                #[doc = "The matcher's motive."]
-                type Motive: #motive;
-
-                #[doc = "The lambda arm."]
-                type Lambda<#i_ident: #iface_ref>: TypeCheck<<Self::Motive as #motive>::At<#lam_app>>;
-            }
-
-            #[doc = "The eliminator: every point of the signature eliminates."]
-            pub trait HasElim #targ_generics : Dtt::HasElim + Sized {
-                #[doc = "The eliminator's output, checked at the motive's value on Self."]
-                type Elim<__M: #matcher>: TypeCheck<<__M::Motive as #motive>::At<Self>>;
-            }
-        }
-    };
-
-    let term_ident = Ident::new("__T", Span::call_site());
-    let mut blanket_pairs = type_pairs.clone();
-    blanket_pairs.push((
-        term_ident.clone(),
-        quote! { formation::Gate + TypeCheck<#as_type> + #has_elim + Dtt::Eval },
-    ));
-    let blanket_decl = decls_with_lifetimes(lifetimes, &blanket_pairs);
-    let as_trait_decl = quote_spanned! { span =>
-        #[doc = "The point judgement: pure 0-method blanket over gate, checking judgement, eliminator, and evaluation."]
-        pub trait AsTrait #targ_generics :
-            Dtt::AsTrait
-            + formation::Gate
-            + TypeCheck<#as_type>
-            + #has_elim
-            + Dtt::Eval
-        {}
-
-        #[doc = "The blanket witness of the signature point judgement."]
-        impl<#blanket_decl> #as_trait for #term_ident {}
-    };
-
-    let conv = quote! {
-        #[doc = "The conversion position: the eliminator on the lambda."]
-        pub mod conv {
-            use super::*;
-
-            #[doc = "The lambda eliminates to its arm at the interface witness."]
-            #lam_head #has_elim for #lam_app {
-                type Elim<__M: #matcher> = __M::Lambda<#i_ident>;
-            }
-        }
-    };
-
-    let apply_motive_app = app(quote! { #apply_motive_id }, &all_targs);
-    let apply_motive_struct = if all_targs.is_empty() {
-        quote! { pub struct #apply_motive_id; }
-    } else {
-        let tuple = phantom_tuple(&targ_phantoms);
-        quote! { pub struct #apply_motive_id<#targ_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
-    };
-
-    let all_pairs = pairs(&spec.all_params);
-    let all_decl = decls_with_lifetimes(lifetimes, &all_pairs);
-    let all_head = impl_head(&all_decl);
     let mut all_names: Vec<TokenStream> = life_args.clone();
-    all_names.extend(spec.all_params.iter().map(|p| {
-        let n = &p.name;
-        quote! { #n }
-    }));
-    let mut all_phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
-    all_phantoms.extend(spec.all_params.iter().map(|p| {
-        let n = &p.name;
-        quote! { #n }
-    }));
+    all_names.extend(all_unb.iter().map(|(n, _)| quote! { #n }));
+    let mut all_nf_args: Vec<TokenStream> = life_args.clone();
+    all_nf_args.extend(all_unb.iter().map(|(n, _)| quote! { Eval<#n> }));
 
-    let apply_matcher_app = app(quote! { #apply_matcher_id }, &all_names);
-    let apply_matcher_struct = if all_names.is_empty() {
-        quote! { pub struct #apply_matcher_id #apply_b4_where; }
+    let as_type_app = app(quote! { AsType }, &all_names);
+    let as_type_nf = app(quote! { AsType }, &all_nf_args);
+    let as_type_def = if all_unb_decl.is_empty() {
+        quote! { pub struct AsType; }
     } else {
-        let tuple = phantom_tuple(&all_phantoms);
-        quote! { pub struct #apply_matcher_id<#all_decl>(::core::marker::PhantomData<fn() -> #tuple>) #apply_b4_where; }
+        let mut ph = life_phantoms(lifetimes);
+        ph.extend(all_unb.iter().map(|(n, _)| quote! { #n }));
+        let tuple = phantom_tuple(&ph);
+        quote! { pub struct AsType<#all_unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
     };
-    let iface_apply_rhs = app(quote! { #i_ident::Apply }, &term_names);
 
-    let f_ident = Ident::new("F", Span::call_site());
-    let mut call_pairs = type_pairs;
-    call_pairs.push((f_ident.clone(), as_trait.clone()));
-    call_pairs.extend(term_pairs);
-    let call_decl = decls_with_lifetimes(lifetimes, &call_pairs);
-    let call_generics = angle(&call_decl);
-    let call_head = impl_head(&call_decl);
+    let mut as_type_self_args = targ_names.clone();
+    for (n, _) in &idx_raw {
+        as_type_self_args.push(quote! { Self::#n });
+    }
+    let as_type_self = app(quote! { AsType }, &as_type_self_args);
 
-    let mut call_names: Vec<TokenStream> = all_targs.clone();
-    call_names.push(quote! { #f_ident });
-    call_names.extend(term_names);
+    let mut unit_args: Vec<TokenStream> = Vec::new();
+    for _ in lifetimes {
+        unit_args.push(quote! { 'static });
+    }
+    for _ in &all_unb {
+        unit_args.push(quote! { Unit::AsType });
+    }
+    let as_type_unit = app(quote! { AsType }, &unit_args);
 
-    let mut call_phantoms = targ_phantoms;
-    call_phantoms.push(quote! { #f_ident });
-    call_phantoms.extend(spec.term_params.iter().map(|p| {
-        let n = &p.name;
-        quote! { #n }
-    }));
+    let user_where_val: Vec<Oblig> = d
+        .where_preds
+        .iter()
+        .map(|wp| Oblig {
+            pred: translate_where_pred(wp, BoundMode::Verbatim, Some(table)),
+        })
+        .collect();
+    let user_where_ts = where_ts(&dedup_obligs(user_where_val.clone()));
 
-    let app_ref = app(quote! { App }, &call_names);
-    let app_tuple = phantom_tuple(&call_phantoms);
-    let can_call_ref = app(quote! { CanCall }, &call_names);
+    let mut all_ambient: Vec<(Ident, TokenStream)> = targ_raw.clone();
+    all_ambient.extend(idx_raw.clone());
+    all_ambient.extend(iarg_raw.clone());
 
-    let f_elim = quote! { <#f_ident as #has_elim>::Elim<#apply_matcher_app> };
-    let mut app_eval_preds = spec.input_plain_preds.clone();
-    app_eval_preds.extend(spec.ret.plain_precond_obligs.iter().cloned());
-    app_eval_preds.push(Oblig {
-        pred: quote! { #f_elim: Dtt::Eval<__DttEvalOut: #raw_ret> },
-    });
-    let app_eval_where = where_ts(&dedup_obligs(app_eval_preds));
+    let idx_self_map: Vec<(String, TokenStream)> = idx_raw
+        .iter()
+        .map(|(n, _)| (n.to_string(), quote! { Self::#n }))
+        .collect();
 
-    let type_impl = if spec.ret.returns_type {
-        let mut type_preds = spec.input_plain_preds.clone();
-        type_preds.push(Oblig {
-            pred: quote! { Self: Dtt::Eval<__DttEvalOut: Type> },
+    let ret_spec = parse_ret_spec(&d.ret, table);
+    if matches!(ret_spec.kind, RetKind::Other) {
+        return compile_error(span, "du_t3::program!: unsupported `decl zfn` return bound");
+    }
+
+    let eval_subj = quote! { Dtt::Evaluator };
+
+    let mut apply_where_ccs: Vec<TokenStream> = Vec::new();
+    let apply_out_bound = match &ret_spec.kind {
+        RetKind::Value(info) => {
+            let dp = &info.dom_path;
+            let mut args: Vec<TokenStream> = info
+                .positional
+                .iter()
+                .map(|p| subst_idents(p, &idx_self_map))
+                .collect();
+            for idx in &info.indices {
+                let iname = &idx.name;
+                let iv = subst_idents(&idx.value, &idx_self_map);
+                if idx.uses_def_eq {
+                    let _ = lower_cancall_expr(
+                        &iv,
+                        &eval_subj,
+                        true,
+                        &all_ambient,
+                        None,
+                        table,
+                        &mut apply_where_ccs,
+                    );
+                    args.push(quote! { #iname: IsDefEq<#iv> });
+                } else {
+                    args.push(quote! { #iname = #iv });
+                }
+            }
+            app(quote! { #dp::Term }, &args)
+        }
+        RetKind::TypeCheck(t) => {
+            let t_self = subst_idents(t, &idx_self_map);
+            let _ = lower_cancall_expr(
+                &t_self,
+                &eval_subj,
+                true,
+                &all_ambient,
+                None,
+                table,
+                &mut apply_where_ccs,
+            );
+            quote! { InferType<Type: IsDefEq<#t_self>> }
+        }
+        RetKind::Type => quote! { Type },
+        RetKind::Other => unreachable!(),
+    };
+
+    let self_id = Ident::new("Self", span);
+    let iarg_canon_for_carrier: Vec<(Ident, TokenStream)> = iarg_raw
+        .iter()
+        .map(|(n, b)| {
+            let bs = subst_idx_in_bound(b, &idx_self_map);
+            (n.clone(), canonical_field_bound(&self_id, &bs, Some(table)))
+        })
+        .collect();
+    let iarg_canon_pairs: Vec<(Ident, TokenStream)> = iarg_raw
+        .iter()
+        .map(|(n, b)| {
+            let bs = subst_idx_in_bound(b, &idx_self_map);
+            (n.clone(), canonical_field_bound(n, &bs, Some(table)))
+        })
+        .collect();
+
+    let mut arg_carrier_items: Vec<TokenStream> = Vec::new();
+    let mut apply_gat_params: Vec<TokenStream> = Vec::new();
+    let mut apply_where_params: Vec<(Ident, TokenStream)> = targ_typed.clone();
+    let mut apply_where_args: Vec<TokenStream> = targ_names.clone();
+
+    if idx_raw.is_empty() {
+        let mut prev_arg_decls: Vec<(Ident, TokenStream)> = targ_typed.clone();
+        let mut prev_arg_names: Vec<TokenStream> = targ_names.clone();
+        for (k, (aname, abound_self)) in iarg_canon_for_carrier.iter().enumerate() {
+            let carrier_id = format_ident!("{}{}", abi::PI_ARG_PREFIX, k);
+            let carrier_decl = decls_with_lifetimes(lifetimes, &prev_arg_decls);
+            let carrier_gen = angle(&carrier_decl);
+            let carrier_ref = app(quote! { #carrier_id }, &prev_arg_names);
+
+            let mut blank_pairs = prev_arg_decls.clone();
+            let x_id = Ident::new("__X", Span::call_site());
+            let x_bound = canonical_field_bound(&x_id, &subst_idents(&iarg_raw[k].1, &idx_self_map), Some(table));
+            blank_pairs.push((x_id.clone(), x_bound));
+            let blank_decl = decls_with_lifetimes(lifetimes, &blank_pairs);
+            let blank_head = impl_head(&blank_decl);
+
+            let super_clause = if abound_self.is_empty() {
+                quote! { : Dtt::PiArg }
+            } else {
+                quote! { : Dtt::PiArg + #abound_self }
+            };
+            arg_carrier_items.push(quote! {
+                #[doc = "Uniform argument bound carrier for cross-crate `impl zfn` attachments."]
+                pub trait #carrier_id #carrier_gen #super_clause {}
+                #blank_head #carrier_ref for #x_id {}
+            });
+
+            apply_gat_params.push(quote! { #aname: #carrier_ref });
+            prev_arg_decls.push((aname.clone(), carrier_ref.clone()));
+            prev_arg_names.push(quote! { #aname });
+            apply_where_params.push((aname.clone(), carrier_ref));
+            apply_where_args.push(quote! { #aname });
+        }
+
+        let aw_id = Ident::new(abi::PI_APPLY_WHERE, span);
+        let aw_decl = decls_with_lifetimes(lifetimes, &apply_where_params);
+        let aw_gen = angle(&aw_decl);
+        let aw_head = impl_head(&aw_decl);
+        let aw_ref = app(quote! { #aw_id }, &apply_where_args);
+        let aw_supers = if apply_where_ccs.is_empty() {
+            quote! { Dtt::PiApplyWhere }
+        } else {
+            quote! { Dtt::PiApplyWhere #(+ #apply_where_ccs)* }
+        };
+        let aw_impl_where = if apply_where_ccs.is_empty() {
+            user_where_ts.clone()
+        } else {
+            let mut obs = user_where_val.clone();
+            obs.push(Oblig {
+                pred: quote! { Self: #(#apply_where_ccs)+* },
+            });
+            where_ts(&dedup_obligs(obs))
+        };
+        arg_carrier_items.push(quote! {
+            #[doc = "Uniform `Apply` precondition carrier for cross-crate `impl zfn` attachments."]
+            pub trait #aw_id #aw_gen : #aw_supers #user_where_ts {}
+            #aw_head #aw_ref for Dtt::Evaluator #aw_impl_where {}
         });
-        let type_where = where_ts(&dedup_obligs(type_preds));
+    } else {
+        for (aname, abound) in &iarg_canon_pairs {
+            if abound.is_empty() {
+                apply_gat_params.push(quote! { #aname });
+            } else {
+                apply_gat_params.push(quote! { #aname: #abound });
+            }
+        }
+    }
+
+    let apply_where_clause = if idx_raw.is_empty() {
+        let aw_id = Ident::new(abi::PI_APPLY_WHERE, span);
+        let aw_ref = app(quote! { #aw_id }, &apply_where_args);
+        quote! { where Dtt::Evaluator: #aw_ref }
+    } else if apply_where_ccs.is_empty() {
+        TokenStream::new()
+    } else {
+        quote! { where Dtt::Evaluator: #(#apply_where_ccs)+* }
+    };
+
+    let idx_assoc_decls: Vec<TokenStream> = idx_raw
+        .iter()
+        .map(|(n, b)| {
+            let vb = translate_bound(b, BoundMode::Verbatim, Some(table));
+            if vb.is_empty() {
+                quote! { type #n; }
+            } else {
+                quote! { type #n: #vb; }
+            }
+        })
+        .collect();
+
+    let iface_ref = app(quote! { Interface }, &targ_names);
+    let intro_ref = app(quote! { Intro }, &targ_names);
+    let canon_ref = app(quote! { Canonical }, &targ_names);
+    let term_ref = app(quote! { Term }, &targ_names);
+    let value_ref = app(quote! { Value }, &targ_names);
+
+    let i_id = Ident::new("__I", span);
+    let mut lam_unb = targ_unb.clone();
+    lam_unb.push((i_id.clone(), TokenStream::new()));
+    let lam_unb_decl = decls_with_lifetimes(lifetimes, &lam_unb);
+    let lam_unb_head = impl_head(&lam_unb_decl);
+    let mut lam_typed = targ_typed.clone();
+    lam_typed.push((i_id.clone(), iface_ref.clone()));
+    let lam_typed_decl = decls_with_lifetimes(lifetimes, &lam_typed);
+    let lam_typed_head = impl_head(&lam_typed_decl);
+    let mut lam_names = targ_names.clone();
+    lam_names.push(quote! { #i_id });
+    let lam_id = Ident::new(abi::PI_LAMBDA, span);
+    let apply_id = Ident::new(abi::PI_APPLY, span);
+    let pi_iface_assoc_id = Ident::new(abi::PI_INTERFACE_ASSOC, span);
+    let lam_app = app(quote! { #lam_id }, &lam_names);
+    let mut lam_ph = life_phantoms(lifetimes);
+    lam_ph.extend(lam_unb.iter().map(|(n, _)| quote! { #n }));
+    let lam_tuple = phantom_tuple(&lam_ph);
+
+    let mut lam_as_type_args = targ_names.clone();
+    let mut lam_intro_assigns = Vec::new();
+    for (n, _) in &idx_raw {
+        lam_as_type_args.push(quote! { #i_id::#n });
+        lam_intro_assigns.push(quote! { type #n = #i_id::#n; });
+    }
+    let lam_as_type = app(quote! { AsType }, &lam_as_type_args);
+
+    let mut pi_iface_args = targ_names.clone();
+    for (n, _) in &idx_raw {
+        pi_iface_args.push(quote! { #n = Self::#n });
+    }
+    let pi_iface_bound = app(quote! { Interface }, &pi_iface_args);
+
+    let x_id = Ident::new("__X", span);
+    let mut x_as_type_args = targ_names.clone();
+    for (n, _) in &idx_raw {
+        x_as_type_args.push(quote! { <#x_id as #intro_ref>::#n });
+    }
+    let x_as_type = app(quote! { AsType }, &x_as_type_args);
+
+    let (term_items, value_items) = if idx_raw.is_empty() {
+        let mut t_blank = targ_typed.clone();
+        t_blank.push((x_id.clone(), quote! { InferType<Type: IsDefEq<#as_type_app>> }));
+        let t_blank_head = impl_head(&decls_with_lifetimes(lifetimes, &t_blank));
+
+        let mut v_blank = targ_typed.clone();
+        v_blank.push((
+            x_id.clone(),
+            quote! { #term_ref + HasEval<__NF: #canon_ref> },
+        ));
+        let v_blank_head = impl_head(&decls_with_lifetimes(lifetimes, &v_blank));
+
+        (
+            quote! {
+                #[doc = "`Expr`-color Pi term judgement."]
+                pub trait Term #targ_generics : Dtt::Term + InferType<Type: IsDefEq<#as_type_app>> {}
+                #t_blank_head #term_ref for #x_id {}
+            },
+            quote! {
+                #[doc = "`Value`-color Pi judgement."]
+                pub trait Value #targ_generics : Dtt::Value + #term_ref + HasEval<__NF: #canon_ref> {}
+                #v_blank_head #value_ref for #x_id {}
+            },
+        )
+    } else {
+        let mut t_blank = targ_typed.clone();
+        t_blank.push((
+            x_id.clone(),
+            quote! { #intro_ref + InferType<Type: IsDefEq<#x_as_type>> },
+        ));
+        let t_blank_head = impl_head(&decls_with_lifetimes(lifetimes, &t_blank));
+
+        let mut term_flipped_self = targ_names.clone();
+        let mut term_flipped_x = targ_names.clone();
+        let mut canon_eq_self = targ_names.clone();
+        let mut canon_eq_x = targ_names.clone();
+        for (n, b) in &idx_raw {
+            if bound_implies_has_eval(b) {
+                term_flipped_self.push(quote! { #n: IsDefEq<<Eval<Self> as #intro_ref>::#n> });
+                term_flipped_x.push(quote! { #n: IsDefEq<<Eval<#x_id> as #intro_ref>::#n> });
+            } else {
+                canon_eq_self.push(quote! { #n = Self::#n });
+                canon_eq_x.push(quote! { #n = #x_id::#n });
+            }
+        }
+        let term_f_self = app(quote! { Term }, &term_flipped_self);
+        let term_f_x = app(quote! { Term }, &term_flipped_x);
+        let canon_e_self = app(quote! { Canonical }, &canon_eq_self);
+        let canon_e_x = app(quote! { Canonical }, &canon_eq_x);
+
+        let mut v_blank = targ_typed.clone();
+        v_blank.push((x_id.clone(), quote! { #term_f_x + HasEval<__NF: #canon_e_x> }));
+        let v_blank_head = impl_head(&decls_with_lifetimes(lifetimes, &v_blank));
+
+        (
+            quote! {
+                #[doc = "`Expr`-color indexed Pi term judgement."]
+                pub trait Term #targ_generics : Dtt::Term + #intro_ref + InferType<Type: IsDefEq<#as_type_self>> {}
+                #t_blank_head #term_ref for #x_id {}
+            },
+            quote! {
+                #[doc = "`Value`-color indexed Pi judgement (`flip_value_eq`)."]
+                pub trait Value #targ_generics : Dtt::Value + #term_f_self + HasEval<__NF: #canon_e_self> {}
+                #v_blank_head #value_ref for #x_id {}
+            },
+        )
+    };
+
+    let f_id = Ident::new("__F", span);
+    let idx_f_map: Vec<(String, TokenStream)> = idx_raw
+        .iter()
+        .map(|(n, _)| (n.to_string(), quote! { #f_id::#n }))
+        .collect();
+    let idx_eval_f_map: Vec<(String, TokenStream)> = idx_raw
+        .iter()
+        .map(|(n, _)| (n.to_string(), quote! { <Eval<#f_id> as #intro_ref>::#n }))
+        .collect();
+
+    let mut app_unb = targ_unb.clone();
+    app_unb.push((f_id.clone(), TokenStream::new()));
+    for (n, _) in &iarg_raw {
+        app_unb.push((n.clone(), TokenStream::new()));
+    }
+    let app_unb_decl = decls_with_lifetimes(lifetimes, &app_unb);
+    let app_unb_head = impl_head(&app_unb_decl);
+    let mut app_names = targ_names.clone();
+    app_names.push(quote! { #f_id });
+    app_names.extend(iarg_raw.iter().map(|(n, _)| quote! { #n }));
+    let app_struct_app = app(quote! { App }, &app_names);
+    let mut app_ph = life_phantoms(lifetimes);
+    app_ph.extend(app_unb.iter().map(|(n, _)| quote! { #n }));
+    let app_tuple = phantom_tuple(&app_ph);
+
+    let mut app_weak = targ_typed.clone();
+    app_weak.push((f_id.clone(), term_ref.clone()));
+    for (n, b) in &iarg_raw {
+        let bf = subst_idx_in_bound(b, &idx_f_map);
+        let mode = if matches!(&ret_spec.kind, RetKind::TypeCheck(t) if crate::analyze::token_occurs(&n.to_string(), t)) {
+            BoundMode::Verbatim
+        } else {
+            BoundMode::Weak
+        };
+        app_weak.push((n.clone(), translate_bound(&bf, mode, Some(table))));
+    }
+    let app_weak_head = impl_head(&decls_with_lifetimes(lifetimes, &app_weak));
+
+    let mut app_infer_obligs = Vec::new();
+    let ret_f_ts = subst_idx_in_bound(&d.ret, &idx_f_map);
+    let ret_spec_f = parse_ret_spec(&ret_f_ts, table);
+    let mut infer_ambient = targ_raw.clone();
+    infer_ambient.push((f_id.clone(), term_ref.clone()));
+    infer_ambient.extend(iarg_raw.clone());
+    if let RetKind::Value(info) = &ret_spec_f.kind {
+        app_infer_obligs.extend(index_where_preds(info, &infer_ambient, false, None, table));
+    }
+    let app_infer_where = where_ts(&dedup_obligs(app_infer_obligs));
+
+    let app_infer_and_intro = match &ret_spec_f.kind {
+        RetKind::Value(info) => {
+            let dp = &info.dom_path;
+            let as_type = app(quote! { #dp::AsType }, &info.as_type_args);
+            let intro_impl = if info.is_indexed {
+                let ip = app(quote! { #dp::Intro }, &info.positional);
+                let assigns: Vec<TokenStream> = info
+                    .indices
+                    .iter()
+                    .map(|idx| {
+                        let iname = &idx.name;
+                        let iv = &idx.value;
+                        quote! { type #iname = #iv; }
+                    })
+                    .collect();
+                quote! {
+                    #app_weak_head #ip for #app_struct_app #app_infer_where {
+                        #(#assigns)*
+                    }
+                }
+            } else {
+                TokenStream::new()
+            };
+            quote! {
+                #app_weak_head InferType for #app_struct_app #app_infer_where {
+                    type Type = #as_type;
+                }
+                #intro_impl
+            }
+        }
+        RetKind::TypeCheck(t) => quote! {
+            #app_weak_head InferType for #app_struct_app #app_infer_where {
+                type Type = #t;
+            }
+        },
+        RetKind::Type => TokenStream::new(),
+        RetKind::Other => unreachable!(),
+    };
+
+    let mut cc_pairs = targ_typed.clone();
+    cc_pairs.push((f_id.clone(), canon_ref.clone()));
+    for (n, b) in &iarg_raw {
+        let bf = subst_idx_in_bound(b, &idx_f_map);
+        cc_pairs.push((n.clone(), canonical_field_bound(n, &bf, Some(table))));
+    }
+    let cc_decl = decls_with_lifetimes(lifetimes, &cc_pairs);
+    let cc_generics = angle(&cc_decl);
+    let cc_head = impl_head(&cc_decl);
+    let cc_ref = app(quote! { App__CanCall }, &app_names);
+
+    let out_id = Ident::new(abi::OUT_ASSOC, span);
+    let out_self_proj = quote! { <Self as #cc_ref>::#out_id };
+    let mut cc_supers: Vec<TokenStream> = Vec::new();
+    let cc_out_bound = ret_canon_bound_for_cancall(
+        &ret_spec_f,
+        &out_self_proj,
+        &infer_ambient,
+        None,
+        table,
+        &mut cc_supers,
+    );
+    let cc_super_chain = if cc_supers.is_empty() {
+        quote! { Dtt::CanCompute }
+    } else {
+        quote! { Dtt::CanCompute #(+ #cc_supers)* }
+    };
+
+    let iarg_names_ts: Vec<TokenStream> = iarg_raw.iter().map(|(n, _)| quote! { #n }).collect();
+    let apply_proj = quote! {
+        <<#f_id as #canon_ref>::#pi_iface_assoc_id as #iface_ref>::#apply_id<#(#iarg_names_ts),*>
+    };
+
+    let mut cc_impl_obligs: Vec<Oblig> = Vec::new();
+    if !cc_supers.is_empty() {
+        cc_impl_obligs.push(Oblig {
+            pred: quote! { Self: #(#cc_supers)+* },
+        });
+    }
+    match &ret_spec_f.kind {
+        RetKind::TypeCheck(t) => {
+            cc_impl_obligs.push(Oblig {
+                pred: quote! { #apply_proj: HasEval },
+            });
+            cc_impl_obligs.push(Oblig {
+                pred: quote! { Eval<#apply_proj>: OfType<#t> + HasEval<__NF = Eval<#apply_proj>> },
+            });
+        }
+        RetKind::Value(_) => {
+            cc_impl_obligs.push(Oblig {
+                pred: quote! { #apply_proj: HasEval<__NF: #cc_out_bound> },
+            });
+        }
+        RetKind::Type => {
+            cc_impl_obligs.push(Oblig {
+                pred: quote! { #apply_proj: HasEval<__NF: Type> },
+            });
+        }
+        RetKind::Other => unreachable!(),
+    }
+    let cc_impl_where = where_ts(&dedup_obligs(cc_impl_obligs));
+
+    let mut le_params: Vec<TokenStream> = life_args.clone();
+    le_params.push(quote! { __E: #cc_ref });
+    for (n, b) in &cc_pairs {
+        if b.is_empty() {
+            le_params.push(quote! { #n });
+        } else {
+            le_params.push(quote! { #n: #b });
+        }
+    }
+
+    let mut val_pairs = targ_typed.clone();
+    val_pairs.push((f_id.clone(), value_ref.clone()));
+    for (n, b) in &iarg_raw {
+        let bf = subst_idx_in_bound(b, &idx_eval_f_map);
+        val_pairs.push((n.clone(), translate_bound(&bf, BoundMode::Verbatim, Some(table))));
+    }
+    let val_head = impl_head(&decls_with_lifetimes(lifetimes, &val_pairs));
+    let mut bridged_app_args = targ_names.clone();
+    bridged_app_args.push(quote! { Eval<#f_id> });
+    for (n, b) in &iarg_raw {
+        bridged_app_args.push(bridge_param_arg(n, b));
+    }
+    let cc_bridged = app(quote! { App__CanCall }, &bridged_app_args);
+
+    let out_decl = if cc_out_bound.is_empty() {
+        quote! { type #out_id; }
+    } else {
+        quote! { type #out_id: #cc_out_bound; }
+    };
+
+    let type_impl_for_app = if matches!(ret_spec_f.kind, RetKind::Type) {
         quote! {
-            #[doc = "A type-returning higher-order application is a `Type` whenever it evaluates to a `Type`."]
-            #call_head Type for #app_ref #type_where {}
+            #val_head Type for #app_struct_app
+            where
+                Dtt::Evaluator: #cc_bridged,
+            {}
         }
     } else {
         TokenStream::new()
     };
 
-    let can_call_supers: Vec<TokenStream> = spec
-        .ret
-        .preconds
-        .iter()
-        .map(|p| {
-            let callee = &p.callee;
-            app(quote! { #callee::CanCall }, &p.can_call_args)
-        })
-        .collect();
-    let can_call_super_clause = if can_call_supers.is_empty() {
-        quote! { : Dtt::CanCall }
-    } else {
-        quote! { : Dtt::CanCall + #(#can_call_supers)+* }
-    };
-
-    let mut impl_cc_preds = spec.input_plain_preds.clone();
-    impl_cc_preds.extend(spec.ret.plain_precond_obligs.iter().cloned());
-    impl_cc_preds.push(Oblig {
-        pred: quote! { #app_ref: Dtt::Eval<__DttEvalOut: #raw_ret> },
-    });
-    let impl_cc_where = where_ts(&dedup_obligs(impl_cc_preds));
-
-    let mut call_alias_preds = vec![Oblig {
-        pred: quote! { (): #can_call_ref },
-    }];
-    call_alias_preds.extend(spec.input_plain_preds.iter().cloned());
-    let call_alias_where = where_ts(&dedup_obligs(call_alias_preds));
-
-    let module_allow = module_allow();
-    let decl_doc = format!(
-        "The {dom_str} signature: uniform domain contract plus `Expr`/`Eval` `HasElim<ApplyMatcher>` + `CanCall` ABI."
-    );
+    let _ = path_ts;
     quote_spanned! { span =>
-        #[doc = #decl_doc]
-        #module_allow
-        pub mod #dom {
+        #attrs
+        #lint
+        pub mod #name {
+            #[allow(unused_imports)]
             use super::*;
 
-            #formation
+            #[doc = "Formation position: `AsType` and private seal `Gate`."]
+            pub mod formation {
+                #[allow(unused_imports)]
+                use super::*;
 
-            pub use formation::AsType;
+                pub(super) mod seal {
+                    #[doc = "Private seal preventing external forging of `Canonical`."]
+                    pub trait Sealed {}
+                }
 
-            #[doc = "The strictly 0-generic input telescope of this signature (real parameter names)."]
-            pub trait Input #life_generics {
-                #(#cell_decls)*
+                #[doc = "Sealed gate required by `Canonical`."]
+                pub trait Gate: seal::Sealed {}
+                impl<__T: seal::Sealed> Gate for __T {}
+
+                #[doc = "The Pi type former."]
+                #as_type_def
+
+                #all_unb_head Dtt::Expr for #as_type_app {
+                    type __DttExprKind = Dtt::ExprKind::Pi;
+                }
+                #all_nf_head HasEval for #as_type_app {
+                    type __NF = #as_type_nf;
+                }
+                #all_typed_head Type for #as_type_app #user_where_ts {}
+            }
+            pub use formation::{AsType, Gate};
+
+            #[doc = "Introduction position: `Interface`, `Intro`, and sealed `Lambda`."]
+            pub mod intro {
+                #[allow(unused_imports)]
+                use super::formation::seal;
+                #[allow(unused_imports)]
+                use super::*;
+
+                #(#arg_carrier_items)*
+
+                #[doc = "Open Pi witness trait (`Canonical` inputs, `Expr`-color output)."]
+                pub trait Interface #targ_generics : Dtt::PiInterface + Dtt::Expr #user_where_ts {
+                    #(#idx_assoc_decls)*
+
+                    #[doc = "Apply this Pi witness to canonical arguments."]
+                    type #apply_id<#(#apply_gat_params),*>: #apply_out_bound #apply_where_clause;
+                }
+
+                #[doc = "Syntactic introduction judgement."]
+                pub trait Intro #targ_generics : Dtt::Intro + InferType<Type = #as_type_self> #user_where_ts {
+                    #(#idx_assoc_decls)*
+                }
+
+                #[doc = "Sealed canonical lambda carrier."]
+                pub struct #lam_id<#lam_unb_decl>(::core::marker::PhantomData<fn() -> #lam_tuple>);
+
+                #lam_unb_head Dtt::Expr for #lam_app {
+                    type __DttExprKind = Dtt::ExprKind::PiLambda<#as_type_unit>;
+                }
+                #lam_typed_head InferType for #lam_app #user_where_ts {
+                    type Type = #lam_as_type;
+                }
+                #lam_typed_head #intro_ref for #lam_app #user_where_ts {
+                    #(#lam_intro_assigns)*
+                }
+                #lam_typed_head HasEval for #lam_app #user_where_ts {
+                    type __NF = Self;
+                }
+                #lam_typed_head seal::Sealed for #lam_app #user_where_ts {}
+            }
+            pub use intro::{Interface, Intro, #lam_id};
+
+            #[doc = "Sealed canonical Pi point encapsulating its `Interface` witness."]
+            pub trait Canonical #targ_generics :
+                Dtt::Canonical + #intro_ref + HasEval<__NF = Self> + Gate #user_where_ts
+            {
+                #[doc = "The underlying `Interface` witness of this canonical lambda."]
+                type #pi_iface_assoc_id: #pi_iface_bound;
+            }
+            #lam_typed_head #canon_ref for #lam_app #user_where_ts {
+                type #pi_iface_assoc_id = #i_id;
             }
 
-            #return_check_decl
+            #term_items
 
-            #[doc = "Type former for the application matcher's attached expression."]
-            #apply_as_type_struct
+            #value_items
 
-            #apply_as_type_struct_head Dtt::Expr for #apply_as_type_app {
-                type __DttExprKind = Dtt::ExprKind::InternalType;
-            }
-            #targ_head Dtt::Eval for #apply_as_type_app {
-                type __DttEvalOut = #apply_as_type_eval_app;
-            }
-            #targ_head Type for #apply_as_type_app {}
+            #[doc = "Positive `Expr`: Pi application."]
+            pub struct App<#app_unb_decl>(::core::marker::PhantomData<fn() -> #app_tuple>);
 
-            #intro
-
-            pub use intro::{Interface, Lambda};
-
-            #elim
-
-            pub use elim::{HasElim, Matcher, Motive};
-
-            #as_trait_decl
-
-            #conv
-
-            #[doc = "Constant motive for eliminator-driven application."]
-            #apply_motive_struct
-
-            #[doc = "The application motive is an expression."]
-            #targ_head Dtt::Expr for #apply_motive_app {
-                type __DttExprKind = Dtt::ExprKind::Motive<#as_type>;
+            #app_unb_head Dtt::Expr for #app_struct_app {
+                type __DttExprKind = Dtt::ExprKind::PiApp<#as_type_unit>;
             }
 
-            #targ_head #motive for #apply_motive_app {
-                type At<__P: #has_elim> = #apply_as_type_app;
+            #app_infer_and_intro
+
+            #[doc = "Canonical-headed computation trait for Pi application."]
+            #[diagnostic::on_unimplemented(
+                message = "cannot evaluate Pi application"
+            )]
+            pub trait App__CanCall #cc_generics : #cc_super_chain #user_where_ts {
+                #[doc = "Evaluated canonical output of Pi application."]
+                #out_decl
             }
 
-            #[doc = "Eliminator-driven application matcher."]
-            #apply_matcher_struct
+            #[doc = "Local projection alias for Pi application."]
+            pub type App__LocalEval<#(#le_params),*> = <__E as #cc_ref>::#out_id;
 
-            #[doc = "The application matcher is an expression."]
-            #all_head Dtt::Expr for #apply_matcher_app #apply_b4_where {
-                type __DttExprKind = Dtt::ExprKind::Matcher<#as_type, #apply_motive_app>;
+            #cc_head #cc_ref for Dtt::Evaluator #cc_impl_where {
+                type #out_id = Eval<#apply_proj>;
             }
 
-            #all_head #matcher for #apply_matcher_app #apply_b4_where {
-                type Motive = #apply_motive_app;
-                type Lambda<#i_ident: #iface_ref> = #iface_apply_rhs;
+            #val_head HasEval for #app_struct_app
+            where
+                Dtt::Evaluator: #cc_bridged,
+            {
+                type __NF = <Dtt::Evaluator as #cc_bridged>::#out_id;
             }
 
-            #[doc = "The unevaluated higher-order application expression."]
-            pub struct App #call_generics (::core::marker::PhantomData<fn() -> #app_tuple>) #plain_where;
-
-            #[doc = "The application is an expression."]
-            #call_head Dtt::Expr for #app_ref #plain_where {
-                type __DttExprKind = Dtt::ExprKind::PiApp<#as_type>;
-            }
-
-            #[doc = "Evaluates the higher-order application through `HasElim::Elim<ApplyMatcher>`."]
-            #call_head Dtt::Eval for #app_ref #app_eval_where {
-                type __DttEvalOut = <#f_elim as Dtt::Eval>::__DttEvalOut;
-            }
-
-            #type_impl
-
-            #[doc = "The public call judgement for this signature."]
-            pub trait CanCall #call_generics #can_call_super_clause #plain_where {
-                #[doc = "The normalized call result."]
-                type Out: #call_ret;
-            }
-
-            #[doc = "Discharges `CanCall` by evaluating `App`."]
-            #call_head #can_call_ref for () #impl_cc_where {
-                type Out = <#app_ref as Dtt::Eval>::__DttEvalOut;
-            }
-
-            #[doc = "The uniform higher-order call alias."]
-            pub type Call #call_generics #call_alias_where = <() as #can_call_ref>::Out;
-
-            #adapters
+            #type_impl_for_app
         }
     }
 }

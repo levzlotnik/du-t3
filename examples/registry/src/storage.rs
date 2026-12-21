@@ -18,45 +18,47 @@ du_t3::setup!();
 
 du_t3::program! {
     /// A runtime row whose index is the schema it belongs to.
-    zenum Row: <S: TVec::AsTrait<ColSpec::AsType>> -> Type {
+    zenum Row: <S: TVec::Value<ColSpec::AsType>> -> Type {
         /// The empty row of the empty schema.
-        Empty => Row::AsTrait<S = TVec::VNil<ColSpec::AsType>>,
+        Empty => Row::Value<S = TVec::VNil<ColSpec::AsType>>,
         /// A head cell followed by the rest of the row.
         Cons<
-            Head: ColSpec::AsTrait,
-            Tail: TVec::AsTrait<ColSpec::AsType>,
-            Rest: Row::AsTrait<S = Tail>,
+            Head: ColSpec::Value,
+            Tail: TVec::Value<ColSpec::AsType>,
+            Cell: Sized,
+            Rest: Row::Value<S = Tail>,
         > {
             /// The head cell, typed by the head column's cell type.
-            value: CellOf<Head>,
+            value: Cell,
             /// The rest of the row.
             rest: Rest,
-        } => Row::AsTrait<S = TVec::VCons<ColSpec::AsType, Head, Tail>>,
+        } => Row::Value<S = TVec::VCons<ColSpec::AsType, Head, Tail>>,
     }
 
     /// The runtime columns of a table whose index is its schema.
-    zenum Columns: <S: TVec::AsTrait<ColSpec::AsType>> -> Type {
+    zenum Columns: <S: TVec::Value<ColSpec::AsType>> -> Type {
         /// The empty column set of the empty schema.
-        Empty => Columns::AsTrait<S = TVec::VNil<ColSpec::AsType>>,
+        Empty => Columns::Value<S = TVec::VNil<ColSpec::AsType>>,
         /// A head column followed by the rest of the columns.
         Cons<
-            Head: ColSpec::AsTrait,
-            Tail: TVec::AsTrait<ColSpec::AsType>,
-            Rest: Columns::AsTrait<S = Tail>,
+            Head: ColSpec::Value,
+            Tail: TVec::Value<ColSpec::AsType>,
+            Buf: ColumnView::Interface,
+            Rest: Columns::Value<S = Tail>,
         > {
             /// The head column buffer.
-            col: ColumnView::Data<ColumnBuf<Head>>,
+            col: ColumnView::Data<Buf>,
             /// The rest of the columns.
             rest: Rest,
-        } => Columns::AsTrait<S = TVec::VCons<ColSpec::AsType, Head, Tail>>,
+        } => Columns::Value<S = TVec::VCons<ColSpec::AsType, Head, Tail>>,
     }
 
     /// Per-schema storage operations.
-    zstruct SchemaOps<S: TVec::AsTrait<ColSpec::AsType>> {
+    zstruct SchemaOps<S: TVec::Value<ColSpec::AsType>> {
         /// The runtime columns of the schema.
-        type Cols: Columns::AsTrait<S = S>;
+        type Cols: Columns::Value<S = S>;
         /// The runtime row type accepted by [`Self::push_row`].
-        type Row: crate::storage::Row::AsTrait<S = S>;
+        type Row: crate::storage::Row::Value<S = S>;
         /// Builds empty columns for the schema.
         fn new_cols() -> Self::Cols;
         /// Appends one row to the columns.
@@ -68,9 +70,9 @@ du_t3::program! {
     }
 
     /// Builds the storage operations of the schema `S`.
-    zfn BuildSchemaOps<S: TVec::AsTrait<ColSpec::AsType>>: SchemaOps::AsTrait<S> {
-        match S as TVec::AsTrait<ColSpec::AsType, N: TNat::AsTrait = S::N> {
-            TVec::VNil<ColSpec::AsType> => SchemaOps::AsTrait<TVec::VNil<ColSpec::AsType>> {
+    zfn BuildSchemaOps<S: TVec::Value<ColSpec::AsType>>: SchemaOps::Value<S> {
+        match S as TVec::Value<ColSpec::AsType, N: TNat::Value = S::N> {
+            TVec::VNil<ColSpec::AsType> => SchemaOps::Value<TVec::VNil<ColSpec::AsType>> {
                 type Cols = Columns::Empty;
                 type Row = Row::Empty;
                 fn new_cols() -> Columns::Empty {
@@ -86,10 +88,10 @@ du_t3::program! {
                 ) {
                 }
             },
-            TVec::VCons<ColSpec::AsType, Head: ColSpec::AsTrait, Tail: TVec::AsTrait<ColSpec::AsType>> =>
+            TVec::VCons<ColSpec::AsType, Head: ColSpec::Value, Tail: TVec::Value<ColSpec::AsType>> =>
                 SchemaOps::Data<
                     TVec::VCons<ColSpec::AsType, Head, Tail>,
-                    ConsSchemaOps<Head, Tail, BuildSchemaOps::Call<Tail>>,
+                    ConsSchemaOps<Head, Tail, BuildSchemaOps<Tail>>,
                 >,
         }
     }
@@ -104,31 +106,33 @@ pub struct ConsSchemaOps<Head, Tail, TailOps>(
 impl<Head, Tail, TailOps> SchemaOps::Interface<TVec::VCons<ColSpec::AsType, Head, Tail>>
     for ConsSchemaOps<Head, Tail, TailOps>
 where
-    Head: ColSpec::AsTrait,
-    Tail: TVec::AsTrait<ColSpec::AsType>,
-    TailOps: SchemaOps::AsTrait<Tail>,
+    Head: ColSpec::Value,
+    Tail: TVec::Value<ColSpec::AsType>,
+    TailOps: SchemaOps::Value<Tail>,
 {
     type Cols = Columns::Cons<
         Head,
         Tail,
-        <TailOps as SchemaOps::AsTrait<Tail>>::Cols,
+        ColumnBuf<Head>,
+        <TailOps as SchemaOps::Value<Tail>>::Cols,
     >;
     type Row = crate::storage::Row::Cons<
         Head,
         Tail,
-        <TailOps as SchemaOps::AsTrait<Tail>>::Row,
+        CellOf<Head>,
+        <TailOps as SchemaOps::Value<Tail>>::Row,
     >;
 
     fn new_cols() -> Self::Cols {
         Columns::Cons::new(
             ColumnView::Data::new(ColumnBuf::<Head>::new()),
-            <TailOps as SchemaOps::AsTrait<Tail>>::new_cols(),
+            <TailOps as SchemaOps::Value<Tail>>::new_cols(),
         )
     }
 
     fn push_row(cols: &mut Self::Cols, row: Self::Row) {
         cols.col.push(row.value);
-        <TailOps as SchemaOps::AsTrait<Tail>>::push_row(&mut cols.rest, row.rest);
+        <TailOps as SchemaOps::Value<Tail>>::push_row(&mut cols.rest, row.rest);
     }
 
     fn row_count(cols: &Self::Cols) -> usize {
@@ -137,15 +141,15 @@ where
 
     fn visit_views<F: FnMut(&dyn ColumnView::AsDynTrait)>(cols: &Self::Cols, f: &mut F) {
         f(&cols.col);
-        <TailOps as SchemaOps::AsTrait<Tail>>::visit_views(&cols.rest, f);
+        <TailOps as SchemaOps::Value<Tail>>::visit_views(&cols.rest, f);
     }
 }
 
 /// The runtime column type of the schema `S`.
-pub type SchemaCols<S> = <BuildSchemaOps::Call<S> as SchemaOps::AsTrait<S>>::Cols;
+pub type SchemaCols<S> = <BuildSchemaOps<S> as SchemaOps::Value<S>>::Cols;
 
 /// The runtime row type of the schema `S`.
-pub type SchemaRow<S> = <BuildSchemaOps::Call<S> as SchemaOps::AsTrait<S>>::Row;
+pub type SchemaRow<S> = <BuildSchemaOps<S> as SchemaOps::Value<S>>::Row;
 
 /// Builds a statically typed [`Row`] value.
 ///

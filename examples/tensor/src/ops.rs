@@ -2,19 +2,22 @@
 //! transposed, sliced, or broadcast) by walking the [`crate::span`] iterators of
 //! each view.
 //!
-//! Every kernel carries `Size::Le::Call<Cosize, BufLen>: IsDefEq<TBool::True>`
+//! Every kernel carries `Size::Le<Cosize, BufLen>: IsDefEq<TBool::True>`
 //! in its `where` clause, so `Cosize(L) <= BufLen` — the side condition that
 //! makes every yielded offset addressable — is discharged by `rustc`'s trait
 //! solver instead of at runtime. Kernels are plain `safe` Rust: they index
 //! tensors with the [`crate::span::SafeIndex`]es the spans yield.
 
 du_t3::setup!();
-use du_t3::std::{TBool, TNat};
+use du_t3::std::{TBool, TNat, TVec};
 
 use crate::Shape2;
 use crate::buffer::BufferStorage;
-use crate::layout::{Contiguous, LayoutToRuntime, ShapeNumel, TensorLayout};
-use crate::size::Size;
+use crate::layout::{
+    ColExtent, Contiguous, LayoutToRuntime, NatVecToRuntime__CanCall, RowExtent, RowMajorStrides,
+    RuntimeLayout, ShapeNumel, SizeVecToRuntime__CanCall, TensorLayout,
+};
+use crate::size::{Size, USize};
 use crate::span::DimSpan;
 use crate::tensor::{ContiguousTensor, Tensor};
 
@@ -24,27 +27,25 @@ pub fn to_contiguous<NDims, L, BufLen, B>(
     tensor: &Tensor<NDims, L, BufLen, B>,
 ) -> ContiguousTensor<TensorLayout::Shape<NDims, L>>
 where
-    NDims: TNat::AsTrait,
-    L: TensorLayout::AsTrait<NDims>,
-    BufLen: Size::AsTrait,
+    NDims: TNat::Canonical,
+    L: TensorLayout::Value<NDims>,
+    BufLen: Size::Value,
     B: BufferStorage::Interface<BufLen>,
-    (): Size::ToUSize::CanCall<BufLen>,
-    (): ShapeNumel::CanCall<TensorLayout::Shape<NDims, L>>,
-    (): Size::ToUSize::CanCall<ShapeNumel::Call<TensorLayout::Shape<NDims, L>>>,
-    (): Contiguous::CanCall<TensorLayout::Shape<NDims, L>>,
-    (): LayoutToRuntime::CanCall<NDims, L>,
-    (): TensorLayout::Cosize::CanCall<NDims, L>,
-    (): Size::Le::CanCall<TensorLayout::Cosize::Call<NDims, L>, BufLen>,
-    Size::Le::Call<TensorLayout::Cosize::Call<NDims, L>, BufLen>: IsDefEq<TBool::True>,
-    (): LayoutToRuntime::CanCall<NDims, Contiguous::Call<TensorLayout::Shape<NDims, L>>>,
-    (): TensorLayout::Cosize::CanCall<NDims, Contiguous::Call<TensorLayout::Shape<NDims, L>>>,
-    (): Size::Le::CanCall<
-        TensorLayout::Cosize::Call<NDims, Contiguous::Call<TensorLayout::Shape<NDims, L>>>,
-        ShapeNumel::Call<TensorLayout::Shape<NDims, L>>,
+    Size::ToUSize<BufLen>: USize::Value,
+    TensorLayout::Shape<NDims, L>: TVec::Intro<Size::AsType, N = NDims>,
+    RowMajorStrides<TensorLayout::Shape<NDims, L>>: TVec::Value<
+        TNat::AsType,
+        __NF: TVec::Canonical<TNat::AsType, N: IsDefEq<NDims>>,
     >,
-    Size::Le::Call<
-        TensorLayout::Cosize::Call<NDims, Contiguous::Call<TensorLayout::Shape<NDims, L>>>,
-        ShapeNumel::Call<TensorLayout::Shape<NDims, L>>,
+    Dtt::Evaluator: SizeVecToRuntime__CanCall<Eval<TensorLayout::Shape<NDims, L>>>,
+    Dtt::Evaluator: NatVecToRuntime__CanCall<Eval<RowMajorStrides<TensorLayout::Shape<NDims, L>>>>,
+    ShapeNumel<TensorLayout::Shape<NDims, L>>: Size::Value,
+    Size::ToUSize<Eval<ShapeNumel<TensorLayout::Shape<NDims, L>>>>: USize::Value,
+    LayoutToRuntime<NDims, L>: RuntimeLayout::Value,
+    Size::Le<TensorLayout::Cosize<NDims, L>, BufLen>: IsDefEq<TBool::True>,
+    Size::Le<
+        TensorLayout::Cosize<NDims, Contiguous<TensorLayout::Shape<NDims, L>>>,
+        Eval<ShapeNumel<TensorLayout::Shape<NDims, L>>>,
     >: IsDefEq<TBool::True>,
 {
     let mut out = ContiguousTensor::<TensorLayout::Shape<NDims, L>>::zeros();
@@ -77,36 +78,33 @@ pub fn add<NDims, LA, LB, BufA, BufB, BA, BB>(
     b: &Tensor<NDims, LB, BufB, BB>,
 ) -> ContiguousTensor<TensorLayout::Shape<NDims, LA>>
 where
-    NDims: TNat::AsTrait,
-    LA: TensorLayout::AsTrait<NDims>,
-    LB: TensorLayout::AsTrait<NDims>,
+    NDims: TNat::Canonical,
+    LA: TensorLayout::Value<NDims>,
+    LB: TensorLayout::Value<NDims>,
     TensorLayout::Shape<NDims, LA>: IsDefEq<TensorLayout::Shape<NDims, LB>>,
-    BufA: Size::AsTrait,
-    BufB: Size::AsTrait,
+    TensorLayout::Shape<NDims, LA>: TVec::Intro<Size::AsType, N = NDims>,
+    RowMajorStrides<TensorLayout::Shape<NDims, LA>>: TVec::Value<
+        TNat::AsType,
+        __NF: TVec::Canonical<TNat::AsType, N: IsDefEq<NDims>>,
+    >,
+    Dtt::Evaluator: SizeVecToRuntime__CanCall<Eval<TensorLayout::Shape<NDims, LA>>>,
+    Dtt::Evaluator: SizeVecToRuntime__CanCall<Eval<TensorLayout::Shape<NDims, LB>>>,
+    Dtt::Evaluator: NatVecToRuntime__CanCall<Eval<RowMajorStrides<TensorLayout::Shape<NDims, LA>>>>,
+    BufA: Size::Value,
+    BufB: Size::Value,
     BA: BufferStorage::Interface<BufA>,
     BB: BufferStorage::Interface<BufB>,
-    (): Size::ToUSize::CanCall<BufA>,
-    (): Size::ToUSize::CanCall<BufB>,
-    (): ShapeNumel::CanCall<TensorLayout::Shape<NDims, LA>>,
-    (): Size::ToUSize::CanCall<ShapeNumel::Call<TensorLayout::Shape<NDims, LA>>>,
-    (): Contiguous::CanCall<TensorLayout::Shape<NDims, LA>>,
-    (): LayoutToRuntime::CanCall<NDims, LA>,
-    (): LayoutToRuntime::CanCall<NDims, LB>,
-    (): TensorLayout::Cosize::CanCall<NDims, LA>,
-    (): TensorLayout::Cosize::CanCall<NDims, LB>,
-    (): Size::Le::CanCall<TensorLayout::Cosize::Call<NDims, LA>, BufA>,
-    (): Size::Le::CanCall<TensorLayout::Cosize::Call<NDims, LB>, BufB>,
-    Size::Le::Call<TensorLayout::Cosize::Call<NDims, LA>, BufA>: IsDefEq<TBool::True>,
-    Size::Le::Call<TensorLayout::Cosize::Call<NDims, LB>, BufB>: IsDefEq<TBool::True>,
-    (): LayoutToRuntime::CanCall<NDims, Contiguous::Call<TensorLayout::Shape<NDims, LA>>>,
-    (): TensorLayout::Cosize::CanCall<NDims, Contiguous::Call<TensorLayout::Shape<NDims, LA>>>,
-    (): Size::Le::CanCall<
-        TensorLayout::Cosize::Call<NDims, Contiguous::Call<TensorLayout::Shape<NDims, LA>>>,
-        ShapeNumel::Call<TensorLayout::Shape<NDims, LA>>,
-    >,
-    Size::Le::Call<
-        TensorLayout::Cosize::Call<NDims, Contiguous::Call<TensorLayout::Shape<NDims, LA>>>,
-        ShapeNumel::Call<TensorLayout::Shape<NDims, LA>>,
+    Size::ToUSize<BufA>: USize::Value,
+    Size::ToUSize<BufB>: USize::Value,
+    ShapeNumel<TensorLayout::Shape<NDims, LA>>: Size::Value,
+    Size::ToUSize<Eval<ShapeNumel<TensorLayout::Shape<NDims, LA>>>>: USize::Value,
+    LayoutToRuntime<NDims, LA>: RuntimeLayout::Value,
+    LayoutToRuntime<NDims, LB>: RuntimeLayout::Value,
+    Size::Le<TensorLayout::Cosize<NDims, LA>, BufA>: IsDefEq<TBool::True>,
+    Size::Le<TensorLayout::Cosize<NDims, LB>, BufB>: IsDefEq<TBool::True>,
+    Size::Le<
+        TensorLayout::Cosize<NDims, Contiguous<TensorLayout::Shape<NDims, LA>>>,
+        Eval<ShapeNumel<TensorLayout::Shape<NDims, LA>>>,
     >: IsDefEq<TBool::True>,
 {
     let mut out = ContiguousTensor::<TensorLayout::Shape<NDims, LA>>::zeros();
@@ -142,41 +140,37 @@ pub fn matmul<R, K, C, LA, LB, BufA, BufB, BA, BB>(
     b: &Tensor<TNat::lit!(2), LB, BufB, BB>,
 ) -> ContiguousTensor<Shape2<R, C>>
 where
-    R: Size::AsTrait,
-    K: Size::AsTrait,
-    C: Size::AsTrait,
-    LA: TensorLayout::AsTrait<TNat::lit!(2), Shape = Shape2<R, K>>,
-    LB: TensorLayout::AsTrait<TNat::lit!(2), Shape = Shape2<K, C>>,
-    BufA: Size::AsTrait,
-    BufB: Size::AsTrait,
+    R: Size::Canonical,
+    K: Size::Canonical,
+    C: Size::Canonical,
+    LA: TensorLayout::Value<TNat::lit!(2)>,
+    LB: TensorLayout::Value<TNat::lit!(2)>,
+    TensorLayout::Shape<TNat::lit!(2), LA>: HasEval<__NF = Shape2<R, K>>,
+    TensorLayout::Shape<TNat::lit!(2), LB>: HasEval<__NF = Shape2<K, C>>,
+    RowExtent<LA>: IsDefEq<R>,
+    ColExtent<LB>: IsDefEq<C>,
+    BufA: Size::Value,
+    BufB: Size::Value,
     BA: BufferStorage::Interface<BufA>,
     BB: BufferStorage::Interface<BufB>,
-    (): Size::ToUSize::CanCall<BufA>,
-    (): Size::ToUSize::CanCall<BufB>,
-    (): Size::ToUSize::CanCall<R>,
-    (): Size::ToUSize::CanCall<C>,
-    (): ShapeNumel::CanCall<Shape2<R, C>>,
-    (): Size::ToUSize::CanCall<ShapeNumel::Call<Shape2<R, C>>>,
-    (): Contiguous::CanCall<Shape2<R, C>>,
-    Contiguous::Call<Shape2<R, C>>:
-        TensorLayout::AsTrait<TNat::lit!(2), Shape = Shape2<R, C>>,
-    (): LayoutToRuntime::CanCall<TNat::lit!(2), LA>,
-    (): LayoutToRuntime::CanCall<TNat::lit!(2), LB>,
-    (): TensorLayout::Cosize::CanCall<TNat::lit!(2), LA>,
-    (): TensorLayout::Cosize::CanCall<TNat::lit!(2), LB>,
-    (): Size::Le::CanCall<TensorLayout::Cosize::Call<TNat::lit!(2), LA>, BufA>,
-    (): Size::Le::CanCall<TensorLayout::Cosize::Call<TNat::lit!(2), LB>, BufB>,
-    Size::Le::Call<TensorLayout::Cosize::Call<TNat::lit!(2), LA>, BufA>: IsDefEq<TBool::True>,
-    Size::Le::Call<TensorLayout::Cosize::Call<TNat::lit!(2), LB>, BufB>: IsDefEq<TBool::True>,
-    (): LayoutToRuntime::CanCall<TNat::lit!(2), Contiguous::Call<Shape2<R, C>>>,
-    (): TensorLayout::Cosize::CanCall<TNat::lit!(2), Contiguous::Call<Shape2<R, C>>>,
-    (): Size::Le::CanCall<
-        TensorLayout::Cosize::Call<TNat::lit!(2), Contiguous::Call<Shape2<R, C>>>,
-        ShapeNumel::Call<Shape2<R, C>>,
+    Size::ToUSize<BufA>: USize::Value,
+    Size::ToUSize<BufB>: USize::Value,
+    Dtt::Evaluator: Size::ToUSize__CanCall<Eval<R>>,
+    Dtt::Evaluator: Size::ToUSize__CanCall<Eval<C>>,
+    RowMajorStrides<Shape2<R, C>>: TVec::Value<
+        TNat::AsType,
+        __NF: TVec::Canonical<TNat::AsType, N: IsDefEq<TNat::lit!(2)>>,
     >,
-    Size::Le::Call<
-        TensorLayout::Cosize::Call<TNat::lit!(2), Contiguous::Call<Shape2<R, C>>>,
-        ShapeNumel::Call<Shape2<R, C>>,
+    Dtt::Evaluator: NatVecToRuntime__CanCall<Eval<RowMajorStrides<Shape2<R, C>>>>,
+    ShapeNumel<Shape2<R, C>>: Size::Value,
+    Size::ToUSize<Eval<ShapeNumel<Shape2<R, C>>>>: USize::Value,
+    LayoutToRuntime<TNat::lit!(2), LA>: RuntimeLayout::Value,
+    LayoutToRuntime<TNat::lit!(2), LB>: RuntimeLayout::Value,
+    Size::Le<TensorLayout::Cosize<TNat::lit!(2), LA>, BufA>: IsDefEq<TBool::True>,
+    Size::Le<TensorLayout::Cosize<TNat::lit!(2), LB>, BufB>: IsDefEq<TBool::True>,
+    Size::Le<
+        TensorLayout::Cosize<TNat::lit!(2), Contiguous<Shape2<R, C>>>,
+        Eval<ShapeNumel<Shape2<R, C>>>,
     >: IsDefEq<TBool::True>,
 {
     let mut out = ContiguousTensor::<Shape2<R, C>>::zeros();

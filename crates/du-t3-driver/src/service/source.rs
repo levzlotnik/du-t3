@@ -275,7 +275,7 @@ du_t3::program! {
     }
 
     /// Function with braces in string.
-    zfn Label<M: Mode::AsTrait>: Mode::AsTrait {
+    zfn Label<M: Mode::Value>: Mode::Value {
         match M {
             Mode::Fast => Mode::Fast,
             Mode::Safe => Mode::Safe,
@@ -299,7 +299,7 @@ du_t3::program! {
 
     #[test]
     fn splices_exact_hole_span() {
-        let src = "zfn Todo<N: TNat::AsTrait>: TNat::AsTrait {\n    TNat::Succ<?inner>\n}\n";
+        let src = "zfn Todo<N: TNat::Value>: TNat::Value {\n    TNat::Succ<?inner>\n}\n";
         let span = SpanInfo {
             file: "lib.rs".into(),
             line: 2,
@@ -310,7 +310,7 @@ du_t3::program! {
         let spliced = splice_span(src, &span, "N").expect("splice");
         assert_eq!(
             spliced,
-            "zfn Todo<N: TNat::AsTrait>: TNat::AsTrait {\n    TNat::Succ<N>\n}\n"
+            "zfn Todo<N: TNat::Value>: TNat::Value {\n    TNat::Succ<N>\n}\n"
         );
     }
 }

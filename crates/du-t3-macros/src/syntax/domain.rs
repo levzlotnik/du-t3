@@ -15,7 +15,7 @@ pub struct Zenum {
     pub lifetimes: Vec<LifetimeParam>,
     /// Uniform domain parameters (`<T: Type, ...>`).
     pub params: Vec<Param>,
-    /// Varying ATB indices (`: <N: Nat::AsTrait, ...> -> Type`).
+    /// Varying ATB indices (`: <N: Nat::Value, ...> -> Type`).
     pub indices: Vec<Param>,
     /// The constructors, in declaration order.
     pub ctors: Vec<Ctor>,
@@ -98,17 +98,24 @@ pub enum StructItem {
     },
 }
 
-/// A declared function signature.
+/// A Pi function signature:
+/// `decl zfn Name { ['a...,] TArgs... } [: <Indices...>] <IArgs...> -> Ret [where Preds...];`
 #[derive(Clone)]
 pub struct DeclZfn {
+    /// Leading attributes (doc comments included).
+    pub attrs: TokenStream,
     /// The signature name.
     pub name: Ident,
-    /// Lifetime parameters (`'a`, `'a: 'b`), emitted before type parameters.
+    /// Lifetime parameters inside `{ ... }`.
     pub lifetimes: Vec<LifetimeParam>,
-    /// The input telescope.
-    pub args: Vec<Param>,
-    /// The declared result bound.
+    /// Uniform type/domain parameters inside `{ ... }` (`TArgs`).
+    pub targs: Vec<Param>,
+    /// Optional value-level indices after `: <...>` (mirroring `zenum`).
+    pub indices: Vec<Param>,
+    /// Applied argument telescope `<IArgs...>`.
+    pub iargs: Vec<Param>,
+    /// Declared result bound after `->`.
     pub ret: TokenStream,
-    /// Explicit trailing `where` predicates, in declaration order.
+    /// Optional trailing `where` predicates.
     pub where_preds: Vec<TokenStream>,
 }

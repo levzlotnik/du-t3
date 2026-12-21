@@ -1,5 +1,5 @@
 //! Parsers for body forms: `match` expressions (with arbitrary scrutinee
-//! expressions and an optional `as Dom::AsTrait<...>` annotation), composable
+//! expressions and an optional `as Dom::Value<...>` annotation), composable
 //! `let` compute blocks (both top-level inside `zfn` bodies and explicitly
 //! braced `{ let ...; ... }`), and the direct-expression fallback.
 
@@ -57,7 +57,7 @@ pub fn parse_body_form(b: &mut Cur, at_arm: bool) -> Result<Body, Error> {
     }
 }
 
-/// Parse one `match <scrut_expr> [as Dom::AsTrait<...>] { arms }`. The
+/// Parse one `match <scrut_expr> [as Dom::Value<...>] { arms }`. The
 /// scrutinee type is optional: when `as ...` is omitted it is inferred from
 /// the ambient bound of the scrutinee variable during lowering.
 fn parse_match(c: &mut Cur) -> Result<Match, Error> {

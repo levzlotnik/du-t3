@@ -90,7 +90,7 @@ impl Config::Interface for ZstConfig {
 
 #[test]
 fn stateful_zstruct_runtime_methods() {
-    use Handler::AsTrait as _;
+    use Handler::Canonical as _;
 
     type H = Handler::Data<Counter>;
     let mut h = H::new(Counter { hits: 0, id: 7 });
@@ -105,7 +105,7 @@ fn stateful_zstruct_runtime_methods() {
 
     *h.as_inner_mut() = Counter { hits: 10, id: 8 };
     assert_eq!(h.label(), "counter-8");
-    assert_eq!(<H as Handler::AsTrait>::kind(), "counter");
+    assert_eq!(<H as Handler::Value>::kind(), "counter");
     assert_eq!(h.tagged::<u8>(), 0);
 
     let taken = H::new(Counter { hits: 4, id: 1 });
@@ -136,8 +136,8 @@ fn zero_sized_zstruct_carrier_is_zero_overhead() {
     assert_eq!(core::mem::size_of::<NatPair>(), 0);
     let z = Z::new(ZstConfig);
     assert_eq!(core::mem::size_of_val(&z), 0);
-    assert_eq!(<Z as Config::AsTrait>::label(), "zst");
-    assert_eq!(<Z as Config::AsTrait>::MAX_RETRIES, 0);
+    assert_eq!(<Z as Config::Value>::label(), "zst");
+    assert_eq!(<Z as Config::Value>::MAX_RETRIES, 0);
     let _inner: ZstConfig = z.into_inner();
 }
 

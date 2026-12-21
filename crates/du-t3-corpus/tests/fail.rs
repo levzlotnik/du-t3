@@ -139,7 +139,14 @@ fn failing_corpus() {
             .expect("fixture file stem");
         let out_file = out_dir.join(format!("libui_{stem}.rmeta"));
 
-        let output = Command::new(&rustc)
+        let mut cmd = Command::new(&rustc);
+        if std::env::var("RUSTFLAGS")
+            .unwrap_or_default()
+            .contains("-Znext-solver")
+        {
+            cmd.arg("-Znext-solver");
+        }
+        let output = cmd
             .arg("--edition=2024")
             .arg("--crate-type=lib")
             .arg(format!("--crate-name=ui_{stem}"))
@@ -169,10 +176,13 @@ fn failing_corpus() {
         }
 
         for code in &exp.errors {
-            let needle = format!("error[{code}]");
-            if !stderr.contains(&needle) {
+            let matched = code
+                .split('|')
+                .map(str::trim)
+                .any(|c| stderr.contains(&format!("error[{c}]")));
+            if !matched {
                 failures.push(format!(
-                    "{}: expected `{needle}` in stderr.\n--- stderr ---\n{stderr}",
+                    "{}: expected `error[{code}]` in stderr.\n--- stderr ---\n{stderr}",
                     fixture.display()
                 ));
             }

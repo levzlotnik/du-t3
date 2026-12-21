@@ -15,8 +15,8 @@ use du_t3::std::{TBool, TNat};
 
 use crate::Shape2;
 use crate::index::{DimIdx, idx_of};
-use crate::layout::{LayoutToRuntime, RuntimeLayout, TensorLayout};
-use crate::size::{Size, len_of};
+use crate::layout::{ColExtent, LayoutToRuntime, RowExtent, RuntimeLayout, TensorLayout};
+use crate::size::{Size, USize, len_of};
 
 /// Builds a [`SafeIndex`] from a compile-time literal index.
 ///
@@ -45,34 +45,34 @@ pub use crate::index::DimIdx::safe_idx;
 ///
 /// let forged = SafeIndex::<Size::lit!(6)> { raw: 0, _cap: core::marker::PhantomData };
 /// ```
-pub struct SafeIndex<N: Size::AsTrait> {
+pub struct SafeIndex<N: Size::Value> {
     raw: usize,
     _cap: PhantomData<N>,
 }
 
-impl<N: Size::AsTrait> Clone for SafeIndex<N> {
+impl<N: Size::Value> Clone for SafeIndex<N> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<N: Size::AsTrait> Copy for SafeIndex<N> {}
+impl<N: Size::Value> Copy for SafeIndex<N> {}
 
-impl<N: Size::AsTrait> fmt::Debug for SafeIndex<N> {
+impl<N: Size::Value> fmt::Debug for SafeIndex<N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("SafeIndex").field(&self.raw).finish()
     }
 }
 
-impl<N: Size::AsTrait> PartialEq for SafeIndex<N> {
+impl<N: Size::Value> PartialEq for SafeIndex<N> {
     fn eq(&self, other: &Self) -> bool {
         self.raw == other.raw
     }
 }
 
-impl<N: Size::AsTrait> Eq for SafeIndex<N> {}
+impl<N: Size::Value> Eq for SafeIndex<N> {}
 
-impl<N: Size::AsTrait> SafeIndex<N> {
+impl<N: Size::Value> SafeIndex<N> {
     /// The offset in elements from the base of the storage.
     #[inline]
     pub const fn as_usize(self) -> usize {
@@ -87,8 +87,8 @@ impl<N: Size::AsTrait> SafeIndex<N> {
     #[inline]
     pub fn from_dim_idx<I>() -> Self
     where
-        I: DimIdx::AsTrait<S = N>,
-        (): DimIdx::ToUSize::CanCall<I>,
+        I: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<N>>>,
+        DimIdx::ToUSize<I>: USize::Value,
     {
         Self {
             raw: idx_of::<I>(),
@@ -141,19 +141,18 @@ pub struct Span<Start, End, BufLen> {
 
 impl<Start, End, BufLen> Span<Start, End, BufLen>
 where
-    Start: DimIdx::AsTrait<S = BufLen>,
-    End: DimIdx::AsTrait<S = BufLen>,
-    BufLen: Size::AsTrait,
+    Start: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
+    End: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
+    BufLen: Size::Value,
 {
     /// Builds the span, requiring `Start <= End` as a definitional equality on
     /// the [`DimIdx::InOrder`] ordering judgement.
     #[inline]
     pub fn new() -> Self
     where
-        (): DimIdx::ToUSize::CanCall<Start>,
-        (): DimIdx::ToUSize::CanCall<End>,
-        (): DimIdx::InOrder::CanCall<Start, End, BufLen>,
-        DimIdx::InOrder::Call<Start, End, BufLen>: IsDefEq<TBool::True>,
+        DimIdx::ToUSize<Start>: USize::Value,
+        DimIdx::ToUSize<End>: USize::Value,
+        DimIdx::InOrder<Start, End, BufLen>: IsDefEq<TBool::True>,
     {
         Self {
             next: idx_of::<Start>(),
@@ -165,9 +164,9 @@ where
 
 impl<Start, End, BufLen> Iterator for Span<Start, End, BufLen>
 where
-    Start: DimIdx::AsTrait<S = BufLen>,
-    End: DimIdx::AsTrait<S = BufLen>,
-    BufLen: Size::AsTrait,
+    Start: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
+    End: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
+    BufLen: Size::Value,
 {
     type Item = SafeIndex<BufLen>;
 
@@ -192,9 +191,9 @@ where
 
 impl<Start, End, BufLen> ExactSizeIterator for Span<Start, End, BufLen>
 where
-    Start: DimIdx::AsTrait<S = BufLen>,
-    End: DimIdx::AsTrait<S = BufLen>,
-    BufLen: Size::AsTrait,
+    Start: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
+    End: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
+    BufLen: Size::Value,
 {
     fn len(&self) -> usize {
         (self.end + 1).saturating_sub(self.next)
@@ -218,22 +217,20 @@ pub struct LayoutSpan<NDims, L, BufLen> {
 
 impl<NDims, L, BufLen> LayoutSpan<NDims, L, BufLen>
 where
-    NDims: TNat::AsTrait,
-    L: TensorLayout::AsTrait<NDims>,
-    BufLen: Size::AsTrait,
+    NDims: TNat::Value,
+    L: TensorLayout::Value<NDims>,
+    BufLen: Size::Value,
 {
     /// Builds the span from the layout's runtime shape, strides, and offset.
     #[inline]
     pub fn new() -> Self
     where
-        (): LayoutToRuntime::CanCall<NDims, L>,
-        (): TensorLayout::Cosize::CanCall<NDims, L>,
-        (): Size::Le::CanCall<TensorLayout::Cosize::Call<NDims, L>, BufLen>,
-        Size::Le::Call<TensorLayout::Cosize::Call<NDims, L>, BufLen>: IsDefEq<TBool::True>,
+        LayoutToRuntime<NDims, L>: RuntimeLayout::Value,
+        Size::Le<TensorLayout::Cosize<NDims, L>, BufLen>: IsDefEq<TBool::True>,
     {
-        let shape = <LayoutToRuntime::Call<NDims, L> as RuntimeLayout::AsTrait>::shape();
-        let strides = <LayoutToRuntime::Call<NDims, L> as RuntimeLayout::AsTrait>::strides();
-        let offset = <LayoutToRuntime::Call<NDims, L> as RuntimeLayout::AsTrait>::offset();
+        let shape = <LayoutToRuntime<NDims, L> as RuntimeLayout::Value>::shape();
+        let strides = <LayoutToRuntime<NDims, L> as RuntimeLayout::Value>::strides();
+        let offset = <LayoutToRuntime<NDims, L> as RuntimeLayout::Value>::offset();
         let numel = shape.iter().product();
         Self {
             flat: 0,
@@ -248,9 +245,9 @@ where
 
 impl<NDims, L, BufLen> Iterator for LayoutSpan<NDims, L, BufLen>
 where
-    NDims: TNat::AsTrait,
-    L: TensorLayout::AsTrait<NDims>,
-    BufLen: Size::AsTrait,
+    NDims: TNat::Value,
+    L: TensorLayout::Value<NDims>,
+    BufLen: Size::Value,
 {
     type Item = SafeIndex<BufLen>;
 
@@ -275,9 +272,9 @@ where
 
 impl<NDims, L, BufLen> ExactSizeIterator for LayoutSpan<NDims, L, BufLen>
 where
-    NDims: TNat::AsTrait,
-    L: TensorLayout::AsTrait<NDims>,
-    BufLen: Size::AsTrait,
+    NDims: TNat::Value,
+    L: TensorLayout::Value<NDims>,
+    BufLen: Size::Value,
 {
     fn len(&self) -> usize {
         self.numel - self.flat
@@ -289,34 +286,34 @@ where
 /// Like [`SafeIndex`] this type is unforgeable outside the span iterators: it
 /// is minted exclusively by [`DimSpan::<D>`], so a `SafeAxisIdx<D>` is proof
 /// that an axis coordinate lies in `0 .. D`.
-pub struct SafeAxisIdx<D: Size::AsTrait> {
+pub struct SafeAxisIdx<D: Size::Value> {
     raw: usize,
     _cap: PhantomData<D>,
 }
 
-impl<D: Size::AsTrait> Clone for SafeAxisIdx<D> {
+impl<D: Size::Value> Clone for SafeAxisIdx<D> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<D: Size::AsTrait> Copy for SafeAxisIdx<D> {}
+impl<D: Size::Value> Copy for SafeAxisIdx<D> {}
 
-impl<D: Size::AsTrait> fmt::Debug for SafeAxisIdx<D> {
+impl<D: Size::Value> fmt::Debug for SafeAxisIdx<D> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("SafeAxisIdx").field(&self.raw).finish()
     }
 }
 
-impl<D: Size::AsTrait> PartialEq for SafeAxisIdx<D> {
+impl<D: Size::Value> PartialEq for SafeAxisIdx<D> {
     fn eq(&self, other: &Self) -> bool {
         self.raw == other.raw
     }
 }
 
-impl<D: Size::AsTrait> Eq for SafeAxisIdx<D> {}
+impl<D: Size::Value> Eq for SafeAxisIdx<D> {}
 
-impl<D: Size::AsTrait> SafeAxisIdx<D> {
+impl<D: Size::Value> SafeAxisIdx<D> {
     /// The axis coordinate (`0 .. D`).
     #[inline]
     pub const fn as_usize(self) -> usize {
@@ -325,18 +322,18 @@ impl<D: Size::AsTrait> SafeAxisIdx<D> {
 }
 
 /// An iterator over `0 .. D` yielding unforgeable [`SafeAxisIdx`]es.
-pub struct DimSpan<D: Size::AsTrait> {
+pub struct DimSpan<D: Size::Value> {
     pos: usize,
     end: usize,
     _cap: PhantomData<D>,
 }
 
-impl<D: Size::AsTrait> DimSpan<D> {
+impl<D: Size::Value> DimSpan<D> {
     /// Builds the span over `0 .. D`.
     #[inline]
     pub fn new() -> Self
     where
-        (): Size::ToUSize::CanCall<D>,
+        Size::ToUSize<D>: USize::Value,
     {
         Self {
             pos: 0,
@@ -346,7 +343,7 @@ impl<D: Size::AsTrait> DimSpan<D> {
     }
 }
 
-impl<D: Size::AsTrait> Iterator for DimSpan<D> {
+impl<D: Size::Value> Iterator for DimSpan<D> {
     type Item = SafeAxisIdx<D>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -368,7 +365,7 @@ impl<D: Size::AsTrait> Iterator for DimSpan<D> {
     }
 }
 
-impl<D: Size::AsTrait> ExactSizeIterator for DimSpan<D> {
+impl<D: Size::Value> ExactSizeIterator for DimSpan<D> {
     fn len(&self) -> usize {
         self.end - self.pos
     }
@@ -376,7 +373,7 @@ impl<D: Size::AsTrait> ExactSizeIterator for DimSpan<D> {
 
 /// An iterator over the [`SafeIndex`]es of one row or one column of a rank-2
 /// strided layout, in logical order.
-pub struct AxisSpan<BufLen: Size::AsTrait> {
+pub struct AxisSpan<BufLen: Size::Value> {
     base: usize,
     step: usize,
     count: usize,
@@ -384,7 +381,7 @@ pub struct AxisSpan<BufLen: Size::AsTrait> {
     _cap: PhantomData<BufLen>,
 }
 
-impl<BufLen: Size::AsTrait> AxisSpan<BufLen> {
+impl<BufLen: Size::Value> AxisSpan<BufLen> {
     /// Internal constructor from an already-proven base offset, element stride,
     /// and element count.
     #[inline]
@@ -401,22 +398,20 @@ impl<BufLen: Size::AsTrait> AxisSpan<BufLen> {
     /// Iterates the row `row` of the rank-2 layout `L` (shape `[R, C]`).
     ///
     /// Statically requires `row < R` (`row: SafeAxisIdx<R>`), that `L`'s shape
-    /// is exactly `[R, C]`, and that `Cosize(L) <= BufLen`.
+    /// is `[R, C]`, and that `Cosize(L) <= BufLen`.
     #[inline]
     pub fn row<R, C, L>(row: SafeAxisIdx<R>) -> Self
     where
-        R: Size::AsTrait,
-        C: Size::AsTrait,
-        L: TensorLayout::AsTrait<TNat::lit!(2), Shape = Shape2<R, C>>,
-        (): LayoutToRuntime::CanCall<TNat::lit!(2), L>,
-        (): TensorLayout::Cosize::CanCall<TNat::lit!(2), L>,
-        (): Size::Le::CanCall<TensorLayout::Cosize::Call<TNat::lit!(2), L>, BufLen>,
-        Size::Le::Call<TensorLayout::Cosize::Call<TNat::lit!(2), L>, BufLen>:
-            IsDefEq<TBool::True>,
+        R: Size::Value,
+        C: Size::Value,
+        L: TensorLayout::Value<TNat::lit!(2)>,
+        TensorLayout::Shape<TNat::lit!(2), L>: IsDefEq<Shape2<R, C>>,
+        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Value,
+        Size::Le<TensorLayout::Cosize<TNat::lit!(2), L>, BufLen>: IsDefEq<TBool::True>,
     {
-        let shape = <LayoutToRuntime::Call<TNat::lit!(2), L> as RuntimeLayout::AsTrait>::shape();
-        let strides = <LayoutToRuntime::Call<TNat::lit!(2), L> as RuntimeLayout::AsTrait>::strides();
-        let offset = <LayoutToRuntime::Call<TNat::lit!(2), L> as RuntimeLayout::AsTrait>::offset();
+        let shape = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::shape();
+        let strides = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::strides();
+        let offset = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::offset();
         Self::from_strided(
             offset + row.as_usize() * strides[0],
             strides[1],
@@ -427,22 +422,20 @@ impl<BufLen: Size::AsTrait> AxisSpan<BufLen> {
     /// Iterates the column `col` of the rank-2 layout `L` (shape `[R, C]`).
     ///
     /// Statically requires `col < C` (`col: SafeAxisIdx<C>`), that `L`'s shape
-    /// is exactly `[R, C]`, and that `Cosize(L) <= BufLen`.
+    /// is `[R, C]`, and that `Cosize(L) <= BufLen`.
     #[inline]
     pub fn col<R, C, L>(col: SafeAxisIdx<C>) -> Self
     where
-        R: Size::AsTrait,
-        C: Size::AsTrait,
-        L: TensorLayout::AsTrait<TNat::lit!(2), Shape = Shape2<R, C>>,
-        (): LayoutToRuntime::CanCall<TNat::lit!(2), L>,
-        (): TensorLayout::Cosize::CanCall<TNat::lit!(2), L>,
-        (): Size::Le::CanCall<TensorLayout::Cosize::Call<TNat::lit!(2), L>, BufLen>,
-        Size::Le::Call<TensorLayout::Cosize::Call<TNat::lit!(2), L>, BufLen>:
-            IsDefEq<TBool::True>,
+        R: Size::Value,
+        C: Size::Value,
+        L: TensorLayout::Value<TNat::lit!(2)>,
+        TensorLayout::Shape<TNat::lit!(2), L>: IsDefEq<Shape2<R, C>>,
+        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Value,
+        Size::Le<TensorLayout::Cosize<TNat::lit!(2), L>, BufLen>: IsDefEq<TBool::True>,
     {
-        let shape = <LayoutToRuntime::Call<TNat::lit!(2), L> as RuntimeLayout::AsTrait>::shape();
-        let strides = <LayoutToRuntime::Call<TNat::lit!(2), L> as RuntimeLayout::AsTrait>::strides();
-        let offset = <LayoutToRuntime::Call<TNat::lit!(2), L> as RuntimeLayout::AsTrait>::offset();
+        let shape = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::shape();
+        let strides = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::strides();
+        let offset = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::offset();
         Self::from_strided(
             offset + col.as_usize() * strides[1],
             strides[0],
@@ -450,9 +443,48 @@ impl<BufLen: Size::AsTrait> AxisSpan<BufLen> {
         )
     }
 
+    /// Internal row-span helper keyed solely on the row extent `R`.
+    #[inline]
+    pub(crate) fn row_by_extent<R, L>(row: SafeAxisIdx<R>) -> Self
+    where
+        R: Size::Value,
+        L: TensorLayout::Value<TNat::lit!(2)>,
+        RowExtent<L>: IsDefEq<R>,
+        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Value,
+        Size::Le<TensorLayout::Cosize<TNat::lit!(2), L>, BufLen>: IsDefEq<TBool::True>,
+    {
+        let shape = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::shape();
+        let strides = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::strides();
+        let offset = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::offset();
+        Self::from_strided(
+            offset + row.as_usize() * strides[0],
+            strides[1],
+            shape[1],
+        )
+    }
+
+    /// Internal column-span helper keyed solely on the column extent `C`.
+    #[inline]
+    pub(crate) fn col_by_extent<C, L>(col: SafeAxisIdx<C>) -> Self
+    where
+        C: Size::Value,
+        L: TensorLayout::Value<TNat::lit!(2)>,
+        ColExtent<L>: IsDefEq<C>,
+        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Value,
+        Size::Le<TensorLayout::Cosize<TNat::lit!(2), L>, BufLen>: IsDefEq<TBool::True>,
+    {
+        let shape = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::shape();
+        let strides = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::strides();
+        let offset = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::offset();
+        Self::from_strided(
+            offset + col.as_usize() * strides[1],
+            strides[0],
+            shape[0],
+        )
+    }
 }
 
-impl<BufLen: Size::AsTrait> Iterator for AxisSpan<BufLen> {
+impl<BufLen: Size::Value> Iterator for AxisSpan<BufLen> {
     type Item = SafeIndex<BufLen>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -474,10 +506,8 @@ impl<BufLen: Size::AsTrait> Iterator for AxisSpan<BufLen> {
     }
 }
 
-impl<BufLen: Size::AsTrait> ExactSizeIterator for AxisSpan<BufLen> {
+impl<BufLen: Size::Value> ExactSizeIterator for AxisSpan<BufLen> {
     fn len(&self) -> usize {
         self.count - self.pos
     }
 }
-
-

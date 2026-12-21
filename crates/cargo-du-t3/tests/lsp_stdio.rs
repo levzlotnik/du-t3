@@ -42,7 +42,7 @@ use du_t3::std::TNat;
 
 du_t3::program! {
     /// Doubling on Peano numerals — the `Succ` arm is deliberately missing.
-    zfn Double<N: TNat::AsTrait>: TNat::AsTrait {
+    zfn Double<N: TNat::Value>: TNat::Value {
         use TNat::intro::*;
         match N {
             TNat::Zero => TNat::Zero,
@@ -57,20 +57,22 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
+    use zfn TNat::Add as _;
+
     /// A compute block with a reducible `let` binding.
-    zfn Demo<N: TNat::AsTrait>: TNat::AsTrait {
+    zfn Demo<N: TNat::Value>: TNat::Value {
         {
-            let Sum: TNat::AsTrait = TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>;
+            let Sum: TNat::Value = TNat::Add<TNat::lit!(2), TNat::lit!(3)>;
             Sum
         }
     }
 }
 
-type Five = TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>;
+type Five = TNat::Add<TNat::lit!(2), TNat::lit!(3)>;
 "#;
 
 /// The compute-block expression that reduces to `TNat::lit!(5)`.
-const REDUCING_EXPR: &str = "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>";
+const REDUCING_EXPR: &str = "TNat::Add<TNat::lit!(2), TNat::lit!(3)>";
 
 /// A temporary Cargo project depending on the workspace `du-t3` facade.
 struct LspFixture {

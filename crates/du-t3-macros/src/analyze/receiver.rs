@@ -5,7 +5,7 @@
 use proc_macro2::{Delimiter, Ident, Span, TokenStream, TokenTree};
 use quote::quote;
 
-use crate::analyze::scrut::astrait_conjunct;
+use crate::analyze::scrut::value_conjunct;
 use crate::convention::names;
 use crate::diagnostics::Error;
 use crate::syntax::{Arg, Body, ImplBlock, LitItem, Match, Param, Zfn};
@@ -233,11 +233,11 @@ fn bounded_binding(binding: &TokenStream, indices: &[Param]) -> TokenStream {
 }
 
 /// Desugar the `Self` receiver sugar of an associated `zfn` of `impl Dom`:
-/// - `Self` becomes `__Self: Dom::AsTrait<target_args...>`.
+/// - `Self` becomes `__Self: Dom::Value<target_args...>`.
 /// - `Self<Refinements...>` becomes
-///   `__Self: Dom::AsTrait<target_args..., Refinements...>`.
+///   `__Self: Dom::Value<target_args..., Refinements...>`.
 /// - `Self: Bound` becomes `__Self: Bound`, and an inferred `match Self`
-///   inside the body resolves to the bound's `Dom::AsTrait<...>` conjunct
+///   inside the body resolves to the bound's `Dom::Value<...>` conjunct
 ///   (the rest of a compound `+` bound is a precondition, not a type).
 ///
 /// Every other `Self` in the remaining parameter bounds, the result bound, the
@@ -250,7 +250,7 @@ fn bounded_binding(binding: &TokenStream, indices: &[Param]) -> TokenStream {
 /// type when written without one.
 pub fn desugar_associated(f: &mut Zfn, blk: &ImplBlock, indices: &[Param]) -> Result<(), Error> {
     let dom = &blk.target;
-    let as_trait = |args: &[TokenStream]| app(quote! { #dom::AsTrait }, args);
+    let value_ty = |args: &[TokenStream]| app(quote! { #dom::Value }, args);
     let mut lifetimes = blk.lifetimes.clone();
     lifetimes.extend(f.lifetimes.drain(..));
     f.lifetimes = lifetimes;
@@ -260,13 +260,13 @@ pub fn desugar_associated(f: &mut Zfn, blk: &ImplBlock, indices: &[Param]) -> Re
     for p in f.args.drain(..) {
         if p.name == "Self" {
             let (bound, scrut_ty) = if p.bound.is_empty() {
-                (as_trait(&blk.target_args), {
+                (value_ty(&blk.target_args), {
                     let completed: Vec<TokenStream> = blk
                         .target_args
                         .iter()
                         .map(|a| bounded_binding(a, indices))
                         .collect();
-                    as_trait(&completed)
+                    value_ty(&completed)
                 })
             } else if let Some(refinements) = angle_inner(&p.bound) {
                 let refinements = split_commas(&refinements);
@@ -278,10 +278,10 @@ pub fn desugar_associated(f: &mut Zfn, blk: &ImplBlock, indices: &[Param]) -> Re
                     .map(|a| bounded_binding(a, indices))
                     .collect();
                 completed.extend(refinements.iter().map(|r| bounded_binding(r, indices)));
-                (as_trait(&plain), as_trait(&completed))
+                (value_ty(&plain), value_ty(&completed))
             } else {
                 let bound = rewrite_receiver(&p.bound).0;
-                let scrut_ty = astrait_conjunct(&bound).unwrap_or_else(|| bound.clone());
+                let scrut_ty = value_conjunct(&bound).unwrap_or_else(|| bound.clone());
                 (bound, scrut_ty)
             };
             receiver_ty = Some(scrut_ty);

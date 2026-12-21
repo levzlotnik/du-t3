@@ -7,9 +7,9 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    zfn BadListLen<T: Type, L: List::AsTrait<T>>: Nat::AsTrait {
+    zfn BadListLen<T: Type, L: List::Value<T>>: Nat::Value {
         use List::intro::*;
-        match L as List::AsTrait<T> {
+        match L as List::Value<T> {
             Nil<T> => Nat::Zero,
         }
     }

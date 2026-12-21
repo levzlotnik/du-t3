@@ -11,12 +11,12 @@ du_t3::setup!();
 use du_t3_corpus::Nat;
 
 du_t3::program! {
-    zfn Ping<N: Nat::AsTrait>: Nat::AsTrait {
-        Pong::Call<N>
+    zfn Ping<N: Nat::Value>: Nat::Value {
+        Pong<N>
     }
 
-    zfn Pong<N: Nat::AsTrait>: Nat::AsTrait {
-        Ping::Call<N>
+    zfn Pong<N: Nat::Value>: Nat::Value {
+        Ping<N>
     }
 }
 "#;
@@ -34,30 +34,32 @@ type V3 = du_t3::std::TVec::lit![du_t3::std::TNat::AsType; Three, Two, Three];
 type F13 = du_t3::std::TFin::lit!(1 below 3);
 
 du_t3::program! {
-    zfn LitMismatch<U: Unit::AsTrait>: du_t3::std::TNat::AsTrait {
+    zfn LitMismatch<U: Unit::Value>: du_t3::std::TNat::Value {
         {
-            let N: TypeCheck<Three> = du_t3::std::TNat::lit!(4);
-            let L: TypeCheck<L3> = du_t3::std::TList::lit![du_t3::std::TNat::AsType; Two];
-            let V: TypeCheck<V3> = du_t3::std::TVec::lit![du_t3::std::TNat::AsType; Two];
-            let F: TypeCheck<F13> = du_t3::std::TFin::lit!(0 below 3);
+            let N: OfType<Three> = du_t3::std::TNat::lit!(4);
+            let L: OfType<L3> = du_t3::std::TList::lit![du_t3::std::TNat::AsType; Two];
+            let V: OfType<V3> = du_t3::std::TVec::lit![du_t3::std::TNat::AsType; Two];
+            let F: OfType<F13> = du_t3::std::TFin::lit!(0 below 3);
             du_t3::std::TNat::Zero
         }
     }
 }
 "#;
 
-/// An inline fixture whose body returns a `TFn` application projection from a
-/// mismatched function, so Phase 2B renders it through the driver-gated
-/// `pretty_ty` in exact surface argument order.
-pub(crate) const FN1_APPLY_FIXTURE: &str = r#"
+/// An inline fixture whose body returns a `zfn` application from a mismatched
+/// return domain, proving that Phase 2B renders bare MLTT `zfn` applications
+/// in exact surface argument order.
+pub(crate) const ZFN_APP_RENDER_FIXTURE: &str = r#"
 du_t3::setup!();
-use du_t3::std::TFn;
+use du_t3::std::TNat;
 use du_t3_corpus::Mode;
 
 du_t3::program! {
-    /// A mismatched return type: the body is a `TFn` call projection.
-    zfn BadApply<T: Type, U: Type, F: TFn::AsTrait<T, U>, Head: TypeCheck<T>>: Mode::AsTrait {
-        TFn::Call<T, U, F, Head>
+    use zfn TNat::Add as _;
+
+    /// A mismatched return type: the body is a bare `TNat::Add` application.
+    zfn BadAdd<A: TNat::Value, B: TNat::Value>: Mode::Value {
+        TNat::Add<A, B>
     }
 }
 "#;

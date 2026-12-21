@@ -17,7 +17,7 @@ impl<'tcx> HoleInfo<'tcx> {
     /// Translate this deep-embedded `'tcx` hole record into its serializable
     /// surface [`HoleInfoView`].
     pub fn to_view(&self, tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> HoleInfoView {
-        let owner = compat::clean_def_path(tcx, self.owner_fn.0);
+        let owner = compat::clean_def_path(tcx, prog.zfn_display_def_id(self.owner_fn));
         let span = diag::span_info(tcx.sess.source_map(), self.span);
         let site = self.site.as_ref().map(|s| render_site(tcx, prog, s));
         let context = self
@@ -103,8 +103,8 @@ fn render_binding<'tcx>(
     }
 }
 
-/// Render a [`DirectObligation`] in clean DTT syntax (e.g. `TNat::AsTrait` or
-/// `TVec::AsTrait<T, Len = N>`).
+/// Render a [`DirectObligation`] in clean DTT syntax (e.g. `TNat::Value` or
+/// `TVec::Value<T, N = M>`).
 pub(crate) fn render_direct_obligation<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -129,7 +129,7 @@ pub(crate) fn render_direct_obligation<'tcx>(
                     GenericArgKind::Const(c) => rendered_args.push(c.to_string()),
                 }
             }
-            for &(_, idx_name, val_ty) in assoc_eqs {
+            for &(_, idx_name, val_ty, _) in assoc_eqs {
                 rendered_args.push(format!(
                     "{} = {}",
                     idx_name,
@@ -147,19 +147,15 @@ pub(crate) fn render_direct_obligation<'tcx>(
 }
 
 /// Render an [`IndirectObligation`] in clean DTT syntax
-/// (e.g. `(): TNat::Add::CanCall<?add_arg, MPrev>`).
+/// (e.g. `du_t3::std::TNat::Add<?add_arg, MPrev>: NormalForm`).
 pub(crate) fn render_indirect_obligation<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
     ob: &IndirectObligation<'tcx>,
 ) -> String {
     match ob {
-        IndirectObligation::CanCall { trait_ref, .. } => {
-            format!(
-                "{}: {}",
-                pretty::pretty_ty(tcx, prog, trait_ref.self_ty()),
-                pretty::pretty_trait_ref(tcx, prog, *trait_ref)
-            )
+        IndirectObligation::Call { call_ty, .. } => {
+            format!("{}: NormalForm", pretty::pretty_ty(tcx, prog, *call_ty))
         }
         IndirectObligation::DefEq { lhs, rhs } => {
             format!(
@@ -291,7 +287,9 @@ fn render_suggestions<'tcx>(
     for &aid in &sugg.attachments {
         if let Some(att) = prog.attachments.get(&aid) {
             let name = match att.target {
-                crate::program::ZfnTarget::Standalone(zid) => compat::clean_def_path(tcx, zid.0),
+                crate::program::ZfnTarget::Standalone(zid) => {
+                    compat::clean_def_path(tcx, prog.zfn_display_def_id(zid))
+                }
                 crate::program::ZfnTarget::NamedHandle(did) => compat::clean_def_path(tcx, did),
             };
             if !constructors.contains(&name) {

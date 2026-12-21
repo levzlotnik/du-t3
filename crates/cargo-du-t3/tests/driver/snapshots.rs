@@ -10,11 +10,11 @@ du_t3::setup!();
 use du_t3_corpus::Nat;
 
 du_t3::program! {
-    zfn MissingIndexAtb<T: Type, V: du_t3_corpus::Vec::AsTrait<T>>: Nat::AsTrait {
+    zfn MissingIndexAtb<T: Type, V: du_t3_corpus::Vec::Value<T>>: Nat::Value {
         use du_t3_corpus::Vec::intro::*;
-        match V as du_t3_corpus::Vec::AsTrait<T> {
+        match V as du_t3_corpus::Vec::Value<T> {
             VNil<T> => Nat::Zero,
-            VCons<T, Head: TypeCheck<T>, Tail: du_t3_corpus::Vec::AsTrait<T>> => Nat::Zero,
+            VCons<T, Head: OfType<T>, Tail: du_t3_corpus::Vec::Value<T>> => Nat::Zero,
         }
     }
 }
@@ -26,12 +26,12 @@ du_t3::setup!();
 use du_t3_corpus::Nat;
 
 du_t3::program! {
-    zfn Ping<N: Nat::AsTrait>: Nat::AsTrait {
-        Pong::Call<N>
+    zfn Ping<N: Nat::Value>: Nat::Value {
+        Pong<N>
     }
 
-    zfn Pong<N: Nat::AsTrait>: Nat::AsTrait {
-        Ping::Call<N>
+    zfn Pong<N: Nat::Value>: Nat::Value {
+        Ping<N>
     }
 }
 "#;

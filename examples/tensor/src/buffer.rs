@@ -12,7 +12,7 @@ use core::ptr::{self, NonNull};
 use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
 
 use crate::index::DimIdx;
-use crate::size::{Size, len_of};
+use crate::size::{Size, USize, len_of};
 use crate::span::SafeIndex;
 
 du_t3::program! {
@@ -23,7 +23,7 @@ du_t3::program! {
     /// [`Buffer`]s, borrowed [`BufferRef`]s, and any other witness. `Tensor`
     /// stores one `BufferStorage::Data<N, B>`, which is why a single `Tensor`
     /// type covers both ownership modes at pointer size.
-    zstruct BufferStorage<N: Size::AsTrait> {
+    zstruct BufferStorage<N: Size::Value> {
         /// Raw const pointer to element `0` of the storage.
         fn as_ptr(&self) -> *const f32;
 
@@ -99,9 +99,9 @@ impl<T> Drop for InitGuard<T> {
 ///
 /// `N: Size` is `One | Succ<S>`, so `N >= 1` holds by construction and no
 /// positivity check is needed (or possible) here.
-fn alloc_raw<N: Size::AsTrait, T>() -> NonNull<T>
+fn alloc_raw<N: Size::Value, T>() -> NonNull<T>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     if size_of::<T>() == 0 {
         return NonNull::dangling();
@@ -118,9 +118,9 @@ where
 /// [`Buffer::get`] or [`Buffer::get_mut`], whose index type carries the proof
 /// that it lies below `N`.
 #[repr(transparent)]
-pub struct Buffer<N: Size::AsTrait, T>
+pub struct Buffer<N: Size::Value, T>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     ptr: NonNull<T>,
     _len: PhantomData<N>,
@@ -135,28 +135,28 @@ where
 /// method for a generic `N`; the element count is only needed by the methods
 /// that read it.
 #[repr(transparent)]
-pub struct BufferRef<'a, N: Size::AsTrait, T> {
+pub struct BufferRef<'a, N: Size::Value, T> {
     ptr: NonNull<T>,
     _marker: PhantomData<(&'a T, N)>,
 }
 
-unsafe impl<N: Size::AsTrait, T: Send> Send for Buffer<N, T> where (): Size::ToUSize::CanCall<N> {}
-unsafe impl<N: Size::AsTrait, T: Sync> Sync for Buffer<N, T> where (): Size::ToUSize::CanCall<N> {}
+unsafe impl<N: Size::Value, T: Send> Send for Buffer<N, T> where Size::ToUSize<N>: USize::Value {}
+unsafe impl<N: Size::Value, T: Sync> Sync for Buffer<N, T> where Size::ToUSize<N>: USize::Value {}
 
-unsafe impl<'a, N: Size::AsTrait, T: Sync> Send for BufferRef<'a, N, T> {}
-unsafe impl<'a, N: Size::AsTrait, T: Sync> Sync for BufferRef<'a, N, T> {}
+unsafe impl<'a, N: Size::Value, T: Sync> Send for BufferRef<'a, N, T> {}
+unsafe impl<'a, N: Size::Value, T: Sync> Sync for BufferRef<'a, N, T> {}
 
-impl<'a, N: Size::AsTrait, T> Copy for BufferRef<'a, N, T> {}
+impl<'a, N: Size::Value, T> Copy for BufferRef<'a, N, T> {}
 
-impl<'a, N: Size::AsTrait, T> Clone for BufferRef<'a, N, T> {
+impl<'a, N: Size::Value, T> Clone for BufferRef<'a, N, T> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<N: Size::AsTrait, T> Drop for Buffer<N, T>
+impl<N: Size::Value, T> Drop for Buffer<N, T>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     fn drop(&mut self) {
         let _dealloc = DeallocGuard {
@@ -172,9 +172,9 @@ where
     }
 }
 
-impl<N: Size::AsTrait, T> Buffer<N, T>
+impl<N: Size::Value, T> Buffer<N, T>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     /// Allocates a buffer and initializes every slot `i` in `0..N` with `f(i)`.
     /// If `f` panics partway through, every already-initialized element is
@@ -265,7 +265,7 @@ where
 
     /// Zero-bounds-check element access.
     ///
-    /// `I: DimIdx::AsTrait<S = N>` is the whole proof: a `DimIdx` is `0 .. S`
+    /// `I: DimIdx::Value<S = N>` is the whole proof: a `DimIdx` is `0 .. S`
     /// by construction of the `DimIdx` indexed family, and requiring `S = N`
     /// ties that bound to this buffer, so no runtime comparison can appear
     /// here. The lookup itself goes through [`Index<SafeIndex<N>>`], the one
@@ -298,8 +298,8 @@ where
     #[inline]
     pub fn get<I>(&self) -> &T
     where
-        I: DimIdx::AsTrait<S = N>,
-        (): DimIdx::ToUSize::CanCall<I>,
+        I: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<N>>>,
+        DimIdx::ToUSize<I>: USize::Value,
     {
         &self[SafeIndex::from_dim_idx::<I>()]
     }
@@ -308,8 +308,8 @@ where
     #[inline]
     pub fn get_mut<I>(&mut self) -> &mut T
     where
-        I: DimIdx::AsTrait<S = N>,
-        (): DimIdx::ToUSize::CanCall<I>,
+        I: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<N>>>,
+        DimIdx::ToUSize<I>: USize::Value,
     {
         &mut self[SafeIndex::from_dim_idx::<I>()]
     }
@@ -361,9 +361,9 @@ where
     }
 }
 
-impl<N: Size::AsTrait, T> Index<SafeIndex<N>> for Buffer<N, T>
+impl<N: Size::Value, T> Index<SafeIndex<N>> for Buffer<N, T>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     type Output = T;
 
@@ -376,9 +376,9 @@ where
     }
 }
 
-impl<N: Size::AsTrait, T> IndexMut<SafeIndex<N>> for Buffer<N, T>
+impl<N: Size::Value, T> IndexMut<SafeIndex<N>> for Buffer<N, T>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     #[inline]
     fn index_mut(&mut self, idx: SafeIndex<N>) -> &mut T {
@@ -386,9 +386,9 @@ where
     }
 }
 
-impl<N: Size::AsTrait, T: Clone> Clone for Buffer<N, T>
+impl<N: Size::Value, T: Clone> Clone for Buffer<N, T>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     fn clone(&self) -> Self {
         let slice = self.as_slice();
@@ -396,27 +396,27 @@ where
     }
 }
 
-impl<N: Size::AsTrait, T: fmt::Debug> fmt::Debug for Buffer<N, T>
+impl<N: Size::Value, T: fmt::Debug> fmt::Debug for Buffer<N, T>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.as_slice().fmt(f)
     }
 }
 
-impl<N: Size::AsTrait, T: PartialEq> PartialEq for Buffer<N, T>
+impl<N: Size::Value, T: PartialEq> PartialEq for Buffer<N, T>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     fn eq(&self, other: &Self) -> bool {
         self.as_slice() == other.as_slice()
     }
 }
 
-impl<'a, N: Size::AsTrait, T> Index<SafeIndex<N>> for BufferRef<'a, N, T>
+impl<'a, N: Size::Value, T> Index<SafeIndex<N>> for BufferRef<'a, N, T>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     type Output = T;
 
@@ -426,16 +426,16 @@ where
     }
 }
 
-impl<'a, N: Size::AsTrait, T> BufferRef<'a, N, T>
+impl<'a, N: Size::Value, T> BufferRef<'a, N, T>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     /// Zero-bounds-check element access; see [`Buffer::get`].
     #[inline]
     pub fn get<I>(&self) -> &T
     where
-        I: DimIdx::AsTrait<S = N>,
-        (): DimIdx::ToUSize::CanCall<I>,
+        I: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<N>>>,
+        DimIdx::ToUSize<I>: USize::Value,
     {
         &self[SafeIndex::from_dim_idx::<I>()]
     }
@@ -466,27 +466,27 @@ where
     }
 }
 
-impl<'a, N: Size::AsTrait, T: fmt::Debug> fmt::Debug for BufferRef<'a, N, T>
+impl<'a, N: Size::Value, T: fmt::Debug> fmt::Debug for BufferRef<'a, N, T>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.as_slice().fmt(f)
     }
 }
 
-impl<'a, N: Size::AsTrait, T: PartialEq> PartialEq for BufferRef<'a, N, T>
+impl<'a, N: Size::Value, T: PartialEq> PartialEq for BufferRef<'a, N, T>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     fn eq(&self, other: &Self) -> bool {
         self.as_slice() == other.as_slice()
     }
 }
 
-impl<N: Size::AsTrait> BufferStorage::Interface<N> for Buffer<N, f32>
+impl<N: Size::Value> BufferStorage::Interface<N> for Buffer<N, f32>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     fn as_ptr(&self) -> *const f32 {
         Buffer::as_ptr(self)
@@ -505,9 +505,9 @@ where
     }
 }
 
-impl<'a, N: Size::AsTrait> BufferStorage::Interface<N> for BufferRef<'a, N, f32>
+impl<'a, N: Size::Value> BufferStorage::Interface<N> for BufferRef<'a, N, f32>
 where
-    (): Size::ToUSize::CanCall<N>,
+    Size::ToUSize<N>: USize::Value,
 {
     fn as_ptr(&self) -> *const f32 {
         BufferRef::as_ptr(self)

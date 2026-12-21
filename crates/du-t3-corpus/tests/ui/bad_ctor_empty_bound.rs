@@ -9,6 +9,6 @@ use du_t3_corpus::*;
 du_t3::program! {
     zenum BadList<T: Type> {
         Nil<T>,
-        Cons<T, Head:, Tail: BadList::AsTrait<T>>,
+        Cons<T, Head:, Tail: BadList::Value<T>>,
     }
 }

@@ -1,5 +1,6 @@
 //! Phase 1 `DriverCollect` implementations for standalone `zfn`s, `_block_k`
-//! compute blocks, `_struct_k` struct literals, `_match_k` captures,
+//! compute blocks, `_struct_k` struct literals, `_match_k` captures (across
+//! all four `MatchKind`s: `Small`, `SmallBelow`, `Large`, `LargeBelow`),
 //! `adapters::pi_<hash>` attachments, and `holes::<name>` typed holes — pure
 //! `&CollectCtx` inputs, zero `&mut`, zero trait-name string lookups.
 
@@ -7,21 +8,21 @@ use std::collections::{HashMap, HashSet};
 
 use rustc_hir::def::DefKind;
 use rustc_hir::def_id::{DefId, LocalDefId};
-use rustc_middle::ty::{self, Ty, TyCtxt, TyKind};
+use rustc_middle::ty::{self, TyCtxt, TyKind};
 use rustc_span::Symbol;
 
 use crate::compat;
 use crate::holes::{HoleGoal, HoleInfo, HoleSuggestions};
 use crate::program::expr_kind::{
-    BlockExpr, HoleExpr, MatcherExpr, PiAdapterExpr, StructCarrierExpr, ZfnAppExpr, ZfnTermExpr,
+    BRecStepImplExpr, BlockExpr, HoleExpr, MatcherExpr, PiAdapterExpr, StructCarrierExpr,
+    ZfnAppExpr, ZfnTermExpr,
 };
 use crate::program::ids::{
-    AttachmentId, BlockId, DeclZfnId, DomainId, HoleId, MatchId, MatchOwner, MatchScrut,
+    AttachmentId, BlockId, DeclZfnId, DomainId, HoleId, MatchId, MatchKind, MatchOwner, MatchScrut,
     StructLitId, ZfnBody, ZfnId, ZfnTarget,
 };
 use crate::program::types::{
-    AbiError, ArmDef, AttachmentDef, BlockDef, DuplicateArm, KernelDefs, MatchDef, StructLitDef,
-    ZfnDef,
+    AbiError, ArmDef, AttachmentDef, BlockDef, DuplicateArm, MatchDef, StructLitDef, ZfnDef,
 };
 
 use super::{CollectCtx, Collected, DriverCollect};
@@ -47,7 +48,7 @@ impl<'tcx> DriverCollect<'tcx> for ZfnDef {
             }
             let mod_id = zfn_id.0;
             let app_struct = app_by_zfn.get(&zfn_id).copied();
-            let can_call_def = ctx.global_traits.can_calls.get(&mod_id);
+            let display_did = app_struct.unwrap_or(mod_id);
             let return_check_trait = ctx
                 .global_traits
                 .return_checks
@@ -68,7 +69,7 @@ impl<'tcx> DriverCollect<'tcx> for ZfnDef {
                     if Some(self_adt.did()) != app_struct {
                         continue;
                     }
-                    if trait_ref.def_id == ctx.kernel.eval_trait {
+                    if trait_ref.def_id == ctx.kernel.has_eval_trait {
                         eval_impl = Some(impl_local);
                     } else if Some(trait_ref.def_id) == return_check_trait {
                         return_check_impl = Some(impl_local);
@@ -76,23 +77,37 @@ impl<'tcx> DriverCollect<'tcx> for ZfnDef {
                 }
             }
 
-            let call_alias = compat::module_children(tcx, mod_id)
-                .into_iter()
-                .find(|(_, did, kind)| *kind == DefKind::TyAlias && tcx.parent(*did) == mod_id)
-                .map(|(_, did, _)| did);
+            let mut step_alias = None;
+            for (_, did, kind) in compat::module_children(tcx, mod_id) {
+                if tcx.parent(did) != mod_id {
+                    continue;
+                }
+                if kind == DefKind::TyAlias && step_alias.is_none() {
+                    step_alias = Some(did);
+                }
+            }
+
+            let infer_impl = app_struct.and_then(|a| ctx.ctor_infer_map.get(&a).copied());
+            let normal_form_impl = eval_impl
+                .map(LocalDefId::to_def_id)
+                .or_else(|| app_struct.and_then(|a| ctx.normal_form_map.get(&a).copied()));
+            let intro_impl = app_struct.and_then(|a| ctx.intro_impl_map.get(&a).copied());
+            let type_impl = app_struct.and_then(|a| ctx.type_impl_map.get(&a).copied());
 
             items.insert(
                 zfn_id,
                 ZfnDef {
                     id: zfn_id,
-                    name: tcx.item_name(mod_id),
-                    span: tcx.def_span(mod_id),
+                    name: tcx.item_name(display_did),
+                    span: tcx.def_span(display_did),
                     is_local: mod_id.is_local(),
                     as_term: e.def_id,
                     app_struct,
-                    can_call: can_call_def.map(|c| c.def_id),
-                    out_assoc: can_call_def.and_then(|c| c.out_assoc),
-                    call_alias,
+                    infer_impl,
+                    normal_form_impl,
+                    intro_impl,
+                    type_impl,
+                    step_alias,
                     return_check_trait,
                     body: ZfnBody::Direct {
                         eval_impl,
@@ -139,7 +154,7 @@ impl<'tcx> DriverCollect<'tcx> for BlockDef<'tcx> {
                 errors.push(AbiError {
                     span,
                     message: format!(
-                        "[dtt] malformed compute block `{}`: missing `ComputeBlock` subtrait of `Dtt::ComputeBlock`",
+                        "[dtt] malformed compute block `{}`: missing `Block__CanCall` subtrait of `Dtt::ComputeBlock`",
                         compat::clean_def_path(tcx, mod_def)
                     ),
                 });
@@ -154,6 +169,9 @@ impl<'tcx> DriverCollect<'tcx> for BlockDef<'tcx> {
                     continue;
                 }
                 let carrier_args = match trait_ref.self_ty().kind() {
+                    TyKind::Adt(adt, _) if adt.did() == ctx.kernel.dtt_evaluator => {
+                        compat::term_args(&trait_ref.args.as_slice()[1..])
+                    }
                     TyKind::Adt(_, args) => compat::term_args(args.as_slice()),
                     _ => &[],
                 };
@@ -326,20 +344,68 @@ impl<'tcx> DriverCollect<'tcx> for MatchDef<'tcx> {
     type Id = MatchId;
 
     fn collect_all(tcx: TyCtxt<'tcx>, ctx: &CollectCtx<'tcx>) -> Collected<MatchId, Self> {
-        let mut candidates: Vec<(MatchId, DefId, DomainId)> = ctx.ill_formed_matchers.clone();
+        let mut candidates: Vec<(MatchId, DefId, DomainId, MatchKind)> = Vec::new();
+        let mut seen_mods: HashSet<DefId> = HashSet::new();
+
+        for &(mid, matcher_did, dom_id) in &ctx.ill_formed_matchers {
+            if seen_mods.insert(mid.0) {
+                candidates.push((mid, matcher_did, dom_id, MatchKind::Small));
+            }
+        }
+
+        for (_, step) in ctx.exprs_of::<BRecStepImplExpr<'tcx>>() {
+            if !step.def_id.is_local() {
+                continue;
+            }
+            let match_mod = tcx.parent(step.def_id);
+            if ctx.enclosing_zfn(tcx, match_mod).is_none() {
+                continue;
+            }
+            if !seen_mods.insert(match_mod) {
+                continue;
+            }
+            let kind = if ctx.global_traits.arm_checks.contains_key(&match_mod) {
+                MatchKind::SmallBelow
+            } else {
+                MatchKind::LargeBelow
+            };
+            candidates.push((
+                MatchId(match_mod),
+                step.def_id,
+                step.motive.dom.domain_id(),
+                kind,
+            ));
+        }
+
         for (_, m) in ctx.exprs_of::<MatcherExpr<'tcx>>() {
             if !m.def_id.is_local() {
                 continue;
             }
             let match_mod = tcx.parent(m.def_id);
-            if ctx.enclosing_zfn(tcx, match_mod).is_some() {
-                candidates.push((MatchId(match_mod), m.def_id, m.dom().domain_id()));
+            if ctx.enclosing_zfn(tcx, match_mod).is_none() {
+                continue;
             }
+            if !seen_mods.insert(match_mod) {
+                continue;
+            }
+            let kind = if m.motive.is_default_motive() {
+                MatchKind::Large
+            } else if ctx.global_traits.arm_checks.contains_key(&match_mod)
+                || ctx.global_traits.match_inputs.contains_key(&match_mod)
+                || ctx.global_traits.can_computes_by_mod.contains_key(&match_mod)
+            {
+                MatchKind::Small
+            } else {
+                MatchKind::LargeBelow
+            };
+            candidates.push((MatchId(match_mod), m.def_id, m.domain_id(), kind));
         }
-        let known_match_mods: HashSet<DefId> = candidates.iter().map(|(mid, _, _)| mid.0).collect();
+
+        let known_match_mods: HashSet<DefId> =
+            candidates.iter().map(|(mid, _, _, _)| mid.0).collect();
 
         let mut items = HashMap::new();
-        for (mid, matcher_struct, scrut_dom) in candidates {
+        for (mid, matcher_struct, scrut_dom, kind) in candidates {
             if items.contains_key(&mid) {
                 continue;
             }
@@ -347,32 +413,15 @@ impl<'tcx> DriverCollect<'tcx> for MatchDef<'tcx> {
                 continue;
             };
             let owner = resolve_match_owner(tcx, ctx, &known_match_mods, mid.0, root_fn);
-            let Some((dom_matcher_trait, dom_motive_trait)) = (match scrut_dom {
-                DomainId::Zenum(id) => ctx
-                    .zenums
-                    .get(&id)
-                    .map(|z| (z.matcher_trait, z.motive_trait)),
-                DomainId::Zstruct(id) => ctx
-                    .zstructs
-                    .get(&id)
-                    .map(|s| (s.matcher_trait, s.motive_trait)),
-                DomainId::DeclZfn(id) => ctx
-                    .decl_zfns
-                    .get(&id)
-                    .map(|d| (d.matcher_trait, d.motive_trait)),
-            }) else {
-                continue;
-            };
             if let Some(m) = collect_one_match(
                 tcx,
                 ctx,
                 mid,
+                kind,
                 matcher_struct,
                 root_fn,
                 owner,
                 scrut_dom,
-                dom_matcher_trait,
-                dom_motive_trait,
             ) {
                 items.insert(mid, m);
             }
@@ -407,19 +456,19 @@ fn resolve_match_owner(
     }
 }
 
-/// Find the `Motive` associated type `DefId` on `dom_matcher_trait` (the single
-/// non-GAT associated type whose item bound targets `dom_motive_trait`).
-fn matcher_motive_assoc(
+/// Find the `Motive` associated type `DefId` on `dom_matcher_trait` (or
+/// `below::BRecStep`) — the associated type whose item bound targets
+/// `target_motive_trait` (works for both 0-param and GAT index-parameterized
+/// `Motive` items).
+pub(super) fn matcher_motive_assoc(
     tcx: TyCtxt<'_>,
     dom_matcher_trait: DefId,
-    dom_motive_trait: DefId,
+    target_motive_trait: DefId,
 ) -> Option<DefId> {
     compat::assoc_items(tcx, dom_matcher_trait)
         .into_iter()
         .find(|(_, assoc_did, kind)| {
-            if !matches!(kind, ty::AssocKind::Type { .. })
-                || !tcx.generics_of(*assoc_did).own_params.is_empty()
-            {
+            if !matches!(kind, ty::AssocKind::Type { .. }) {
                 return false;
             }
             let id_args = ty::GenericArgs::identity_for_item(tcx, *assoc_did);
@@ -428,11 +477,115 @@ fn matcher_motive_assoc(
                 .any(|c| {
                     matches!(
                         c.kind().skip_binder(),
-                        ty::ClauseKind::Trait(tp) if tp.def_id() == dom_motive_trait
+                        ty::ClauseKind::Trait(tp) if tp.def_id() == target_motive_trait
                     )
                 })
         })
         .map(|(_, did, _)| did)
+}
+
+/// Resolve domain traits needed to inspect a `_match_k` of kind `kind`.
+struct MatchDomTraits {
+    /// Expected trait implemented by `_match_k::Matcher` or `_match_k::StepImpl`.
+    impl_trait: DefId,
+    /// Target motive trait for skipping `type Motive` on `impl_trait`.
+    motive_bound: DefId,
+    /// Optional `Dom::below::MotiveFamily` trait (for `SmallBelow` / `LargeBelow`).
+    motive_fam_trait: Option<DefId>,
+    /// Optional `Dom::elim::large::LargeInfer` trait (for `LargeBelow`).
+    large_infer_trait: Option<DefId>,
+    /// Declared index names on the domain (for mapping `Motive` GAT params).
+    dom_indices: Vec<Symbol>,
+}
+
+fn match_dom_traits(ctx: &CollectCtx<'_>, scrut_dom: DomainId, kind: MatchKind) -> Option<MatchDomTraits> {
+    match scrut_dom {
+        DomainId::Zenum(id) => {
+            let z = ctx.zenums.get(&id)?;
+            let (impl_trait, motive_bound, motive_fam_trait) = match kind {
+                MatchKind::Small => (z.small_matcher_trait, z.small_motive_trait, None),
+                MatchKind::Large => (z.large_matcher_trait?, z.large_motive_trait?, None),
+                MatchKind::SmallBelow => (
+                    z.below_brec_step?,
+                    z.below_motive_family?,
+                    z.below_motive_family,
+                ),
+                MatchKind::LargeBelow => {
+                    if let (Some(step), Some(mf)) = (z.below_brec_step, z.below_motive_family) {
+                        (step, mf, Some(mf))
+                    } else {
+                        (z.small_matcher_trait, z.small_motive_trait, None)
+                    }
+                }
+            };
+            Some(MatchDomTraits {
+                impl_trait,
+                motive_bound,
+                motive_fam_trait,
+                large_infer_trait: z.large_infer_trait,
+                dom_indices: z.indices.clone(),
+            })
+        }
+        DomainId::Zstruct(id) => {
+            let s = ctx.zstructs.get(&id)?;
+            let (impl_trait, motive_bound) = match kind {
+                MatchKind::Large => (s.large_matcher_trait?, s.large_motive_trait?),
+                _ => (s.small_matcher_trait, s.small_motive_trait),
+            };
+            Some(MatchDomTraits {
+                impl_trait,
+                motive_bound,
+                motive_fam_trait: None,
+                large_infer_trait: s.large_infer_trait,
+                dom_indices: Vec::new(),
+            })
+        }
+        DomainId::DeclZfn(id) => {
+            let d = ctx.decl_zfns.get(&id)?;
+            let (impl_trait, motive_bound) = match kind {
+                MatchKind::Large => (d.large_matcher_trait?, d.large_motive_trait?),
+                _ => (d.small_matcher_trait?, d.small_motive_trait?),
+            };
+            Some(MatchDomTraits {
+                impl_trait,
+                motive_bound,
+                motive_fam_trait: None,
+                large_infer_trait: d.large_infer_trait,
+                dom_indices: Vec::new(),
+            })
+        }
+    }
+}
+
+/// Extract the bound ATB index symbols from a `Motive` associated type item
+/// inside `matcher_impl` or `motive_fam_impl`.
+fn extract_match_atbs(
+    tcx: TyCtxt<'_>,
+    impl_did: DefId,
+    motive_assoc_did: Option<DefId>,
+    dom_indices: &[Symbol],
+) -> Vec<Symbol> {
+    let Some(motive_item) = tcx
+        .associated_items(impl_did)
+        .in_definition_order()
+        .find(|item| {
+            matches!(item.kind, ty::AssocKind::Type { .. })
+                && motive_assoc_did.is_none_or(|d| item.trait_item_def_id() == Some(d))
+        })
+    else {
+        return Vec::new();
+    };
+    let gat_params: Vec<Symbol> = tcx
+        .generics_of(motive_item.def_id)
+        .own_params
+        .iter()
+        .filter(|p| !matches!(p.kind, ty::GenericParamDefKind::Lifetime))
+        .map(|p| p.name)
+        .collect();
+    if !dom_indices.is_empty() && gat_params.len() == dom_indices.len() {
+        return dom_indices.to_vec();
+    }
+    gat_params
 }
 
 /// Collect one local `_match_k` capture module strictly by typed `DefId`.
@@ -441,23 +594,35 @@ fn collect_one_match<'tcx>(
     tcx: TyCtxt<'tcx>,
     ctx: &CollectCtx<'tcx>,
     id: MatchId,
+    kind: MatchKind,
     matcher_struct: DefId,
     root_fn: ZfnId,
     owner: MatchOwner,
     scrut_dom: DomainId,
-    dom_matcher_trait: DefId,
-    dom_motive_trait: DefId,
 ) -> Option<MatchDef<'tcx>> {
     let mod_id = id.0;
     let local_mod = mod_id.as_local()?;
+    let mut mdt = match_dom_traits(ctx, scrut_dom, kind)?;
     let input_trait = ctx.global_traits.match_inputs.get(&mod_id).map(|m| m.def_id);
     let arm_check_trait = ctx.global_traits.arm_checks.get(&mod_id).map(|a| a.def_id);
 
+    let small_matcher_for_dom = match scrut_dom {
+        DomainId::Zenum(zid) => ctx.zenums.get(&zid).map(|z| z.small_matcher_trait),
+        DomainId::Zstruct(sid) => ctx.zstructs.get(&sid).map(|s| s.small_matcher_trait),
+        DomainId::DeclZfn(did) => ctx.decl_zfns.get(&did).and_then(|d| d.small_matcher_trait),
+    };
+    let small_motive_for_dom = match scrut_dom {
+        DomainId::Zenum(zid) => ctx.zenums.get(&zid).map(|z| z.small_motive_trait),
+        DomainId::Zstruct(sid) => ctx.zstructs.get(&sid).map(|s| s.small_motive_trait),
+        DomainId::DeclZfn(did) => ctx.decl_zfns.get(&did).and_then(|d| d.small_motive_trait),
+    };
+
     let mut matcher_impl = None;
-    let mut motive_impl = None;
+    let mut motive_fam_impl = None;
     let mut arm_input_impls: HashMap<DefId, Vec<LocalDefId>> = HashMap::new();
     let mut arm_eval_impls: HashMap<DefId, Vec<LocalDefId>> = HashMap::new();
     let mut arm_check_impls: HashMap<DefId, LocalDefId> = HashMap::new();
+    let mut arm_large_infer_impls: HashMap<DefId, LocalDefId> = HashMap::new();
     let mut arm_infer_impls: HashMap<DefId, DefId> = HashMap::new();
 
     for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
@@ -472,11 +637,20 @@ fn collect_one_match<'tcx>(
         let self_did = self_adt.did();
         let self_parent = tcx.parent(self_did);
 
-        if tr_did == dom_matcher_trait && self_did == matcher_struct {
+        if tr_did == mdt.impl_trait && self_did == matcher_struct {
             matcher_impl = Some(impl_local);
-        } else if tr_did == dom_motive_trait && self_parent == mod_id {
-            motive_impl = Some(impl_local);
-        } else if tr_did == ctx.kernel.eval_trait && self_parent == mod_id {
+        } else if kind == MatchKind::LargeBelow
+            && Some(tr_did) == small_matcher_for_dom
+            && self_did == matcher_struct
+        {
+            matcher_impl = Some(impl_local);
+            mdt.impl_trait = tr_did;
+            if let Some(sm) = small_motive_for_dom {
+                mdt.motive_bound = sm;
+            }
+        } else if Some(tr_did) == mdt.motive_fam_trait && self_parent == mod_id {
+            motive_fam_impl = Some(impl_local);
+        } else if tr_did == ctx.kernel.has_eval_trait && self_parent == mod_id {
             arm_eval_impls.entry(self_did).or_default().push(impl_local);
         } else if tr_did == ctx.kernel.infer_type && self_parent == mod_id {
             arm_infer_impls.insert(self_did, impl_local.to_def_id());
@@ -484,25 +658,25 @@ fn collect_one_match<'tcx>(
             arm_input_impls.entry(self_did).or_default().push(impl_local);
         } else if Some(tr_did) == arm_check_trait && self_parent == mod_id {
             arm_check_impls.entry(self_did).or_insert(impl_local);
+        } else if Some(tr_did) == mdt.large_infer_trait && self_parent == mod_id {
+            arm_large_infer_impls.entry(self_did).or_insert(impl_local);
         }
     }
 
-    let match_atbs: Vec<Symbol> = motive_impl
-        .map(|mimpl| {
-            compat::assoc_items(tcx, mimpl.to_def_id())
-                .into_iter()
-                .filter(|(_, did, kind)| {
-                    matches!(kind, ty::AssocKind::Type { .. })
-                        && tcx.generics_of(*did).own_params.is_empty()
-                })
-                .map(|(n, _, _)| n)
-                .collect()
-        })
-        .unwrap_or_default();
+    let motive_assoc_did = matcher_motive_assoc(tcx, mdt.impl_trait, mdt.motive_bound);
+    let match_atbs = if let Some(mf_impl) = motive_fam_impl {
+        let mf_motive_assoc = mdt
+            .motive_fam_trait
+            .and_then(|mf| small_motive_for_dom.and_then(|sm| matcher_motive_assoc(tcx, mf, sm)));
+        extract_match_atbs(tcx, mf_impl.to_def_id(), mf_motive_assoc, &mdt.dom_indices)
+    } else if let Some(mimpl) = matcher_impl {
+        extract_match_atbs(tcx, mimpl.to_def_id(), motive_assoc_did, &mdt.dom_indices)
+    } else {
+        Vec::new()
+    };
 
     let scrut = recover_match_scrut(tcx, input_trait, matcher_struct);
     let scrut_input_name = scrut.input_name();
-    let motive_assoc_did = matcher_motive_assoc(tcx, dom_matcher_trait, dom_motive_trait);
 
     let mut arms = Vec::new();
     let mut duplicate_arms = Vec::new();
@@ -519,11 +693,59 @@ fn collect_one_match<'tcx>(
             }
             let ctor_name = item.name();
             let rhs_ty = compat::type_of(tcx, item.def_id);
+
+            if kind == MatchKind::Large {
+                arms.push(ArmDef {
+                    name: ctor_name,
+                    arm_struct: None,
+                    span: tcx.def_span(item.def_id),
+                    scrut_ty: None,
+                    input_impl: None,
+                    eval_impl: None,
+                    arm_check_impl: None,
+                    large_infer_impl: None,
+                    infer_impl: None,
+                    large_rhs_ty: Some(rhs_ty),
+                });
+                continue;
+            }
+
             let TyKind::Adt(rhs_adt, _) = rhs_ty.kind() else {
                 continue;
             };
             let arm_struct = rhs_adt.did();
+
+            if kind == MatchKind::LargeBelow {
+                arms.push(ArmDef {
+                    name: ctor_name,
+                    arm_struct: Some(arm_struct),
+                    span: tcx.def_span(arm_struct),
+                    scrut_ty: None,
+                    input_impl: None,
+                    eval_impl: None,
+                    arm_check_impl: None,
+                    large_infer_impl: arm_large_infer_impls.get(&arm_struct).copied(),
+                    infer_impl: arm_infer_impls.get(&arm_struct).copied(),
+                    large_rhs_ty: None,
+                });
+                continue;
+            }
+
             let Some(inputs) = arm_input_impls.get(&arm_struct) else {
+                if input_trait.is_none() {
+                    arms.push(ArmDef {
+                        name: ctor_name,
+                        arm_struct: Some(arm_struct),
+                        span: tcx.def_span(item.def_id),
+                        scrut_ty: None,
+                        input_impl: None,
+                        eval_impl: arm_eval_impls.get(&arm_struct).and_then(|v| v.first().copied()),
+                        arm_check_impl: None,
+                        large_infer_impl: None,
+                        infer_impl: arm_infer_impls.get(&arm_struct).copied(),
+                        large_rhs_ty: None,
+                    });
+                }
                 continue;
             };
             let Some(&first_input) = inputs.first() else {
@@ -556,13 +778,15 @@ fn collect_one_match<'tcx>(
                     .unwrap_or(rhs_ty);
             arms.push(ArmDef {
                 name: ctor_name,
-                arm_struct,
+                arm_struct: Some(arm_struct),
                 span: tcx.def_span(first_input),
-                scrut_ty,
-                input_impl: first_input,
+                scrut_ty: Some(scrut_ty),
+                input_impl: Some(first_input),
                 eval_impl: evals.first().copied(),
                 arm_check_impl: arm_check_impls.get(&arm_struct).copied(),
+                large_infer_impl: None,
                 infer_impl: arm_infer_impls.get(&arm_struct).copied(),
+                large_rhs_ty: None,
             });
         }
     }
@@ -572,6 +796,7 @@ fn collect_one_match<'tcx>(
         name: tcx.item_name(mod_id),
         span: tcx.def_span(mod_id),
         is_local: true,
+        kind,
         root_fn,
         owner,
         is_top_match: false,
@@ -582,6 +807,7 @@ fn collect_one_match<'tcx>(
         input_trait,
         arm_check_trait,
         matcher_impl,
+        motive_fam_impl,
         arms,
         duplicate_arms,
     })
@@ -625,56 +851,4 @@ fn recover_match_scrut<'tcx>(
         slot: cap_names.len(),
         scrut_ty: None,
     }
-}
-
-/// Inspect a standalone `zfn`'s `eval_impl` `type __DttEvalOut` to detect if it
-/// delegates directly to a top-level parameter `_match_0` module.
-pub(super) fn detect_top_match<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    kernel: &KernelDefs,
-    elim_assoc_to_domain: &HashMap<DefId, DomainId>,
-    matcher_struct_to_match: &HashMap<DefId, MatchId>,
-    zfn: &ZfnDef,
-) -> Option<MatchId> {
-    let ZfnBody::Direct {
-        eval_impl: Some(eval_local),
-        return_check_impl: None,
-    } = zfn.body
-    else {
-        return None;
-    };
-    let (_, out_ty, _) =
-        compat::impl_assoc_type_by_def(tcx, eval_local.to_def_id(), kernel.eval_out_assoc)?;
-    let (assoc_did, inner_ty) = compat::as_projection(out_ty)?;
-    if assoc_did != kernel.eval_out_assoc {
-        return None;
-    }
-    let (mid, _) =
-        extract_elim_matcher(elim_assoc_to_domain, matcher_struct_to_match, inner_ty)?;
-    (tcx.parent(mid.0) == zfn.id.0).then_some(mid)
-}
-
-/// Extract `(MatchId, scrut_ty)` from an eliminator projection
-/// `<Scrut as Dom::HasElim<...>>::Elim<_match_k::Matcher<...>>` purely by
-/// `DefId` lookup.
-pub(super) fn extract_elim_matcher<'tcx>(
-    elim_assoc_to_domain: &HashMap<DefId, DomainId>,
-    matcher_struct_to_match: &HashMap<DefId, MatchId>,
-    ty: Ty<'tcx>,
-) -> Option<(MatchId, Ty<'tcx>)> {
-    let TyKind::Alias(_, alias) = ty.kind() else {
-        return None;
-    };
-    let ty::AliasTyKind::Projection { def_id: elim_assoc } = alias.kind else {
-        return None;
-    };
-    if !elim_assoc_to_domain.contains_key(&elim_assoc) {
-        return None;
-    }
-    let matcher_ty = alias.args.types().last()?;
-    let TyKind::Adt(matcher_adt, _) = matcher_ty.kind() else {
-        return None;
-    };
-    let &mid = matcher_struct_to_match.get(&matcher_adt.did())?;
-    Some((mid, alias.self_ty()))
 }

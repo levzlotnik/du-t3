@@ -39,7 +39,7 @@ pub enum Body {
     /// result form (an expression, a `match`, a struct literal, or a nested
     /// `let` block).
     Lets(Vec<Let>, Box<Body>),
-    /// A struct literal: `Dom::AsTrait<TArgs...> { items }`.
+    /// A struct literal: `Dom::Value<TArgs...> { items }`.
     StructLit(StructLit),
     /// An impossible match arm (`Ctor<...> => !`): emits the arm carrier and
     /// `Input` impl, with no `Eval` impl.
@@ -54,8 +54,8 @@ pub struct Match {
     /// The scrutinee expression (either a parameter identifier or an arbitrary
     /// type-level expression such as `Callee::Call<...>` or `<I as ...>::Field`).
     pub scrut: TokenStream,
-    /// The scrutinee point-judgement type (`Domain::AsTrait<...>`), or `None`
-    /// when the `as Domain::AsTrait<...>` annotation is omitted and the type
+    /// The scrutinee point-judgement type (`Domain::Value<...>`), or `None`
+    /// when the `as Domain::Value<...>` annotation is omitted and the type
     /// is inferred from the scrutinee variable's ambient bound.
     pub ty: Option<TokenStream>,
     /// The match arms, in declaration order.
@@ -95,7 +95,7 @@ pub struct Let {
 pub struct StructLit {
     /// Span of the leading domain path identifier.
     pub span: Span,
-    /// The record domain path (all segments preceding `::AsTrait`).
+    /// The record domain path (all segments preceding `::Value`).
     pub dom: Vec<Ident>,
     /// The literal's type arguments, in order.
     pub targs: Vec<TokenStream>,

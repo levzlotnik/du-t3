@@ -78,18 +78,27 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
             note: "[dtt] domain seal privacy: `formation::seal` is private to prevent rogue inhabitants"
                 .to_string(),
         }),
-        "E0046" if text.contains("Matcher") => Some(Classified {
+        "E0046" if text.contains("Matcher") || text.contains("BRecStep") => Some(Classified {
             kind: DiagKind::MissingMatchArm,
-            note: "[dtt] non-exhaustive match: the generated `Matcher` record is missing a constructor arm"
+            note: "[dtt] non-exhaustive match: the generated matcher record is missing a constructor arm"
+                .to_string(),
+        }),
+        "E0277" if text.contains("BelowLookup") => Some(Classified {
+            kind: DiagKind::NonTermination,
+            note: "[dtt] non-structural recursive call rejected by course-of-values `below`"
                 .to_string(),
         }),
         "E0277"
-            if text.contains("CanCall")
-                || text.contains("AsTrait")
+            if text.contains("Value")
+                || text.contains("Canonical")
+                || text.contains("Term")
                 || text.contains("ReturnCheck")
                 || text.contains("ArmCheck")
-                || text.contains("__DttEvalOut")
-                || text.contains("Eval") =>
+                || text.contains("LargeInfer")
+                || text.contains("__NF")
+                || text.contains("HasEval")
+                || text.contains("__CanCall")
+                || text.contains("NormalForm") =>
         {
             Some(Classified {
                 kind: DiagKind::CallMismatch,
@@ -97,14 +106,9 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
                     .to_string(),
             })
         }
-        "E0271" if text.contains("CanCall") => Some(Classified {
+        "E0271" if text.contains("__NF") || text.contains("HasEval") || text.contains("NormalForm") => Some(Classified {
             kind: DiagKind::CallMismatch,
-            note: "[dtt] DTT call result mismatch: the `CanCall::Out` result does not match the required domain"
-                .to_string(),
-        }),
-        "E0271" if text.contains("__DttEvalOut") || text.contains("Eval") => Some(Classified {
-            kind: DiagKind::CallMismatch,
-            note: "[dtt] DTT normalization mismatch: the `Eval::__DttEvalOut` result does not match the expected type"
+            note: "[dtt] DTT normalization mismatch: the `HasEval::__NF` result does not match the expected type"
                 .to_string(),
         }),
         "E0271" if text.contains("InferType") => Some(Classified {
@@ -114,8 +118,10 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
         }),
         "E0275"
             if text.contains("ComputeBlock")
-                || text.contains("CanCall")
-                || text.contains("Eval") =>
+                || text.contains("HasEval")
+                || text.contains("NormalForm")
+                || text.contains("__CanCall")
+                || text.contains("Elim") =>
         {
             Some(Classified {
                 kind: DiagKind::SolverOverflow,

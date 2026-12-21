@@ -30,6 +30,29 @@ pub(super) struct ResolvedSite<'tcx> {
     pub include_impl_where: bool,
 }
 
+/// Unwrap `<X as HasEval>::__NF` and `__LocalEval<...>` wrappers around a
+/// `HasEval::__NF` RHS so the hole's surface enclosing expression is exposed.
+fn unwrap_nf_rhs<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, mut ty: Ty<'tcx>) -> Ty<'tcx> {
+    for _ in 0..4 {
+        match ty.kind() {
+            TyKind::Alias(_, alias) => match alias.kind {
+                ty::AliasTyKind::Projection { def_id } if def_id == prog.kernel.nf_assoc => {
+                    ty = alias.self_ty();
+                }
+                ty::AliasTyKind::Free { def_id } if prog.step_alias_to_zfn.contains_key(&def_id) => {
+                    ty = tcx
+                        .type_of(def_id)
+                        .instantiate(tcx, alias.args)
+                        .skip_normalization();
+                }
+                _ => break,
+            },
+            _ => break,
+        }
+    }
+    ty
+}
+
 /// Resolve the hole's exact site in O(1) directly from `hole.enclosing`.
 pub(super) fn resolve_site<'tcx>(
     tcx: TyCtxt<'tcx>,
@@ -51,13 +74,19 @@ pub(super) fn resolve_site<'tcx>(
             let impl_did = impl_local.to_def_id();
             let (rhs_ty, root_clauses) = if let Some(rc) = return_check_impl {
                 let rc_did = rc.to_def_id();
-                let (_, rhs_ty, _) = compat::impl_assoc_type(tcx, rc_did, "_Ret")?;
                 let tr = compat::impl_trait_ref(tcx, rc_did);
-                let clauses = assoc_item_clauses_for_rhs(tcx, tr, "_Ret", rhs_ty);
+                let ret_assoc = compat::assoc_items(tcx, tr.def_id)
+                    .into_iter()
+                    .filter(|(_, _, kind)| matches!(kind, ty::AssocKind::Type { .. }))
+                    .last()
+                    .map(|(_, d, _)| d)?;
+                let (_, rhs_ty, _) = compat::impl_assoc_type_by_def(tcx, rc_did, ret_assoc)?;
+                let clauses = assoc_item_clauses_for_rhs(tcx, tr, rc_did, ret_assoc, rhs_ty);
                 (rhs_ty, clauses)
             } else {
-                let (_, rhs_ty, _) = compat::impl_assoc_type(tcx, impl_did, "__DttEvalOut")?;
-                (rhs_ty, Vec::new())
+                let (_, raw_ty, _) =
+                    compat::impl_assoc_type_by_def(tcx, impl_did, prog.kernel.nf_assoc)?;
+                (unwrap_nf_rhs(tcx, prog, raw_ty), Vec::new())
             };
             let mut extra_where = Vec::new();
             if let Some(ev) = eval_impl {
@@ -91,18 +120,24 @@ pub(super) fn resolve_site<'tcx>(
                 .arms
                 .iter()
                 .enumerate()
-                .find(|(_, a)| a.arm_struct == arm_expr.def_id)?;
+                .find(|(_, a)| a.arm_struct == Some(arm_expr.def_id))?;
             let impl_local = arm.arm_check_impl.or(arm.eval_impl)?;
             let impl_did = impl_local.to_def_id();
             let (rhs_ty, root_clauses) = if let Some(ac) = arm.arm_check_impl {
                 let ac_did = ac.to_def_id();
-                let (_, rhs_ty, _) = compat::impl_assoc_type(tcx, ac_did, "Result")?;
                 let tr = compat::impl_trait_ref(tcx, ac_did);
-                let clauses = assoc_item_clauses_for_rhs(tcx, tr, "Result", rhs_ty);
+                let res_assoc = compat::assoc_items(tcx, tr.def_id)
+                    .into_iter()
+                    .filter(|(_, _, kind)| matches!(kind, ty::AssocKind::Type { .. }))
+                    .last()
+                    .map(|(_, d, _)| d)?;
+                let (_, rhs_ty, _) = compat::impl_assoc_type_by_def(tcx, ac_did, res_assoc)?;
+                let clauses = assoc_item_clauses_for_rhs(tcx, tr, ac_did, res_assoc, rhs_ty);
                 (rhs_ty, clauses)
             } else {
-                let (_, rhs_ty, _) = compat::impl_assoc_type(tcx, impl_did, "__DttEvalOut")?;
-                (rhs_ty, Vec::new())
+                let (_, raw_ty, _) =
+                    compat::impl_assoc_type_by_def(tcx, impl_did, prog.kernel.nf_assoc)?;
+                (unwrap_nf_rhs(tcx, prog, raw_ty), Vec::new())
             };
             let mut extra_where = Vec::new();
             if let Some(ev) = arm.eval_impl {
@@ -131,8 +166,100 @@ pub(super) fn resolve_site<'tcx>(
                 include_impl_where: true,
             })
         }
+        HoleEnclosingExpr::PiMotiveStep(step_expr) => {
+            let mid = MatchId(tcx.parent(step_expr.def_id));
+            let local_mod = mid.0.as_local()?;
+            let mut step_cc_trait: Option<DefId> = None;
+            for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
+                if !tcx.impl_is_of_trait(impl_local) {
+                    continue;
+                }
+                let tr = compat::impl_trait_ref(tcx, impl_local.to_def_id());
+                if tr.def_id != prog.kernel.has_eval_trait {
+                    continue;
+                }
+                if !matches!(tr.self_ty().kind(), TyKind::Adt(adt, _) if adt.did() == step_expr.def_id)
+                {
+                    continue;
+                }
+                for (clause, _) in compat::explicit_predicates_of(tcx, impl_local.to_def_id()) {
+                    if let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() {
+                        if matches!(tp.self_ty().kind(), TyKind::Adt(adt, _) if adt.did() == prog.kernel.dtt_evaluator)
+                            && tcx.opt_parent(tp.def_id()) == Some(mid.0)
+                        {
+                            step_cc_trait = Some(tp.def_id());
+                            break;
+                        }
+                    }
+                }
+                if step_cc_trait.is_some() {
+                    break;
+                }
+            }
+            let target_cc = step_cc_trait?;
+            for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
+                if !tcx.impl_is_of_trait(impl_local) {
+                    continue;
+                }
+                let impl_did = impl_local.to_def_id();
+                let tr = compat::impl_trait_ref(tcx, impl_did);
+                if matches!(tr.self_ty().kind(), TyKind::Adt(adt, _) if adt.did() == prog.kernel.dtt_evaluator)
+                    && tr.def_id == target_cc
+                {
+                    let out_assoc = compat::assoc_items(tcx, tr.def_id)
+                        .into_iter()
+                        .filter(|(_, _, kind)| matches!(kind, ty::AssocKind::Type { .. }))
+                        .last()
+                        .map(|(_, d, _)| d)?;
+                    let (_, raw_rhs, _) = compat::impl_assoc_type_by_def(tcx, impl_did, out_assoc)?;
+                    let clauses = assoc_item_clauses_for_rhs(tcx, tr, impl_did, out_assoc, raw_rhs);
+                    let rhs_ty = unwrap_nf_rhs(tcx, prog, raw_rhs);
+                    let site = detect_struct_targ_site(prog, rhs_ty, hole_struct).unwrap_or(
+                        HoleSite::MatchArm {
+                            match_id: mid,
+                            arm_index: 0,
+                            impl_def_id: impl_local,
+                            enclosing_expr: rhs_ty,
+                        },
+                    );
+                    return Some(ResolvedSite {
+                        site,
+                        enclosing_expr: rhs_ty,
+                        impl_did,
+                        root_clauses: clauses,
+                        extra_where: Vec::new(),
+                        include_impl_where: true,
+                    });
+                }
+            }
+            None
+        }
         HoleEnclosingExpr::Matcher(matcher_expr) => {
             let mid = MatchId(tcx.parent(matcher_expr.def_id));
+            let m = prog.matches.get(&mid)?;
+            let MatchScrut::Expr {
+                scrut_ty: Some(scrut_ty),
+                ..
+            } = m.scrut
+            else {
+                return None;
+            };
+            let parent_impl = find_match_parent_impl(tcx, prog, mid, m.owner, hole_struct)?;
+            let root_clauses = scrutinee_expected_clauses(tcx, m.input_trait, parent_impl, scrut_ty);
+            Some(ResolvedSite {
+                site: HoleSite::MatchScrutinee {
+                    match_id: mid,
+                    enclosing_expr: scrut_ty,
+                },
+                enclosing_expr: scrut_ty,
+                impl_did: parent_impl.to_def_id(),
+                root_clauses,
+                extra_where: Vec::new(),
+                include_impl_where: true,
+            })
+        }
+        HoleEnclosingExpr::BRecStepImpl(step_expr) => {
+            let mid = MatchId(tcx.parent(step_expr.def_id));
             let m = prog.matches.get(&mid)?;
             let MatchScrut::Expr {
                 scrut_ty: Some(scrut_ty),
@@ -158,38 +285,63 @@ pub(super) fn resolve_site<'tcx>(
         HoleEnclosingExpr::Block(block_expr) => {
             let bid = BlockId(tcx.parent(block_expr.def_id));
             let blk = prog.blocks.get(&bid)?;
-            let impl_local = blk.impl_def_id;
-            let impl_did = impl_local.to_def_id();
-            let impl_tr = compat::impl_trait_ref(tcx, impl_did);
+            let local_mod = bid.0.as_local()?;
+
+            let mut block_impls: Vec<(LocalDefId, DefId)> = Vec::new();
+            for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
+                if !tcx.impl_is_of_trait(impl_local) {
+                    continue;
+                }
+                let tr = compat::impl_trait_ref(tcx, impl_local.to_def_id());
+                if tcx.opt_parent(tr.def_id) == Some(bid.0) {
+                    block_impls.push((impl_local, tr.def_id));
+                }
+            }
 
             for &let_name in &blk.let_names {
-                if let Some((_, rhs_ty, _)) =
-                    compat::impl_assoc_type(tcx, impl_did, let_name.as_str())
-                {
-                    if ty_mentions_adt(rhs_ty, hole_struct) {
-                        let root_clauses =
-                            assoc_item_clauses_for_rhs(tcx, impl_tr, let_name.as_str(), rhs_ty);
-                        let site = detect_struct_targ_site(prog, rhs_ty, hole_struct).unwrap_or(
-                            HoleSite::LetRhs {
-                                block_id: bid,
-                                let_name,
-                                impl_def_id: impl_local,
+                for &(impl_local, trait_did) in &block_impls {
+                    let Some((_, assoc_did, _)) = compat::assoc_items(tcx, trait_did)
+                        .into_iter()
+                        .find(|(n, _, _)| *n == let_name)
+                    else {
+                        continue;
+                    };
+                    let impl_did = impl_local.to_def_id();
+                    if let Some((_, rhs_ty, _)) =
+                        compat::impl_assoc_type_by_def(tcx, impl_did, assoc_did)
+                    {
+                        if ty_mentions_adt(rhs_ty, hole_struct) {
+                            let impl_tr = compat::impl_trait_ref(tcx, impl_did);
+                            let root_clauses = assoc_item_clauses_for_rhs(
+                                tcx, impl_tr, impl_did, assoc_did, rhs_ty,
+                            );
+                            let site = detect_struct_targ_site(prog, rhs_ty, hole_struct)
+                                .unwrap_or(HoleSite::LetRhs {
+                                    block_id: bid,
+                                    let_name,
+                                    impl_def_id: impl_local,
+                                    enclosing_expr: rhs_ty,
+                                });
+                            return Some(ResolvedSite {
+                                site,
                                 enclosing_expr: rhs_ty,
-                            },
-                        );
-                        return Some(ResolvedSite {
-                            site,
-                            enclosing_expr: rhs_ty,
-                            impl_did,
-                            root_clauses,
-                            extra_where: Vec::new(),
-                            include_impl_where: false,
-                        });
+                                impl_did,
+                                root_clauses,
+                                extra_where: Vec::new(),
+                                include_impl_where: false,
+                            });
+                        }
                     }
                 }
             }
-            let (_, rhs_ty, _) = compat::impl_assoc_type(tcx, impl_did, "__Return")?;
-            let root_clauses = assoc_item_clauses_for_rhs(tcx, impl_tr, "__Return", rhs_ty);
+
+            let impl_local = blk.impl_def_id;
+            let impl_did = impl_local.to_def_id();
+            let impl_tr = compat::impl_trait_ref(tcx, impl_did);
+            let (_, rhs_ty, _) =
+                compat::impl_assoc_type_by_def(tcx, impl_did, blk.return_assoc)?;
+            let root_clauses =
+                assoc_item_clauses_for_rhs(tcx, impl_tr, impl_did, blk.return_assoc, rhs_ty);
             let site = detect_struct_targ_site(prog, rhs_ty, hole_struct).unwrap_or(
                 HoleSite::BlockTail {
                     block_id: bid,
@@ -220,13 +372,30 @@ pub(super) fn resolve_site<'tcx>(
                     continue;
                 }
                 if let Some((_, rhs_ty, _)) =
-                    compat::impl_assoc_type(tcx, impl_did, item.name.as_str())
+                    compat::impl_assoc_type_by_def(tcx, impl_did, item.def_id)
                 {
                     if ty_mentions_adt(rhs_ty, hole_struct) {
+                        let (bound_tr, bound_assoc) = compat::assoc_items(tcx, zs.canonical_trait)
+                            .into_iter()
+                            .find(|(n, _, k)| {
+                                *n == item.name && matches!(k, ty::AssocKind::Type { .. })
+                            })
+                            .map(|(_, did, _)| {
+                                (
+                                    ty::TraitRef::new_from_args(
+                                        tcx,
+                                        zs.canonical_trait,
+                                        sl.iface_trait_ref.args,
+                                    ),
+                                    did,
+                                )
+                            })
+                            .unwrap_or((sl.iface_trait_ref, item.def_id));
                         let root_clauses = assoc_item_clauses_for_rhs(
                             tcx,
-                            sl.iface_trait_ref,
-                            item.name.as_str(),
+                            bound_tr,
+                            impl_did,
+                            bound_assoc,
                             rhs_ty,
                         );
                         let site = detect_struct_targ_site(prog, rhs_ty, hole_struct).unwrap_or(
@@ -326,6 +495,13 @@ fn find_match_parent_impl<'tcx>(
                     }
                 }
             }
+            if let Some(local_mod) = zid.0.as_local() {
+                for im in compat::local_impls_in_mod(tcx, local_mod) {
+                    if tcx.impl_is_of_trait(im) && !candidates.contains(&im) {
+                        candidates.push(im);
+                    }
+                }
+            }
         }
         MatchOwner::Match(parent_mid) => {
             if let Some(pm) = prog.matches.get(&parent_mid) {
@@ -338,10 +514,24 @@ fn find_match_parent_impl<'tcx>(
                     }
                 }
             }
+            if let Some(local_mod) = parent_mid.0.as_local() {
+                for im in compat::local_impls_in_mod(tcx, local_mod) {
+                    if tcx.impl_is_of_trait(im) && !candidates.contains(&im) {
+                        candidates.push(im);
+                    }
+                }
+            }
         }
         MatchOwner::Block(bid) => {
             if let Some(blk) = prog.blocks.get(&bid) {
                 candidates.push(blk.impl_def_id);
+            }
+            if let Some(local_mod) = bid.0.as_local() {
+                for im in compat::local_impls_in_mod(tcx, local_mod) {
+                    if tcx.impl_is_of_trait(im) && !candidates.contains(&im) {
+                        candidates.push(im);
+                    }
+                }
             }
         }
         MatchOwner::StructLit(sid) => {
@@ -354,12 +544,24 @@ fn find_match_parent_impl<'tcx>(
         for (c, _) in compat::explicit_predicates_of(tcx, im.to_def_id()) {
             if clause_mentions_adt(c, hole_struct) {
                 if let ty::ClauseKind::Trait(tp) = c.kind().skip_binder() {
-                    if let Some((assoc_did, _)) = compat::as_projection(tp.self_ty()) {
+                    if tcx.opt_parent(tp.def_id()) == Some(mid.0) {
+                        return Some(*im);
+                    }
+                    let target_ty = unwrap_nf_rhs(tcx, prog, tp.self_ty());
+                    if let Some((assoc_did, _)) = compat::as_projection(target_ty) {
                         if prog.elim_assoc_to_domain.contains_key(&assoc_did) {
-                            if let TyKind::Alias(_, alias) = tp.self_ty().kind() {
+                            if let TyKind::Alias(_, alias) = target_ty.kind() {
                                 if alias.args.types().any(|t| {
+                                    let inner = match t.kind() {
+                                        TyKind::Adt(a, a_args)
+                                            if prog.brec_matcher_to_zenum.contains_key(&a.did()) =>
+                                        {
+                                            a_args.types().next().unwrap_or(t)
+                                        }
+                                        _ => t,
+                                    };
                                     matches!(
-                                        t.kind(),
+                                        inner.kind(),
                                         TyKind::Adt(a, _)
                                             if prog.matcher_struct_to_match.get(&a.did()) == Some(&mid)
                                     )
@@ -449,47 +651,58 @@ impl<'tcx> TypeFolder<TyCtxt<'tcx>> for ScrutBoundFolder<'tcx> {
     }
 }
 
-/// Instantiate `item_bounds` of associated type `assoc_name` on `trait_ref` and
-/// substitute `<Self as Trait>::Assoc` with `rhs_ty`.
+/// Instantiate `item_bounds` of associated type `assoc_did` on `trait_ref`,
+/// substituting `<Self as Trait>::Assoc` with `rhs_ty` AND substituting any
+/// sibling associated-type projections (such as `ArmCheck::__RetIdx_*`) from
+/// `impl_did`.
 fn assoc_item_clauses_for_rhs<'tcx>(
     tcx: TyCtxt<'tcx>,
     trait_ref: ty::TraitRef<'tcx>,
-    assoc_name: &str,
+    impl_did: DefId,
+    assoc_did: DefId,
     rhs_ty: Ty<'tcx>,
 ) -> Vec<ty::Clause<'tcx>> {
-    let Some((_, assoc_did, _)) = compat::assoc_items(tcx, trait_ref.def_id)
-        .into_iter()
-        .find(|(n, _, _)| n.as_str() == assoc_name)
-    else {
-        return Vec::new();
-    };
+    let mut repl = HashMap::new();
     let proj_ty = Ty::new_projection_from_args(tcx, ty::IsRigid::No, assoc_did, trait_ref.args);
-    let mut folder = ReplaceTyFolder {
-        tcx,
-        from: proj_ty,
-        to: rhs_ty,
-    };
+    repl.insert(proj_ty, rhs_ty);
+
+    for item in tcx.associated_items(impl_did).in_definition_order() {
+        if !matches!(item.kind, ty::AssocKind::Type { .. }) {
+            continue;
+        }
+        let Some(tr_item_did) = item.trait_item_def_id() else {
+            continue;
+        };
+        if tr_item_did == assoc_did || !tcx.generics_of(tr_item_did).own_params.is_empty() {
+            continue;
+        }
+        let sib_proj =
+            Ty::new_projection_from_args(tcx, ty::IsRigid::No, tr_item_did, trait_ref.args);
+        let sib_ty = compat::type_of(tcx, item.def_id);
+        repl.insert(sib_proj, sib_ty);
+    }
+
+    let mut folder = ReplaceMapFolder { tcx, repl };
     compat::item_bounds(tcx, assoc_did, trait_ref.args)
         .into_iter()
         .map(|c| c.fold_with(&mut folder))
         .collect()
 }
 
-/// Simple `Ty` substitution folder replacing `from` with `to`.
-struct ReplaceTyFolder<'tcx> {
+/// `Ty` substitution folder replacing mapped projection types with their RHSs.
+struct ReplaceMapFolder<'tcx> {
     tcx: TyCtxt<'tcx>,
-    from: Ty<'tcx>,
-    to: Ty<'tcx>,
+    repl: HashMap<Ty<'tcx>, Ty<'tcx>>,
 }
 
-impl<'tcx> TypeFolder<TyCtxt<'tcx>> for ReplaceTyFolder<'tcx> {
+impl<'tcx> TypeFolder<TyCtxt<'tcx>> for ReplaceMapFolder<'tcx> {
     fn cx(&self) -> TyCtxt<'tcx> {
         self.tcx
     }
 
     fn fold_ty(&mut self, ty: Ty<'tcx>) -> Ty<'tcx> {
-        if ty == self.from {
-            self.to
+        if let Some(&to) = self.repl.get(&ty) {
+            to
         } else {
             ty.super_fold_with(self)
         }

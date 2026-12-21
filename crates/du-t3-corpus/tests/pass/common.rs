@@ -5,35 +5,6 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    /// Cross-crate implementation of `du_t3_corpus::ListBinOp` via ad-hoc attachment.
-    zfn RevConcat<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>: List::AsTrait<T> {
-        Concat::Call<T, L2, L1>
-    }
-    impl<T: Type, L1: List::AsTrait<T>, L2: List::AsTrait<T>>
-        RevConcat<T, L1, L2> as ListBinOp<T = T>(L1, L2);
-
-    /// Cross-crate named partial-application attachment: `AddOne(N) = Add(1, N)` as `NatOp`.
-    impl<N: Nat::AsTrait> AddOne = Add<Nat::Succ<Nat::Zero>, N> as NatOp(N);
-
-    /// H1: polymorphic attachment whose `TypeCell = Expr` binding contains a
-    /// `zfn` call (`T = Fam::Call<N>`), propagating `(): Fam::CanCall<N>` onto
-    /// `impl TaggedOp::Interface`.
-    decl zfn TaggedOp<A: Type, T: Type, X: TypeCheck<T>>: TypeCheck<T>;
-
-    /// Identity function over `Fam::Call<N>`.
-    zfn TaggedId<N: Nat::AsTrait, X: TypeCheck<Fam::Call<N>>>: TypeCheck<Fam::Call<N>> {
-        X
-    }
-
-    impl<N: Nat::AsTrait, X: TypeCheck<Fam::Call<N>>>
-        TaggedId<N, X> as TaggedOp<A = du_t3_corpus::Vec::AsType<Nat::AsType, N>, T = Fam::Call<N>>(X);
-
-    /// H1: concrete call-bearing `TypeCell = Expr` binding (`T = Fam::Call<Nat::Zero>`).
-    impl<L1: List::AsTrait<Fam::Call<Nat::Zero>>, L2: List::AsTrait<Fam::Call<Nat::Zero>>>
-        FamConcat = Concat<Fam::Call<Nat::Zero>, L1, L2> as ListBinOp<T = Fam::Call<Nat::Zero>>(L1, L2);
-}
-
-du_t3::program! {
     /// A two-element Boolean domain local to this test crate.
     zenum Bool {
         Tt,
@@ -42,7 +13,7 @@ du_t3::program! {
 
     impl Bool {
         /// Negation on the receiver.
-        zfn Not<Self>: Bool::AsTrait {
+        zfn Not<Self>: Bool::Value {
             use Bool::intro::*;
             match Self {
                 Tt => Ff,
@@ -51,7 +22,7 @@ du_t3::program! {
         }
 
         /// Conjunction with the receiver as the left operand.
-        zfn And<Self, Other: Bool::AsTrait>: Bool::AsTrait {
+        zfn And<Self, Other: Bool::Value>: Bool::Value {
             use Bool::intro::*;
             match Self {
                 Ff => Ff,
@@ -71,7 +42,7 @@ du_t3::program! {
     /// A second `impl` block for the same domain, merged in declaration order.
     impl Bool {
         /// Disjunction with the receiver as the left operand.
-        zfn Or<Self, Other: Bool::AsTrait>: Bool::AsTrait {
+        zfn Or<Self, Other: Bool::Value>: Bool::Value {
             match Self {
                 Bool::Tt => Bool::Tt,
                 Bool::Ff => Other,
@@ -79,15 +50,13 @@ du_t3::program! {
         }
 
         /// Only callable on `Tt`: an explicit receiver bound replaces the
-        /// default one, so it spells out the point judgement itself.
-        zfn OnlyTrue<Self: Bool::AsTrait + IsDefEq<Bool::Tt>>: Bool::AsTrait {
+        /// default one, so it spells out the value judgement itself.
+        zfn OnlyTrue<Self: Bool::Value + IsDefEq<Bool::Tt>>: Bool::Value {
             Self
         }
 
-        /// A compound receiver bound with an inferred `match Self`: the match
-        /// picks the `Bool::AsTrait` conjunct out of
-        /// `Bool::AsTrait + TypeCheck<Bool::AsType>`.
-        zfn OnlyTrueNot<Self: Bool::AsTrait + TypeCheck<Bool::AsType>>: Bool::AsTrait {
+        /// A compound receiver bound with an inferred `match Self`.
+        zfn OnlyTrueNot<Self: Bool::Value + OfType<Bool::AsType>>: Bool::Value {
             match Self {
                 Bool::Tt => Bool::Ff,
                 Bool::Ff => Bool::Tt,
@@ -97,17 +66,16 @@ du_t3::program! {
 
     /// A GADT indexed by an ATB-bound `Type`, whose payload is checked at the
     /// `Nat` type former the index is fixed to.
-    zenum OfType: <T: Type> -> Type {
-        Of<X: TypeCheck<Nat::AsType>> => OfType::AsTrait<T = Nat::AsType>,
+    zenum TypedBox: <T: Type> -> Type {
+        Of<X: OfType<Nat::AsType>> => TypedBox::Value<T = Nat::AsType>,
     }
 
-    /// Reads an `OfType`: the arm field `X: Nat::AsTrait` narrows against the
-    /// ATB-bound `T = Nat::AsType`, so the witness restates
-    /// `TypeCheck<Nat::AsType>`.
-    zfn OfTypeTag<O: OfType::AsTrait<T = Nat::AsType>>: Bool::AsTrait {
-        use OfType::intro::*;
-        match O as OfType::AsTrait<T: Type = Nat::AsType> {
-            Of<X: Nat::AsTrait> => Bool::Tt,
+    /// Reads a `TypedBox`: the arm field `X: Nat::Value` narrows against the
+    /// ATB-bound `T = Nat::AsType`, so the witness restates `OfType<Nat::AsType>`.
+    zfn TypedBoxTag<O: TypedBox::Value<T = Nat::AsType>>: Bool::Value {
+        use TypedBox::intro::*;
+        match O as TypedBox::Value<T: Type = Nat::AsType> {
+            Of<X: Nat::Value> => Bool::Tt,
         }
     }
 }
@@ -136,31 +104,11 @@ pub type List1234 = List::Cons<
         List::Cons<Nat::AsType, Three, List::Cons<Nat::AsType, Four, NilNat>>,
     >,
 >;
-pub type List3412 = List::Cons<
-    Nat::AsType,
-    Three,
-    List::Cons<
-        Nat::AsType,
-        Four,
-        List::Cons<Nat::AsType, One, List::Cons<Nat::AsType, Two, NilNat>>,
-    >,
->;
-pub type List122 = List::Cons<Nat::AsType, One, List::Cons<Nat::AsType, Two, List2>>;
 pub type List012 = List::Cons<Nat::AsType, Zero, List12>;
 pub type List024 = List::Cons<
     Nat::AsType,
     Zero,
     List::Cons<Nat::AsType, Two, List::Cons<Nat::AsType, Four, NilNat>>,
->;
-pub type List123 = List::Cons<
-    Nat::AsType,
-    One,
-    List::Cons<Nat::AsType, Two, List::Cons<Nat::AsType, Three, NilNat>>,
->;
-pub type List135 = List::Cons<
-    Nat::AsType,
-    One,
-    List::Cons<Nat::AsType, Three, List::Cons<Nat::AsType, Five, NilNat>>,
 >;
 
 pub type VNilNat = du_t3_corpus::Vec::VNil<Nat::AsType>;
@@ -204,14 +152,6 @@ impl Pair::Interface<Nat::AsType, List::AsType<Nat::AsType>> for MyPairWitness {
 }
 pub type MyPair = Pair::Data<Nat::AsType, List::AsType<Nat::AsType>, MyPairWitness>;
 
-/// A `Pair` storing two first-class `NatOp` functions.
-pub struct FnPairWitness;
-impl Pair::Interface<NatOp::AsType, NatOp::AsType> for FnPairWitness {
-    type Fst = NatOp::Lambda<Double::AsTerm>;
-    type Snd = NatOp::Lambda<Inc::AsTerm>;
-}
-pub type FnPair = Pair::Data<NatOp::AsType, NatOp::AsType, FnPairWitness>;
-
 /// A `Pair<Nat, Nat>` stored inside a `List`.
 pub struct NatPairWitness;
 impl Pair::Interface<Nat::AsType, Nat::AsType> for NatPairWitness {
@@ -226,4 +166,4 @@ pub type PairList = List::Cons<
 >;
 
 /// Definitional equality assertion helper.
-pub fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}

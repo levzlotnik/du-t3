@@ -55,6 +55,8 @@ du_t3::setup!();
 use du_t3::std::*;
 
 du_t3::program! {
+    use zfn TNat::Add;
+
     /// The four phases of the protocol lifecycle.
     zenum Phase {
         Handshake,
@@ -68,49 +70,61 @@ du_t3::program! {
     /// The indices are what make the runtime transitions total: a handle is
     /// only `State::Ready<C>` while credits remain, and only `State::Done`
     /// once the drain completed.
-    zenum State: <P: Phase::AsTrait, Credits: TNat::AsTrait> -> Type {
-        Init => State::AsTrait<P = Phase::Handshake, Credits = TNat::Zero>,
-        Ready<C: TNat::AsTrait> => State::AsTrait<P = Phase::Open, Credits = C>,
-        Closing<C: TNat::AsTrait> => State::AsTrait<P = Phase::Draining, Credits = C>,
-        Done => State::AsTrait<P = Phase::Closed, Credits = TNat::Zero>,
+    zenum State: <P: Phase::Value, Credits: TNat::Value> -> Type {
+        Init => State::Value<P = Phase::Handshake, Credits = TNat::Zero>,
+        Ready<C: TNat::Value> => State::Value<P = Phase::Open, Credits = C>,
+        Closing<C: TNat::Value> => State::Value<P = Phase::Draining, Credits = C>,
+        Done => State::Value<P = Phase::Closed, Credits = TNat::Zero>,
     }
 
     impl State {
         /// Whether the handle may send a frame: only `Ready` with at least
         /// one credit. The nested match on `C` distinguishes `Zero` from
         /// `Succ<K>`.
-        zfn CanSend<Self>: TBool::AsTrait {
+        zfn CanSend<Self>: TBool::Value {
             use State::intro::*;
-            match Self as State::AsTrait<P: Phase::AsTrait = Self::P, Credits: TNat::AsTrait = Self::Credits> {
+            match Self as State::Value<P: Phase::Value = Self::P, Credits: TNat::Value = Self::Credits> {
                 Init => TBool::False,
-                Ready<C: TNat::AsTrait> => match C as TNat::AsTrait {
+                Ready<C: TNat::Value> => match C as TNat::Value {
                     TNat::Zero => TBool::False,
-                    TNat::Succ<K: TNat::AsTrait> => TBool::True,
+                    TNat::Succ<K: TNat::Value> => TBool::True,
                 },
-                Closing<C: TNat::AsTrait> => TBool::False,
+                Closing<C: TNat::Value> => TBool::False,
                 Done => TBool::False,
             }
         }
 
         /// Whether the handle completed the close handshake.
-        zfn IsClosed<Self>: TBool::AsTrait {
+        zfn IsClosed<Self>: TBool::Value {
             use State::intro::*;
-            match Self as State::AsTrait<P: Phase::AsTrait = Self::P, Credits: TNat::AsTrait = Self::Credits> {
+            match Self as State::Value<P: Phase::Value = Self::P, Credits: TNat::Value = Self::Credits> {
                 Init => TBool::False,
-                Ready<C: TNat::AsTrait> => TBool::False,
-                Closing<C: TNat::AsTrait> => TBool::False,
+                Ready<C: TNat::Value> => TBool::False,
+                Closing<C: TNat::Value> => TBool::False,
                 Done => TBool::True,
             }
         }
 
-        /// Replenishes `Delta` credits on a `Ready` handle; draining, handshake,
-        /// and closed handles keep their credit index unchanged.
-        zfn Grant<Self, Delta: TNat::AsTrait>: State::AsTrait {
+        /// Computes the updated credit count after `Grant`: adds `Delta` on
+        /// `Ready`, and preserves credits on `Init`, `Closing`, and `Done`.
+        zfn GrantCredits<Self, Delta: TNat::Value>: TNat::Value {
             use State::intro::*;
-            match Self as State::AsTrait<P: Phase::AsTrait = Self::P, Credits: TNat::AsTrait = Self::Credits> {
+            match Self as State::Value<P: Phase::Value = Self::P, Credits: TNat::Value = Self::Credits> {
+                Init => TNat::Zero,
+                Ready<C: TNat::Value> => TNat::Add<C, Delta>,
+                Closing<C: TNat::Value> => C,
+                Done => TNat::Zero,
+            }
+        }
+
+        /// Replenishes `Delta` credits on a `Ready` handle; draining, handshake,
+        /// and closed handles keep their phase and credit index unchanged.
+        zfn Grant<Self, Delta: TNat::Value>: State::Value<P = Self::P, Credits = State::GrantCredits<Self, Delta>> {
+            use State::intro::*;
+            match Self as State::Value<P: Phase::Value = Self::P, Credits: TNat::Value = Self::Credits> {
                 Init => Init,
-                Ready<C: TNat::AsTrait> => Ready<TNat::Add::Call<C, Delta>>,
-                Closing<C: TNat::AsTrait> => Closing<C>,
+                Ready<C: TNat::Value> => Ready<TNat::Add<C, Delta>>,
+                Closing<C: TNat::Value> => Closing<C>,
                 Done => Done,
             }
         }
@@ -118,7 +132,7 @@ du_t3::program! {
 
     /// A lifetime-parameterized transport record: the peer name is borrowed for
     /// `'a`, while frames and pings are owned runtime state.
-    zstruct Transport<'a, S: State::AsTrait> {
+    zstruct Transport<'a, S: State::Value> {
         /// The peer name borrowed for the connection's lifetime.
         fn peer(&self) -> &'a str;
         /// The number of frames pushed so far.
@@ -165,7 +179,7 @@ impl<'a> MemTransport<'a> {
     }
 }
 
-impl<'a, S: State::AsTrait> Transport::Interface<'a, S> for MemTransport<'a> {
+impl<'a, S: State::Value> Transport::Interface<'a, S> for MemTransport<'a> {
     fn peer(&self) -> &'a str {
         self.peer
     }
@@ -197,7 +211,7 @@ impl<'a> ReplayTransport<'a> {
     }
 }
 
-impl<'a, S: State::AsTrait> Transport::Interface<'a, S> for ReplayTransport<'a> {
+impl<'a, S: State::Value> Transport::Interface<'a, S> for ReplayTransport<'a> {
     fn peer(&self) -> &'a str {
         self.peer
     }
@@ -227,7 +241,7 @@ impl<'a, S: State::AsTrait> Transport::Interface<'a, S> for ReplayTransport<'a> 
 /// let conn = Conn::connect("peer.example");
 /// let _ = conn.send_frame("too early");
 /// ```
-pub struct Conn<'a, S: State::AsTrait>(Transport::Data<'a, S, MemTransport<'a>>);
+pub struct Conn<'a, S: State::Value>(Transport::Data<'a, S, MemTransport<'a>>);
 
 impl<'a> Conn<'a, State::Init> {
     /// Opens a new connection in the `Handshake` phase with zero credits.
@@ -239,10 +253,13 @@ impl<'a> Conn<'a, State::Init> {
     /// moving to `Ready<C>` with `C` credits.
     ///
     /// An empty token is rejected without moving the handle.
-    pub fn authenticate<C: TNat::AsTrait + TNat::Reify>(
+    pub fn authenticate<C: TNat::Value>(
         self,
         token: &str,
-    ) -> Result<Conn<'a, State::Ready<C>>, &'static str> {
+    ) -> Result<Conn<'a, State::Ready<C>>, &'static str>
+    where
+        Eval<C>: TNat::Reify,
+    {
         if token.is_empty() {
             return Err("empty token");
         }
@@ -252,7 +269,7 @@ impl<'a> Conn<'a, State::Init> {
     }
 }
 
-impl<'a, S: State::AsTrait> Conn<'a, S> {
+impl<'a, S: State::Value> Conn<'a, S> {
     /// The borrowed peer name.
     pub fn peer(&self) -> &'a str {
         self.0.as_inner().peer
@@ -264,7 +281,7 @@ impl<'a, S: State::AsTrait> Conn<'a, S> {
     }
 }
 
-impl<'a, C: TNat::AsTrait> Conn<'a, State::Ready<C>> {
+impl<'a, C: TNat::Value> Conn<'a, State::Ready<C>> {
     /// Records a ping without spending a credit.
     pub fn record_ping(&mut self) {
         self.0.as_inner_mut().pings += 1;
@@ -273,17 +290,17 @@ impl<'a, C: TNat::AsTrait> Conn<'a, State::Ready<C>> {
     /// The number of credits left in the `Ready` phase.
     pub fn remaining_credits(&self) -> usize
     where
-        C: TNat::Reify,
+        Eval<C>: TNat::Reify,
     {
         TNat::to_usize::<C>()
     }
 
     /// Replenishes `Delta` credits through `TNat::Add`.
-    pub fn grant_credits<Delta: TNat::AsTrait>(
+    pub fn grant_credits<Delta: TNat::Value>(
         self,
-    ) -> Conn<'a, State::Ready<TNat::Add::Call<C, Delta>>>
+    ) -> Conn<'a, State::Ready<Eval<TNat::Add<C, Delta>>>>
     where
-        (): TNat::Add::CanCall<C, Delta>,
+        Dtt::Evaluator: TNat::Add__CanCall<Eval<C>, Eval<Delta>>,
     {
         Conn(Transport::Data::new(self.0.into_inner()))
     }
@@ -294,7 +311,7 @@ impl<'a, C: TNat::AsTrait> Conn<'a, State::Ready<C>> {
     }
 }
 
-impl<'a, C: TNat::AsTrait> Conn<'a, State::Ready<TNat::Succ<C>>> {
+impl<'a, C: TNat::Value> Conn<'a, State::Ready<TNat::Succ<C>>> {
     /// Sends one frame and spends exactly one credit: `Ready<Succ<C>>`
     /// becomes `Ready<C>`.
     ///
@@ -320,7 +337,7 @@ impl<'a, C: TNat::AsTrait> Conn<'a, State::Ready<TNat::Succ<C>>> {
     }
 }
 
-impl<'a, C: TNat::AsTrait> Conn<'a, State::Closing<C>> {
+impl<'a, C: TNat::Value> Conn<'a, State::Closing<C>> {
     /// Flushes the frame log and completes the close handshake, moving to
     /// `Done`.
     pub fn flush_and_close(self) -> Conn<'a, State::Done> {
@@ -354,7 +371,7 @@ impl<'a> Conn<'a, State::Done> {
 
 /// Inspects a heterogeneous slice of lifetime-parameterized transports through
 /// the auto-emitted object-safe [`Transport::AsDynTrait`].
-pub fn inspect_transports<'a, S: State::AsTrait>(
+pub fn inspect_transports<'a, S: State::Value>(
     items: &[&dyn Transport::AsDynTrait<'a, S>],
 ) -> Vec<String> {
     items.iter().map(|item| item.status()).collect()

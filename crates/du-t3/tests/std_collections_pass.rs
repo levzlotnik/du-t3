@@ -1,23 +1,12 @@
 //! Passing integration tests for the collections of `du_t3::std` (`TList` and
 //! `TVec`), compiled as a downstream crate that depends on the `du-t3` facade
 //! alone and carries no crate-level `#![allow(...)]`.
-//!
-//! Every operation is checked with `IsDefEq` through `du_t3::std::...`:
-//! `TList` (`lit!`, `Append`, `Length`, `Map`, `Snoc`, `Reverse`) and `TVec`
-//! (`lit!`, `Append`, `Head`, `Tail`, `Zip`, `Map`, `Snoc`, `Reverse`,
-//! `Index`, including indexing elements 0, 1, and 2 of a three-element vector).
-//! The `Map` operations take their function at the shared `TFn` signature,
-//! authored via ad-hoc `impl ... as TFn` attachments inside `du_t3::program!`.
-//! Literal results are bound by type aliases first: rustc's parser rejects a
-//! type-level macro invocation followed directly by `>` inside another type's
-//! generic arguments, so `TVec<TVec::lit![T; a]>` does not parse while
-//! `type V = TVec::lit![T; a]; TVec<V>` does.
 
 #![cfg(feature = "std")]
 
 du_t3::setup!();
 
-use du_t3::std::{TBool, TFin, TFn, TList, TNat, TPair, TVec};
+use du_t3::std::{TBool, TFin, TList, TNat, TPair, TVec};
 
 type Zero = TNat::Zero;
 type One = TNat::Succ<Zero>;
@@ -31,57 +20,8 @@ type FstOf<P> = TPair::Fst<TNat::AsType, TNat::AsType, P>;
 /// Project the second component of a `TPair<TNat, TNat>` term `P`.
 type SndOf<P> = TPair::Snd<TNat::AsType, TNat::AsType, P>;
 
-du_t3::program! {
-    /// A `TFn<TNat, TNat>` term doubling its argument.
-    zfn Double<X: TNat::AsTrait>: TNat::AsTrait {
-        TNat::Add::Call<X, X>
-    }
-    impl<X: TypeCheck<TNat::AsType>> Double<X> as TFn<A = TNat::AsType, B = TNat::AsType>(X)
-    where
-        X: TNat::AsTrait;
-
-    /// A `TFn<TNat, TNat>` term taking the successor of its argument.
-    zfn Succ<X: TNat::AsTrait>: TNat::AsTrait {
-        TNat::Succ<X>
-    }
-    impl<X: TypeCheck<TNat::AsType>> Succ<X> as TFn<A = TNat::AsType, B = TNat::AsType>(X)
-    where
-        X: TNat::AsTrait;
-
-    /// A `TFn<TNat, TBool>` term telling whether its argument is `Zero`.
-    zfn IsZero<X: TNat::AsTrait>: TBool::AsTrait {
-        TNat::EqNat::Call<X, TNat::Zero>
-    }
-    impl<X: TypeCheck<TNat::AsType>> IsZero<X> as TFn<A = TNat::AsType, B = TBool::AsType>(X)
-    where
-        X: TNat::AsTrait;
-
-    /// A `TFn<TBool, TBool>` term negating its argument.
-    zfn Negate<X: TBool::AsTrait>: TBool::AsTrait {
-        TBool::Not::Call<X>
-    }
-    impl<X: TypeCheck<TBool::AsType>> Negate<X> as TFn<A = TBool::AsType, B = TBool::AsType>(X)
-    where
-        X: TBool::AsTrait;
-
-    /// A `TFn<TPair<TNat, TNat>, TNat>` term taking the first component.
-    zfn First<X: TPair::AsTrait<TNat::AsType, TNat::AsType>>: TypeCheck<TNat::AsType> {
-        X::Fst
-    }
-    impl<X: TypeCheck<TPair::AsType<TNat::AsType, TNat::AsType>>>
-        First<X> as TFn<A = TPair::AsType<TNat::AsType, TNat::AsType>, B = TNat::AsType>(X)
-    where
-        X: TPair::AsTrait<TNat::AsType, TNat::AsType>;
-}
-
-type DoubleFn = TFn::Lambda<TNat::AsType, TNat::AsType, Double::AsTerm>;
-type SuccFn = TFn::Lambda<TNat::AsType, TNat::AsType, Succ::AsTerm>;
-type IsZeroFn = TFn::Lambda<TNat::AsType, TBool::AsType, IsZero::AsTerm>;
-type NegateFn = TFn::Lambda<TBool::AsType, TBool::AsType, Negate::AsTerm>;
-type FirstFn = TFn::Lambda<TPair::AsType<TNat::AsType, TNat::AsType>, TNat::AsType, First::AsTerm>;
-
 /// Definitional equality assertion.
-fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 #[test]
 fn list_literals() {
@@ -120,48 +60,38 @@ fn list_operations() {
     type List1234 = TList::lit![TNat::AsType; One, Two, Three, Four];
     type List4321 = TList::lit![TNat::AsType; Four, Three, Two, One];
     type List21 = TList::lit![TNat::AsType; Two, One];
-    type List24 = TList::lit![TNat::AsType; Two, Four];
-    type ListTF = TList::lit![TBool::AsType; TBool::True, TBool::False];
-    type List01 = TList::lit![TNat::AsType; Zero, One];
 
-    type Appended = TList::Append::Call<TNat::AsType, List12, List34>;
+    type Appended = TList::Append<TNat::AsType, List12, List34>;
     assert_defeq::<Appended, List1234>();
-    assert_defeq::<TList::Append::Call<TNat::AsType, NilNat, List12>, List12>();
-    assert_defeq::<TList::Append::Call<TNat::AsType, List12, NilNat>, List12>();
+    assert_defeq::<TList::Append<TNat::AsType, NilNat, List12>, List12>();
+    assert_defeq::<TList::Append<TNat::AsType, List12, NilNat>, List12>();
 
-    assert_defeq::<TList::Length::Call<TNat::AsType, NilNat>, Zero>();
-    assert_defeq::<TList::Length::Call<TNat::AsType, List1>, One>();
-    assert_defeq::<TList::Length::Call<TNat::AsType, List1234>, Four>();
-
-    type Doubled = TList::Map::Call<TNat::AsType, TNat::AsType, DoubleFn, List12>;
-    type DoubledNil = TList::Map::Call<TNat::AsType, TNat::AsType, DoubleFn, NilNat>;
-    type Zeroes = TList::Map::Call<TNat::AsType, TBool::AsType, IsZeroFn, List01>;
-    assert_defeq::<Doubled, List24>();
-    assert_defeq::<DoubledNil, NilNat>();
-    assert_defeq::<Zeroes, ListTF>();
+    assert_defeq::<TList::Length<TNat::AsType, NilNat>, Zero>();
+    assert_defeq::<TList::Length<TNat::AsType, List1>, One>();
+    assert_defeq::<TList::Length<TNat::AsType, List1234>, Four>();
 
     type List3 = TList::lit![TNat::AsType; Three];
-    type SnocNil = TList::Snoc::Call<TNat::AsType, NilNat, Three>;
-    type Snoc12 = TList::Snoc::Call<TNat::AsType, List12, Three>;
+    type SnocNil = TList::Snoc<TNat::AsType, NilNat, Three>;
+    type Snoc12 = TList::Snoc<TNat::AsType, List12, Three>;
     assert_defeq::<SnocNil, List3>();
     assert_defeq::<Snoc12, List123>();
 
-    type ReversedNil = TList::Reverse::Call<TNat::AsType, NilNat>;
-    type Reversed12 = TList::Reverse::Call<TNat::AsType, List12>;
-    type Reversed123 = TList::Reverse::Call<TNat::AsType, List123>;
-    type Reversed1234 = TList::Reverse::Call<TNat::AsType, List1234>;
-    type TwiceReversed = TList::Reverse::Call<TNat::AsType, Reversed1234>;
+    type ReversedNil = TList::Reverse<TNat::AsType, NilNat>;
+    type Reversed12 = TList::Reverse<TNat::AsType, List12>;
+    type Reversed123 = TList::Reverse<TNat::AsType, List123>;
+    type Reversed1234 = TList::Reverse<TNat::AsType, List1234>;
+    type TwiceReversed = TList::Reverse<TNat::AsType, Reversed1234>;
     type List321 = TList::lit![TNat::AsType; Three, Two, One];
     assert_defeq::<ReversedNil, NilNat>();
-    assert_defeq::<TList::Reverse::Call<TNat::AsType, List1>, List1>();
+    assert_defeq::<TList::Reverse<TNat::AsType, List1>, List1>();
     assert_defeq::<Reversed12, List21>();
     assert_defeq::<Reversed123, List321>();
     assert_defeq::<Reversed1234, List4321>();
     assert_defeq::<TwiceReversed, List1234>();
 
     /// Appending the empty list on the left is the identity, for any list.
-    fn append_nil_left<T: Type, L: TList::AsTrait<T>>() {
-        assert_defeq::<TList::Append::Call<T, TList::Nil<T>, L>, L>();
+    fn append_nil_left<T: Type, L: TList::Value<T>>() {
+        assert_defeq::<TList::Append<T, TList::Nil<T>, L>, L>();
     }
     append_nil_left::<TNat::AsType, List34>();
 }
@@ -200,22 +130,22 @@ fn vec_append() {
     type V312 = TVec::lit![TNat::AsType; Three, One, Two];
     type V123123 = TVec::lit![TNat::AsType; One, Two, Three, One, Two, Three];
 
-    type Appended = TVec::Append::Call<TNat::AsType, V12, V3>;
-    type AppendedRight = TVec::Append::Call<TNat::AsType, V3, V12>;
-    type Doubled = TVec::Append::Call<TNat::AsType, V123, V123>;
-    type Chained = TVec::Append::Call<TNat::AsType, TVec::Append::Call<TNat::AsType, V1, V2>, V1>;
+    type Appended = TVec::Append<TNat::AsType, V12, V3>;
+    type AppendedRight = TVec::Append<TNat::AsType, V3, V12>;
+    type Doubled = TVec::Append<TNat::AsType, V123, V123>;
+    type Chained = TVec::Append<TNat::AsType, TVec::Append<TNat::AsType, V1, V2>, V1>;
     type V121 = TVec::lit![TNat::AsType; One, Two, One];
     assert_defeq::<Appended, V123>();
     assert_defeq::<AppendedRight, V312>();
     assert_defeq::<Doubled, V123123>();
-    assert_defeq::<TVec::Append::Call<TNat::AsType, NilNat, V12>, V12>();
-    assert_defeq::<TVec::Append::Call<TNat::AsType, V12, NilNat>, V12>();
+    assert_defeq::<TVec::Append<TNat::AsType, NilNat, V12>, V12>();
+    assert_defeq::<TVec::Append<TNat::AsType, V12, NilNat>, V12>();
     assert_defeq::<Chained, V121>();
 
     /// Appending to the empty vector is the identity, for any element type
     /// and vector.
-    fn append_nil_left<T: Type, V2: TVec::AsTrait<T>>() {
-        assert_defeq::<TVec::Append::Call<T, TVec::VNil<T>, V2>, V2>();
+    fn append_nil_left<T: Type, V2: TVec::Value<T>>() {
+        assert_defeq::<TVec::Append<T, TVec::VNil<T>, V2>, V2>();
     }
     append_nil_left::<TNat::AsType, V3>();
 }
@@ -230,31 +160,31 @@ fn vec_head_and_tail() {
     type V3 = TVec::lit![TNat::AsType; Three];
     type NilNat = TVec::VNil<TNat::AsType>;
 
-    type Head1 = TVec::Head::Call<TNat::AsType, Zero, V1>;
-    type Head12 = TVec::Head::Call<TNat::AsType, One, V12>;
-    type Head123 = TVec::Head::Call<TNat::AsType, Two, V123>;
+    type Head1 = TVec::Head<TNat::AsType, Zero, V1>;
+    type Head12 = TVec::Head<TNat::AsType, One, V12>;
+    type Head123 = TVec::Head<TNat::AsType, Two, V123>;
     assert_defeq::<Head1, One>();
     assert_defeq::<Head12, One>();
     assert_defeq::<Head123, One>();
 
-    type Tail1 = TVec::Tail::Call<TNat::AsType, Zero, V1>;
-    type Tail12 = TVec::Tail::Call<TNat::AsType, One, V12>;
-    type Tail123 = TVec::Tail::Call<TNat::AsType, Two, V123>;
+    type Tail1 = TVec::Tail<TNat::AsType, Zero, V1>;
+    type Tail12 = TVec::Tail<TNat::AsType, One, V12>;
+    type Tail123 = TVec::Tail<TNat::AsType, Two, V123>;
     assert_defeq::<Tail1, NilNat>();
     assert_defeq::<Tail12, V2>();
     assert_defeq::<Tail123, V23>();
 
     /// The head of the tail of a two-element vector is its second element,
     /// and the tail of the tail of a three-element vector has one element.
-    type HeadOfTail12 = TVec::Head::Call<TNat::AsType, Zero, Tail12>;
-    type TailOfTail123 = TVec::Tail::Call<TNat::AsType, One, Tail123>;
+    type HeadOfTail12 = TVec::Head<TNat::AsType, Zero, Tail12>;
+    type TailOfTail123 = TVec::Tail<TNat::AsType, One, Tail123>;
     assert_defeq::<HeadOfTail12, Two>();
     assert_defeq::<TailOfTail123, V3>();
 
     /// Reversing the empty vector is the empty vector, for any element type.
     fn reverse_nil<T: Type>()
     where
-        TVec::Reverse::Call<T, TVec::VNil<T>>: IsDefEq<TVec::VNil<T>>,
+        TVec::Reverse<T, TVec::VNil<T>>: IsDefEq<TVec::VNil<T>>,
     {
     }
     reverse_nil::<TNat::AsType>();
@@ -269,47 +199,23 @@ fn vec_zip() {
     type NilNat = TVec::VNil<TNat::AsType>;
 
     /// The receiver is the last argument; `V2` precedes it.
-    type Zipped = TVec::Zip::Call<TNat::AsType, TNat::AsType, V34, V12>;
-    type ZHead = TVec::Head::Call<PairNat, One, Zipped>;
+    type Zipped = TVec::Zip<TNat::AsType, TNat::AsType, V34, V12>;
+    type ZHead = TVec::Head<PairNat, One, Zipped>;
     assert_defeq::<FstOf<ZHead>, One>();
     assert_defeq::<SndOf<ZHead>, Three>();
 
-    type ZTail = TVec::Tail::Call<PairNat, One, Zipped>;
-    type ZTailHead = TVec::Head::Call<PairNat, Zero, ZTail>;
+    type ZTail = TVec::Tail<PairNat, One, Zipped>;
+    type ZTailHead = TVec::Head<PairNat, Zero, ZTail>;
     assert_defeq::<FstOf<ZTailHead>, Two>();
     assert_defeq::<SndOf<ZTailHead>, Four>();
 
-    type Firsts = TVec::Map::Call<PairNat, TNat::AsType, FirstFn, Zipped>;
-    assert_defeq::<Firsts, V12>();
-
-    type ZippedOnes = TVec::Zip::Call<TNat::AsType, TNat::AsType, V1, V1>;
-    type ZippedOnesHead = TVec::Head::Call<PairNat, Zero, ZippedOnes>;
+    type ZippedOnes = TVec::Zip<TNat::AsType, TNat::AsType, V1, V1>;
+    type ZippedOnesHead = TVec::Head<PairNat, Zero, ZippedOnes>;
     assert_defeq::<FstOf<ZippedOnesHead>, One>();
     assert_defeq::<SndOf<ZippedOnesHead>, One>();
 
-    type ZippedNils =
-        TVec::Zip::Call<TNat::AsType, TNat::AsType, NilNat, TVec::VNil<TNat::AsType>>;
+    type ZippedNils = TVec::Zip<TNat::AsType, TNat::AsType, NilNat, TVec::VNil<TNat::AsType>>;
     assert_defeq::<ZippedNils, TVec::VNil<PairNat>>();
-}
-
-#[test]
-fn vec_map() {
-    type V12 = TVec::lit![TNat::AsType; One, Two];
-    type V24 = TVec::lit![TNat::AsType; Two, Four];
-    type V01 = TVec::lit![TNat::AsType; Zero, One];
-    type VT = TVec::lit![TBool::AsType; TBool::True];
-    type VF = TVec::lit![TBool::AsType; TBool::False];
-    type TF = TVec::lit![TBool::AsType; TBool::True, TBool::False];
-    type NilNat = TVec::VNil<TNat::AsType>;
-
-    type Doubled = TVec::Map::Call<TNat::AsType, TNat::AsType, DoubleFn, V12>;
-    type Zeroes = TVec::Map::Call<TNat::AsType, TBool::AsType, IsZeroFn, V01>;
-    type Negated = TVec::Map::Call<TBool::AsType, TBool::AsType, NegateFn, VT>;
-    type Empty = TVec::Map::Call<TNat::AsType, TNat::AsType, SuccFn, NilNat>;
-    assert_defeq::<Doubled, V24>();
-    assert_defeq::<Zeroes, TF>();
-    assert_defeq::<Negated, VF>();
-    assert_defeq::<Empty, NilNat>();
 }
 
 #[test]
@@ -323,17 +229,17 @@ fn vec_snoc_and_reverse() {
     type V21 = TVec::lit![TNat::AsType; Two, One];
     type V321 = TVec::lit![TNat::AsType; Three, Two, One];
 
-    type SnocNil = TVec::Snoc::Call<TNat::AsType, NilNat, Three>;
-    type Snoc12 = TVec::Snoc::Call<TNat::AsType, V12, Three>;
+    type SnocNil = TVec::Snoc<TNat::AsType, NilNat, Three>;
+    type Snoc12 = TVec::Snoc<TNat::AsType, V12, Three>;
     assert_defeq::<SnocNil, V3>();
     assert_defeq::<Snoc12, V123>();
 
-    type ReversedNil = TVec::Reverse::Call<TNat::AsType, NilNat>;
-    type Reversed1 = TVec::Reverse::Call<TNat::AsType, V1>;
-    type Reversed12 = TVec::Reverse::Call<TNat::AsType, V12>;
-    type Reversed123 = TVec::Reverse::Call<TNat::AsType, V123>;
-    type Reversed2 = TVec::Reverse::Call<TNat::AsType, V2>;
-    type TwiceReversed = TVec::Reverse::Call<TNat::AsType, Reversed123>;
+    type ReversedNil = TVec::Reverse<TNat::AsType, NilNat>;
+    type Reversed1 = TVec::Reverse<TNat::AsType, V1>;
+    type Reversed12 = TVec::Reverse<TNat::AsType, V12>;
+    type Reversed123 = TVec::Reverse<TNat::AsType, V123>;
+    type Reversed2 = TVec::Reverse<TNat::AsType, V2>;
+    type TwiceReversed = TVec::Reverse<TNat::AsType, Reversed123>;
     assert_defeq::<ReversedNil, NilNat>();
     assert_defeq::<Reversed1, V1>();
     assert_defeq::<Reversed2, V2>();
@@ -346,7 +252,7 @@ fn vec_snoc_and_reverse() {
 fn vec_index() {
     type V123 = TVec::lit![TNat::AsType; One, Two, Three];
     type V5 = TVec::lit![TNat::AsType; Five];
-    type Reversed = TVec::Reverse::Call<TNat::AsType, V123>;
+    type Reversed = TVec::Reverse<TNat::AsType, V123>;
     type I0 = TFin::lit!(0 below 3);
     type I1 = TFin::lit!(1 below 3);
     type I2 = TFin::lit!(2 below 3);
@@ -354,34 +260,34 @@ fn vec_index() {
     type I1of2 = TFin::lit!(1 below 2);
     type BoolVec = TVec::lit![TBool::AsType; TBool::True, TBool::False];
 
-    type First = TVec::Index::Call<TNat::AsType, V123, I0>;
-    type Second = TVec::Index::Call<TNat::AsType, V123, I1>;
-    type Third = TVec::Index::Call<TNat::AsType, V123, I2>;
+    type First = TVec::Index<TNat::AsType, V123, I0>;
+    type Second = TVec::Index<TNat::AsType, V123, I1>;
+    type Third = TVec::Index<TNat::AsType, V123, I2>;
     assert_defeq::<First, One>();
     assert_defeq::<Second, Two>();
     assert_defeq::<Third, Three>();
 
-    type RevFirst = TVec::Index::Call<TNat::AsType, Reversed, I0>;
-    type RevSecond = TVec::Index::Call<TNat::AsType, Reversed, I1>;
-    type RevThird = TVec::Index::Call<TNat::AsType, Reversed, I2>;
+    type RevFirst = TVec::Index<TNat::AsType, Reversed, I0>;
+    type RevSecond = TVec::Index<TNat::AsType, Reversed, I1>;
+    type RevThird = TVec::Index<TNat::AsType, Reversed, I2>;
     assert_defeq::<RevFirst, Three>();
     assert_defeq::<RevSecond, Two>();
     assert_defeq::<RevThird, One>();
 
-    type Single = TVec::Index::Call<TNat::AsType, V5, I0of1>;
+    type Single = TVec::Index<TNat::AsType, V5, I0of1>;
     assert_defeq::<Single, Five>();
 
-    type BoolSecond = TVec::Index::Call<TBool::AsType, BoolVec, I1of2>;
+    type BoolSecond = TVec::Index<TBool::AsType, BoolVec, I1of2>;
     assert_defeq::<BoolSecond, TBool::False>();
 }
 
 /// The literal macros spell every path with `$crate`, so they also work in a
 /// module that imports nothing from `du_t3::std`.
 mod without_imports {
-    use du_t3::{Eval, IsDefEq};
+    use du_t3::{HasEval, IsDefEq};
 
     /// Definitional equality assertion.
-    fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+    fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
     #[test]
     fn literal_macros_need_no_imports() {
@@ -389,7 +295,7 @@ mod without_imports {
         type Four = du_t3::std::TNat::Succ<Three>;
         assert_defeq::<Four, du_t3::std::TNat::lit!(4)>();
 
-        fn check_fin<I: du_t3::std::TFin::AsTrait<N = du_t3::std::TNat::lit!(5)>>() {}
+        fn check_fin<I: du_t3::std::TFin::Value<N = du_t3::std::TNat::lit!(5)>>() {}
         check_fin::<du_t3::std::TFin::lit!(2 below 5)>();
 
         type List12 = du_t3::std::TList::lit![

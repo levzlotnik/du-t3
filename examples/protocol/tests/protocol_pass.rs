@@ -7,7 +7,7 @@ use du_t3::std::{TBool, TNat};
 use du_t3_example_protocol::*;
 
 /// Definitional equality assertion helper.
-fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 type Zero = TNat::Zero;
 type One = TNat::lit!(1);
@@ -16,34 +16,34 @@ type Three = TNat::lit!(3);
 
 #[test]
 fn state_operations_compute_over_phase_and_credits() {
-    assert_defeq::<State::CanSend::Call<State::Init>, TBool::False>();
-    assert_defeq::<State::CanSend::Call<State::Ready<Two>>, TBool::True>();
-    assert_defeq::<State::CanSend::Call<State::Ready<One>>, TBool::True>();
-    assert_defeq::<State::CanSend::Call<State::Ready<Zero>>, TBool::False>();
-    assert_defeq::<State::CanSend::Call<State::Closing<Two>>, TBool::False>();
-    assert_defeq::<State::CanSend::Call<State::Done>, TBool::False>();
+    assert_defeq::<State::CanSend<State::Init>, TBool::False>();
+    assert_defeq::<State::CanSend<State::Ready<Two>>, TBool::True>();
+    assert_defeq::<State::CanSend<State::Ready<One>>, TBool::True>();
+    assert_defeq::<State::CanSend<State::Ready<Zero>>, TBool::False>();
+    assert_defeq::<State::CanSend<State::Closing<Two>>, TBool::False>();
+    assert_defeq::<State::CanSend<State::Done>, TBool::False>();
 
-    assert_defeq::<State::IsClosed::Call<State::Done>, TBool::True>();
-    assert_defeq::<State::IsClosed::Call<State::Init>, TBool::False>();
-    assert_defeq::<State::IsClosed::Call<State::Ready<Two>>, TBool::False>();
-    assert_defeq::<State::IsClosed::Call<State::Closing<One>>, TBool::False>();
+    assert_defeq::<State::IsClosed<State::Done>, TBool::True>();
+    assert_defeq::<State::IsClosed<State::Init>, TBool::False>();
+    assert_defeq::<State::IsClosed<State::Ready<Two>>, TBool::False>();
+    assert_defeq::<State::IsClosed<State::Closing<One>>, TBool::False>();
 
-    assert_defeq::<State::Grant::Call<State::Init, Two>, State::Init>();
-    assert_defeq::<State::Grant::Call<State::Ready<One>, Two>, State::Ready<Three>>();
-    assert_defeq::<State::Grant::Call<State::Closing<Two>, One>, State::Closing<Two>>();
-    assert_defeq::<State::Grant::Call<State::Done, One>, State::Done>();
+    assert_defeq::<State::Grant<State::Init, Two>, State::Init>();
+    assert_defeq::<State::Grant<State::Ready<One>, Two>, State::Ready<Three>>();
+    assert_defeq::<State::Grant<State::Closing<Two>, One>, State::Closing<Two>>();
+    assert_defeq::<State::Grant<State::Done, One>, State::Done>();
 }
 
 #[test]
 fn atb_index_projections() {
-    assert_defeq::<<State::Init as State::HasElim>::P, Phase::Handshake>();
-    assert_defeq::<<State::Init as State::HasElim>::Credits, Zero>();
-    assert_defeq::<<State::Ready<Two> as State::HasElim>::P, Phase::Open>();
-    assert_defeq::<<State::Ready<Two> as State::HasElim>::Credits, Two>();
-    assert_defeq::<<State::Closing<One> as State::HasElim>::P, Phase::Draining>();
-    assert_defeq::<<State::Closing<One> as State::HasElim>::Credits, One>();
-    assert_defeq::<<State::Done as State::HasElim>::P, Phase::Closed>();
-    assert_defeq::<<State::Done as State::HasElim>::Credits, Zero>();
+    assert_defeq::<<State::Init as State::Intro>::P, Phase::Handshake>();
+    assert_defeq::<<State::Init as State::Intro>::Credits, Zero>();
+    assert_defeq::<<State::Ready<Two> as State::Intro>::P, Phase::Open>();
+    assert_defeq::<<State::Ready<Two> as State::Intro>::Credits, Two>();
+    assert_defeq::<<State::Closing<One> as State::Intro>::P, Phase::Draining>();
+    assert_defeq::<<State::Closing<One> as State::Intro>::Credits, One>();
+    assert_defeq::<<State::Done as State::Intro>::P, Phase::Closed>();
+    assert_defeq::<<State::Done as State::Intro>::Credits, Zero>();
 }
 
 #[test]

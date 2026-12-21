@@ -4,7 +4,7 @@
 use proc_macro2::{Delimiter, Ident, Spacing, Span, TokenStream, TokenTree};
 use quote::quote_spanned;
 
-use crate::analyze::{collect_calls, dedup_obligs, recognize_inline_struct_lit};
+use crate::analyze::recognize_inline_struct_lit;
 use crate::convention::names;
 use crate::diagnostics::Error;
 use crate::emit::render::life_names;
@@ -153,7 +153,8 @@ fn dedup_ambient(ambient: &[(Ident, TokenStream)]) -> Vec<(Ident, TokenStream)> 
 
 /// Rewrite every `?name` inside a DTT expression `ts` into
 /// `__fn::holes::<name>::Hole<Caps...>`, registering each hole in `ctx` and
-/// rejecting bare anonymous `?` or duplicate `?name` inside the same `zfn`.
+/// rejecting bare anonymous `?`, Rust keywords, or duplicate `?name` inside
+/// the same `zfn`.
 pub(crate) fn rewrite_holes(
     ts: &TokenStream,
     lifetimes: &[LifetimeParam],
@@ -220,7 +221,8 @@ fn join_spans(a: Span, b: Span) -> Span {
     a.join(b).unwrap_or(b)
 }
 
-/// Build the path to an enclosing carrier type relative to `<zfn>::holes::<name>`:
+/// Build the path to an enclosing carrier type relative to
+/// `__du_t3_compute_<Fn>::holes::<name>`:
 /// `super::super::[mod_path::]*Carrier<lifetimes..., arg_idents...>`.
 pub(crate) fn carrier_in_path(
     mod_path: &[Ident],
@@ -248,18 +250,10 @@ fn register_hole(
     ctx: &mut LowerCtx<'_>,
 ) -> Result<TokenStream, Error> {
     let deduped = dedup_ambient(ambient);
-    let mut obligs = ctx.hole_enclosing_obligs.clone();
-    for (_, bound) in &deduped {
-        if !bound.is_empty() {
-            obligs.extend(collect_calls(bound, &deduped));
-        }
-    }
-    let obligs = dedup_obligs(obligs);
     let spec = HoleSpec {
         name: name.clone(),
         span,
         captures: Telescope::from_pairs(lifetimes.to_vec(), &deduped),
-        obligs,
         enclosing: ctx.hole_enclosing.clone(),
     };
     ctx.push_hole(spec)?;

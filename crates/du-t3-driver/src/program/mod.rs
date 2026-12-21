@@ -24,16 +24,18 @@ pub use crate::holes::{
 pub use expr_decode::classify_expr_kind;
 #[allow(unused_imports)]
 pub use expr_kind::{
-    BlockExpr, DomainTypeExpr, ExprKind, HoleEnclosingExpr, HoleExpr, InternalTypeExpr,
-    MatchArmExpr, MatcherExpr, MotiveExpr, PiAdapterExpr, PiAppExpr, PiLambdaExpr, PiTypeExpr,
+    BRecMatcherExpr, BRecMotiveExpr, BRecStepImplExpr, BelowEntryExpr, BelowLargeMatcherExpr,
+    BelowMotiveFamilyExpr, BelowPairExpr, BelowPairTypeExpr, BlockExpr, DefaultMotiveExpr,
+    DomainTypeExpr, ExprKind, HoleEnclosingExpr, HoleExpr, InternalTypeExpr, MatchArmExpr,
+    MatchExpr, MatcherExpr, MatcherLikeExpr, MotiveExpr, MotiveLikeExpr, PiAdapterExpr, PiAppExpr,
+    PiLambdaExpr, PiMotiveLamExpr, PiMotiveStepExpr, PiTypeExpr, SortBumpExpr, SortWrapExpr,
     StructCarrierExpr, ZenumCtorExpr, ZenumTypeExpr, ZfnAppExpr, ZfnTermExpr, ZstructDataExpr,
     ZstructTypeExpr,
 };
 #[allow(unused_imports)]
 pub use ids::{
-    AttachmentId, BlockId, CanCallOwner, DeclZfnId, DomainId, DomainRef, HoleId, MatchId,
-    MatchOwner, MatchScrut, ModuleId, ModuleRef, StructLitId, ZenumId, ZfnBody, ZfnId, ZfnTarget,
-    ZstructId,
+    AttachmentId, BlockId, DeclZfnId, DomainId, DomainRef, HoleId, MatchId, MatchKind, MatchOwner,
+    MatchScrut, ModuleId, ModuleRef, StructLitId, ZenumId, ZfnBody, ZfnId, ZfnTarget, ZstructId,
 };
 #[allow(unused_imports)]
 pub use types::{
@@ -43,11 +45,12 @@ pub use types::{
 };
 
 /// Unified cross-linked DTT program IR collected once in `after_expansion` from
-/// a single pass over `tcx.all_impls(Dtt::Expr)` and the 10 global `Dtt::*`
+/// a single pass over `tcx.all_impls(Dtt::Expr)` and the 27 global `Dtt::*`
 /// marker traits.
 pub struct Program<'tcx> {
-    /// Kernel `DefId`s (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`,
-    /// the 10 global `Dtt::*` marker traits, and the 17 `ExprKind` tags).
+    /// Kernel `DefId`s (`Expr`, `HasEval`, `NormalForm`, `IsDefEq`, `Type`,
+    /// `InferType`, `OfType`, `Dtt::Evaluator`, the 27 global `Dtt::*` marker
+    /// traits, `BelowPairProj`, and all 31 `ExprKind` tags).
     pub kernel: KernelDefs,
     /// `du_t3::std` `DefId`s for exact literal pretty-printing (`None` only when
     /// `du_t3::std` is not enabled).
@@ -97,37 +100,55 @@ pub struct Program<'tcx> {
     pub attachments_by_zfn: HashMap<ZfnId, Vec<AttachmentId>>,
     /// Reverse index: `AsType` struct `DefId` → [`DomainId`].
     pub as_type_to_domain: HashMap<DefId, DomainId>,
-    /// Reverse index: `AsTrait` trait `DefId` (subtrait of `Dtt::AsTrait`) → [`DomainId`].
-    pub as_trait_to_domain: HashMap<DefId, DomainId>,
-    /// Reverse index: `elim::Motive` trait `DefId` (subtrait of `Dtt::Motive`) → [`DomainId`].
+    /// Reverse index: `intro::Intro` trait `DefId` → [`DomainId`].
+    pub intro_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `Canonical` trait `DefId` → [`DomainId`].
+    pub canonical_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `Term` trait `DefId` → [`DomainId`].
+    pub term_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `Value` trait `DefId` → [`DomainId`].
+    pub value_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `elim::{small,large}::Motive` trait `DefId` → [`DomainId`].
     pub motive_to_domain: HashMap<DefId, DomainId>,
-    /// Reverse index: `elim::Matcher` trait `DefId` (subtrait of `Dtt::Matcher`) → [`DomainId`].
+    /// Reverse index: `elim::{small,large}::Matcher` trait `DefId` → [`DomainId`].
     pub matcher_to_domain: HashMap<DefId, DomainId>,
-    /// Reverse index: `elim::HasElim` trait `DefId` (subtrait of `Dtt::HasElim`) → [`DomainId`].
-    pub has_elim_to_domain: HashMap<DefId, DomainId>,
-    /// Reverse index: `elim::HasElim::Elim` assoc `DefId` → [`DomainId`].
+    /// Reverse index: `elim::{small,large}::Elim` trait `DefId` → [`DomainId`].
+    pub elim_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `elim::{small,large}::Elim::Rec` assoc `DefId` → [`DomainId`].
     pub elim_assoc_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `elim::large::LargerType` trait `DefId` → [`DomainId`].
+    pub larger_type_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `elim::large::LargeInfer` trait `DefId` → [`DomainId`].
+    pub large_infer_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `elim::large::LargeInfer::__DttUnwrap` assoc `DefId` → [`DomainId`].
+    pub large_unwrap_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `below::BRecMatcher` struct `DefId` → [`ZenumId`].
+    pub brec_matcher_to_zenum: HashMap<DefId, ZenumId>,
+    /// Reverse index: `below::BRecStep` trait `DefId` → [`ZenumId`].
+    pub brec_step_to_zenum: HashMap<DefId, ZenumId>,
     /// Reverse index: `formation::Gate` or `seal::Sealed` trait `DefId` → [`DomainId`].
     pub gate_to_domain: HashMap<DefId, DomainId>,
-    /// Reverse index: `zstruct` / `decl zfn` `Interface` trait `DefId` (subtrait of `Dtt::Interface`) → [`DomainId`].
+    /// Reverse index: `zstruct` / `decl zfn` `Interface` trait `DefId` → [`DomainId`].
     pub iface_to_domain: HashMap<DefId, DomainId>,
-    /// Reverse index: `CanCall` trait `DefId` (subtrait of `Dtt::CanCall`) → [`CanCallOwner`].
-    pub can_call_to_owner: HashMap<DefId, CanCallOwner>,
-    /// Reverse index: `CanCall::Out` assoc `DefId` → [`CanCallOwner`].
-    pub can_call_out_to_owner: HashMap<DefId, CanCallOwner>,
-    /// Reverse index: `_block_k::ComputeBlock` trait `DefId` (subtrait of `Dtt::ComputeBlock`) → [`BlockId`].
+    /// Reverse index: `zstruct` nominal field-projection struct `DefId` → [`ZstructId`].
+    pub field_proj_to_zstruct: HashMap<DefId, ZstructId>,
+    /// Reverse index: bare `pub struct Fn<...>` `DefId` → [`ZfnId`].
+    pub app_struct_to_zfn: HashMap<DefId, ZfnId>,
+    /// Reverse index: `__du_t3_compute_<Fn>::__LocalEval` alias `DefId` → [`ZfnId`].
+    pub step_alias_to_zfn: HashMap<DefId, ZfnId>,
+    /// Reverse index: `_block_k::Block__CanCall` trait `DefId` → [`BlockId`].
     pub compute_block_to_block: HashMap<DefId, BlockId>,
-    /// Reverse index: `_block_k::Capture` supertrait `DefId` → [`BlockId`].
+    /// Reverse index: `_block_k::_Let_d` layer supertrait `DefId` → [`BlockId`].
     pub capture_to_block: HashMap<DefId, BlockId>,
-    /// Reverse index: `_match_k::Matcher` struct `DefId` → [`MatchId`].
+    /// Reverse index: `_match_k::Matcher` / `_match_k::StepImpl` struct `DefId` → [`MatchId`].
     pub matcher_struct_to_match: HashMap<DefId, MatchId>,
-    /// Reverse index: `_match_k::Input` trait `DefId` (subtrait of `Dtt::MatchInput`) → [`MatchId`].
+    /// Reverse index: `_match_k::Input` trait `DefId` → [`MatchId`].
     pub match_input_to_match: HashMap<DefId, MatchId>,
-    /// Reverse index: `_match_k::ArmCheck` trait `DefId` (subtrait of `Dtt::ArmCheck`) → [`MatchId`].
+    /// Reverse index: `_match_k::ArmCheck` trait `DefId` → [`MatchId`].
     pub arm_check_to_match: HashMap<DefId, MatchId>,
-    /// Reverse index: `zfn::_ReturnCheck` trait `DefId` (subtrait of `Dtt::ReturnCheck`) → [`ZfnId`].
+    /// Reverse index: `zfn::_ReturnCheck` trait `DefId` → [`ZfnId`].
     pub return_check_to_zfn: HashMap<DefId, ZfnId>,
-    /// Reverse index: `decl zfn::ReturnCheck` trait `DefId` (subtrait of `Dtt::ReturnCheck`) → [`DeclZfnId`].
+    /// Reverse index: `decl zfn::ReturnCheck` trait `DefId` → [`DeclZfnId`].
     pub return_check_to_sig: HashMap<DefId, DeclZfnId>,
     /// Reverse index: `zenum` constructor struct `DefId` → `(ZenumId, ctor_index)`.
     pub ctor_to_zenum: HashMap<DefId, (ZenumId, usize)>,
@@ -139,8 +160,7 @@ pub struct Program<'tcx> {
 
 impl<'tcx> Program<'tcx> {
     /// Eagerly collect the entire DTT program from `tcx`. Returns `None` if
-    /// the kernel crate (`du_t3_core`, or the `du_t3` facade re-exporting it)
-    /// is not linked.
+    /// the kernel crate (`du_t3_core`) is not linked.
     pub fn collect(tcx: TyCtxt<'tcx>) -> Option<Self> {
         collect::collect_program(tcx)
     }
@@ -178,6 +198,25 @@ impl<'tcx> Program<'tcx> {
             .chain(self.decl_zfns.values().map(DomainRef::DeclZfn))
     }
 
+    /// Resolve a domain point-judgement trait (`Value`, `Canonical`, or `Term`)
+    /// to its owning [`DomainId`].
+    pub fn domain_judgement_to_domain(&self, tr_did: DefId) -> Option<DomainId> {
+        self.value_to_domain
+            .get(&tr_did)
+            .or_else(|| self.canonical_to_domain.get(&tr_did))
+            .or_else(|| self.term_to_domain.get(&tr_did))
+            .copied()
+    }
+
+    /// Resolve a domain's surface display `DefId` for a `zfn` (`app_struct`
+    /// when available, else `zfn_id.0`).
+    pub fn zfn_display_def_id(&self, id: ZfnId) -> DefId {
+        self.zfns
+            .get(&id)
+            .map(ZfnDef::display_def_id)
+            .unwrap_or(id.0)
+    }
+
     /// Classify an arbitrary `Ty<'tcx>` in `param_env` into its deep-embedded
     /// [`ExprKind`] tree.
     pub fn classify_expr(
@@ -195,9 +234,17 @@ impl<'tcx> Program<'tcx> {
         def_id == self.kernel.expr_kind_mod
     }
 
-    /// Whether `ty` is an associated-type projection on a trait defined inside
-    /// a lowered helper module (`_match_k`, `_block_k`, or `_struct_k`).
+    /// Whether `ty` is an associated-type projection or carrier ADT defined
+    /// inside a lowered helper module (`_match_k`, `_block_k`, or `_struct_k`).
     pub fn is_child_helper_proj(&self, tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
+        if let TyKind::Adt(adt, _) = ty.kind() {
+            if matches!(
+                self.exprs.get(&adt.did()).map(|e| &e.kind),
+                Some(ExprKind::Match(_) | ExprKind::Block(_))
+            ) {
+                return true;
+            }
+        }
         let Some((did, _)) = crate::compat::as_projection(ty) else {
             return false;
         };
@@ -208,14 +255,14 @@ impl<'tcx> Program<'tcx> {
         )
     }
 
-    /// Resolve a trait `DefId` (or `TypeCheck<Dom::AsType<...>>`) to its
-    /// owning DTT [`DomainId`].
+    /// Resolve a trait `DefId` (`Value`/`Canonical`/`Term` or `OfType<Dom::AsType<...>>`)
+    /// to its owning DTT [`DomainId`].
     pub fn domain_of_bound(&self, clause: ty::Clause<'tcx>) -> Option<DomainId> {
         let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() else {
             return None;
         };
         let tr = tp.def_id();
-        if let Some(&dom) = self.as_trait_to_domain.get(&tr) {
+        if let Some(dom) = self.domain_judgement_to_domain(tr) {
             return Some(dom);
         }
         if tr == self.kernel.type_check {

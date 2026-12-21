@@ -1,5 +1,5 @@
-//! Lifetime-parameterized `zstruct`, `zenum`, `decl zfn`, `zfn`, attachments,
-//! `impl<'a> Dom<'a>`, and compute blocks.
+//! Lifetime-parameterized `zstruct`, `zenum`, `zfn`, `impl<'a> Dom<'a>`, and
+//! compute blocks (non-Pi).
 
 du_t3::setup!();
 use crate::*;
@@ -19,59 +19,48 @@ du_t3::program! {
         }
     }
 
-    /// A record carrying both a borrow lifetime and a type parameter, so the
-    /// carrier exercises the lifetime-and-parameter `Data` form.
+    /// A record carrying both a borrow lifetime and a type parameter.
     zstruct BorrowedBox<'a, T: Type> {
-        type Item: TypeCheck<T>;
+        type Item: OfType<T>;
         fn borrow(&self) -> &'a str;
     }
 
     /// A list whose nodes carry a borrow lifetime.
     zenum BorrowedList<'a> {
         BNil<'a>,
-        BCons<'a, Head: Nat::AsTrait, Tail: BorrowedList::AsTrait<'a>>,
+        BCons<'a, Head: Nat::Value, Tail: BorrowedList::Value<'a>>,
     }
 
     /// The length of a lifetime-parameterized borrowed list.
-    zfn BorrowedLen<'a, L: BorrowedList::AsTrait<'a>>: Nat::AsTrait {
+    zfn BorrowedLen<'a, L: BorrowedList::Value<'a>>: Nat::Value {
         use BorrowedList::intro::*;
-        match L as BorrowedList::AsTrait<'a> {
+        match L as BorrowedList::Value<'a> {
             BNil<'a> => Nat::Zero,
-            BCons<'a, Head: Nat::AsTrait, Tail: BorrowedList::AsTrait<'a>> =>
-                Nat::Succ<BorrowedLen::Call<'a, Tail>>,
+            BCons<'a, Head: Nat::Value, Tail: BorrowedList::Value<'a>> =>
+                Nat::Succ<BorrowedLen<'a, Tail>>,
         }
     }
 
-    /// A `decl zfn` carrying a lifetime parameter.
-    decl zfn BorrowOp<'a, L: BorrowedList::AsTrait<'a>>: Nat::AsTrait;
-
-    /// An implementation of the lifetime-carrying signature.
-    zfn BorrowOpImpl<'a, L: BorrowedList::AsTrait<'a>>: Nat::AsTrait {
-        BorrowedLen::Call<'a, L>
-    }
-    impl<'a, L: BorrowedList::AsTrait<'a>> BorrowOpImpl<'a, L> as BorrowOp<'a>(L);
-
-    /// Lifetime-parameterized associated items: the `impl` lifetime `'a`
-    /// precedes the receiver on the generated `zfn`.
+    /// Lifetime-parameterized associated items.
     impl<'a> Borrowed<'a> {
         /// The constant type-level tag of a borrowed record.
-        zfn Constant<Self>: Nat::AsTrait {
+        zfn Constant<Self>: Nat::Value {
             Nat::Zero
         }
     }
 
     /// Builds a borrowed record through a struct literal whose runtime `fn`
     /// body mentions the borrow lifetime.
-    zfn MakeEmptyBorrowed<'a, U: Unit::AsTrait>: Borrowed::AsTrait<'a> {
-        Borrowed::AsTrait<'a> {
+    zfn MakeEmptyBorrowed<'a, U: Unit::Value>: Borrowed::Value<'a> {
+        Borrowed::Value<'a> {
             fn get(&self) -> &'a str { "" }
         }
     }
 
     /// A compute block that captures the borrow lifetime `'a`.
-    zfn BlockBorrowedLen<'a, L: BorrowedList::AsTrait<'a>>: Nat::AsTrait {
+    zfn BlockBorrowedLen<'a, L: BorrowedList::Value<'a>>: Nat::Value {
         {
-            let N: Nat::AsTrait = BorrowedLen::Call<'a, L>;
+            let N: Nat::Value = BorrowedLen<'a, L>;
             N
         }
     }
