@@ -77,7 +77,7 @@ language-servers = ["rust-analyzer", "du-t3"]
 
 ## 2. AI-Agent Integration via MCP (`cargo du-t3 mcp`)
 
-For AI coding agents (OpenCode, Claude Code, Cursor, Windsurf, etc.), `cargo-du-t3 mcp` runs an in-process **`rmcp` v3 stdio MCP server** exposing **9 specialized DTT tools**.
+For AI coding agents (OpenCode, Claude Code, Cursor, Windsurf, etc.), `cargo-du-t3 mcp` runs an in-process **`rmcp` v3 stdio MCP server** exposing **10 specialized DTT tools** under the server name `du_t3_mcp`.
 
 ### One-Command Setup
 
@@ -90,7 +90,7 @@ This writes two opt-in files:
    ```json
    {
      "mcpServers": {
-       "du-t3": {
+       "du_t3_mcp": {
          "command": "cargo-du-t3",
          "args": ["mcp", "--project-dir", "."]
        }
@@ -99,19 +99,33 @@ This writes two opt-in files:
    ```
 2. **`.agents/skills/du-t3/SKILL.md`**: a complete, self-contained userspace syntax & workflow handbook teaching AI agents every `du_t3::program!` construct (`zenum`, stateful constructors, `zstruct` GATs/defaults, `zfn`, `decl zfn`, `impl ... as ...;`, `?name` holes, and idiomatic patterns) so agents write valid DTT code on the first pass instead of guessing macro syntax.
 
-### Complete 9-Tool MCP Catalog
+### Complete 10-Tool MCP Catalog
 
 | # | MCP Tool | Arguments | Purpose |
 |---|---|---|---|
 | 1 | **`list_program`** | `package?` | Discover every `zenum`, `zstruct`, `decl zfn`, `zfn`, and named `?hole` in the crate |
-| 2 | **`check_crate`** | `package?` | Run Phase 2A/2B + full `rustc` `after_analysis`, returning `{ ok, crate_name, diagnostics, rustc_errors }` |
-| 3 | **`eval`** | `expr`, `imports?`, `package?` | Evaluate a DTT type expression **or** full `du_t3::program!` surface block and report `{ normalized, inferred_type }` |
-| 4 | **`check_eq`** | `lhs`, `rhs`, `imports?`, `package?` | Decide `IsDefEq<Lhs, Rhs>` and return both normalized sides |
-| 5 | **`suggest_arms`** | `domain`, `package?` | Return paste-ready exhaustive `match` arms, ATB index hints, and a full `match` snippet |
-| 6 | **`inspect_goal`** | `file`, `line`, `col?`, `package?` | Inspect enclosing `zfn`, return bound, ambient bindings, scrutinee domain, missing arms, and holes at a cursor |
-| 7 | **`du_t3_holes`** | `package?` | Return the complete `fn::hole` → `HoleInfoView` dictionary (`site`, `context`, `goal`, `suggestions`) |
-| 8 | **`show_definition`** | `name`, `package?` | Return original surface source snippet (doc comments + balanced body) for any local item or hole |
-| 9 | **`fill_hole`** | `hole`, `expr`, `apply?`, `package?` | Speculatively test (dry-run by default) and optionally apply (`apply: true`) a hole fill |
+| 2 | **`check_fast`** | `package?` | Run Phase 2A/2B + full `rustc` `after_analysis` in-process, returning `{ ok, crate_name, diagnostics, rustc_errors }` — the fast iteration tool |
+| 3 | **`cargo_check_full`** | `package?`, `timeout_secs?` | Run the full `cargo check` pipeline (manifest, targets, build scripts) returning `{ ok, exit_code, stdout_tail, stderr_tail }` — the authoritative end-of-iteration verification |
+| 4 | **`eval`** | `expr`, `imports?`, `package?` | Evaluate a DTT type expression **or** full `du_t3::program!` surface block and report `{ normalized, inferred_type }` |
+| 5 | **`check_eq`** | `lhs`, `rhs`, `imports?`, `package?` | Decide `IsDefEq<Lhs, Rhs>` and return both normalized sides |
+| 6 | **`suggest_arms`** | `domain`, `package?` | Return paste-ready exhaustive `match` arms, ATB index hints, and a full `match` snippet |
+| 7 | **`inspect_goal`** | `file`, `line`, `col?`, `package?` | Inspect enclosing `zfn`, return bound, ambient bindings, scrutinee domain, missing arms, and holes at a cursor |
+| 8 | **`get_holes`** | `package?` | Return the complete `fn::hole` → `HoleInfoView` dictionary (`site`, `context`, `goal`, `suggestions`) |
+| 9 | **`show_definition`** | `name`, `package?` | Return original surface source snippet (doc comments + balanced body) for any local item or hole |
+| 10 | **`fill_hole`** | `hole`, `expr`, `apply?`, `package?` | Speculatively test (dry-run by default) and optionally apply (`apply: true`) a hole fill |
+
+### Wall-Clock Deadlines
+
+Every tool is deadline-bounded so a wedged pass can never hang an agent:
+
+| Environment variable | Applies to | Default |
+|---|---|---|
+| `DU_T3_MCP_TIMEOUT_SECS` | Fast in-process tools (`check_fast`, `eval`, `check_eq`, …) | 120s |
+| `DU_T3_CARGO_CHECK_TIMEOUT_SECS` | `cargo_check_full` (plus a 5s outer wrapper margin) | 600s |
+| `DU_T3_CARGO_TIMEOUT_SECS` | The driver's nested Cargo runs (dependency build / metadata) | 300s / 120s |
+| `DU_T3_LOCK_TIMEOUT_SECS` | Service lock acquisition behind a running analysis | 30s |
+
+An expired deadline always returns a clean tool-level error (`tool ... timed out after Ns`), and lock contention surfaces an explicit `service busy` error instead of blocking forever.
 
 ---
 
@@ -121,15 +135,17 @@ This writes two opt-in files:
 flowchart LR
     list["1. <code>list_program</code> /<br/><code>show_definition</code><br/>orient in crate"]
     arms["2. <code>suggest_arms</code><br/>scaffold exhaustive GADT match with <code>?holes</code>"]
-    holes["3. <code>du_t3_holes</code><br/>read exact <code>goal.direct</code>, <code>context</code> &amp; GADT suggestions"]
+    holes["3. <code>get_holes</code><br/>read exact <code>goal.direct</code>, <code>context</code> &amp; GADT suggestions"]
     fill["4. <code>fill_hole</code><br/>dry-run sub-holes → <code>apply: true</code>"]
-    verify["5. <code>eval</code> / <code>check_eq</code> /<br/><code>check_crate</code><br/>verify normal forms &amp; full <code>rustc</code> pass"]
+    verify["5. <code>eval</code> / <code>check_eq</code> /<br/><code>check_fast</code><br/>verify normal forms &amp; DTT passes"]
+    full["6. <code>cargo_check_full</code><br/>full Cargo pipeline verification"]
 
     list --> arms
     arms --> holes
     holes --> fill
     fill -- "new sub-holes?" --> holes
     fill -- "0 holes left" --> verify
+    verify --> full
 ```
 
 ### Example End-to-End Agent Transcript (Writing `Select` in `examples/registry`)
@@ -137,13 +153,14 @@ flowchart LR
 1. **Orient**: `list_program(package: "du-t3-example-registry")` discovers `ColSpec`, `ColIndex`, `TVec`, `TFin`, and existing schema `zfn`s.
 2. **Read existing style**: `show_definition(name: "RowWidth")` shows the exact `TVec` ATB match pattern used in the crate.
 3. **Scaffold match**: `suggest_arms(domain: "TVec")` produces the exhaustive `VNil` / `VCons` arms with ATB hint `N: TNat::AsTrait = Indices::N` and `?vnil` / `?vcons` holes.
-4. **Inspect holes**: `du_t3_holes()` tells the agent `?vnil` needs `TVec::AsTrait<ColSpec::AsType, N = TNat::Zero>` (`suggestions.constructors = ["TVec::VNil<ColSpec::AsType>"]`) and `?vcons` needs `TVec::AsTrait<ColSpec::AsType, N = TNat::Succ<K>>`.
+4. **Inspect holes**: `get_holes()` tells the agent `?vnil` needs `TVec::AsTrait<ColSpec::AsType, N = TNat::Zero>` (`suggestions.constructors = ["TVec::VNil<ColSpec::AsType>"]`) and `?vcons` needs `TVec::AsTrait<ColSpec::AsType, N = TNat::Succ<K>>`.
 5. **Refine & apply**:
    - `fill_hole(hole: "Select::vnil", expr: "TVec::VNil<ColSpec::AsType>", apply: true)`
    - Dry-run `fill_hole(hole: "Select::vcons", expr: "TVec::VCons<ColSpec::AsType, ?col, ?rest>")` → inspect `?col` and `?rest` → apply final expression.
-6. **Verify normal form & full crate**:
+6. **Verify normal form & DTT passes**:
    - `eval(expr: "RowWidth::Call<Select::Call<TNat::lit!(4), FourColumnSchema, MyIndices>>", imports: ["use du_t3_example_registry::*;"])`
-   - `check_crate(package: "du-t3-example-registry")` → confirms `ok: true`, `diagnostics: []`, and zero `rustc_errors`!
+   - `check_fast(package: "du-t3-example-registry")` → confirms `ok: true`, `diagnostics: []`, and zero `rustc_errors`.
+7. **Final verification**: `cargo_check_full(package: "du-t3-example-registry")` → the full Cargo pipeline (manifest, targets, build scripts) exits 0 with `ok: true`.
 
 ---
 

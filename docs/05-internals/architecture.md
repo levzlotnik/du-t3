@@ -8,7 +8,7 @@ This chapter documents the workspace crate dependency graph, traces one user sou
 
 1. **One kernel, zero parallel type checker**: `rustc`'s trait solver verifies every DTT term. `du-t3-core` stays minimal and zero-dependency; `du-t3-macros` stays untrusted; `du-t3-driver` adds proactive checks, totality (SCT), typed holes, and DX without ever bypassing `rustc`.
 2. **One user dependency (`du-t3`)**: Downstream crates depend solely on `du-t3 = "0.1"` and open files with `du_t3::setup!();`.
-3. **One companion binary (`cargo-du-t3`)**: A single self-dispatching executable serves as `RUSTC_WORKSPACE_WRAPPER`, Cargo subcommand wrapper, `--json` query engine, LSP server, and 9-tool MCP server — all in-process over `WorkspaceService`.
+3. **One companion binary (`cargo-du-t3`)**: A single self-dispatching executable serves as `RUSTC_WORKSPACE_WRAPPER`, Cargo subcommand wrapper, `--json` query engine, LSP server, and 10-tool MCP server — all in-process over `WorkspaceService`.
 4. **Strict code hygiene**: Zero `syn` in proc-macros, docstrings (`///`, `//!`) only across all `.rs` files, every `.rs` file (`src/` and `tests/`) under 1000 LoC, and zero crate-level `#![allow(...)]` required in user code.
 
 ---
@@ -27,7 +27,7 @@ flowchart TD
     examples["<code>examples/*</code><br/>(<code>tensor</code>, <code>registry</code>, <code>protocol</code>, <code>bytecode</code>)"]
     driver["<code>du-t3-driver</code><br/>(pure lib: verifier, holes, <code>WorkspaceService</code>)"]
     lsp["<code>du-t3-lsp</code><br/>(lib: LSP server over <code>WorkspaceService</code>)"]
-    mcp["<code>du-t3-mcp</code><br/>(lib: 9-tool MCP server over <code>WorkspaceService</code>)"]
+    mcp["<code>du-t3-mcp</code><br/>(lib: 10-tool MCP server over <code>WorkspaceService</code>)"]
     cli["<code>cargo-du-t3</code><br/>(bin: <code>cargo-du-t3</code>, <code>--features driver</code>)"]
 
     core --> facade
@@ -51,7 +51,7 @@ flowchart TD
 | `du-t3` | `crates/du-t3` | Yes | 100% stable (`#![no_std]`) | User-facing facade re-exporting core, macros, builtins; defines `pub mod std` (`TBool`, `TNat`, `TOrdering`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn` + `lit!` + `Reify`, default `std` feature), `setup!()`, and opt-in `require-driver` |
 | `du-t3-driver` | `crates/du-t3-driver` | Yes | Library stable (`diag`); analysis requires `--features driver` (`rustc_private`, Unix) | Pure library (`serde` + `serde_json` only): 3-layer `Program<'tcx>`, `holes/`, Phase 2A/2B, `DttEmitter`, `WorkspaceService` |
 | `du-t3-lsp` | `crates/du-t3-lsp` | Yes | Empty lib on stable; `--features driver` enables LSP | `lsp-server` + `lsp-types` Language Server over `WorkspaceService` |
-| `du-t3-mcp` | `crates/du-t3-mcp` | Yes | Empty lib on stable; `--features driver` enables MCP | 9-tool `rmcp` MCP server over `WorkspaceService` |
+| `du-t3-mcp` | `crates/du-t3-mcp` | Yes | Empty lib on stable; `--features driver` enables MCP | 10-tool `rmcp` MCP server over `WorkspaceService` |
 | `cargo-du-t3` | `crates/cargo-du-t3` | Yes | Empty lib on stable; bin requires `--features driver` (`rustc_private`, Unix) | Single `cargo-du-t3` binary: `RUSTC_WORKSPACE_WRAPPER`, CLI queries, `init` (`assets/SKILL.md`), `doctor`, dispatching `lsp` / `mcp` |
 | `du-t3-corpus` | `crates/du-t3-corpus` | `false` | 100% stable | End-to-end passing corpus + 58-fixture failing UI test harness |
 | `du-t3-example-*` | `examples/{tensor,registry,protocol,bytecode}` | `false` | 100% stable | Flagship showcase crates depending solely on `du-t3` |
@@ -64,7 +64,7 @@ flowchart TD
 flowchart TD
     user(["User / Editor / AI Agent"])
     cargo["<code>cargo du-t3 check|test|build|doc</code><br/>(<code>RUSTC_WORKSPACE_WRAPPER = self</code>)"]
-    svc["<code>WorkspaceService</code> (in-process)<br/>CLI queries · LSP · 9-tool MCP"]
+    svc["<code>WorkspaceService</code> (in-process)<br/>CLI queries · LSP · 10-tool MCP"]
     probe{"Links <code>du_t3</code> /<br/><code>du_t3_core</code>?"}
     plain["<code>exec</code> real <code>rustc</code><br/>(zero overhead)"]
     macro["<code>du-t3-macros</code> + <code>du-t3-builtins</code><br/><code>program!{}</code> → <code>{formation,intro,elim,conv}</code> + <code>holes</code> + <code>adapters</code>"]
@@ -97,7 +97,7 @@ The repository pins one exact Rust release in [`../../rust-toolchain.toml`](../.
 ```toml
 [toolchain]
 channel = "1.99.1"
-components = ["rustc-dev", "rust-src"]
+components = ["rustc-dev", "rust-src", "rust-analyzer"]
 ```
 
 - **Library crates** compile on 100% stable Rust across all platforms.
@@ -119,7 +119,7 @@ All other driver modules program strictly against `compat.rs`, so upgrading `rus
 | **Layer 1** (stable) | `du-t3-core/src/teeth.rs`, `du-t3-macros` & `du-t3-builtins` doctests, `du-t3` doctests (with & without `std`) | Non-vacuity teeth, empty `program! {}`, parser/literal `compile_error!`s, facade re-exports |
 | **Layer 2** (stable) | `du-t3-corpus` (`tests/pass/*.rs` + **58** `tests/ui/*.rs` fixtures), `du-t3/tests/std_*.rs` integration tests, `examples/{tensor,registry,protocol,bytecode}` | Cross-crate GADTs/ATBs/Pi attachments, exact `EXPECT_ERROR`/`EXPECT_SUBSTRING`/`EXPECT_ABSENT` rustc codes, stdlib + `Reify`, flagship runtime & `compile_fail` tests |
 | **Layer 3** (`--features driver`) | `du-t3-driver/tests/driver/*.rs`, `cargo-du-t3/tests/driver/*.rs` + 5 blessed `cargo-du-t3/tests/snapshots/*.stderr` | In-process `run_collecting` & `run_with_program`, `after_analysis` error capture, 13-hole stress suite, single-binary wrapper/CLI/`init`/`doctor`/queries, Phase 2A/2B checks, showcase driver checks, exact CLI snapshots |
-| **Layer 4** (`--features driver`) | `du-t3-lsp/tests/lsp.rs`, `du-t3-mcp/tests/mcp.rs`, `cargo-du-t3/tests/{lsp,mcp}_stdio.rs` | All 9 MCP tools (`tokio::io::duplex` + `TokioChildProcess`) and full LSP lifecycle (`Connection::memory()` + black-box `Content-Length:` stdio) |
+| **Layer 4** (`--features driver`) | `du-t3-lsp/tests/lsp.rs`, `du-t3-mcp/tests/mcp.rs`, `cargo-du-t3/tests/{lsp,mcp}_stdio.rs` | All 10 MCP tools (`tokio::io::duplex` + `TokioChildProcess`) and full LSP lifecycle (`Connection::memory()` + black-box `Content-Length:` stdio) |
 
 ### Standard Five-Check Verification Sequence
 

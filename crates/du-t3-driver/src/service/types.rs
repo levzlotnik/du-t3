@@ -144,6 +144,19 @@ pub struct CheckCrateResult {
     pub rustc_errors: Vec<String>,
 }
 
+/// The result of one full Cargo pipeline `cargo check` run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CargoCheckFullResult {
+    /// Whether `cargo check` exited 0 without hitting the deadline.
+    pub ok: bool,
+    /// Exit code, or `None` when the process group was killed at the deadline.
+    pub exit_code: Option<i32>,
+    /// Tail of captured stdout (last 64 KiB, UTF-8 boundary safe).
+    pub stdout_tail: String,
+    /// Tail of captured stderr (last 64 KiB, UTF-8 boundary safe).
+    pub stderr_tail: String,
+}
+
 /// The result of evaluating one type-level expression.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvalResult {

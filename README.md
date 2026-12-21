@@ -27,7 +27,7 @@
 
 - **Built for real Rust engineering, not theorem proving**: Formal theorem proving (`Eq`, `Not`, `Decidable`) is an explicit non-goal (parked in [`IDEAS.md`](IDEAS.md)). `du-t3` focuses on compile-time computation, indexed data structures (`TVec`, `TFin`), protocol typestates, checked bytecode/tensors/schemas, borrowed `'a` records, and dyn-compatible runtime dispatch (`AsDynTrait`).
 - **One facade dependency (`du-t3`)**: Add `du-t3`, write `du_t3::setup!();`, and drop `du_t3::program! { ... }` directly alongside ordinary Rust code — no crate-level `#![allow(...)]` required, and `use du_t3::std::*;` never shadows Rust's prelude `Vec`, `Option`, or `Result`.
-- **First-class interactive DX (`cargo-du-t3`)**: A single `rustc_private` companion binary preempts raw trait-solver noise with crisp `[dtt]` diagnostics, Size-Change Termination (SCT), closed-world sealing, named `?name` typed holes, speculative `fill-hole`, full-block `eval`, an LSP server, and a 9-tool MCP server for AI coding agents.
+- **First-class interactive DX (`cargo-du-t3`)**: A single `rustc_private` companion binary preempts raw trait-solver noise with crisp `[dtt]` diagnostics, Size-Change Termination (SCT), closed-world sealing, named `?name` typed holes, speculative `fill-hole`, full-block `eval`, an LSP server, and a 10-tool MCP server for AI coding agents.
 
 ---
 
@@ -245,7 +245,7 @@ cargo du-t3 eval "{ let A: TNat::AsTrait = TNat::lit!(2); TNat::Add::Call<A, A> 
 cargo du-t3 check-eq "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>" "TNat::lit!(5)"
 cargo du-t3 show-definition MyZfn
 cargo du-t3 lsp                            # stdio Language Server (hover, inlay hints, hole quick-fixes)
-cargo du-t3 mcp --project-dir .            # stdio 9-tool MCP server for AI agents
+cargo du-t3 mcp --project-dir .            # stdio 10-tool MCP server for AI agents
 ```
 
 ---
@@ -259,7 +259,7 @@ Full documentation lives in [`docs/`](docs/README.md) (also buildable as a searc
 | **[Part I — Getting Started](docs/01-getting-started/installation.md)** | New users | Installation, `cargo-du-t3` setup, first `du_t3::program!`, userspace mental model (`AsType` vs `AsTrait`, `App` vs `Call`, `TypeCheck<T>`) |
 | **[Part II — The `du_t3::program!` Language](docs/02-language/zenum.md)** | Application & library authors | `zenum` (GADTs & stateful constructors), `zstruct` (GATs, defaults, inline literals), `zfn` & compute blocks, `decl zfn` Pi signatures & attachments, runtime `'a` / `AsDynTrait`, `du_t3::std` & domain macros |
 | **[Part III — Practical Patterns & Showcases](docs/03-patterns-and-examples/patterns.md)** | Rust engineers | Six reusable DTT design patterns + full multi-file walkthroughs of `examples/tensor` and `examples/registry` |
-| **[Part IV — Tooling & Interactive Workflows](docs/04-tooling/cli.md)** | Humans & AI agents | `cargo-du-t3` CLI wrapper & queries, `?name` typed-hole refinement (`holes` / `fill-hole`), LSP server, 9-tool MCP server, troubleshooting |
+| **[Part IV — Tooling & Interactive Workflows](docs/04-tooling/cli.md)** | Humans & AI agents | `cargo-du-t3` CLI wrapper & queries, `?name` typed-hole refinement (`holes` / `fill-hole`), LSP server, 10-tool MCP server, troubleshooting |
 | **[Part V — Internals & Architecture](docs/05-internals/foundations.md)** | Type theorists & contributors | Five consolidated reference chapters: Kernel & Foundations, Zero-`syn` Macro Compiler, `du-t3-driver` DX Stack, Lean/Agda Rosetta Stone & Error Maps (58 UI fixtures), and System Architecture & Testing |
 
 ---

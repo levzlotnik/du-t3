@@ -332,6 +332,65 @@ match TNat::Lt::Call<A, B> as TBool::AsTrait {
   `if Cond as MyBool::AsTrait { ... }` override, or move `TBool` into
   `du-t3-core` if `if`/`else` becomes a core language construct.
 
+---
+
+## 5. Well-Founded Recursion (`Acc` / `termination_by <measure>`)
+
+**Context:** Structural recursion (`elim::{small, large}` + Lean-exact
+`below::BRecOn`) covers every 1-step and k-step syntactic sub-term descent
+directly on the scrutinee `x : T`, with zero proof obligations and transparent
+definitional reduction (`IsDefEq`). However, algorithms whose recursive calls
+decrease along a **non-structural measure** — such as Euclidean division
+(`Div<N - D, D>`), `Log2<N / 2>`, `Gcd`, quicksort, or lexicographic
+`(M, N)` descents — cannot be expressed via `T::below` alone.
+
+### 5.1 Constructive Encoding via `Acc` (No `Prop` Universe Required)
+
+Following Martin-Löf Type Theory, Agda (`Induction.WellFounded`), and Lean 4
+(`Acc` / `WellFounded.fix`), well-founded recursion reduces to **plain
+structural recursion on an inductive accessibility tree `Acc`** — and works
+entirely in `Type` (no separate `Prop` universe is required for soundness;
+Lean only places `Acc` in `Prop` for runtime erasure and proof irrelevance):
+
+- **Accessibility tree `Acc<A, R, X>`:** an indexed inductive family with a
+  single constructor `Intro`: `X` is accessible under relation `R : A → A → Type`
+  iff every `Y` with a descent witness `R<Y, X>` is already accessible
+  (`(Y: A) → R<Y, X> → Acc<A, R, Y>`). Because `Acc` is inductive, every
+  `Acc<A, R, X>` witness has finite depth — encoding the absence of infinite
+  descending chains `x₀ ≻ x₁ ≻ x₂ ≻ …`.
+- **Well-foundedness `WellFounded<A, R>`:** `(X: A) → Acc<A, R, X>`.
+- **Fixpoint `WfFix`:** eliminates `Acc<A, R, X>` via `Acc`'s own structural
+  recursor (`Acc::elim`). Inside the step function `F(x, rec)`, calling
+  `rec(y, proof : R<y, x>)` steps into the strictly smaller sub-tree
+  `h(y, proof) : Acc<A, R, y>`, so `rustc` enforces termination at definition
+  time via the same recursor-first mechanism as `below`.
+
+### 5.2 Practical `TNat`-Measure Fast Path (Lean 4's `WellFounded.Nat.fix`)
+
+For numeric measures (`termination_by <expr : TNat::Value>`), Lean 4 avoids
+general `Acc` proof trees in favor of `WellFounded.Nat.fix`: recursing
+structurally on a `TNat` fuel upper bound `TNat::Succ<Measure<Args...>>`.
+In `du-t3`, that gives a lighter-weight path with transparent NbE reduction:
+
+- Lower `termination_by <measure>` to a helper recursing structurally on
+  `Fuel: TNat::Value` via `TNat::elim` (initialized to `TNat::Succ<measure>`),
+  passing a descent witness `Lt<Measure<RecArgs>, Fuel>` at each recursive call
+  (or eliminating the impossible `Fuel = Zero` case once Section 1's
+  `noConfusion` / `Void::Absurd` is available).
+
+### 5.3 Prerequisites & Scope Boundary
+
+- **General `Acc` / `WfFix`:** requires first-class dependent Pi types
+  (higher-order `rec` callback `(Y: A) → R<Y, X> → Motive<Y>` and Pi-valued
+  motives) plus indexed relation witnesses (`TNat::Lt`, `Eq`, lexicographic
+  products), naturally pairing with Section 1's propositional reasoning in
+  `v0.2+`.
+- **Interaction with `below`:** keep `elim` + `below::BRecOn` as the default
+  path for structural recursion (`termination_by structural x` in Lean terms),
+  and reserve `termination_by <measure>` for genuinely non-structural descents
+  so everyday functions stay proof-free and definitionally transparent.
+
+
 
 
 

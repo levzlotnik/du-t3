@@ -15,6 +15,11 @@ use crate::program::{DomainId, Program};
 
 use super::DirectObligation;
 
+/// Maximum number of direct obligations for which the pairwise entailment
+/// matrix is still computed; above this cap the quadratic lattice reduction
+/// is skipped and every obligation is kept.
+const MAX_LATTICE_REDUCE_BINDINGS: usize = 64;
+
 /// Whether `tr_did` is an elaborated kernel/ABI or Rust sizing supertrait
 /// (`Sized`, `MetaSized`, `PointeeSized`, `Gate`, `Sealed`, `HasElim`, `Expr`,
 /// `Eval`, `InferType`, or any of the 10 global `Dtt::*` marker traits) that
@@ -255,6 +260,10 @@ pub(crate) fn direct_to_clauses<'tcx>(
 
 /// Reduce `direct` to the maximal elements of the trait-implication
 /// meet-semilattice under `ambient_env`.
+///
+/// Above [`MAX_LATTICE_REDUCE_BINDINGS`] obligations the pairwise entailment
+/// matrix would be quadratic in the number of direct obligations, so the
+/// semilattice reduction is skipped entirely and every obligation is kept.
 pub(crate) fn reduce_direct<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -285,6 +294,10 @@ pub(crate) fn reduce_direct<'tcx>(
 
     let n = trait_obs.len();
     if n <= 1 {
+        trait_obs.extend(outlives_obs);
+        return trait_obs;
+    }
+    if n > MAX_LATTICE_REDUCE_BINDINGS {
         trait_obs.extend(outlives_obs);
         return trait_obs;
     }

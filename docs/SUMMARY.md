@@ -28,6 +28,7 @@
 - [`cargo-du-t3` CLI & Build Wrapper](04-tooling/cli.md)
 - [Typed-Hole Driven Development (`?name`)](04-tooling/typed-holes.md)
 - [Editor LSP & AI-Agent MCP Workflow](04-tooling/lsp-and-mcp.md)
+- [Containerized OpenCode Coder (`docker/coder`)](04-tooling/docker-coder.md)
 - [Reading Diagnostics & Troubleshooting](04-tooling/troubleshooting.md)
 
 # Part V — Internals & Architecture

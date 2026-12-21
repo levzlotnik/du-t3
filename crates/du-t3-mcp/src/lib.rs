@@ -10,7 +10,7 @@ mod server;
 
 #[cfg(feature = "driver")]
 pub use server::{
-    CheckCrateParams, CheckEqParams, DttMcpServer, EvalParams, FillHoleParams, HolesParams,
-    InspectGoalParams, ListProgramParams, ShowDefinitionParams, SuggestArmsParams, new_server,
-    run_stdio_blocking, serve_stdio,
+    CargoCheckFullParams, CheckEqParams, CheckFastParams, DttMcpServer, EvalParams,
+    FillHoleParams, HolesParams, InspectGoalParams, ListProgramParams, ShowDefinitionParams,
+    SuggestArmsParams, new_server, run_stdio_blocking, serve_stdio,
 };

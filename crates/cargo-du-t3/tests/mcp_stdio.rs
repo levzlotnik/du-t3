@@ -166,15 +166,16 @@ async fn call_json(
         .unwrap_or_else(|err| panic!("tool `{name}` returned invalid JSON ({err}): {text}"))
 }
 
-/// The nine tool names the server must advertise.
-const TOOL_NAMES: [&str; 9] = [
+/// The ten tool names the server must advertise.
+const TOOL_NAMES: [&str; 10] = [
     "list_program",
-    "check_crate",
+    "check_fast",
+    "cargo_check_full",
     "eval",
     "check_eq",
     "suggest_arms",
     "inspect_goal",
-    "du_t3_holes",
+    "get_holes",
     "show_definition",
     "fill_hole",
 ];
@@ -221,11 +222,28 @@ async fn mcp_stdio_child_process_e2e() {
         "child server did not list Double: {program:#?}"
     );
 
-    let checked = call_json(&client, "check_crate", json!({})).await;
+    let checked = call_json(&client, "check_fast", json!({})).await;
     assert_eq!(
         checked["ok"],
         Value::Bool(true),
         "child server clean check failed: {checked:#?}"
+    );
+
+    let full = call_json(
+        &client,
+        "cargo_check_full",
+        json!({ "timeout_secs": 600 }),
+    )
+    .await;
+    assert_eq!(
+        full["ok"],
+        Value::Bool(true),
+        "child server cargo_check_full failed: {full:#?}"
+    );
+    assert_eq!(
+        full["exit_code"],
+        json!(0),
+        "child cargo check must exit 0: {full:#?}"
     );
 
     let normalized = call_json(

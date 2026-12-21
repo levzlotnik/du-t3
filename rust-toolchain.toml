@@ -7,4 +7,4 @@
 # (the compiler source tree cited as the API record of reference).
 [toolchain]
 channel = "1.99.1"
-components = ["rustc-dev", "rust-src"]
+components = ["rustc-dev", "rust-src", "rust-analyzer"]

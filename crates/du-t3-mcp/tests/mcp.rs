@@ -223,15 +223,16 @@ async fn call_json(
         .unwrap_or_else(|err| panic!("tool `{name}` returned invalid JSON ({err}): {text}"))
 }
 
-/// The nine tool names the server must advertise.
-const TOOL_NAMES: [&str; 9] = [
+/// The ten tool names the server must advertise.
+const TOOL_NAMES: [&str; 10] = [
     "list_program",
-    "check_crate",
+    "check_fast",
+    "cargo_check_full",
     "eval",
     "check_eq",
     "suggest_arms",
     "inspect_goal",
-    "du_t3_holes",
+    "get_holes",
     "show_definition",
     "fill_hole",
 ];
@@ -332,12 +333,12 @@ async fn mcp_in_process_duplex_all_tools() {
         "StepImpl missing or missing attached Step signature in {program:#?}"
     );
 
-    let clean = call_json(&client, "check_crate", json!({})).await;
+    let clean = call_json(&client, "check_fast", json!({})).await;
     assert_eq!(clean["ok"], Value::Bool(true), "clean check failed: {clean:#?}");
     assert_eq!(clean["diagnostics"], json!([]));
 
     fixture.write_source(BROKEN_SOURCE);
-    let broken = call_json(&client, "check_crate", json!({})).await;
+    let broken = call_json(&client, "check_fast", json!({})).await;
     assert_eq!(broken["ok"], Value::Bool(false), "broken check passed: {broken:#?}");
     let diagnostics = broken["diagnostics"].as_array().expect("diagnostics");
     let missing = diagnostics
@@ -359,7 +360,7 @@ async fn mcp_in_process_duplex_all_tools() {
     );
 
     fixture.write_source(CLEAN_SOURCE);
-    let restored = call_json(&client, "check_crate", json!({})).await;
+    let restored = call_json(&client, "check_fast", json!({})).await;
     assert_eq!(
         restored["ok"],
         Value::Bool(true),
@@ -536,7 +537,7 @@ async fn mcp_concurrent_tool_calls_serialize() {
                 "imports": imports,
             }),
         ),
-        call_json(&client, "check_crate", json!({})),
+        call_json(&client, "check_fast", json!({})),
     );
 
     assert_eq!(
@@ -563,7 +564,7 @@ async fn mcp_concurrent_tool_calls_serialize() {
     assert_eq!(
         checked["ok"],
         Value::Bool(true),
-        "concurrent check_crate failed: {checked:#?}"
+        "concurrent check_fast failed: {checked:#?}"
     );
 
     client.cancel().await.expect("cancel client");
@@ -615,7 +616,7 @@ async fn mcp_eval_unresolved_type_reports_error() {
 }
 
 /// Exact structured assertions for `ZfnSummary::holes`, `CrateSummary::holes`,
-/// `WorkspaceService::holes`, and the MCP `du_t3_holes` + `list_program` tools
+/// `WorkspaceService::holes`, and the MCP `get_holes` + `list_program` tools
 /// across direct, match-arm, block, struct-literal, nested-call, and cross-fn
 /// reused `?name` holes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -736,9 +737,9 @@ du_t3::program! {
     });
     let client = ().serve(client_transport).await.expect("connect client");
 
-    let mcp_holes_val = call_json(&client, "du_t3_holes", json!({})).await;
+    let mcp_holes_val = call_json(&client, "get_holes", json!({})).await;
     let mcp_holes: std::collections::BTreeMap<String, HoleInfoView> =
-        serde_json::from_value(mcp_holes_val).expect("deserialize du_t3_holes");
+        serde_json::from_value(mcp_holes_val).expect("deserialize get_holes");
     assert_eq!(mcp_holes, summary.holes);
 
     let def = call_json(&client, "show_definition", json!({ "name": "Step" })).await;
@@ -764,6 +765,70 @@ du_t3::program! {
             .expect("remaining_holes")
             .contains_key("Step::lhs"),
         "Step::lhs should be resolved in remaining_holes: {filled:#?}"
+    );
+
+    client.cancel().await.expect("cancel client");
+    server_task.await.expect("join server task").expect("server ok");
+}
+
+/// `cargo_check_full` must report the clean fixture's successful Cargo run
+/// and, after a source edit, the broken fixture's failing run with its exit
+/// code and stderr tail — the authoritative end-of-iteration verification.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mcp_cargo_check_full_reports_clean_and_broken() {
+    let fixture = McpFixture::new("mcp-cargo-full");
+    let service = WorkspaceService::new(fixture.project_dir().to_path_buf());
+    let server = new_server(service);
+
+    let (server_transport, client_transport) = tokio::io::duplex(8 * 1024 * 1024);
+    let server_task = tokio::spawn(async move {
+        let running = server.serve(server_transport).await?;
+        running.waiting().await?;
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    });
+
+    let client = ().serve(client_transport).await.expect("connect client");
+
+    let clean = call_json(
+        &client,
+        "cargo_check_full",
+        json!({ "timeout_secs": 300 }),
+    )
+    .await;
+    assert_eq!(
+        clean["ok"],
+        Value::Bool(true),
+        "clean cargo_check_full failed: {clean:#?}"
+    );
+    assert_eq!(
+        clean["exit_code"],
+        json!(0),
+        "clean cargo check must exit 0: {clean:#?}"
+    );
+
+    fixture.write_source(BROKEN_SOURCE);
+    let broken = call_json(
+        &client,
+        "cargo_check_full",
+        json!({ "timeout_secs": 300 }),
+    )
+    .await;
+    assert_eq!(
+        broken["ok"],
+        Value::Bool(false),
+        "broken cargo_check_full passed: {broken:#?}"
+    );
+    assert!(
+        broken["exit_code"]
+            .as_i64()
+            .is_some_and(|code| code != 0),
+        "broken cargo check must exit non-zero: {broken:#?}"
+    );
+    assert!(
+        broken["stderr_tail"]
+            .as_str()
+            .is_some_and(|text| text.contains("E0046") && text.contains("Succ")),
+        "broken stderr tail must carry the E0046 missing-`Succ` diagnostic: {broken:#?}"
     );
 
     client.cancel().await.expect("cancel client");

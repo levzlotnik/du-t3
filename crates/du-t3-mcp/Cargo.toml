@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 keywords.workspace = true
 categories = ["development-tools", "compilers", "rust-patterns"]
-description = "9-tool Model Context Protocol (MCP) server for du-t3 backed by du-t3-driver"
+description = "10-tool Model Context Protocol (MCP) server for du-t3 backed by du-t3-driver"
 
 [lib]
 name = "du_t3_mcp"
@@ -24,5 +24,5 @@ du-t3-driver = { path = "../du-t3-driver" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rmcp = { version = "3", default-features = false, features = ["server", "macros", "transport-io", "schemars", "client", "transport-async-rw"], optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "sync"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "sync", "time"], optional = true }
 schemars = { version = "1", optional = true }

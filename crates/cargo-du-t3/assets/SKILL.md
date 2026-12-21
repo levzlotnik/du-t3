@@ -187,7 +187,7 @@ zstruct ColumnView {
     and `Prev: TFin::AsTrait<N = K>`) — bare `K` unifies automatically with
     `Tail::N` inside the `VCons` arm, while `VNil => !` is discharged as
     impossible.
-  - Use **`du-t3_suggest_arms`** (or `cargo du-t3 suggest-arms <Dom>`) to get
+  - Use **`du_t3_mcp_suggest_arms`** (or `cargo du-t3 suggest-arms <Dom>`) to get
     exact arm skeletons and ATB hints instead of guessing.
 
 ### 5. Compute Blocks (`let ...; tail`), Inline Struct Literals & Mixed Arms
@@ -275,26 +275,33 @@ non-trivial `zfn`s, indexed matches, compute blocks, or struct literals:
 1. Place unique `?name` holes in any expression, match arm, scrutinee, `let`
    RHS, block tail, or struct-literal `type` field / type arg. (Anonymous `?`
    and Rust keywords like `?type` are rejected; names must be unique per `zfn`.)
-2. Inspect holes with **`du-t3_du_t3_holes`** (CLI: `cargo du-t3 holes --json`)
-   or at a cursor with **`du-t3_inspect_goal`** to see `site`, `context`,
+2. Inspect holes with **`du_t3_mcp_get_holes`** (CLI: `cargo du-t3 holes --json`)
+   or at a cursor with **`du_t3_mcp_inspect_goal`** to see `site`, `context`,
    `goal.direct`, `goal.indirect`, and solver-validated `suggestions`.
-3. Speculatively test fills with **`du-t3_fill_hole`** (`apply: false`,
+3. Speculatively test fills with **`du_t3_mcp_fill_hole`** (`apply: false`,
    supports progressive sub-holes like `TNat::Succ<?rest>`), then commit clean
    fills with `apply: true`.
 
 ### MCP Tools & CLI Equivalents
 
+Iterate with the fast in-process tools, then verify with the full Cargo
+pipeline: **`du_t3_mcp_check_fast`** runs every DTT check in seconds while
+editing; finish each iteration with **`du_t3_mcp_cargo_check_full`**, which
+runs Cargo's complete manifest/target/build-script pipeline (the
+authoritative check, equivalent to `cargo du-t3 check` from the shell).
+
 | MCP Tool | CLI Command | Purpose |
 |---|---|---|
-| `du-t3_check_crate` | `cargo du-t3 check --json` | Run all Phase 2A/2B checks |
-| `du-t3_list_program` | `cargo du-t3 list --json` | Discover all `zenum`, `zstruct`, `decl zfn`, `zfn`, holes |
-| `du-t3_show_definition` | `cargo du-t3 show-definition <Name> --json` | Show surface source snippet |
-| `du-t3_suggest_arms` | `cargo du-t3 suggest-arms <Dom>` | Paste-ready match arms + ATB hints |
-| `du-t3_du_t3_holes` | `cargo du-t3 holes --json` | List all `?name` holes, goals, suggestions |
-| `du-t3_inspect_goal` | `cargo du-t3 inspect-goal <file> <line> [col]` | Goal & context at cursor |
-| `du-t3_fill_hole` | `cargo du-t3 fill-hole <hole> "<expr>" [--apply]` | Test / apply hole fill |
-| `du-t3_eval` | `cargo du-t3 eval "<expr or block>" --json` | Normalize expression or block + infer type (import local items with `use crate::...;`) |
-| `du-t3_check_eq` | `cargo du-t3 check-eq "<lhs>" "<rhs>" --json` | Decide `IsDefEq` (import local items with `use crate::...;`) |
+| `du_t3_mcp_check_fast` | — (in-process) | Run all Phase 2A/2B checks fast, for iteration |
+| `du_t3_mcp_cargo_check_full` | `cargo du-t3 check` | Full `cargo check` pipeline (manifest, targets, build scripts) |
+| `du_t3_mcp_list_program` | `cargo du-t3 list --json` | Discover all `zenum`, `zstruct`, `decl zfn`, `zfn`, holes |
+| `du_t3_mcp_show_definition` | `cargo du-t3 show-definition <Name> --json` | Show surface source snippet |
+| `du_t3_mcp_suggest_arms` | `cargo du-t3 suggest-arms <Dom>` | Paste-ready match arms + ATB hints |
+| `du_t3_mcp_get_holes` | `cargo du-t3 holes --json` | List all `?name` holes, goals, suggestions |
+| `du_t3_mcp_inspect_goal` | `cargo du-t3 inspect-goal <file> <line> [col]` | Goal & context at cursor |
+| `du_t3_mcp_fill_hole` | `cargo du-t3 fill-hole <hole> "<expr>" [--apply]` | Test / apply hole fill |
+| `du_t3_mcp_eval` | `cargo du-t3 eval "<expr or block>" --json` | Normalize expression or block + infer type (import local items with `use crate::...;`) |
+| `du_t3_mcp_check_eq` | `cargo du-t3 check-eq "<lhs>" "<rhs>" --json` | Decide `IsDefEq` (import local items with `use crate::...;`) |
 
 ---
 

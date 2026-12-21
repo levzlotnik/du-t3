@@ -68,12 +68,12 @@ fn render_cargo_toml(pkg_name: &str, du_t3_path: Option<&Path>) -> String {
     )
 }
 
-/// Render `rust-toolchain.toml`.
+/// Render `rust-toolchain.toml` (including `rust-analyzer` for IDE and LSP tooling).
 fn render_toolchain_toml() -> String {
     format!(
         "[toolchain]\n\
          channel = \"{TOOLCHAIN_CHANNEL}\"\n\
-         components = [\"rustc-dev\", \"rust-src\"]\n"
+         components = [\"rustc-dev\", \"rust-src\", \"rust-analyzer\"]\n"
     )
 }
 
@@ -110,7 +110,7 @@ mod tests {
 fn render_mcp_json() -> &'static str {
     "{\n\
      \x20 \"mcpServers\": {\n\
-     \x20   \"du-t3\": {\n\
+     \x20   \"du_t3_mcp\": {\n\
      \x20     \"command\": \"cargo\",\n\
      \x20     \"args\": [\"du-t3\", \"mcp\", \"--project-dir\", \".\"]\n\
      \x20   }\n\

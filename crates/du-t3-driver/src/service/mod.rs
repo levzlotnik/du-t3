@@ -8,7 +8,9 @@
 //! fresh analysis automatically.
 
 mod context;
+mod deps;
 mod extract;
+mod process;
 mod query;
 mod source;
 mod span_match;
@@ -17,13 +19,14 @@ mod types;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub use types::{
-    AmbientBinding, CheckCrateResult, CheckEqResult, CrateSummary, CtorSummary, DeclZfnSummary,
-    DefinitionResult, EvalResult, FillHoleResult, GoalView, HoleContextEntry, HoleInfoView,
-    HoleSiteView, HoverInfo, InlayHintInfo, InspectGoalResult, ProgramSummary, SpanInfo,
-    StructItemSummary, SuggestArmsResult, SuggestionsView, ZenumSummary, ZfnSummary,
-    ZstructSummary,
+    AmbientBinding, CargoCheckFullResult, CheckCrateResult, CheckEqResult, CrateSummary,
+    CtorSummary, DeclZfnSummary, DefinitionResult, EvalResult, FillHoleResult, GoalView,
+    HoleContextEntry, HoleInfoView, HoleSiteView, HoverInfo, InlayHintInfo, InspectGoalResult,
+    ProgramSummary, SpanInfo, StructItemSummary, SuggestArmsResult, SuggestionsView, ZenumSummary,
+    ZfnSummary, ZstructSummary,
 };
 
 pub use span_match::same_file;
@@ -122,6 +125,77 @@ impl WorkspaceService {
             crate_name: analysis.crate_name.clone(),
             diagnostics: analysis.diagnostics.clone(),
             rustc_errors,
+        })
+    }
+
+    /// Run a full `cargo check` through Cargo's manifest/target/build-script
+    /// pipeline in `project_dir`, bounded by a wall-clock deadline
+    /// (`timeout_secs`, falling back to `DU_T3_CARGO_CHECK_TIMEOUT_SECS`,
+    /// default 600s) in its own Unix process group with concurrent stdout /
+    /// stderr capture and a SIGTERM/SIGKILL group kill on expiry.
+    ///
+    /// When this process *is* the `cargo-du-t3` binary, the nested Cargo run
+    /// gets `RUSTC_WORKSPACE_WRAPPER` set to the current executable so the
+    /// full driver-verified pipeline runs; any other executable (a test
+    /// harness, a bare MCP host) falls back to `DU_T3_WRAPPER_BIN` or a plain
+    /// `cargo check` rather than pointing Cargo at a broken wrapper.
+    pub fn cargo_check_full(
+        &self,
+        package: Option<&str>,
+        timeout_secs: Option<u64>,
+    ) -> Result<CargoCheckFullResult, String> {
+        let project_dir = self.project_dir();
+        let manifest = project_dir.join("Cargo.toml");
+        if !manifest.is_file() {
+            return Err(format!("no Cargo.toml in {}", project_dir.display()));
+        }
+        let timeout = Duration::from_secs(
+            timeout_secs
+                .filter(|secs| *secs > 0)
+                .unwrap_or_else(|| process::env_timeout_secs("DU_T3_CARGO_CHECK_TIMEOUT_SECS", 600)),
+        );
+
+        let mut cmd = std::process::Command::new(context::cargo_bin());
+        cmd.arg("check").arg("--manifest-path").arg(&manifest);
+        if let Some(package) = package {
+            cmd.arg("-p").arg(package);
+        }
+        cmd.current_dir(project_dir);
+        match std::env::current_exe() {
+            Ok(exe)
+                if exe
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .is_some_and(|stem| stem == "cargo-du-t3") =>
+            {
+                cmd.env("RUSTC_WORKSPACE_WRAPPER", exe);
+            }
+            Ok(_) => {
+                if let Ok(wrapper) = std::env::var("DU_T3_WRAPPER_BIN") {
+                    if !wrapper.trim().is_empty() {
+                        cmd.env("RUSTC_WORKSPACE_WRAPPER", wrapper);
+                    }
+                }
+            }
+            Err(err) => {
+                return Err(format!("cannot resolve the current executable: {err}"));
+            }
+        }
+
+        let run = process::run_bounded(&mut cmd, timeout)
+            .map_err(|err| format!("cannot run cargo check: {err}"))?;
+        if run.timed_out {
+            let stderr = run.stderr_tail.trim();
+            return Err(format!(
+                "cargo check timed out after {}s and was killed:\n{stderr}",
+                timeout.as_secs()
+            ));
+        }
+        Ok(CargoCheckFullResult {
+            ok: run.success(),
+            exit_code: run.exit_code,
+            stdout_tail: process::tail_text(&run.stdout),
+            stderr_tail: run.stderr_tail,
         })
     }
 
@@ -518,11 +592,11 @@ impl WorkspaceService {
         if let Some(context) = self.cached_context(&key) {
             return Ok(context);
         }
-        let _guard = self
-            .inner
-            .context_lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = crate::try_lock_with_timeout(
+            &self.inner.context_lock,
+            crate::lock_timeout(),
+            "cargo context resolution",
+        )?;
         if let Some(context) = self.cached_context(&key) {
             return Ok(context);
         }
@@ -569,11 +643,11 @@ impl WorkspaceService {
         if let Some(analysis) = self.cached_analysis(&key) {
             return Ok(analysis);
         }
-        let _guard = self
-            .inner
-            .analysis_lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = crate::try_lock_with_timeout(
+            &self.inner.analysis_lock,
+            crate::lock_timeout(),
+            "the DTT analysis pass",
+        )?;
         if let Some(analysis) = self.cached_analysis(&key) {
             return Ok(analysis);
         }

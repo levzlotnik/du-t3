@@ -7,15 +7,26 @@
 //! paths directly from Cargo's `compiler-artifact` messages. Isolating the
 //! target directory prevents external `-Znext-solver`, `--no-default-features`,
 //! or `--features` builds from polluting or invalidating the live service.
+//!
+//! Every nested Cargo invocation runs under [`super::process`]: its own Unix
+//! process group, concurrent stdout/stderr drains, a wall-clock deadline
+//! (`DU_T3_CARGO_TIMEOUT_SECS`), and a `SIGTERM`/`SIGKILL` group kill on
+//! expiry. The dependency build stops the moment every direct dependency
+//! artifact (and the target's `build-script-executed`, when it has a
+//! `build.rs`) has been observed, so Cargo never wastes time compiling the
+//! target crate's own sources with plain `rustc`.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::Command;
 use std::sync::OnceLock;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
+
+use super::deps::{DepInfo, build_dependencies, target_is_lib};
+use super::process;
 
 /// A file's identity for staleness checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,17 +166,27 @@ impl CrateContext {
     }
 }
 
-/// Recursively collect `.rs` files under `dir`.
+/// Recursively collect regular `.rs` files under `dir`.
+///
+/// Uses `DirEntry::file_type`, which does NOT follow symlinks: symlinked
+/// directories are never recursed into (preventing symlink-loop hangs) and
+/// only regular files are collected (FIFOs, sockets, device nodes, and
+/// symlinks are skipped without ever being opened — opening a FIFO for
+/// reading would block forever).
 fn collect_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_rust_files(&path, out);
-        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            out.push(path);
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            collect_rust_files(&entry.path(), out);
+        } else if file_type.is_file()
+            && entry.path().extension().and_then(|e| e.to_str()) == Some("rs")
+        {
+            out.push(entry.path());
         }
     }
 }
@@ -225,13 +246,13 @@ pub(crate) fn sysroot() -> Option<String> {
 }
 
 /// The Cargo executable to use.
-fn cargo_bin() -> String {
+pub(crate) fn cargo_bin() -> String {
     std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string())
 }
 
 /// Strip environment variables that would make a nested Cargo command run
 /// through the DTT wrapper or build incompatible `-Z` / `RUSTFLAGS` metadata.
-fn clean_cargo_env(cmd: &mut Command) {
+pub(crate) fn clean_cargo_env(cmd: &mut Command) {
     cmd.env_remove("RUSTC_WORKSPACE_WRAPPER")
         .env_remove("DU_T3_DRIVER")
         .env_remove("DU_T3_DRIVER_IMPL")
@@ -243,35 +264,28 @@ fn clean_cargo_env(cmd: &mut Command) {
 
 /// A selected Cargo target.
 #[derive(Clone, Debug)]
-struct TargetInfo {
-    name: String,
-    src_path: PathBuf,
-    edition: String,
-    is_lib: bool,
+pub(crate) struct TargetInfo {
+    /// Target name as declared in Cargo.
+    pub(crate) name: String,
+    /// Crate root source file.
+    pub(crate) src_path: PathBuf,
+    /// Edition of the target.
+    pub(crate) edition: String,
+    /// Whether the target is library-shaped.
+    pub(crate) is_lib: bool,
 }
 
 /// A selected Cargo package.
 #[derive(Clone, Debug)]
-struct PackageInfo {
-    id: String,
-    manifest_path: PathBuf,
-    target: TargetInfo,
-}
-
-/// A resolved direct dependency.
-#[derive(Clone, Debug)]
-struct DepInfo {
-    extern_name: String,
-    pkg_id: String,
-    lib_name: String,
-}
-
-/// All dependency artifacts discovered from one `cargo check --message-format=json` run.
-struct BuiltDeps {
-    /// Direct dependencies mapped by `--extern` name.
-    direct: BTreeMap<String, PathBuf>,
-    /// All dependency artifacts (direct and transitive) emitted by Cargo.
-    all_artifacts: Vec<PathBuf>,
+pub(crate) struct PackageInfo {
+    /// Exact Cargo package id.
+    pub(crate) id: String,
+    /// Package manifest path.
+    pub(crate) manifest_path: PathBuf,
+    /// The selected library or binary target.
+    pub(crate) target: TargetInfo,
+    /// Whether the package declares a `custom-build` (`build.rs`) target.
+    pub(crate) has_build_script: bool,
 }
 
 /// Resolve the compilation context for `project_dir` and optional `package`.
@@ -360,6 +374,10 @@ pub(crate) fn resolve(project_dir: &Path, package: Option<&str>) -> Result<Crate
         rustc_args.push("--cfg".to_string());
         rustc_args.push(format!("feature=\"{feature}\""));
     }
+    for cfg in &built.build_script_cfgs {
+        rustc_args.push("--cfg".to_string());
+        rustc_args.push(cfg.clone());
+    }
     rustc_args.push("--cfg".to_string());
     rustc_args.push("du_t3_driver".to_string());
     rustc_args.push("--check-cfg=cfg(du_t3_driver)".to_string());
@@ -396,41 +414,61 @@ pub(crate) fn resolve(project_dir: &Path, package: Option<&str>) -> Result<Crate
 
 /// Run `cargo metadata`, retrying with `--offline` when network access is
 /// unavailable.
+///
+/// The nested Cargo runs in its own Unix process group under a wall-clock
+/// deadline (`DU_T3_CARGO_TIMEOUT_SECS`, default 120s): stdout and stderr are
+/// drained concurrently and the whole process group is SIGTERM/SIGKILL'd and
+/// reaped on expiry, so a wedged Cargo can never hang the service forever.
 fn cargo_metadata(project_dir: &Path, manifest: &Path) -> Result<(Value, bool), String> {
-    let run = |offline: bool| -> Result<Output, std::io::Error> {
+    let timeout =
+        Duration::from_secs(process::env_timeout_secs("DU_T3_CARGO_TIMEOUT_SECS", 120));
+    let run = |offline: bool| -> Result<process::BoundedRun, String> {
         let mut cmd = Command::new(cargo_bin());
         cmd.arg("metadata")
             .arg("--format-version")
             .arg("1")
             .arg("--manifest-path")
             .arg(manifest)
-            .current_dir(project_dir)
-            .stdin(Stdio::null())
-            .stderr(Stdio::piped())
-            .stdout(Stdio::piped());
+            .current_dir(project_dir);
         if offline {
             cmd.arg("--offline");
         }
         clean_cargo_env(&mut cmd);
-        cmd.output()
+        process::run_bounded(&mut cmd, timeout)
     };
 
     let first = run(false).map_err(|err| format!("cannot run cargo metadata: {err}"))?;
-    if first.status.success() {
+    if first.timed_out {
+        return Err(format!(
+            "cargo metadata timed out after {}s and was killed:\n{}",
+            timeout.as_secs(),
+            first.stderr_tail.trim()
+        ));
+    }
+    if first.success() {
         let value = serde_json::from_slice(&first.stdout)
             .map_err(|err| format!("cannot parse cargo metadata: {err}"))?;
         return Ok((value, false));
     }
     let second = run(true).map_err(|err| format!("cannot run cargo metadata --offline: {err}"))?;
-    if second.status.success() {
+    if second.timed_out {
+        return Err(format!(
+            "cargo metadata --offline timed out after {}s and was killed:\n{}",
+            timeout.as_secs(),
+            second.stderr_tail.trim()
+        ));
+    }
+    if second.success() {
         let value = serde_json::from_slice(&second.stdout)
             .map_err(|err| format!("cannot parse cargo metadata --offline: {err}"))?;
         return Ok((value, true));
     }
-    Err(format!(
-        "cargo metadata failed:\n{}",
-        String::from_utf8_lossy(&second.stderr)
-    ))
+    let stderr = if second.stderr_tail.trim().is_empty() {
+        first.stderr_tail.trim()
+    } else {
+        second.stderr_tail.trim()
+    };
+    Err(format!("cargo metadata failed:\n{stderr}"))
 }
 
 /// Select the target package: an exact name match, the package rooted at
@@ -522,6 +560,7 @@ fn select_package(
         .unwrap_or("2024")
         .to_string();
     let is_lib = target_is_lib(target);
+    let has_build_script = targets.iter().any(target_is_custom_build);
 
     Ok(PackageInfo {
         id,
@@ -532,26 +571,12 @@ fn select_package(
             edition,
             is_lib,
         },
+        has_build_script,
     })
 }
 
-/// Whether a `cargo metadata` target is a library-shaped target.
-fn target_is_lib(target: &Value) -> bool {
-    target
-        .get("kind")
-        .and_then(Value::as_array)
-        .is_some_and(|kinds| {
-            kinds.iter().filter_map(Value::as_str).any(|kind| {
-                matches!(
-                    kind,
-                    "lib" | "rlib" | "dylib" | "cdylib" | "staticlib" | "proc-macro"
-                )
-            })
-        })
-}
-
-/// Whether a `cargo metadata` target is a `proc-macro`.
-fn target_is_proc_macro(target: &Value) -> bool {
+/// Whether a `cargo metadata` target is a `custom-build` (`build.rs`) target.
+fn target_is_custom_build(target: &Value) -> bool {
     target
         .get("kind")
         .and_then(Value::as_array)
@@ -559,7 +584,7 @@ fn target_is_proc_macro(target: &Value) -> bool {
             kinds
                 .iter()
                 .filter_map(Value::as_str)
-                .any(|kind| kind == "proc-macro")
+                .any(|kind| kind == "custom-build")
         })
 }
 
@@ -749,143 +774,87 @@ fn dependency_is_normal(dep: &Value) -> bool {
     })
 }
 
-/// The dynamic-library suffix for proc-macro crates on this platform.
-fn proc_macro_suffix() -> &'static str {
-    if cfg!(target_os = "macos") {
-        ".dylib"
-    } else if cfg!(target_os = "windows") {
-        ".dll"
-    } else {
-        ".so"
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::collect_rust_files;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Choose the exact linkable artifact from a Cargo `compiler-artifact` message's
-/// `filenames` array.
-fn select_artifact_filename(filenames: &[Value], is_proc_macro: bool) -> Option<PathBuf> {
-    if is_proc_macro {
-        let suffix = proc_macro_suffix();
-        return filenames
+    /// Create a unique temporary directory for one test.
+    fn temp_dir(tag: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "du-t3-ctx-test-{}-{tag}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    /// `collect_rust_files` must skip FIFOs (opening one for reading would
+    /// block forever) and symlinked directories (recursing through one would
+    /// loop forever), collecting only regular `.rs` files.
+    #[test]
+    fn collect_rust_files_skips_fifos_and_symlink_loops() {
+        let dir = temp_dir("collect");
+        let src = dir.join("src");
+        std::fs::create_dir_all(src.join("sub")).expect("create src dirs");
+        std::fs::write(src.join("a.rs"), "pub fn a() {}\n").expect("write a.rs");
+        std::fs::write(src.join("sub/b.rs"), "pub fn b() {}\n").expect("write sub/b.rs");
+        std::fs::write(src.join("not-rs.txt"), "ignored\n").expect("write not-rs.txt");
+
+        let fifo = src.join("fifo.rs");
+        let mkfifo = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("run mkfifo(1)");
+        assert!(mkfifo.success(), "mkfifo(1) must succeed");
+        std::os::unix::fs::symlink(&src, src.join("loop_dir")).expect("symlink loop dir");
+        std::os::unix::fs::symlink("a.rs", src.join("linked.rs")).expect("symlink file");
+
+        let mut found = Vec::new();
+        collect_rust_files(&src, &mut found);
+        found.sort();
+
+        let names: Vec<String> = found
             .iter()
-            .filter_map(Value::as_str)
-            .find(|f| f.ends_with(suffix))
-            .map(PathBuf::from);
-    }
-    let mut rmeta: Option<PathBuf> = None;
-    for path in filenames.iter().filter_map(Value::as_str) {
-        if path.ends_with(".rlib") {
-            return Some(PathBuf::from(path));
-        }
-        if path.ends_with(".rmeta") && rmeta.is_none() {
-            rmeta = Some(PathBuf::from(path));
-        }
-    }
-    rmeta
-}
-
-/// Build dependencies into `service_target_dir` via
-/// `cargo check --message-format=json` and map each direct dependency by its
-/// exact Cargo `package_id`.
-fn build_dependencies(
-    package: &PackageInfo,
-    deps: &[DepInfo],
-    service_target_dir: &Path,
-    project_dir: &Path,
-    offline: bool,
-) -> Result<BuiltDeps, String> {
-    if deps.is_empty() {
-        return Ok(BuiltDeps {
-            direct: BTreeMap::new(),
-            all_artifacts: Vec::new(),
-        });
+            .map(|path| {
+                path.strip_prefix(&src)
+                    .expect("found file under src")
+                    .display()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "a.rs".to_string(),
+                format!("sub{sep}b.rs", sep = std::path::MAIN_SEPARATOR)
+            ],
+            "only regular .rs files may be collected, got {names:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
-    let output = run_cargo_check_json(package, service_target_dir, project_dir, offline)?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    /// A symlinked directory pointing at an ancestor must not turn recursive
+    /// collection into an infinite loop.
+    #[test]
+    fn collect_rust_files_survives_ancestor_symlink_loop() {
+        let dir = temp_dir("symlink-loop");
+        std::fs::write(dir.join("root.rs"), "pub fn root() {}\n").expect("write root.rs");
+        std::os::unix::fs::symlink(".", dir.join("self_link")).expect("symlink self");
+        std::os::unix::fs::symlink("..", dir.join("up_link")).expect("symlink parent");
 
-    let mut by_pkg: HashMap<(String, String), PathBuf> = HashMap::new();
-    let mut all_artifacts: Vec<PathBuf> = Vec::new();
-    for line in stdout.lines() {
-        let Ok(msg) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if msg.get("reason").and_then(Value::as_str) != Some("compiler-artifact") {
-            continue;
-        }
-        let Some(pkg_id) = msg.get("package_id").and_then(Value::as_str) else {
-            continue;
-        };
-        if pkg_id == package.id {
-            continue;
-        }
-        let Some(target) = msg.get("target") else {
-            continue;
-        };
-        if !target_is_lib(target) {
-            continue;
-        }
-        let Some(target_name) = target.get("name").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(filenames) = msg.get("filenames").and_then(Value::as_array) else {
-            continue;
-        };
-        let is_proc_macro = target_is_proc_macro(target);
-        if let Some(artifact) = select_artifact_filename(filenames, is_proc_macro) {
-            all_artifacts.push(artifact.clone());
-            by_pkg.insert((pkg_id.to_string(), target_name.to_string()), artifact);
-        }
+        let mut found = Vec::new();
+        collect_rust_files(&dir, &mut found);
+        assert_eq!(
+            found.len(),
+            1,
+            "exactly one regular .rs file must be collected, got {found:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
-
-    let mut direct = BTreeMap::new();
-    for dep in deps {
-        let key = (dep.pkg_id.clone(), dep.lib_name.clone());
-        let Some(path) = by_pkg.get(&key) else {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!(
-                "dependency `{}` (package `{}`) was not emitted by `cargo check` into {}:\n{stderr}",
-                dep.extern_name,
-                dep.pkg_id,
-                service_target_dir.display()
-            ));
-        };
-        direct.insert(dep.extern_name.clone(), path.clone());
-    }
-
-    Ok(BuiltDeps {
-        direct,
-        all_artifacts,
-    })
-}
-
-/// Run `cargo check --message-format=json` for `package` inside
-/// `service_target_dir`.
-fn run_cargo_check_json(
-    package: &PackageInfo,
-    service_target_dir: &Path,
-    project_dir: &Path,
-    offline: bool,
-) -> Result<Output, String> {
-    let mut cmd = Command::new(cargo_bin());
-    cmd.arg("check")
-        .arg("--manifest-path")
-        .arg(&package.manifest_path)
-        .arg("--target-dir")
-        .arg(service_target_dir)
-        .arg("--message-format=json")
-        .current_dir(project_dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if package.target.is_lib {
-        cmd.arg("--lib");
-    } else {
-        cmd.arg("--bin").arg(&package.target.name);
-    }
-    if offline {
-        cmd.arg("--offline");
-    }
-    clean_cargo_env(&mut cmd);
-    cmd.output()
-        .map_err(|err| format!("cannot run cargo check: {err}"))
 }

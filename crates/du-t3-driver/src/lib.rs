@@ -39,6 +39,11 @@
 //!   silent emitter and returns the structured diagnostics directly as typed
 //!   Rust values, so library callers never spawn a subprocess. It holds the
 //!   `lock_compiler` guard for its whole runtime.
+//!
+//! Service callers acquire the same lock through the bounded
+//! `try_lock_compiler` / `try_lock_with_timeout` helpers, which poll with
+//! short sleeps, recover poisoned locks, and return a clean `service busy`
+//! error instead of blocking forever behind a wedged pass.
 
 #![cfg_attr(feature = "driver", feature(rustc_private))]
 
@@ -111,6 +116,67 @@ pub(crate) fn lock_compiler() -> std::sync::MutexGuard<'static, ()> {
     COMPILER_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The service lock acquisition budget in seconds (`DU_T3_LOCK_TIMEOUT_SECS`,
+/// default 30).
+#[cfg(feature = "driver")]
+pub(crate) fn lock_timeout() -> std::time::Duration {
+    let secs = std::env::var("DU_T3_LOCK_TIMEOUT_SECS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(30);
+    std::time::Duration::from_secs(secs)
+}
+
+/// Acquire `mutex` with a bounded wait, returning a clean busy error instead
+/// of blocking forever.
+///
+/// The lock is polled with short sleeps, a poisoned lock is recovered via
+/// `into_inner()` (the previous holder panicked, but the guarded invariant
+/// survives), and exceeding `timeout` yields
+/// `Err("service busy: previous analysis is still running (timed out waiting
+/// for {label})")` so MCP/LSP callers can surface an explicit busy error
+/// rather than hang behind a wedged pass.
+#[cfg(feature = "driver")]
+pub(crate) fn try_lock_with_timeout<'a, T>(
+    mutex: &'a std::sync::Mutex<T>,
+    timeout: std::time::Duration,
+    label: &str,
+) -> Result<std::sync::MutexGuard<'a, T>, String> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match mutex.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                return Ok(poisoned.into_inner());
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if std::time::Instant::now() >= deadline {
+                    return Err(format!(
+                        "service busy: previous analysis is still running \
+                         (timed out waiting for {label} after {}s)",
+                        timeout.as_secs()
+                    ));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+    }
+}
+
+/// Acquire the process-wide compiler lock with a bounded wait.
+///
+/// Used by every in-process service query (`analyze_crate`, `eval`,
+/// `check_eq`) so a wedged pass surfaces as an explicit busy error instead of
+/// hanging the caller forever. The single-shot CLI entry points keep using
+/// the infallible [`lock_compiler`].
+#[cfg(feature = "driver")]
+pub(crate) fn try_lock_compiler(
+    timeout: std::time::Duration,
+) -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    try_lock_with_timeout(&COMPILER_LOCK, timeout, "the compiler pass")
 }
 
 /// Execute `du-t3-driver` with the given `rustc`-compatible argument vector.

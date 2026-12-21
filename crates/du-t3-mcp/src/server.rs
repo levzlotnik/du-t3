@@ -1,12 +1,21 @@
 //! The official `rmcp` Model Context Protocol server for `du-t3`.
 //!
-//! [`DttMcpServer`] wraps a [`WorkspaceService`] and exposes nine tools:
-//! `list_program`, `du_t3_holes`, `check_crate`, `eval`, `check_eq`,
-//! `suggest_arms`, `inspect_goal`, `show_definition`, and `fill_hole`. Every
-//! tool invokes the blocking Rust service on Tokio's blocking pool and returns
-//! crisp JSON text; no subprocess and no temporary JSON files are involved.
+//! [`DttMcpServer`] wraps a [`WorkspaceService`] and exposes ten tools:
+//! `list_program`, `check_fast`, `cargo_check_full`, `get_holes`, `eval`,
+//! `check_eq`, `suggest_arms`, `inspect_goal`, `show_definition`, and
+//! `fill_hole`. Every tool invokes the blocking Rust service on Tokio's
+//! blocking pool under a wall-clock deadline and returns crisp JSON text;
+//! no subprocess and no temporary JSON files are involved.
+//!
+//! The fast iteration tools are bounded by `DU_T3_MCP_TIMEOUT_SECS`
+//! (default 120s), while `cargo_check_full` — which runs Cargo's complete
+//! manifest/target/build-script pipeline — is bounded by
+//! `DU_T3_CARGO_CHECK_TIMEOUT_SECS` (default 600s) plus a 5s outer margin.
+//! A deadline expiry always surfaces as a clean tool-level error instead of
+//! hanging the MCP client.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -44,12 +53,24 @@ pub struct ListProgramParams {
     pub package: Option<String>,
 }
 
-/// Parameters of `check_crate`.
+/// Parameters of `check_fast`.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
-pub struct CheckCrateParams {
+pub struct CheckFastParams {
     /// Optional Cargo package name; defaults to the project's root package.
     #[serde(default)]
     pub package: Option<String>,
+}
+
+/// Parameters of `cargo_check_full`.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub struct CargoCheckFullParams {
+    /// Optional Cargo package name; defaults to the project's root package.
+    #[serde(default)]
+    pub package: Option<String>,
+    /// Wall-clock deadline in seconds (defaults to
+    /// `DU_T3_CARGO_CHECK_TIMEOUT_SECS`, then 600).
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
 }
 
 /// Parameters of `eval`.
@@ -90,7 +111,7 @@ pub struct SuggestArmsParams {
     pub package: Option<String>,
 }
 
-/// Parameters of `du_t3_holes`.
+/// Parameters of `get_holes`.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub struct HolesParams {
     /// Optional Cargo package name; defaults to the project's root package.
@@ -165,6 +186,38 @@ fn join_result<T: Serialize>(
     }
 }
 
+/// Read a whole-second timeout from `var`, falling back to `default`.
+///
+/// Unparsable or non-positive values fall back to the default instead of
+/// silently disabling the deadline.
+fn env_timeout_secs(var: &str, default: u64) -> u64 {
+    std::env::var(var)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(default)
+}
+
+/// The outer margin added to the `cargo_check_full` budget so the inner
+/// driver deadline always fires before the MCP wrapper gives up.
+const CARGO_CHECK_MARGIN_SECS: u64 = 5;
+
+/// Run a fast tool's future under the `DU_T3_MCP_TIMEOUT_SECS` wall-clock
+/// budget (default 120s), turning a deadline expiry into a clean tool-level
+/// error instead of hanging the MCP client behind a wedged pass.
+async fn with_fast_timeout<F>(name: &str, fut: F) -> Result<CallToolResult, String>
+where
+    F: std::future::Future<Output = Result<CallToolResult, String>>,
+{
+    let secs = env_timeout_secs("DU_T3_MCP_TIMEOUT_SECS", 120);
+    match tokio::time::timeout(Duration::from_secs(secs), fut).await {
+        Ok(result) => result,
+        Err(_) => Ok(error_result(format!(
+            "tool `{name}` timed out after {secs}s"
+        ))),
+    }
+}
+
 #[tool_router]
 impl DttMcpServer {
     /// List every discovered DTT domain and function in the package.
@@ -173,56 +226,94 @@ impl DttMcpServer {
         &self,
         params: Parameters<ListProgramParams>,
     ) -> Result<CallToolResult, String> {
-        let service = self.service.clone();
-        let package = params.0.package;
-        let joined =
-            tokio::task::spawn_blocking(move || service.list_program(package.as_deref())).await;
-        join_result(joined)
+        with_fast_timeout("list_program", async {
+            let service = self.service.clone();
+            let package = params.0.package;
+            let joined =
+                tokio::task::spawn_blocking(move || service.list_program(package.as_deref()))
+                    .await;
+            join_result(joined)
+        })
+        .await
     }
 
-    /// Check the package with every Phase 2A/2B DTT pass.
-    #[tool(name = "check_crate", description = "Run every DTT Phase 2A/2B check over the package and return structured diagnostics.")]
-    async fn check_crate(
+    /// Run every DTT Phase 2A/2B check in-process for fast iteration.
+    #[tool(name = "check_fast", description = "Run every DTT Phase 2A/2B check over the package in-process and return structured diagnostics. Fast iteration tool; finish with cargo_check_full for the full Cargo pipeline.")]
+    async fn check_fast(
         &self,
-        params: Parameters<CheckCrateParams>,
+        params: Parameters<CheckFastParams>,
     ) -> Result<CallToolResult, String> {
+        with_fast_timeout("check_fast", async {
+            let service = self.service.clone();
+            let package = params.0.package;
+            let joined =
+                tokio::task::spawn_blocking(move || service.check_crate(package.as_deref()))
+                    .await;
+            join_result(joined)
+        })
+        .await
+    }
+
+    /// Run the full `cargo check` pipeline for final verification.
+    #[tool(name = "cargo_check_full", description = "Run a full `cargo check` through Cargo's manifest/target/build-script pipeline in the project directory and report the exit code plus captured stdout/stderr tails. Use after check_fast for the authoritative end-of-iteration verification.")]
+    async fn cargo_check_full(
+        &self,
+        params: Parameters<CargoCheckFullParams>,
+    ) -> Result<CallToolResult, String> {
+        let base_secs = params.0.timeout_secs.filter(|secs| *secs > 0).unwrap_or_else(|| {
+            env_timeout_secs("DU_T3_CARGO_CHECK_TIMEOUT_SECS", 600)
+        });
         let service = self.service.clone();
         let package = params.0.package;
-        let joined =
-            tokio::task::spawn_blocking(move || service.check_crate(package.as_deref())).await;
-        join_result(joined)
+        let joined = tokio::task::spawn_blocking(move || {
+            service.cargo_check_full(package.as_deref(), Some(base_secs))
+        });
+        match tokio::time::timeout(
+            Duration::from_secs(base_secs + CARGO_CHECK_MARGIN_SECS),
+            joined,
+        )
+        .await
+        {
+            Ok(joined) => join_result(joined),
+            Err(_) => Ok(error_result(format!(
+                "tool `cargo_check_full` timed out after {base_secs}s"
+            ))),
+        }
     }
 
     /// Evaluate a type-level expression to its canonical surface normal form.
     #[tool(name = "eval", description = "Evaluate a type-level DTT expression and report both its normal form and its InferType::Type.")]
-    async fn eval(
-        &self,
-        params: Parameters<EvalParams>,
-    ) -> Result<CallToolResult, String> {
-        let service = self.service.clone();
-        let params = params.0;
-        let joined = tokio::task::spawn_blocking(move || {
-            service.eval(&params.expr, &params.imports, params.package.as_deref())
+    async fn eval(&self, params: Parameters<EvalParams>) -> Result<CallToolResult, String> {
+        with_fast_timeout("eval", async {
+            let service = self.service.clone();
+            let params = params.0;
+            let joined = tokio::task::spawn_blocking(move || {
+                service.eval(&params.expr, &params.imports, params.package.as_deref())
+            })
+            .await;
+            join_result(joined)
         })
-        .await;
-        join_result(joined)
+        .await
     }
 
     /// Decide definitional equality of two type-level expressions.
     #[tool(name = "check_eq", description = "Decide definitional equality between two type-level DTT expressions via IsDefEq.")]
     async fn check_eq(&self, params: Parameters<CheckEqParams>) -> Result<CallToolResult, String> {
-        let service = self.service.clone();
-        let params = params.0;
-        let joined = tokio::task::spawn_blocking(move || {
-            service.check_eq(
-                &params.lhs,
-                &params.rhs,
-                &params.imports,
-                params.package.as_deref(),
-            )
+        with_fast_timeout("check_eq", async {
+            let service = self.service.clone();
+            let params = params.0;
+            let joined = tokio::task::spawn_blocking(move || {
+                service.check_eq(
+                    &params.lhs,
+                    &params.rhs,
+                    &params.imports,
+                    params.package.as_deref(),
+                )
+            })
+            .await;
+            join_result(joined)
         })
-        .await;
-        join_result(joined)
+        .await
     }
 
     /// Suggest paste-ready match arms for a domain.
@@ -231,13 +322,16 @@ impl DttMcpServer {
         &self,
         params: Parameters<SuggestArmsParams>,
     ) -> Result<CallToolResult, String> {
-        let service = self.service.clone();
-        let params = params.0;
-        let joined = tokio::task::spawn_blocking(move || {
-            service.suggest_arms(&params.domain, params.package.as_deref())
+        with_fast_timeout("suggest_arms", async {
+            let service = self.service.clone();
+            let params = params.0;
+            let joined = tokio::task::spawn_blocking(move || {
+                service.suggest_arms(&params.domain, params.package.as_deref())
+            })
+            .await;
+            join_result(joined)
         })
-        .await;
-        join_result(joined)
+        .await
     }
 
     /// Inspect the proof goal at a cursor position.
@@ -246,31 +340,37 @@ impl DttMcpServer {
         &self,
         params: Parameters<InspectGoalParams>,
     ) -> Result<CallToolResult, String> {
-        let service = self.service.clone();
-        let params = params.0;
-        let joined = tokio::task::spawn_blocking(move || {
-            service.inspect_goal(
-                &params.file,
-                params.line,
-                params.col,
-                params.package.as_deref(),
-            )
+        with_fast_timeout("inspect_goal", async {
+            let service = self.service.clone();
+            let params = params.0;
+            let joined = tokio::task::spawn_blocking(move || {
+                service.inspect_goal(
+                    &params.file,
+                    params.line,
+                    params.col,
+                    params.package.as_deref(),
+                )
+            })
+            .await;
+            join_result(joined)
         })
-        .await;
-        join_result(joined)
+        .await
     }
 
     /// List every named typed hole (`?name`) and its expected trait obligations and local context.
-    #[tool(name = "du_t3_holes", description = "Return a dictionary of all named typed holes (`?name`) in the package, mapping `fn::hole` to expected trait obligations and local scope context.")]
-    async fn du_t3_holes(
+    #[tool(name = "get_holes", description = "Return a dictionary of all named typed holes (`?name`) in the package, mapping `fn::hole` to expected trait obligations and local scope context.")]
+    async fn get_holes(
         &self,
         params: Parameters<HolesParams>,
     ) -> Result<CallToolResult, String> {
-        let service = self.service.clone();
-        let package = params.0.package;
-        let joined =
-            tokio::task::spawn_blocking(move || service.holes(package.as_deref())).await;
-        join_result(joined)
+        with_fast_timeout("get_holes", async {
+            let service = self.service.clone();
+            let package = params.0.package;
+            let joined =
+                tokio::task::spawn_blocking(move || service.holes(package.as_deref())).await;
+            join_result(joined)
+        })
+        .await
     }
 
     /// Show the original surface source snippet defining a DTT item or hole.
@@ -279,13 +379,16 @@ impl DttMcpServer {
         &self,
         params: Parameters<ShowDefinitionParams>,
     ) -> Result<CallToolResult, String> {
-        let service = self.service.clone();
-        let params = params.0;
-        let joined = tokio::task::spawn_blocking(move || {
-            service.show_definition(&params.name, params.package.as_deref())
+        with_fast_timeout("show_definition", async {
+            let service = self.service.clone();
+            let params = params.0;
+            let joined = tokio::task::spawn_blocking(move || {
+                service.show_definition(&params.name, params.package.as_deref())
+            })
+            .await;
+            join_result(joined)
         })
-        .await;
-        join_result(joined)
+        .await
     }
 
     /// Speculatively fill a named typed hole (`?name`) in memory and optionally apply to disk.
@@ -294,25 +397,28 @@ impl DttMcpServer {
         &self,
         params: Parameters<FillHoleParams>,
     ) -> Result<CallToolResult, String> {
-        let service = self.service.clone();
-        let params = params.0;
-        let joined = tokio::task::spawn_blocking(move || {
-            service.fill_hole(
-                &params.hole,
-                &params.expr,
-                params.apply,
-                params.package.as_deref(),
-            )
+        with_fast_timeout("fill_hole", async {
+            let service = self.service.clone();
+            let params = params.0;
+            let joined = tokio::task::spawn_blocking(move || {
+                service.fill_hole(
+                    &params.hole,
+                    &params.expr,
+                    params.apply,
+                    params.package.as_deref(),
+                )
+            })
+            .await;
+            join_result(joined)
         })
-        .await;
-        join_result(joined)
+        .await
     }
 }
 
 #[tool_handler(
     router = self.tool_router,
-    name = "du-t3-mcp",
-    instructions = "DTT tools for Rust crates written with du_t3::program!: list_program discovers zenums, zstructs, decl zfns, zfns, and named typed holes; check_crate runs Phase 2A/2B checks; eval evaluates type-level expressions or full du_t3::program! expression blocks; check_eq decides definitional equality; suggest_arms returns paste-ready match arms; inspect_goal reports the proof context at a cursor; du_t3_holes lists named typed holes with expected trait obligations and local context; show_definition returns the original surface source snippet for an item; fill_hole speculatively checks and optionally applies a hole fill."
+    name = "du_t3_mcp",
+    instructions = "DTT tools for Rust crates written with du_t3::program!: list_program discovers zenums, zstructs, decl zfns, zfns, and named typed holes; check_fast runs Phase 2A/2B DTT checks in-process for fast iteration; cargo_check_full runs the full `cargo check` pipeline (manifest, targets, build scripts) for authoritative end-of-iteration verification; get_holes lists named typed holes with expected trait obligations and local context; eval evaluates type-level expressions or full du_t3::program! expression blocks; check_eq decides definitional equality; suggest_arms returns paste-ready match arms; inspect_goal reports the proof context at a cursor; show_definition returns the original surface source snippet for an item; fill_hole speculatively checks and optionally applies a hole fill."
 )]
 impl ServerHandler for DttMcpServer {}
 

@@ -5,7 +5,7 @@ Plain stable `rustc` is already a sound kernel — **but** raw trait-solver erro
 **`crates/du-t3-driver`** (core verifier library) together with **`crates/du-t3-lsp`**, **`crates/du-t3-mcp`**, and **`crates/cargo-du-t3`** (shipping as the single unified **`cargo-du-t3`** binary behind `--features driver`, targeting Linux and macOS) sits cleanly above `rustc`:
 1. Preempts raw `rustc` noise via proactive Phase 1 / 2A / 2B checks inside `rustc_driver::Callbacks::after_expansion`.
 2. Enforces totality (Lee–Jones–Ben-Amram SCT) and closed-world invariants.
-3. Powers CLI queries, named `?name` typed holes (`holes` / `fill-hole`), LSP, and the 9-tool MCP server **entirely in-process** with zero subprocess IPC and zero temp files.
+3. Powers CLI queries, named `?name` typed holes (`holes` / `fill-hole`), LSP, and the 10-tool MCP server **entirely in-process** with zero subprocess IPC and zero temp files.
 
 ---
 
@@ -135,9 +135,10 @@ Translates `Ty<'tcx>` and `TraitRef<'tcx>` back into surface `du_t3::program!` s
 
 - **Self-dispatching `cargo-du-t3` (`crates/cargo-du-t3/src/cli/`)**: acts as both user CLI (`check|test|build|clippy|doc|run`, 9 direct `--json` query commands, `init`, `doctor`, `lsp`, `mcp`) and `RUSTC_WORKSPACE_WRAPPER` (`exec`ing real `rustc` on probes/proc-macros/non-`du-t3` crates and calling `du_t3_driver::run` in-process with `--cfg du_t3_driver` on `du-t3` crates).
 - **In-process `WorkspaceService` (`crates/du-t3-driver/src/service/`)**:
-  - `context.rs`: resolves Cargo metadata, builds dependencies into an isolated `<target>/du-t3-service` target dir, and tracks `manifest_stamp`, `lock_stamp`, workspace dep dirs, and `dep_stamps` for automatic cache invalidation.
-  - `COMPILER_LOCK` + 16 MB worker threads + in-memory `FileLoader` overlays power live unsaved editor buffers, speculative `fill-hole` splices, and synthetic query probes.
+  - `context.rs`: resolves Cargo metadata, builds dependencies into an isolated `<target>/du-t3-service` target dir, and tracks `manifest_stamp`, `lock_stamp`, workspace dep dirs, and `dep_stamps` for automatic cache invalidation. The dependency build (`deps.rs`) streams `cargo check --message-format=json` and stops the nested Cargo the moment every direct dependency artifact — plus the target's `build-script-executed` when it has a `build.rs` — has been observed, forwarding the build script's `cfg` values into `rustc_args`.
+  - `process.rs`: every nested Cargo invocation runs in its own Unix process group under a wall-clock deadline (`DU_T3_CARGO_TIMEOUT_SECS`), with concurrent stdout/stderr drains (64 KiB UTF-8-safe tails), a SIGTERM/SIGKILL group-kill watchdog, and guaranteed reaping — a wedged Cargo can never hang the service.
+  - `COMPILER_LOCK` + bounded `try_lock_compiler` acquisition (`DU_T3_LOCK_TIMEOUT_SECS`, poisoned-lock recovery, explicit `service busy` errors) + 16 MB worker threads + in-memory `FileLoader` overlays power live unsaved editor buffers, speculative `fill-hole` splices, and synthetic query probes.
   - `query.rs` (`QueryCallbacks`): when Phase 2A/2B reports zero DTT errors, returns `Compilation::Continue` from `after_expansion` and finalizes `ok`/`has_rustc_errors` in **`after_analysis`**, capturing full Fluent-rendered `rustc` errors via `compat::make_capturing_snippet_emitter` into `CheckCrateResult::rustc_errors` (so `check_crate` and `fill_hole` catch plain Rust `E0308`/`E0311` errors too). `eval` and `check_eq` query probes emit `use crate as <crate_name>;` so both `crate::...` and `<crate_name>::...` imports work cleanly.
   - `source.rs`: exact doc-comment + balanced-body extraction (`show_definition`) and exact span byte-splicing (`fill_hole`, writing to disk only when `apply == true && typechecks == true`).
 - **LSP (`crates/du-t3-lsp`)**: built on `lsp-server` + `lsp-types` over stdio with UTF-16 ↔ char column conversion (`publishDiagnostics`, `hover`, `inlayHint`, `codeAction`).
-- **MCP (`crates/du-t3-mcp`)**: built on `rmcp` v3 over stdio (`tokio::task::spawn_blocking` → `WorkspaceService`) exposing all 9 DTT tools.
+- **MCP (`crates/du-t3-mcp`)**: built on `rmcp` v3 over stdio (`tokio::task::spawn_blocking` → `WorkspaceService`) exposing all 10 DTT tools under the server name `du_t3_mcp`, every tool wrapped in a wall-clock deadline (`DU_T3_MCP_TIMEOUT_SECS` for the fast in-process tools, `DU_T3_CARGO_CHECK_TIMEOUT_SECS` + 5s margin for `cargo_check_full`).

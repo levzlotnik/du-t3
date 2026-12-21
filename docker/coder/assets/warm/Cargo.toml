@@ -1,0 +1,7 @@
+[package]
+name = "du-t3-warm"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+du-t3 = { path = "/opt/du-t3/crates/du-t3" }

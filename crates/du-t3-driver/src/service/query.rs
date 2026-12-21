@@ -390,11 +390,16 @@ fn compute<'tcx>(
 /// Run one compiler pass on a fresh 16 MB worker thread.
 ///
 /// The whole pass — work augmentation, normalization, and trait-solver
-/// queries alike — holds the process-wide [`crate::lock_compiler`] guard, so
-/// concurrent service calls serialize on rustc's global state instead of
-/// racing inside `run_compiler`.
-fn run_pass(ctx: &CrateContext, callbacks: QueryCallbacks) -> (bool, Vec<String>) {
-    let _compiler = crate::lock_compiler();
+/// queries alike — holds the process-wide compiler lock, acquired through
+/// the bounded [`crate::try_lock_compiler`] helper, so concurrent service
+/// calls serialize on rustc's global state instead of racing inside
+/// `run_compiler`, and a wedged pass surfaces as a clean `service busy`
+/// error instead of hanging the caller forever.
+fn run_pass(
+    ctx: &CrateContext,
+    callbacks: QueryCallbacks,
+) -> Result<(bool, Vec<String>), String> {
+    let _compiler = crate::try_lock_compiler(crate::lock_timeout())?;
     let texts = callbacks.texts.clone();
     let mut args: Vec<String> = Vec::with_capacity(ctx.rustc_args.len() + 1);
     args.push("du-t3-driver".to_string());
@@ -421,7 +426,7 @@ fn run_pass(ctx: &CrateContext, callbacks: QueryCallbacks) -> (bool, Vec<String>
     let mut texts = texts
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    (success, std::mem::take(&mut *texts))
+    Ok((success, std::mem::take(&mut *texts)))
 }
 
 /// Analyze `ctx`, returning the collected program, diagnostics, and goals.
@@ -440,7 +445,7 @@ pub(crate) fn analyze_crate(
         texts: texts.clone(),
         output: output.clone(),
     };
-    let (success, captured) = run_pass(ctx, callbacks);
+    let (success, captured) = run_pass(ctx, callbacks)?;
     let mut slot = output
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -536,7 +541,7 @@ pub(crate) fn eval(
         texts: texts.clone(),
         output: output.clone(),
     };
-    let (_success, captured) = run_pass(ctx, callbacks);
+    let (_success, captured) = run_pass(ctx, callbacks)?;
     let mut slot = output
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -605,7 +610,7 @@ pub(crate) fn check_eq(
         texts: texts.clone(),
         output: output.clone(),
     };
-    let (_success, captured) = run_pass(ctx, callbacks);
+    let (_success, captured) = run_pass(ctx, callbacks)?;
     let mut slot = output
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

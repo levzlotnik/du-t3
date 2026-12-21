@@ -737,3 +737,78 @@ fn workspace_service_survives_next_solver_pollution_and_path_dep_edits() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A broken target crate's own `src/lib.rs` must never poison the dependency
+/// build: the dependency-only `cargo check` stops before the target's own
+/// sources, so `check_crate` still resolves and reports the target's rustc
+/// diagnostics, and `cargo_check_full` reports the full pipeline's failure
+/// with its exit code and captured output tails.
+#[test]
+fn broken_target_source_still_resolves_dependencies() {
+    let root = unique_temp_dir("driver-broken-target");
+    let app_dir = root.join("app");
+    fs::create_dir_all(app_dir.join("src")).expect("create app src");
+
+    let du_t3_dir = workspace_root().join("crates/du-t3");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nresolver = \"3\"\nmembers = [\"app\"]\n",
+    )
+    .expect("write workspace Cargo.toml");
+    fs::write(
+        app_dir.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\ndu-t3 = {{ path = \"{}\" }}\n",
+            du_t3_dir.display()
+        ),
+    )
+    .expect("write app Cargo.toml");
+    fs::write(
+        app_dir.join("src/lib.rs"),
+        "pub fn __broken_body() -> usize { \"not_a_usize\" }\n",
+    )
+    .expect("write broken app lib.rs");
+
+    let lock = workspace_root().join("Cargo.lock");
+    if lock.is_file() {
+        fs::copy(&lock, root.join("Cargo.lock")).expect("copy Cargo.lock");
+    }
+    let toolchain = workspace_root().join("rust-toolchain.toml");
+    if toolchain.is_file() {
+        fs::copy(&toolchain, root.join("rust-toolchain.toml")).expect("copy rust-toolchain.toml");
+    }
+
+    let service = du_t3_driver::service::WorkspaceService::new(root.clone());
+    let checked = service
+        .check_crate(Some("app"))
+        .expect("check_crate resolves dependencies despite the broken target source");
+    assert!(
+        !checked.ok,
+        "the broken target source must fail the check: {checked:#?}"
+    );
+    assert!(
+        !checked.rustc_errors.is_empty(),
+        "the target's own rustc error must be surfaced: {checked:#?}"
+    );
+
+    let full = service
+        .cargo_check_full(Some("app"), Some(300))
+        .expect("cargo_check_full runs despite the broken target source");
+    assert!(
+        !full.ok,
+        "cargo_check_full must report the failing pipeline: {full:#?}"
+    );
+    assert_ne!(
+        full.exit_code,
+        Some(0),
+        "cargo check must exit non-zero on the broken target"
+    );
+    assert!(
+        full.stderr_tail.contains("mismatched types")
+            || full.stdout_tail.contains("mismatched types"),
+        "cargo check output must carry the E0308 diagnostic: {full:#?}"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

@@ -517,6 +517,11 @@ fn cargo_du_t3_init_bootstrap_and_existing_project_e2e() {
         .expect("spawn cargo-du-t3 init opt-in");
     assert!(optin_out.status.success());
     assert!(new_dir.join(".mcp.json").is_file());
+    let mcp_json = fs::read_to_string(new_dir.join(".mcp.json")).expect("read .mcp.json");
+    assert!(
+        mcp_json.contains("\"du_t3_mcp\""),
+        ".mcp.json must register the server under the `du_t3_mcp` key: {mcp_json}"
+    );
     assert!(new_dir.join(".agents/skills/du-t3/SKILL.md").is_file());
     let _ = fs::remove_dir_all(&new_dir);
 

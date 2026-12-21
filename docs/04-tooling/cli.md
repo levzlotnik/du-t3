@@ -6,7 +6,7 @@ One single executable handles everything:
 1. **Cargo wrapper (`RUSTC_WORKSPACE_WRAPPER`)** — runs proactive DTT verification alongside `rustc` for `check`, `test`, `build`, `clippy`, `doc`, and `run`.
 2. **Direct in-process query CLI** — evaluates type-level expressions and surface blocks, checks definitional equality, synthesizes exhaustive match arms, inspects cursor goals, prints original source snippets, and refines named `?name` typed holes.
 3. **Project scaffolding & health checks** — `init` and `doctor`.
-4. **Protocol servers** — `lsp` (editor integration) and `mcp` (9-tool AI-agent server).
+4. **Protocol servers** — `lsp` (editor integration) and `mcp` (10-tool AI-agent server).
 
 ---
 

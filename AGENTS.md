@@ -22,7 +22,7 @@ Design canon (read before nontrivial work; also buildable as an `mdBook` via `bo
 - `docs/01-getting-started/` — installation, quickstart walkthrough, and userspace mental model.
 - `docs/02-language/` — full `du_t3::program!` language reference (`zenum` + stateful ctors, `zstruct` + GATs/defaults, `zfn` + compute blocks, `decl zfn` Pi signatures & attachments, runtime/`AsDynTrait`, `du_t3::std` & macros).
 - `docs/03-patterns-and-examples/` — reusable DTT design patterns and flagship showcase walkthroughs (`examples/tensor`, `examples/registry`).
-- `docs/04-tooling/` — `cargo-du-t3` CLI wrapper/queries, `?name` typed-hole refinement, LSP, 9-tool MCP, and troubleshooting.
+- `docs/04-tooling/` — `cargo-du-t3` CLI wrapper/queries, `?name` typed-hole refinement, LSP, 10-tool MCP, and troubleshooting.
 - `docs/05-internals/` — 5 consolidated reference chapters (`foundations.md`, `macro-compiler.md`, `driver.md`, `type-theory-and-errors.md` backed by 58 UI fixtures, `architecture.md`).
 - `ROADMAP.md` & `IDEAS.md` — phased plan and parked `v0.2+` directions.
 
@@ -42,14 +42,15 @@ implementing it in `crates/`.
 - `cargo build` / `cargo test` at the workspace root (100% stable Rust).
 - `RUSTC_BOOTSTRAP=1 cargo test -p du-t3-driver -p du-t3-lsp -p du-t3-mcp -p cargo-du-t3 --features driver`
   to build and test the `rustc_private` driver, LSP, MCP, and `cargo-du-t3`
-  binary (pass `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc` if
-  your default `cc` uses a different glibc than rustup's `librustc_driver.so`).
+  binary (pass `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc`
+  if your default `cc` uses a different glibc than rustup's `librustc_driver.so`).
 
 **Toolchain pin: rustc 1.99.1, edition 2024** — pinned by the repo-root
-`rust-toolchain.toml` (`channel = "1.99.1"`, `components = ["rustc-dev", "rust-src"]`).
+`rust-toolchain.toml` (`channel = "1.99.1"`, `components = ["rustc-dev", "rust-src", "rust-analyzer"]`).
 Plain `cargo`/`rustc` inside the repo resolve to 1.99.1 with no overrides.
-`rustc-dev` and `rust-src` are included for the `rustc_private` driver DAG
-(`crates/du-t3-driver`, `crates/du-t3-lsp`, `crates/du-t3-mcp`, `crates/cargo-du-t3`).
+`rustc-dev`, `rust-src`, and `rust-analyzer` are included for the `rustc_private`
+driver DAG (`crates/du-t3-driver`, `crates/du-t3-lsp`, `crates/du-t3-mcp`,
+`crates/cargo-du-t3`).
 
 ## Crate layout (dependency order)
 
@@ -108,7 +109,7 @@ Plain `cargo`/`rustc` inside the repo resolve to 1.99.1 with no overrides.
   + `lsp-server` + `lsp-types`) — stdio/in-memory Language Server over
   `WorkspaceService` with UTF-16 columns and hole quick-fix code actions.
 - `crates/du-t3-mcp` (lib `du_t3_mcp`; `--features driver` enables `du-t3-driver/driver`
-  + `rmcp` + `tokio` + `schemars`) — 9-tool `rmcp` Model Context Protocol server
+  + `rmcp` + `tokio` + `schemars`) — 10-tool `rmcp` Model Context Protocol server
   over `WorkspaceService`.
 - `crates/cargo-du-t3` (lib `cargo_du_t3`, single bin `cargo-du-t3` with
   `required-features = ["driver"]`) — top-level CLI (`src/cli/`, `assets/SKILL.md`):
