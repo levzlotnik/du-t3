@@ -1,4 +1,4 @@
-//! Pure, zero-`&mut` decoders (`ExprDecode`, `ExprView`) for all 31
+//! Pure, zero-`&mut` decoders (`ExprDecode`, `ExprView`) for all 30
 //! `du_t3_core::Dtt::ExprKind` constructors.
 
 use std::collections::HashMap;
@@ -14,8 +14,7 @@ use super::expr_kind::{
     BRecMatcherExpr, BRecMotiveExpr, BRecStepImplExpr, BelowEntryExpr, BelowLargeMatcherExpr,
     BelowMotiveFamilyExpr, BelowPairExpr, BelowPairTypeExpr, BlockExpr, DefaultMotiveExpr,
     ExprKind, HoleExpr, InternalTypeExpr, MatchArmExpr, MatchExpr, MatcherExpr, MotiveExpr,
-    PiAdapterExpr, PiAppExpr, PiLambdaExpr, PiMotiveLamExpr, PiMotiveStepExpr, PiTypeExpr,
-    SortBumpExpr, SortWrapExpr, StructCarrierExpr, ZenumCtorExpr, ZenumTypeExpr, ZfnAppExpr,
+    PiAppExpr, PiLambdaExpr, PiMotiveLamExpr, PiMotiveStepExpr, PiTypeExpr, SortBumpExpr, SortWrapExpr, StructCarrierExpr, ZenumCtorExpr, ZenumTypeExpr, ZfnAppExpr,
     ZfnTermExpr, ZstructDataExpr, ZstructTypeExpr,
 };
 use super::ids::{DeclZfnId, DomainId, ZenumId, ZfnId, ZfnTarget, ZstructId};
@@ -47,7 +46,7 @@ fn hole_name_of(tcx: TyCtxt<'_>, hole_def_id: DefId) -> Symbol {
     tcx.item_name(tcx.parent(hole_def_id))
 }
 
-/// Uniform decoder for one of the 31 `Dtt::ExprKind` constructors (pure `&` inputs).
+/// Uniform decoder for one of the 30 `Dtt::ExprKind` constructors (pure `&` inputs).
 pub(super) trait ExprDecode<'tcx>: Sized {
     /// The `Dtt::ExprKind::*` constructor `DefId` in [`KernelDefs`].
     fn kind_tag(kernel: &KernelDefs) -> DefId;
@@ -93,7 +92,6 @@ impl_expr_views!(
     (ZfnTermExpr, Zfn),
     (ZfnAppExpr, ZfnApp),
     (PiAppExpr, PiApp),
-    (PiAdapterExpr, PiAdapter),
     (MotiveExpr, Motive),
     (MatcherExpr, Matcher),
     (MatchArmExpr, MatchArm),
@@ -293,27 +291,6 @@ impl<'tcx> ExprDecode<'tcx> for PiAppExpr<'tcx> {
             ty: self_ty,
             def_id,
             sig: classify_child(sig_ty)?.into_pi()?,
-        })
-    }
-}
-
-impl<'tcx> ExprDecode<'tcx> for PiAdapterExpr<'tcx> {
-    fn kind_tag(kernel: &KernelDefs) -> DefId {
-        kernel.expr_kind_pi_adapter
-    }
-    fn decode(
-        _tcx: TyCtxt<'tcx>,
-        def_id: DefId,
-        self_ty: Ty<'tcx>,
-        kind_args: &[Ty<'tcx>],
-        classify_child: &impl Fn(Ty<'tcx>) -> Option<ExprKind<'tcx>>,
-    ) -> Option<Self> {
-        let &[sig_ty, fn_ty] = kind_args else { return None; };
-        Some(Self {
-            ty: self_ty,
-            def_id,
-            sig: classify_child(sig_ty)?.into_pi()?,
-            fn_term: classify_child(fn_ty)?.into_zfn_term()?,
         })
     }
 }
@@ -699,7 +676,6 @@ fn decode_tree<'tcx>(
         (ZfnTermExpr, Zfn),
         (ZfnAppExpr, ZfnApp),
         (PiAppExpr, PiApp),
-        (PiAdapterExpr, PiAdapter),
         (MotiveExpr, Motive),
         (MatcherExpr, Matcher),
         (MatchArmExpr, MatchArm),

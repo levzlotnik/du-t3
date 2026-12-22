@@ -146,6 +146,25 @@ pub fn build_domain_index_table(items: &[Item]) -> DomainIndexTable {
                     });
                 }
             }
+            Item::Use(u) if u.kind == crate::syntax::UseKind::Zstruct => {
+                for leaf in &u.leaves {
+                    let local = leaf.alias.as_ref().unwrap_or(&leaf.name);
+                    if local != "_" {
+                        table.register_external_zstruct(local.to_string());
+                    } else if leaf.prefix.is_empty() {
+                        table.register_external_zstruct(leaf.name.to_string());
+                    }
+                    if let Some(prev) = leaf.prefix.last() {
+                        table.register_external_zstruct(format!("{prev}::{}", leaf.name));
+                    }
+                    if !leaf.prefix.is_empty() {
+                        let mut parts: Vec<String> =
+                            leaf.prefix.iter().map(ToString::to_string).collect();
+                        parts.push(leaf.name.to_string());
+                        table.register_external_zstruct(parts.join("::"));
+                    }
+                }
+            }
             Item::Use(u) if u.kind == crate::syntax::UseKind::DeclZfn => {
                 let app_seg = crate::convention::names::PI_APP;
                 for leaf in &u.leaves {

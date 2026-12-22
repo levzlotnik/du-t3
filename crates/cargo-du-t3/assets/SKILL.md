@@ -246,12 +246,14 @@ zstruct ColumnView {
   ```rust
   decl zfn BinOp { T: Type } <X: OfType<T>, Y: OfType<T>> -> OfType<T>;
   ```
-- **Named attachment** of a `zfn` expression to a `decl zfn` signature:
+- **Attachment** of a `zfn` to a `decl zfn` signature (at least one of the signature or the target must be declared in the current `program!` block; write a 1-line local `zfn` for partial application or wrapping an upstream `zfn` for an upstream signature):
   ```rust
-  impl zfn TFn { A = TNat::AsType, B = TNat::AsType } <X> for IncFn = Inc<X>;
+  zfn Inc<X: TNat::Value>: TNat::Value { TNat::Succ<X> }
+  impl zfn TFn { A = TNat::AsType, B = TNat::AsType } for Inc<X>;
   ```
 - **Passing & calling Pi terms**:
-  `IncFn` implements `TFn::Value<TNat::AsType, TNat::AsType>` and is called via
+  `TFn::Lambda<TNat::AsType, TNat::AsType, Inc__Lambda>` implements
+  `TFn::Value<TNat::AsType, TNat::AsType>` and is called via
   `TFn::App<A, B, F, X>` (bring external `decl zfn`s in with `use decl zfn TFn;`).
 
 ### 7. Definitional Equality & Standard Library (`du_t3::std::*`)

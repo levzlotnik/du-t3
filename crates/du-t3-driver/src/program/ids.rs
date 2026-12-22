@@ -43,7 +43,7 @@ pub struct BlockId(pub DefId);
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct StructLitId(pub DefId);
 
-/// Module `DefId` enclosing a lowered Pi attachment carrier.
+/// Impl `DefId` of a Pi attachment (`impl Sig::Interface<...> for Target__Lambda`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AttachmentId(pub DefId);
 
@@ -139,12 +139,12 @@ impl MatchKind {
 }
 
 /// Target of a `Dtt::ExprKind::Zfn` term token: either a standalone `zfn`'s
-/// `AsTerm` or a named attachment handle struct.
+/// `AsTerm` or a constructor lambda token struct.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ZfnTarget {
     /// A standalone `zfn` module (`Fn::AsTerm`).
     Standalone(ZfnId),
-    /// A named attachment handle struct (`for Adapter = ...`).
+    /// A constructor lambda token struct (`{Dom}::intro::{Ctor}__Lambda`).
     NamedHandle(DefId),
 }
 

@@ -1,5 +1,5 @@
 //! Strong indexed Pi signatures, dependent codomain attachments, multi-sig
-//! attachments, named partial-application adapters, type conversion, and
+//! attachments, local partial-application `zfn`s, type conversion, and
 //! relational `Dtt::ExprKind` verification under the MLTT + NbE ABI.
 
 du_t3::setup!();
@@ -9,7 +9,7 @@ use crate::common::*;
 
 du_t3::program! {
     use decl zfn TFn;
-    use zfn du_t3_corpus::{Add, Double, Fam, VecAppend, VecId, VecReverse};
+    use zfn du_t3_corpus::{Add, DepFn, Double, Fam, VecAppend, VecId, VecReverse};
 
     /// Unary natural operator Pi signature.
     decl zfn NatOp {} <N: Nat::Value> -> Nat::Value;
@@ -37,15 +37,25 @@ du_t3::program! {
         }
     }
 
-    /// Named adapters attaching cross-crate `du_t3_corpus` functions to `NatOp`,
+    /// Local wrapper around `Double` attached to both `NatOp` and `du_t3::std::TFn`.
+    zfn LocalDouble<N: Nat::Value>: Nat::Value {
+        Double<N>
+    }
+
+    /// Local partial-application `zfn` (`AddOne(N) = 1 + N`).
+    zfn AddOne<N: Nat::Value>: Nat::Value {
+        Add<Nat::Succ<Nat::Zero>, N>
+    }
+
+    /// Direct attachments of local and cross-crate `zfn`s to `NatOp`,
     /// `du_t3::std::TFn`, `VecEndo`, `AppendSig`, and `DepPi`.
-    impl zfn NatOp {} <N> for DoubleNatOp = Double<N>;
-    impl zfn TFn { A = Nat::AsType, B = Nat::AsType } <N> for DoubleTFn = Double<N>;
-    impl zfn NatOp {} <N> for AddOne = Add<Nat::Succ<Nat::Zero>, N>;
-    impl zfn VecEndo { T = Nat::AsType } <V> for VecIdEndo = VecId<V>;
-    impl<T: Type> zfn VecEndo { T = T } <V> for VecReverseEndo = VecReverse<T, V>;
-    impl<T: Type> zfn AppendSig { T = T } <V1, V2> for VecAppendAdapter = VecAppend<T, V1, V2>;
-    impl zfn DepPi {} <N> for DepFnAdapter = DepFn<N>;
+    impl zfn NatOp {} for LocalDouble<N>;
+    impl zfn TFn { A = Nat::AsType, B = Nat::AsType } for LocalDouble<N>;
+    impl zfn NatOp {} for AddOne<N>;
+    impl zfn VecEndo { T = Nat::AsType } for VecId<V>;
+    impl<T: Type> zfn VecEndo { T = T } <V> for VecReverse<T, V>;
+    impl<T: Type> zfn AppendSig { T = T } <V1, V2> for VecAppend<T, V1, V2>;
+    impl zfn DepPi {} for DepFn<N>;
 }
 
 #[test]
@@ -54,7 +64,7 @@ fn strong_indexed_pi_three_deep_and_can_call_defeq() {
     type EightNat = Nat::lit!(8);
 
     /// Strong indexed `decl zfn VecEndo` preserves `N = V::N` through `App`.
-    type Applied = VecEndo::App<Nat::AsType, VecEndo::Lambda<Nat::AsType, VecIdEndo>, Vec12>;
+    type Applied = VecEndo::App<Nat::AsType, VecEndo::Lambda<Nat::AsType, VecId__Lambda>, Vec12>;
     assert_defeq::<Applied, Vec12>();
     assert_defeq::<<Applied as du_t3_corpus::Vec::Intro<Nat::AsType>>::N, Two>();
     assert_defeq::<VecId<Vec12>, Vec12>();
@@ -87,7 +97,7 @@ fn dependent_codomain_attachments_multi_sig_and_type_conversion() {
     /// Dependent indexed signature `AppendSig`: `Vec<T, n> -> Vec<T, m> -> Vec<T, n + m>`.
     type Appended = AppendSig::App<
         Nat::AsType,
-        AppendSig::Lambda<Nat::AsType, VecAppendAdapter>,
+        AppendSig::Lambda<Nat::AsType, VecAppend__Lambda>,
         Vec12,
         Vec34,
     >;
@@ -95,7 +105,7 @@ fn dependent_codomain_attachments_multi_sig_and_type_conversion() {
     assert_defeq::<<Appended as du_t3_corpus::Vec::Intro<Nat::AsType>>::N, Four>();
 
     /// Dependent Pi signature `DepPi<N>: OfType<Fam<N>>`.
-    type DepF = DepPi::Lambda<DepFnAdapter>;
+    type DepF = DepPi::Lambda<DepFn__Lambda>;
     assert_defeq::<DepPi::App<DepF, Zero>, Zero>();
     assert_defeq::<DepPi::App<DepF, One>, Mode::Safe>();
     fn check_dep_zero<X: OfType<Fam<Zero>>>() {}
@@ -122,7 +132,7 @@ fn dependent_codomain_attachments_multi_sig_and_type_conversion() {
             >,
         >,
     >;
-    type RevF = VecEndo::Lambda<Nat::AsType, VecReverseEndo>;
+    type RevF = VecEndo::Lambda<Nat::AsType, VecReverse__Lambda>;
     assert_defeq::<VecEndo::App<Nat::AsType, RevF, Vec12>, Vec21>();
     assert_defeq::<VecEndo::App<Nat::AsType, RevF, Vec1234>, Vec4321>();
     assert_defeq::<
@@ -130,14 +140,14 @@ fn dependent_codomain_attachments_multi_sig_and_type_conversion() {
         Vec1234,
     >();
 
-    /// One standalone `zfn` (`Double`) attached to two unrelated signatures (`NatOp` and `TFn`).
+    /// One local `zfn` (`LocalDouble`) attached to two unrelated signatures (`NatOp` and `TFn`).
     fn check_multi_sig_double() {
-        assert_defeq::<NatOp::App<NatOp::Lambda<DoubleNatOp>, Three>, Six>();
+        assert_defeq::<NatOp::App<NatOp::Lambda<LocalDouble__Lambda>, Three>, Six>();
         assert_defeq::<
             TFn::App<
                 Nat::AsType,
                 Nat::AsType,
-                TFn::Lambda<Nat::AsType, Nat::AsType, DoubleTFn>,
+                TFn::Lambda<Nat::AsType, Nat::AsType, LocalDouble__Lambda>,
                 Three,
             >,
             Six,
@@ -145,14 +155,14 @@ fn dependent_codomain_attachments_multi_sig_and_type_conversion() {
     }
     check_multi_sig_double();
 
-    /// Named cross-crate partial-application attachment: `AddOne(N) = Add(1, N)` as `NatOp`.
+    /// Local partial-application `zfn` attachment: `AddOne(N) = Add(1, N)` as `NatOp`.
     type List123 = List::Cons<
         Nat::AsType,
         One,
         List::Cons<Nat::AsType, Two, List::Cons<Nat::AsType, Three, NilNat>>,
     >;
-    assert_defeq::<NatOp::App<NatOp::Lambda<AddOne>, Three>, Four>();
-    assert_defeq::<MapNat<NatOp::Lambda<AddOne>, List012>, List123>();
+    assert_defeq::<NatOp::App<NatOp::Lambda<AddOne__Lambda>, Three>, Four>();
+    assert_defeq::<MapNat<NatOp::Lambda<AddOne__Lambda>, List012>, List123>();
 
     /// Type-level conversion under `HasEval`: `Vec::AsType<Fam<Zero>, Add<Two, Two>>`
     /// is definitionally equal to `Vec::AsType<Nat::AsType, Four>`, so `Vec1234` checks at both.
@@ -177,20 +187,16 @@ fn dependent_codomain_attachments_multi_sig_and_type_conversion() {
         >();
         assert_defeq::<<NatOp::AsType as Dtt::Expr>::__DttExprKind, Dtt::ExprKind::Pi>();
         assert_defeq::<
-            <NatOp::Lambda<DoubleNatOp> as Dtt::Expr>::__DttExprKind,
+            <NatOp::Lambda<LocalDouble__Lambda> as Dtt::Expr>::__DttExprKind,
             Dtt::ExprKind::PiLambda<NatOp::AsType>,
         >();
         assert_defeq::<<Double__Lambda as Dtt::Expr>::__DttExprKind, Dtt::ExprKind::Zfn>();
-        assert_defeq::<
-            <AddOne as Dtt::Expr>::__DttExprKind,
-            Dtt::ExprKind::PiAdapter<NatOp::AsType, Add__Lambda>,
-        >();
         assert_defeq::<
             <Add<Two, Three> as Dtt::Expr>::__DttExprKind,
             Dtt::ExprKind::ZfnApp<Add__Lambda>,
         >();
         assert_defeq::<
-            <NatOp::App<NatOp::Lambda<DoubleNatOp>, Two> as Dtt::Expr>::__DttExprKind,
+            <NatOp::App<NatOp::Lambda<LocalDouble__Lambda>, Two> as Dtt::Expr>::__DttExprKind,
             Dtt::ExprKind::PiApp<NatOp::AsType>,
         >();
         assert_defeq::<

@@ -1,4 +1,4 @@
-//! Elimination position for `Dtt::ExprKind` (exhaustive 31-arm matcher and eliminator).
+//! Elimination position for `Dtt::ExprKind` (exhaustive 30-arm matcher and eliminator).
 
 use super::intro;
 use super::*;
@@ -9,7 +9,7 @@ pub trait Motive: Dtt::Motive {
     type At<P: Elim>: Type;
 }
 
-/// The exhaustive match-arms record for all 31 `ExprKind` constructors.
+/// The exhaustive match-arms record for all 30 `ExprKind` constructors.
 pub trait Matcher: Dtt::Matcher {
     /// The matcher's motive.
     type ElimMotive: Motive;
@@ -41,10 +41,6 @@ pub trait Matcher: Dtt::Matcher {
     /// The `PiApp` arm.
     type PiApp<Sig: Expr<__DttExprKind = intro::Pi>>: InferType<
         Type: IsDefEq<<Self::ElimMotive as Motive>::At<intro::PiApp<Sig>>>,
-    >;
-    /// The `PiAdapter` arm.
-    type PiAdapter<Sig: Expr<__DttExprKind = intro::Pi>, Fn: Expr<__DttExprKind = intro::Zfn>>: InferType<
-        Type: IsDefEq<<Self::ElimMotive as Motive>::At<intro::PiAdapter<Sig, Fn>>>,
     >;
     /// The `Motive` arm.
     type Motive<Dom: Expr<__DttExprKind: IsDomainKind>>: InferType<

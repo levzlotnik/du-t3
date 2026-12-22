@@ -12,7 +12,7 @@ use crate::program::types::{KernelDefs, StdDefs, ZenumDef};
 
 /// Locate the kernel crate (`du_t3_core` strictly — zero fallback to `du_t3`)
 /// and resolve all fixed judgement traits, `Dtt::Evaluator`, the 27 global
-/// `Dtt::*` marker traits, `Dtt::BelowPairProj`, and all 31 `Dtt::ExprKind`
+/// `Dtt::*` marker traits, `Dtt::BelowPairProj`, and all 30 `Dtt::ExprKind`
 /// tags.
 pub(super) fn discover_kernel(tcx: TyCtxt<'_>) -> Option<KernelDefs> {
     let Some(kernel_crate) = compat::find_crate(tcx, "du_t3_core") else {
@@ -147,7 +147,6 @@ fn resolve_kernel_defs(tcx: TyCtxt<'_>, kernel_crate: CrateNum, root: DefId) -> 
         expr_kind_zfn: compat::find_child(tcx, ek_intro, "Zfn")?.0,
         expr_kind_zfn_app: compat::find_child(tcx, ek_intro, "ZfnApp")?.0,
         expr_kind_pi_app: compat::find_child(tcx, ek_intro, "PiApp")?.0,
-        expr_kind_pi_adapter: compat::find_child(tcx, ek_intro, "PiAdapter")?.0,
         expr_kind_motive: compat::find_child(tcx, ek_intro, "Motive")?.0,
         expr_kind_matcher: compat::find_child(tcx, ek_intro, "Matcher")?.0,
         expr_kind_match_arm: compat::find_child(tcx, ek_intro, "MatchArm")?.0,

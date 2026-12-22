@@ -395,9 +395,14 @@ fn emit_projections(
         let proj_doc = format!("The {name} projection.");
         if gat_args.is_empty() && gat_where.is_empty() {
             let proj_decl = decls_with_lifetimes(lifetimes, &proj_generics);
+            let rhs = if crate::analyze::has_of_type_conjunct(bound) {
+                quote! { <Eval<#d_ident> as #canonical_trait>::#name }
+            } else {
+                quote! { <#d_ident as #value_trait>::#name }
+            };
             projections.push(quote! {
                 #[doc = #proj_doc]
-                pub type #name<#proj_decl> #user_where = <#d_ident as #value_trait>::#name;
+                pub type #name<#proj_decl> #user_where = #rhs;
             });
         } else {
             let (gat_lives, gat_others) = split_generic_params(gat_generics);

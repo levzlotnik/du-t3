@@ -267,9 +267,13 @@ pub fn lower_cancall_expr(
     }
 
     let head = path_ts(&segs);
-    let applied = app(head, &c_args);
-    if table.is_projection(&segs) {
-        return quote! { Eval<#applied> };
+    if table.is_projection(&segs, current_dom) {
+        if let Some((r_canon, targs)) = c_args.split_last() {
+            let dom_path = path_ts(&segs[..segs.len() - 1]);
+            let field = segs.last().expect("non-empty segs");
+            let canon_trait = app(quote! { #dom_path::Canonical }, targs);
+            return quote! { Eval<<#r_canon as #canon_trait>::#field> };
+        }
     }
-    applied
+    app(head, &c_args)
 }

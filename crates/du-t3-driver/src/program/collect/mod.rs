@@ -737,8 +737,10 @@ fn build_program<'tcx>(
         (
             a.is_local,
             a.span.lo(),
-            a.adapter_def.krate.as_u32(),
-            a.adapter_def.index.as_u32(),
+            a.lambda_def.krate.as_u32(),
+            a.lambda_def.index.as_u32(),
+            a.iface_impl.krate.as_u32(),
+            a.iface_impl.index.as_u32(),
         )
     });
     let mut attachments_by_sig: HashMap<DeclZfnId, Vec<AttachmentId>> = HashMap::new();

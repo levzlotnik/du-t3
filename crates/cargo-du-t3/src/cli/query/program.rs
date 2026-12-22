@@ -121,7 +121,7 @@ fn print_domain(domain: &ListDomainResult) {
         println!("  macros: {}", domain.macros.join(", "));
     }
     for att in &domain.attachments {
-        println!("  attachment {} -> {}", att.adapter, att.target);
+        println!("  attachment {} -> {}", att.lambda, att.target);
     }
 }
 

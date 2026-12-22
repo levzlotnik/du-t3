@@ -1,5 +1,5 @@
 //! End-to-end macro validation of `#10` Pi types (`decl zfn` + `impl zfn`):
-//! - Cross-crate `du_t3::std::TFn` with monomorphic, polymorphic, and named partial-application adapters,
+//! - Cross-crate `du_t3::std::TFn` with monomorphic, polymorphic, and local wrapper attachments,
 //! - `TList::Map`, `TVec::Map`, `TOption::Map`, `TResult::Map`, `TResult::MapErr`,
 //! - Higher-order `ApplyTwice`,
 //! - Dependent large-eliminated codomain `DepPi`,
@@ -23,6 +23,16 @@ du_t3::program! {
     /// Doubles a `TNat`.
     zfn Double<N: TNat::Value>: TNat::Value {
         TNat::Add<N, N>
+    }
+
+    /// Adds one to a `TNat` (`1 + N`).
+    zfn AddOne<N: TNat::Value>: TNat::Value {
+        TNat::Add<TNat::lit!(1), N>
+    }
+
+    /// Local wrapper around `TBool::Not` for `TFn` attachment.
+    zfn FlipBool<B: TBool::Value>: TBool::Value {
+        TBool::Not<B>
     }
 
     /// Applies an endofunction `F: TFn<A, A>` twice.
@@ -72,13 +82,11 @@ du_t3::program! {
     /// Polymorphic attachment (`PolyId` works at any `T: Type`).
     impl<T: Type> zfn TFn { A = T, B = T } <X> for PolyId<T, X>;
 
-    /// Named partial-application adapter (`AddOne<N> = 1 + N`).
-    impl zfn TFn { A = TNat::AsType, B = TNat::AsType } <N>
-        for AddOne = TNat::Add<TNat::lit!(1), N>;
+    /// Local partial-application `zfn` attachment (`AddOne<N> = 1 + N`).
+    impl zfn TFn { A = TNat::AsType, B = TNat::AsType } for AddOne<N>;
 
-    /// Named adapter wrapping cross-crate `TBool::Not`.
-    impl zfn TFn { A = TBool::AsType, B = TBool::AsType } <B>
-        for FlipBool = TBool::Not<B>;
+    /// Local wrapper `zfn` attachment (`FlipBool<B> = !B`).
+    impl zfn TFn { A = TBool::AsType, B = TBool::AsType } for FlipBool<B>;
 
     /// Dependent codomain attachment.
     impl zfn DepPi {} for DepFn<N>;
@@ -86,16 +94,15 @@ du_t3::program! {
     /// Monomorphic indexed attachment.
     impl zfn AppendSig { T = TNat::AsType } for NatVecAppend<V1, V2>;
 
-    /// Polymorphic indexed attachment of cross-crate `TVec::Append` via local adapter.
-    impl<T: Type> zfn AppendSig { T = T } <V1, V2>
-        for StdAppend = TVec::Append<T, V1, V2>;
+    /// Polymorphic indexed attachment of cross-crate `TVec::Append` to local `AppendSig`.
+    impl<T: Type> zfn AppendSig { T = T } <V1, V2> for TVec::Append<T, V1, V2>;
 }
 
 #[test]
 fn tfn_attachments_and_std_maps() {
     type Dbl = TFn::Lambda<TNat::AsType, TNat::AsType, Double__Lambda>;
-    type Inc = TFn::Lambda<TNat::AsType, TNat::AsType, AddOne>;
-    type Flip = TFn::Lambda<TBool::AsType, TBool::AsType, FlipBool>;
+    type Inc = TFn::Lambda<TNat::AsType, TNat::AsType, AddOne__Lambda>;
+    type Flip = TFn::Lambda<TBool::AsType, TBool::AsType, FlipBool__Lambda>;
     type IdNat = TFn::Lambda<TNat::AsType, TNat::AsType, PolyId__Lambda>;
     type IdBool = TFn::Lambda<TBool::AsType, TBool::AsType, PolyId__Lambda>;
 
@@ -171,7 +178,7 @@ fn dependent_and_indexed_pi() {
     assert_defeq::<DepPi::App<DepF, TNat::lit!(1)>, TBool::True>();
 
     type AppMono = AppendSig::Lambda<TNat::AsType, NatVecAppend__Lambda>;
-    type AppPoly = AppendSig::Lambda<TNat::AsType, StdAppend>;
+    type AppPoly = AppendSig::Lambda<TNat::AsType, TVec::Append__Lambda>;
     type V1 = TVec::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2)];
     type V2 = TVec::lit![TNat::AsType; TNat::lit!(3)];
     type V123 = TVec::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2), TNat::lit!(3)];

@@ -113,9 +113,11 @@ du_t3::program! {
 
     impl zfn TFn { A = TNat::AsType, B = TNat::AsType } for Double<X>;
 
-    /// Named adapter wrapping cross-crate `TBool::Not` (used by `MapErr` below).
-    impl zfn TFn { A = TBool::AsType, B = TBool::AsType } <B>
-        for FlipBool = TBool::Not<B>;
+    /// Local wrapper around cross-crate `TBool::Not` (used by `MapErr` below).
+    zfn FlipBool<B: TBool::Value>: TBool::Value {
+        TBool::Not<B>
+    }
+    impl zfn TFn { A = TBool::AsType, B = TBool::AsType } for FlipBool<B>;
 }
 
 pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
@@ -192,14 +194,14 @@ fn option_result_pair_operations() {
             TBool::AsType,
             TResult::Err<TNat::AsType, TBool::AsType, TBool::True>,
             TBool::AsType,
-            TFn::Lambda<TBool::AsType, TBool::AsType, FlipBool>,
+            TFn::Lambda<TBool::AsType, TBool::AsType, FlipBool__Lambda>,
         >,
         TResult::Err<TNat::AsType, TBool::AsType, TBool::False>,
     >();
 }
 ```
 
-(`FlipBool` is the named `TBool::Not` adapter from the attachment chapter.)
+(`FlipBool` is the local `TBool::Not` wrapper `zfn` from the attachment chapter.)
 
 ### Telescope-Order Cheatsheet
 

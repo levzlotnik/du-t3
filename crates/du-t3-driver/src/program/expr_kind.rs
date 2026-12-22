@@ -1,6 +1,6 @@
 //! Deep-embedded, statically type-safe mirror of `du_t3_core::Dtt::ExprKind`.
 //!
-//! Every one of the 31 relational constructors carries typed child structs
+//! Every one of the 30 relational constructors carries typed child structs
 //! mirroring the exact kernel bounds (`IsDomainKind`, `Motive<Dom>`,
 //! `Matcher<Dom, Motive<Dom>>`, `MatchArm<Dom, M, Matcher<Dom, M>>`,
 //! `Block<Fn>`, `Match<Fn>`, `PiMotiveStep<Dom, M, Of>`, `PiMotiveLam<Sig, Fn>`,
@@ -151,19 +151,6 @@ pub struct PiAppExpr<'tcx> {
     pub def_id: DefId,
     /// Owning `decl zfn` Pi type former.
     pub sig: PiTypeExpr<'tcx>,
-}
-
-/// A Pi signature attachment adapter (`Dtt::ExprKind::PiAdapter<...>`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PiAdapterExpr<'tcx> {
-    /// The `Adapter<...>` type.
-    pub ty: Ty<'tcx>,
-    /// The `Adapter` struct `DefId`.
-    pub def_id: DefId,
-    /// Target `decl zfn` Pi type former.
-    pub sig: PiTypeExpr<'tcx>,
-    /// Attached function term token or named handle.
-    pub fn_term: ZfnTermExpr<'tcx>,
 }
 
 /// An eliminator motive expression (`Motive<...>` or `OuterMotive<...>`).
@@ -567,7 +554,7 @@ pub struct BelowEntryExpr<'tcx> {
     pub def_id: DefId,
 }
 
-/// Deep-embedded, statically type-safe mirror of all 31 `Dtt::ExprKind` variants.
+/// Deep-embedded, statically type-safe mirror of all 30 `Dtt::ExprKind` variants.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExprKind<'tcx> {
     /// `zenum` type former (`Dom::AsType<...>`).
@@ -582,14 +569,12 @@ pub enum ExprKind<'tcx> {
     Pi(PiTypeExpr<'tcx>),
     /// `decl zfn` lambda value (`Sig::Lambda<..., I>`).
     PiLambda(PiLambdaExpr<'tcx>),
-    /// Function term token (`AsTerm`, named attachment handle).
+    /// Function term token (`AsTerm`, constructor lambda token).
     Zfn(ZfnTermExpr<'tcx>),
     /// Unevaluated `zfn` application (`Fn<...>`).
     ZfnApp(ZfnAppExpr<'tcx>),
     /// Higher-order Pi application (`Sig::App<...>`).
     PiApp(PiAppExpr<'tcx>),
-    /// Pi attachment adapter (`Dtt::ExprKind::PiAdapter<...>`).
-    PiAdapter(PiAdapterExpr<'tcx>),
     /// Eliminator motive (`_match_k::Motive<...>`).
     Motive(MotiveExpr<'tcx>),
     /// Eliminator matcher (`_match_k::Matcher<...>`).
@@ -647,7 +632,6 @@ impl<'tcx> ExprKind<'tcx> {
             ExprKind::Zfn(e) => e.ty,
             ExprKind::ZfnApp(e) => e.ty,
             ExprKind::PiApp(e) => e.ty,
-            ExprKind::PiAdapter(e) => e.ty,
             ExprKind::Motive(e) => e.ty,
             ExprKind::Matcher(e) => e.ty,
             ExprKind::MatchArm(e) => e.ty,
@@ -684,7 +668,6 @@ impl<'tcx> ExprKind<'tcx> {
             ExprKind::Zfn(e) => e.def_id,
             ExprKind::ZfnApp(e) => e.def_id,
             ExprKind::PiApp(e) => e.def_id,
-            ExprKind::PiAdapter(e) => e.def_id,
             ExprKind::Motive(e) => e.def_id,
             ExprKind::Matcher(e) => e.def_id,
             ExprKind::MatchArm(e) => e.def_id,

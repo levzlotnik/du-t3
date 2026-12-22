@@ -137,7 +137,7 @@ pub fn expand(items: &[Item]) -> TokenStream {
                 }
             }
             Item::Attach(a) => {
-                out.extend(attach::emit_attach(a, &domain_table));
+                out.extend(attach::emit_attach(a, items, &domain_table));
             }
         }
     }

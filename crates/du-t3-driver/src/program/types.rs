@@ -16,7 +16,7 @@ use super::ids::{
 };
 
 /// Fixed `DefId`s of the `du_t3_core` kernel traits, `Dtt::Evaluator`, 27
-/// global marker supertraits, `Dtt::BelowPairProj`, and all 31 `Dtt::ExprKind`
+/// global marker supertraits, `Dtt::BelowPairProj`, and all 30 `Dtt::ExprKind`
 /// tags.
 #[derive(Clone, Debug)]
 pub struct KernelDefs {
@@ -124,8 +124,6 @@ pub struct KernelDefs {
     pub expr_kind_zfn_app: DefId,
     /// `Dtt::ExprKind::PiApp`.
     pub expr_kind_pi_app: DefId,
-    /// `Dtt::ExprKind::PiAdapter`.
-    pub expr_kind_pi_adapter: DefId,
     /// `Dtt::ExprKind::Motive`.
     pub expr_kind_motive: DefId,
     /// `Dtt::ExprKind::Matcher`.
@@ -612,26 +610,24 @@ pub struct StructLitDef<'tcx> {
     pub carrier_args: &'tcx [GenericArg<'tcx>],
 }
 
-/// Discovered Pi signature attachment (`impl zfn Sig { ... } for [Adapter =] TargetExpr;`).
+/// Discovered Pi signature attachment (`impl zfn Sig { ... } for TargetExpr;`).
 #[derive(Clone, Debug)]
 pub struct AttachmentDef<'tcx> {
-    /// Typed module ID enclosing the attachment carrier.
+    /// Typed ID of the `impl Sig::Interface<...> for Target__Lambda` item.
     pub id: AttachmentId,
     /// Target `decl zfn` signature ID.
     pub sig_id: DeclZfnId,
-    /// Attached standalone `zfn` or named handle target.
+    /// Attached standalone `zfn` or constructor lambda handle target.
     pub target: ZfnTarget,
-    /// The adapter struct `DefId`.
-    pub adapter_def: DefId,
-    /// The corresponding `impl Sig::Interface for Target` `DefId`, if found.
-    pub iface_impl: Option<DefId>,
+    /// The `Target__Lambda` struct `DefId`.
+    pub lambda_def: DefId,
+    /// The `impl Sig::Interface<...> for Target__Lambda` `DefId`.
+    pub iface_impl: DefId,
     /// Whether declared in the local crate.
     pub is_local: bool,
     /// Surface span of the attachment.
     pub span: Span,
-    /// The `Sig::AsType<...>` type argument carried by `PiAdapter`.
-    pub sig_ty: Ty<'tcx>,
-    /// The `Target` (`Zfn::AsTerm` or named handle) type argument carried by `PiAdapter`.
+    /// The `Target__Lambda` (`Zfn::AsTerm` or constructor lambda) type.
     pub fn_term_ty: Ty<'tcx>,
 }
 

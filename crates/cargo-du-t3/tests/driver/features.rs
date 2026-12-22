@@ -440,11 +440,11 @@ du_t3::program! {
         }
     }
 
-    /// A lifetime-carrying `decl zfn` implementation via named adapter.
+    /// A lifetime-carrying `decl zfn` implementation via Pi attachment.
     zfn BorrowOpImpl<'a, L: BorrowedList::Value<'a>>: Nat::Value {
         BorrowLen<'a, L>
     }
-    impl<'a> zfn BorrowOp { 'a } <L> for BorrowOpAdapter = BorrowOpImpl<'a, L>;
+    impl<'a> zfn BorrowOp { 'a } <L> for BorrowOpImpl<'a, L>;
 }
 
 type BOne = BorrowedList::BCons<'static, Nat::Zero, BorrowedList::BNil<'static>>;
@@ -455,7 +455,7 @@ pub fn checks() {
     check_stateful();
     assert_defeq::<BorrowLen<'static, BOne>, Nat::Succ<Nat::Zero>>();
     assert_defeq::<
-        BorrowOp::App<'static, BorrowOp::Lambda<'static, BorrowOpAdapter>, BOne>,
+        BorrowOp::App<'static, BorrowOp::Lambda<'static, BorrowOpImpl__Lambda>, BOne>,
         Nat::Succ<Nat::Zero>,
     >();
     let owned = String::from("borrowed");

@@ -2,7 +2,7 @@
 //! 1. **Closed `InferType`**: rejects any `impl InferType` (local or upstream)
 //!    targeting a DTT domain's `AsType<...>` whose `Self` is not a canonical
 //!    introduction inside `{Dom}::intro` (`Ctor`, `Data`, or `Lambda`) or a
-//!    compiler-emitted expression carrier (`ZfnApp`, `PiApp`, `PiAdapter`,
+//!    compiler-emitted expression carrier (`ZfnApp`, `PiApp`,
 //!    `Block`, `Match`, `PiMotiveStep`, `PiMotiveLam`, `MatchArm`, or field
 //!    projection).
 //! 2. **Sealed `Gate` / `Sealed`**: rejects any local impl of a DTT domain's
@@ -41,7 +41,6 @@ pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
                         prog.exprs.get(&did).map(|e| &e.kind),
                         Some(
                             ExprKind::PiApp(_)
-                                | ExprKind::PiAdapter(_)
                                 | ExprKind::Block(_)
                                 | ExprKind::Match(_)
                                 | ExprKind::MatchArm(_)

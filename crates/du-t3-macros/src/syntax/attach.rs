@@ -1,5 +1,5 @@
 //! Syntax AST for Pi signature attachments:
-//! `impl[<Generics...>] zfn SigPath { TArg = Expr, ... } [: <Idx = Expr, ...>] [<IArgNames...>] for [Adapter =] TargetExpr [where ...];`
+//! `impl[<Generics...>] zfn SigPath { TArg = Expr, ... } [: <Idx = Expr, ...>] [<IArgNames...>] for TargetExpr [where ...];`
 
 use proc_macro2::{Ident, Span, TokenStream};
 
@@ -24,11 +24,9 @@ pub struct Attach {
     pub sig_indices: Vec<(Ident, TokenStream)>,
     /// Applied argument names `<X, ...>` bound by `type Apply<...>`.
     pub iarg_names: Vec<Ident>,
-    /// Optional named adapter handle (`Adapter = Expr`) for partial application / local adapters.
-    pub adapter: Option<Ident>,
     /// Leading path of the target expression (`Double`, `TVec::Append`, ...).
     pub target_path: Vec<Ident>,
-    /// Full target expression tokens (e.g. `Double<X>`, `TVec::Append<T, V1, V2>`, `TNat::Add<TNat::lit!(1), N>`).
+    /// Full target expression tokens (e.g. `Double<X>`, `TVec::Append<T, V1, V2>`).
     pub target_expr: TokenStream,
     /// Optional trailing `where` predicates.
     pub where_preds: Vec<TokenStream>,

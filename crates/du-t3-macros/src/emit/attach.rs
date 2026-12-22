@@ -1,20 +1,85 @@
 //! Emission for Pi signature attachments:
-//! `impl[<...>] zfn SigPath { TArg = Expr, ... } [: <Idx = Expr, ...>] [<IArgs...>] for [Adapter =] TargetExpr [where ...];`
+//! `impl[<...>] zfn SigPath { TArg = Expr, ... } [: <Idx = Expr, ...>] [<IArgs...>] for TargetExpr [where ...];`
 
-use proc_macro2::TokenStream;
+use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
 
 use crate::analyze::{BoundMode, translate_bound, translate_where_pred};
 use crate::convention::names as abi;
+use crate::diagnostics::compile_error;
 use crate::emit::render::{decls_with_lifetimes, impl_head_spanned, where_ts};
 use crate::ir::DomainIndexTable;
-use crate::syntax::Attach;
+use crate::syntax::{Attach, ImplItem, Item};
 use crate::tokens::{app, path_ts};
 
-/// Emit the `impl Sig::Interface<...> for Target` item (plus a local adapter
-/// struct when `for Adapter = Expr` is used).
-pub fn emit_attach(a: &Attach, table: &DomainIndexTable) -> TokenStream {
+/// Strip an optional leading `self::` segment from a surface path.
+fn strip_self_prefix(path: &[Ident]) -> &[Ident] {
+    if path.len() >= 2 && path[0] == "self" {
+        &path[1..]
+    } else {
+        path
+    }
+}
+
+/// Whether `sig_path` refers to a `decl zfn` declared in the current `program!` block.
+fn sig_is_local(items: &[Item], sig_path: &[Ident]) -> bool {
+    let segs = strip_self_prefix(sig_path);
+    if segs.len() != 1 {
+        return false;
+    }
+    items
+        .iter()
+        .any(|it| matches!(it, Item::DeclZfn(d) if d.name == segs[0]))
+}
+
+/// Whether `target_path` refers to a `zfn` (top-level or `impl Dom { zfn ... }`)
+/// or `zenum` constructor declared in the current `program!` block.
+fn target_is_local(items: &[Item], target_path: &[Ident]) -> bool {
+    let segs = strip_self_prefix(target_path);
+    match segs {
+        [name] => items
+            .iter()
+            .any(|it| matches!(it, Item::Zfn(f) if f.name == *name)),
+        [dom, member] => items.iter().any(|it| match it {
+            Item::Impl(block) if block.target == *dom => block
+                .items
+                .iter()
+                .any(|ii| matches!(ii, ImplItem::Zfn(f) if f.name == *member)),
+            Item::Zenum(z) if z.name == *dom => z.ctors.iter().any(|c| c.name == *member),
+            _ => false,
+        }),
+        [dom, mid, ctor] if *mid == "intro" => items.iter().any(|it| {
+            matches!(it, Item::Zenum(z) if z.name == *dom && z.ctors.iter().any(|c| c.name == *ctor))
+        }),
+        _ => false,
+    }
+}
+
+/// Emit the `impl Sig::Interface<...> for Target__Lambda` item after enforcing
+/// that at least one of `Sig` or `Target` is local to the current `program!` block.
+pub fn emit_attach(a: &Attach, items: &[Item], table: &DomainIndexTable) -> TokenStream {
     let span = a.span;
+    if !sig_is_local(items, &a.sig_path) && !target_is_local(items, &a.target_path) {
+        let sig_str = a
+            .sig_path
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("::");
+        let target_str = a
+            .target_path
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("::");
+        return compile_error(
+            span,
+            &format!(
+                "du_t3::program!: non-local Pi attachment `impl zfn {sig_str} ... for {target_str}`: at least one of the `decl zfn` signature `{sig_str}` or target `{target_str}` must be declared in this `du_t3::program!` block; define a local `zfn` in this block and attach it instead"
+            ),
+        );
+    }
+
     let attrs = &a.attrs;
     let sig = path_ts(&a.sig_path);
 
@@ -67,43 +132,9 @@ pub fn emit_attach(a: &Attach, table: &DomainIndexTable) -> TokenStream {
     *last = format_ident!("{}{}", last, abi::LAMBDA_SUFFIX);
     let target_lambda = path_ts(&lam_segs);
 
-    let (adapter_def, impl_target) = if let Some(adapter) = &a.adapter {
-        let mut unit_args: Vec<TokenStream> = a
-            .sig_targs
-            .iter()
-            .map(|(_, v)| {
-                let first_is_quote = matches!(
-                    v.clone().into_iter().next(),
-                    Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '\''
-                );
-                if first_is_quote {
-                    quote! { 'static }
-                } else {
-                    quote! { Unit::AsType }
-                }
-            })
-            .collect();
-        for _ in &a.sig_indices {
-            unit_args.push(quote! { Unit::AsType });
-        }
-        let sig_as_type_unit = app(quote! { #sig::AsType }, &unit_args);
-        let def = quote_spanned! { span =>
-            #attrs
-            #[allow(non_camel_case_types)]
-            pub struct #adapter;
-            impl Dtt::Expr for #adapter {
-                type __DttExprKind = Dtt::ExprKind::PiAdapter<#sig_as_type_unit, #target_lambda>;
-            }
-        };
-        (def, quote! { #adapter })
-    } else {
-        (TokenStream::new(), target_lambda)
-    };
-
     quote_spanned! { span =>
-        #adapter_def
-
-        #head #iface_ref for #impl_target #impl_where {
+        #attrs
+        #head #iface_ref for #target_lambda #impl_where {
             #(#idx_assigns)*
             type Apply<#(#apply_params),*> = #target_expr
             where

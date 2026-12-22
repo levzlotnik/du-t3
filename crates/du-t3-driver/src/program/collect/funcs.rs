@@ -14,11 +14,10 @@ use rustc_span::Symbol;
 use crate::compat;
 use crate::holes::{HoleGoal, HoleInfo, HoleSuggestions};
 use crate::program::expr_kind::{
-    BRecStepImplExpr, BlockExpr, HoleExpr, MatcherExpr, PiAdapterExpr, StructCarrierExpr,
-    ZfnAppExpr, ZfnTermExpr,
+    BRecStepImplExpr, BlockExpr, HoleExpr, MatcherExpr, StructCarrierExpr, ZfnAppExpr, ZfnTermExpr,
 };
 use crate::program::ids::{
-    AttachmentId, BlockId, DeclZfnId, DomainId, HoleId, MatchId, MatchKind, MatchOwner, MatchScrut,
+    AttachmentId, BlockId, DomainId, HoleId, MatchId, MatchKind, MatchOwner, MatchScrut,
     StructLitId, ZfnBody, ZfnId, ZfnTarget,
 };
 use crate::program::types::{
@@ -257,42 +256,33 @@ impl<'tcx> DriverCollect<'tcx> for AttachmentDef<'tcx> {
     type Id = AttachmentId;
 
     fn collect_all(tcx: TyCtxt<'tcx>, ctx: &CollectCtx<'tcx>) -> Collected<AttachmentId, Self> {
-        let mut iface_impls_by_pair: HashMap<(DeclZfnId, DefId), DefId> = HashMap::new();
-        for sig in ctx.decl_zfns.values() {
-            for impl_id in tcx.all_impls(sig.iface) {
-                let tr = compat::impl_trait_ref(tcx, impl_id);
-                if let TyKind::Adt(target_adt, _) = tr.self_ty().kind() {
-                    iface_impls_by_pair
-                        .entry((sig.id, target_adt.did()))
-                        .or_insert(impl_id);
-                }
-            }
+        let mut zfn_terms_by_did: HashMap<DefId, &ZfnTermExpr<'tcx>> = HashMap::new();
+        for (_, zt) in ctx.exprs_of::<ZfnTermExpr<'tcx>>() {
+            zfn_terms_by_did.entry(zt.def_id).or_insert(zt);
         }
 
         let mut items = HashMap::new();
-        for (entry, pa) in ctx.exprs_of::<PiAdapterExpr<'tcx>>() {
-            let pi_mod = tcx.parent(pa.def_id);
-            let aid = AttachmentId(pi_mod);
-            if items.contains_key(&aid) {
-                continue;
-            }
-            let iface_impl = iface_impls_by_pair
-                .get(&(pa.sig.mod_id, pa.fn_term.def_id))
-                .copied();
-            items.insert(
-                aid,
-                AttachmentDef {
+        for sig in ctx.decl_zfns.values() {
+            for impl_id in tcx.all_impls(sig.iface) {
+                let tr = compat::impl_trait_ref(tcx, impl_id);
+                let TyKind::Adt(target_adt, _) = tr.self_ty().kind() else {
+                    continue;
+                };
+                let Some(&zt) = zfn_terms_by_did.get(&target_adt.did()) else {
+                    continue;
+                };
+                let aid = AttachmentId(impl_id);
+                items.entry(aid).or_insert(AttachmentDef {
                     id: aid,
-                    sig_id: pa.sig.mod_id,
-                    target: pa.fn_term.target,
-                    adapter_def: pa.def_id,
-                    iface_impl,
-                    is_local: entry.impl_def_id.is_local(),
-                    span: tcx.def_span(entry.impl_def_id),
-                    sig_ty: pa.sig.ty,
-                    fn_term_ty: pa.fn_term.ty,
-                },
-            );
+                    sig_id: sig.id,
+                    target: zt.target,
+                    lambda_def: target_adt.did(),
+                    iface_impl: impl_id,
+                    is_local: impl_id.is_local(),
+                    span: tcx.def_span(impl_id),
+                    fn_term_ty: zt.ty,
+                });
+            }
         }
         Collected {
             items,

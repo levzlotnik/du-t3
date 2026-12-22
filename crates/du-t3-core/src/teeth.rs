@@ -1,6 +1,6 @@
 //! Kernel regression teeth: compile-time assertions and runtime sanity tests
 //! pinning the judgement traits, the uniform `Unit` / `Void` MLTT domain
-//! contracts, the 31-constructor relational `Dtt::ExprKind` (including
+//! contracts, the 30-constructor relational `Dtt::ExprKind` (including
 //! `IsDomainKind`, `IsMotiveKind`, `IsMatcherKind`, and `IsHoleEnclosingKind`),
 //! and zero-collision projection of `Out` / `Kind` associated types.
 
@@ -135,7 +135,7 @@ impl Dtt::ExprKind::elim::Motive for ExprKindTagMotive {
     type At<P: Dtt::ExprKind::Elim> = ArmTagType;
 }
 
-/// Exhaustive 31-arm matcher assigning each `Dtt::ExprKind` constructor a
+/// Exhaustive 30-arm matcher assigning each `Dtt::ExprKind` constructor a
 /// distinct `ArmTag<N>` witness.
 struct ExprKindTagMatcher;
 impl Dtt::ExprKind::elim::Matcher for ExprKindTagMatcher {
@@ -150,10 +150,6 @@ impl Dtt::ExprKind::elim::Matcher for ExprKindTagMatcher {
     type Zfn = ArmTag<6>;
     type ZfnApp<Fn: Expr<__DttExprKind = Dtt::ExprKind::Zfn>> = ArmTag<7>;
     type PiApp<Sig: Expr<__DttExprKind = Dtt::ExprKind::Pi>> = ArmTag<8>;
-    type PiAdapter<
-        Sig: Expr<__DttExprKind = Dtt::ExprKind::Pi>,
-        Fn: Expr<__DttExprKind = Dtt::ExprKind::Zfn>,
-    > = ArmTag<9>;
     type Motive<Dom: Expr<__DttExprKind: Dtt::ExprKind::IsDomainKind>> = ArmTag<10>;
     type Matcher<
         Dom: Expr<__DttExprKind: Dtt::ExprKind::IsDomainKind>,
@@ -356,7 +352,7 @@ where
 {
 }
 
-/// Every one of the 31 relational `Dtt::ExprKind` constructors satisfies
+/// Every one of the 30 relational `Dtt::ExprKind` constructors satisfies
 /// `Dtt::ExprKind::Canonical` / `Value`, checks against `Dtt::ExprKind::AsType`,
 /// carries `ZenumCtor<Dtt::ExprKind::AsType>`, and eliminates through
 /// `Dtt::ExprKind::conv` to its exact own arm in `ExprKindTagMatcher`.
@@ -374,7 +370,6 @@ where
     Dtt::ExprKind::Zfn: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
     Dtt::ExprKind::ZfnApp<SampleZfn>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
     Dtt::ExprKind::PiApp<SamplePi>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::PiAdapter<SamplePi, SampleZfn>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
     Dtt::ExprKind::Motive<SampleType>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
     Dtt::ExprKind::Matcher<SampleType, SampleMotive>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
     Dtt::ExprKind::MatchArm<SampleType, SampleMotive, SampleMatcher>:
@@ -415,9 +410,6 @@ where
         IsDefEq<ArmTag<7>>,
     <Dtt::ExprKind::PiApp<SamplePi> as Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>:
         IsDefEq<ArmTag<8>>,
-    <Dtt::ExprKind::PiAdapter<SamplePi, SampleZfn> as Dtt::ExprKind::Elim>::Rec<
-        ExprKindTagMatcher,
-    >: IsDefEq<ArmTag<9>>,
     <Dtt::ExprKind::Motive<SampleType> as Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>:
         IsDefEq<ArmTag<10>>,
     <Dtt::ExprKind::Matcher<SampleType, SampleMotive> as Dtt::ExprKind::Elim>::Rec<
@@ -502,7 +494,7 @@ fn unit_markers_are_zero_sized_and_instantiable() {
 }
 
 #[test]
-fn expr_kind_all_31_constructors_are_zero_sized() {
+fn expr_kind_all_30_constructors_are_zero_sized() {
     assert_eq!(core::mem::size_of::<Dtt::ExprKind::AsType>(), 0);
     assert_eq!(core::mem::size_of::<Dtt::ExprKind::Zenum>(), 0);
     assert_eq!(core::mem::size_of::<Dtt::ExprKind::ZenumCtor<SampleType>>(), 0);
@@ -516,10 +508,6 @@ fn expr_kind_all_31_constructors_are_zero_sized() {
     assert_eq!(core::mem::size_of::<Dtt::ExprKind::Zfn>(), 0);
     assert_eq!(core::mem::size_of::<Dtt::ExprKind::ZfnApp<SampleZfn>>(), 0);
     assert_eq!(core::mem::size_of::<Dtt::ExprKind::PiApp<SamplePi>>(), 0);
-    assert_eq!(
-        core::mem::size_of::<Dtt::ExprKind::PiAdapter<SamplePi, SampleZfn>>(),
-        0
-    );
     assert_eq!(core::mem::size_of::<Dtt::ExprKind::Motive<SampleType>>(), 0);
     assert_eq!(
         core::mem::size_of::<Dtt::ExprKind::Matcher<SampleType, SampleMotive>>(),
@@ -585,7 +573,7 @@ fn prelude_reexports_all_judgements() {
     }
     check_unit::<Unit::AsType, Unit::Tt>();
     check_unit::<Dtt::ExprKind::AsType, Dtt::ExprKind::Zenum>();
-    check_unit::<Dtt::ExprKind::AsType, Dtt::ExprKind::PiAdapter<SamplePi, SampleZfn>>();
+    check_unit::<Dtt::ExprKind::AsType, Dtt::ExprKind::PiApp<SamplePi>>();
     collision_free::project_unqualified::<collision_free::Point>();
 }
 

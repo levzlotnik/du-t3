@@ -23,7 +23,7 @@ flowchart LR
     fn["Standalone <code>zfn</code><br/><code>Double</code> · <code>TNat::Add</code><br/>(knows nothing about Pi signatures)"]
     a1["<code>impl zfn NatOp {} for Double&lt;X&gt;;</code>"]
     a2["<code>impl zfn TFn { A = TNat::AsType, B = TNat::AsType } for Double&lt;X&gt;;</code>"]
-    a3["<code>impl zfn TFn { ... } &lt;N&gt; for AddOne = TNat::Add&lt;1, N&gt;;</code><br/>(partial application!)"]
+    a3["<code>impl zfn TFn { ... } for AddOne&lt;N&gt;;</code><br/>(via a 1-line local <code>zfn AddOne</code>)"]
     s1["<code>decl zfn NatOp</code>"]
     s2["<code>decl zfn TFn</code>"]
 
@@ -33,8 +33,8 @@ flowchart LR
 ```
 
 - One standalone `zfn` (`Double`) can be attached to **multiple different Pi signatures** (`NatOp`, `TFn`, a downstream crate's custom signature) without ever modifying `Double`.
-- Any **upstream crate's `zfn`** (like `du_t3::std::TNat::Add` or `TBool::Not`) can be attached to your local `decl zfn` signature — even **partially applied** with a minted adapter name (`AddOne`).
-- Every attachment emits `impl Sig::Interface<TArgs...> for Target__Lambda` (or for the minted adapter struct when `for Adapter = Expr` is used), whose `Apply` GAT is bounded by the `Sig::intro::__Arg_k` argument carriers and `Dtt::Evaluator: Sig::intro::__ApplyWhere<...>` — checking the return bound (including dependent codomains) immediately at definition time.
+- Any **upstream crate's `zfn`** (like `du_t3::std::TVec::Append` or `TBool::Not`) can be attached directly to your local `decl zfn` signature, or wrapped in a 1-line local `zfn` (`AddOne`, `FlipBool`) for partial application or attaching to an upstream signature like `TFn`.
+- Every attachment requires at least one of the signature or the target to be declared in the current `du_t3::program!` block, and emits `impl Sig::Interface<TArgs...> for Target__Lambda` whose `Apply` GAT is bounded by the `Sig::intro::__Arg_k` argument carriers and `Dtt::Evaluator: Sig::intro::__ApplyWhere<...>` — checking the return bound (including dependent codomains) immediately at definition time.
 
 ---
 
@@ -79,7 +79,7 @@ Calling a first-class function uses three handles:
 
 | Handle | Shape | Role |
 |---|---|---|
-| **`Sig::Lambda<TArgs..., Handle>`** | zero-sized token | wraps an adapter handle (`Double__Lambda`, or a named adapter like `AddOne`) into a first-class function value |
+| **`Sig::Lambda<TArgs..., Handle>`** | zero-sized token | wraps a function lambda handle (`Double__Lambda`, `AddOne__Lambda`) into a first-class function value |
 | **`Sig::App<TArgs..., F, IArgs...>`** | call expression | applies `F: Sig::Value<TArgs...>` to term arguments |
 | **`Sig::Value<TArgs...>`** | sealed bound | the parameter bound of higher-order `zfn`s (`F: TFn::Value<A, B>`) |
 
@@ -89,14 +89,14 @@ Calling a first-class function uses three handles:
 
 ```text
 impl [<Lifetimes..., Params...>] zfn SigPath { TArg = Expr, ... }
-    [: <Idx = Expr, ...>] [<IArgs...>] for [Adapter =] TargetExpr [where ...];
+    [: <Idx = Expr, ...>] [<IArgs...>] for TargetExpr [where ...];
 ```
 
 - **`{ TArg = Expr, ... }`** fixes each signature parameter (leading lifetimes allowed).
 - **`[: <Idx = Expr, ...>]`** fixes declared indices, if any.
-- **`<IArgs...>`** names the signature's term parameters explicitly (required for polymorphic / partially-applied attachments; optional otherwise — names are then inferred from the target expression).
-- **`for TargetExpr`** is the `zfn` application being attached.
-- **`[Adapter =]`** mints a named adapter handle (needed for partial application or attaching the same `zfn` twice with different fixed arguments).
+- **`<IArgs...>`** names the signature's term parameters explicitly (required for polymorphic attachments; optional otherwise — names are then inferred from the target expression).
+- **`for TargetExpr`** is the `zfn` application being attached (attaching to `Target__Lambda`).
+- **Locality rule**: at least one of `SigPath` (a `decl zfn`) or `TargetExpr`'s head (a `zfn` or `zenum` constructor) must be declared in the current `du_t3::program!` block. For partial application or attaching an upstream `zfn` to an upstream signature, write a 1-line local `zfn` in the current block and attach it.
 
 ### Example 1 — Direct Attachment & Writing a Higher-Order Combinator (`ApplyTwice`)
 
@@ -159,26 +159,32 @@ du_t3::program! {
         TFn::App<A, A, F, TFn::App<A, A, F, X>>
     }
 
+    /// Local partial-application `zfn` (`AddOne<N> = 1 + N`).
+    zfn AddOne<N: TNat::Value>: TNat::Value {
+        TNat::Add<TNat::lit!(1), N>
+    }
+
+    /// Local wrapper around cross-crate `TBool::Not`.
+    zfn FlipBool<B: TBool::Value>: TBool::Value {
+        TBool::Not<B>
+    }
+
     /// Monomorphic attachment (`X` inferred from `Double<X>`).
     impl zfn TFn { A = TNat::AsType, B = TNat::AsType } for Double<X>;
 
     /// Polymorphic attachment (`PolyId` works at any `T: Type`).
     impl<T: Type> zfn TFn { A = T, B = T } <X> for PolyId<T, X>;
 
-    /// Named partial-application adapter (`AddOne<N> = 1 + N`).
-    impl zfn TFn { A = TNat::AsType, B = TNat::AsType } <N>
-        for AddOne = TNat::Add<TNat::lit!(1), N>;
-
-    /// Named adapter wrapping cross-crate `TBool::Not`.
-    impl zfn TFn { A = TBool::AsType, B = TBool::AsType } <B>
-        for FlipBool = TBool::Not<B>;
+    /// Attach local `AddOne` and `FlipBool` to `TFn`.
+    impl zfn TFn { A = TNat::AsType, B = TNat::AsType } for AddOne<N>;
+    impl zfn TFn { A = TBool::AsType, B = TBool::AsType } for FlipBool<B>;
 }
 
 #[test]
 fn map_double_over_every_container() {
     type Dbl = TFn::Lambda<TNat::AsType, TNat::AsType, Double__Lambda>;
-    type Inc = TFn::Lambda<TNat::AsType, TNat::AsType, AddOne>;
-    type Flip = TFn::Lambda<TBool::AsType, TBool::AsType, FlipBool>;
+    type Inc = TFn::Lambda<TNat::AsType, TNat::AsType, AddOne__Lambda>;
+    type Flip = TFn::Lambda<TBool::AsType, TBool::AsType, FlipBool__Lambda>;
 
     assert_defeq::<TFn::App<TNat::AsType, TNat::AsType, Dbl, TNat::lit!(3)>, TNat::lit!(6)>();
     assert_defeq::<ApplyTwice<TNat::AsType, Dbl, TNat::lit!(2)>, TNat::lit!(8)>();
@@ -216,7 +222,7 @@ fn map_double_over_every_container() {
 }
 ```
 
-Note how the named adapters `AddOne` and `FlipBool` are used **directly** as `TFn::Lambda` handles (no `__Lambda` suffix — the adapter name already *is* the zero-generic handle), while locally-attached `zfn`s use the `Double__Lambda` convention from `use zfn` imports.
+Every attached `zfn` exposes a zero-generic `Name__Lambda` handle (re-exported by `use zfn` imports) that is passed directly to `TFn::Lambda<A, B, Name__Lambda>`.
 
 ### Example 3 — Dependent & Indexed Codomains
 
@@ -286,7 +292,7 @@ fn dependent_and_indexed_pi() {
 
 ### Cross-Crate Attachments Without Repeated Bounds
 
-Every non-indexed `decl zfn` emits blanket argument-bound carriers `intro::__Arg_k` (`Dtt::PiArg`) and a precondition carrier `intro::__ApplyWhere` (`Dtt::PiApplyWhere`) inside its module. That is why `impl<T: Type> zfn AppendSig { T = T } <V1, V2> for StdAppend = TVec::Append<T, V1, V2>;` (attaching the cross-crate `TVec::Append` through a local adapter) typechecks with **zero repeated bounds**, zero leaked `Dtt::Evaluator: ...__CanCall` constraints, and zero `macro_rules!`.
+Every non-indexed `decl zfn` emits blanket argument-bound carriers `intro::__Arg_k` (`Dtt::PiArg`) and a precondition carrier `intro::__ApplyWhere` (`Dtt::PiApplyWhere`) inside its module. That is why `impl<T: Type> zfn AppendSig { T = T } <V1, V2> for TVec::Append<T, V1, V2>;` (attaching the cross-crate `TVec::Append` directly to a local signature) typechecks with **zero repeated bounds**, zero leaked `Dtt::Evaluator: ...__CanCall` constraints, and zero `macro_rules!`.
 
 ---
 
@@ -304,7 +310,7 @@ zfn AlwaysFast<N: TNat::Value>: Mode::Value {
 impl zfn NatOp {} for AlwaysFast<N>;
 ```
 
-- Under **plain `rustc`**: **`E0277`** (`the trait bound ... is not satisfied` — the adapter's return bound `Mode::Value` cannot unify with `NatOp`'s declared `TNat::Value` codomain).
+- Under **plain `rustc`**: **`E0277`** (`the trait bound ... is not satisfied` — the attachment's return bound `Mode::Value` cannot unify with `NatOp`'s declared `TNat::Value` codomain).
 - Under **`cargo du-t3 check`**: reports `call_mismatch` naming `NatOp` and `AlwaysFast`.
 
 ### Mistake 2 — Dependent Codomain Index Mismatch

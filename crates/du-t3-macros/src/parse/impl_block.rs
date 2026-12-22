@@ -1,6 +1,6 @@
 //! Parser for `impl` items: distinguishes module-attached `impl Dom { ... }`
 //! blocks from Pi signature attachments
-//! `impl[<...>] zfn SigPath { TArg = Expr, ... } [: <Idx = Expr, ...>] [<IArgs...>] for [Adapter =] TargetExpr [where ...];`.
+//! `impl[<...>] zfn SigPath { TArg = Expr, ... } [: <Idx = Expr, ...>] [<IArgs...>] for TargetExpr [where ...];`.
 
 use proc_macro2::{Ident, Span, TokenStream, TokenTree};
 
@@ -66,7 +66,7 @@ pub fn parse_impl_or_attach(c: &mut Cur, span: Span, attrs: TokenStream) -> Resu
     }))
 }
 
-/// Parse `SigPath { TArg = Expr, ... } [: <Idx = Expr, ...>] [<IArgs...>] for [Adapter =] TargetExpr [where ...];`
+/// Parse `SigPath { TArg = Expr, ... } [: <Idx = Expr, ...>] [<IArgs...>] for TargetExpr [where ...];`
 /// after `impl[<...>] zfn`.
 fn parse_impl_zfn_attach(
     c: &mut Cur,
@@ -151,16 +151,6 @@ fn parse_impl_zfn_attach(
 
     c.expect_ident("for", "before target `zfn` in `impl zfn`")?;
 
-    let is_named_adapter = matches!(c.peek(), Some(TokenTree::Ident(_)))
-        && matches!(c.toks.get(c.pos + 1), Some(TokenTree::Punct(p)) if p.as_char() == '=');
-    let adapter = if is_named_adapter {
-        let a = c.expect_next_ident("expected adapter name before `=` in `impl zfn`")?;
-        c.expect_punct('=', "after adapter name in `impl zfn`")?;
-        Some(a)
-    } else {
-        None
-    };
-
     let target_expr = c.take_until_ident_or_punct("where", ';');
     if target_expr.is_empty() {
         return Err(Error::new(
@@ -188,12 +178,6 @@ fn parse_impl_zfn_attach(
         }
         names
     } else {
-        if adapter.is_some() {
-            return Err(Error::new(
-                span,
-                "du_t3::program!: named adapter `for Name = Expr` requires explicit `<Arg, ...>` before `for`",
-            ));
-        }
         let mut tail_cur = Cur::new(toks[consumed..].iter().cloned().collect());
         let args_inner = tail_cur.take_angle().ok_or_else(|| {
             Error::new(
@@ -228,7 +212,6 @@ fn parse_impl_zfn_attach(
         sig_targs,
         sig_indices,
         iarg_names,
-        adapter,
         target_path,
         target_expr,
         where_preds,

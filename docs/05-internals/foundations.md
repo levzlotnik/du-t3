@@ -14,7 +14,7 @@ In `du-t3`:
   - the **7 judgement traits** — `Expr`, `HasEval`, `IsDefEq`, `Type`, `InferType`, `NormalForm`, `OfType` — plus the evaluation alias `Eval<X> = <X as HasEval>::__NF`,
   - the **sealed computation singleton** `Dtt::Evaluator` with its marker supertrait `Dtt::CanCompute` (and the sealed layer markers `Dtt::ComputeBlockLayer`, `Dtt::PiApplyWhere`),
   - **27 global `Dtt::*` marker supertraits** classifying every emitted ABI trait,
-  - the self-hosted **`Dtt::ExprKind`** meta-domain: **31 relational constructors** + **4 sealed well-formedness predicates**,
+  - the self-hosted **`Dtt::ExprKind`** meta-domain: **30 relational constructors** + **4 sealed well-formedness predicates**,
   - the purely-syntactic **`Dtt::Below*`** course-of-values primitives (`BelowPairType`, `BelowPair`, `BelowPairProj`, `BelowEntry`, `BelowLookup`),
   - the uniform **`Unit`** domain, the empty **`Void`** domain (`Void::Absurd`), and the `prelude`.
   It is never macro-emitted.
@@ -305,15 +305,15 @@ flowchart TD
 
 - **Sealing**: `formation::seal` is `pub(super)` — visible inside `pub mod Dom`, completely private everywhere else. Forging `impl Dom::formation::Gate for Rogue {}` fails with **`E0277`** (`Rogue: seal::Sealed` unsatisfied); attempting to name `Dom::formation::seal::Sealed` fails with **`E0603`** (private module).
 - **Kernel domains**: `Unit` (`crates/du-t3-core/src/unit.rs`, full expanded `zenum Unit { Tt }` MLTT ABI with `elim::{small, large}`) and `Void` (`crates/du-t3-core/src/void.rs`, empty `zenum Void {}` + `pub type Absurd<T: Type, V: Value> = <Eval<V> as elim::small::Elim>::Rec<AbsurdMatcher<T>>`, proving *ex falso quodlibet* — `Absurd<T, V>: OfType<T>` — with zero `unsafe`).
-- **Non-vacuity teeth (`crates/du-t3-core/src/teeth.rs`)**: `#[cfg(test)]` compile-time assertions pinning the seven judgements, the `Unit`/`Void` domain contracts, the 31-constructor `Dtt::ExprKind` with all four sealed predicates, and zero-collision projection of `Out`/`Kind` associated types; plus corpus UI fixtures (`nonvacuity_wrong_assert_eq.rs`, `rogue_gate_cross_crate.rs`, `seal_path_private.rs`, `pi_rogue_canonical_gate.rs`) guard against accidentally vacuous trait bounds.
+- **Non-vacuity teeth (`crates/du-t3-core/src/teeth.rs`)**: `#[cfg(test)]` compile-time assertions pinning the seven judgements, the `Unit`/`Void` domain contracts, the 30-constructor `Dtt::ExprKind` with all four sealed predicates, and zero-collision projection of `Out`/`Kind` associated types; plus corpus UI fixtures (`nonvacuity_wrong_assert_eq.rs`, `rogue_gate_cross_crate.rs`, `seal_path_private.rs`, `pi_rogue_canonical_gate.rs`) guard against accidentally vacuous trait bounds.
 
 ---
 
-## 6. Self-Hosted Reflection: 31 `ExprKind`s, 4 Sealed Predicates, 27 Markers
+## 6. Self-Hosted Reflection: 30 `ExprKind`s, 4 Sealed Predicates, 27 Markers
 
 `du-t3-driver` discovers every DTT struct and trait across an entire Cargo dependency graph **strictly through `rustc`'s trait system — never by string-matching item, trait, or module names**.
 
-### The 31 Relational Constructors of `Dtt::ExprKind` (`crates/du-t3-core/src/dtt/expr_kind/intro.rs`)
+### The 30 Relational Constructors of `Dtt::ExprKind` (`crates/du-t3-core/src/dtt/expr_kind/intro.rs`)
 
 | # | `Dtt::ExprKind` Constructor | Tagged Struct (`Self`) | Relational Type Arguments |
 |---|---|---|---|
@@ -326,28 +326,27 @@ flowchart TD
 | 7 | `Zfn` | `__du_t3_compute_<Fn>::AsTerm` | — |
 | 8 | `ZfnApp<Fn>` | `{Fn}<Args...>` | `Fn`: `Expr<__DttExprKind = Zfn>` |
 | 9 | `PiApp<Sig>` | `{Sig}::App<...>` | `Sig`: `Expr<__DttExprKind = Pi>` |
-| 10 | `PiAdapter<Sig, Fn>` | named attachment adapter struct | `Sig`: `Pi`, `Fn`: `Zfn` |
-| 11 | `Motive<Dom>` | `_match_k::Motive` / `Void::AbsurdMotive` | `Dom`: `IsDomainKind` |
-| 12 | `Matcher<Dom, Of>` | `_match_k::Matcher` / `Void::AbsurdMatcher` | `Dom`: `IsDomainKind`, `Of`: `IsMotiveKind<Dom>` |
-| 13 | `MatchArm<Dom, M, Of>` | `_match_k::Arm{Ctor}<...>` | `Dom`: `IsDomainKind`, `M`: `IsMotiveKind<Dom>`, `Of`: `IsMatcherKind<Dom, M>` |
-| 14 | `StructCarrier<Of>` | `_struct_k::Carrier<...>` | `Of`: `Expr<__DttExprKind = Zstruct>` |
-| 15 | `Block<In>` | `_block_k::Block<...>` | `In`: `Expr<__DttExprKind = Zfn>` |
-| 16 | `Match<In>` | `_match_k::Match<...>` (nested match carrier) | `In`: `Expr<__DttExprKind = Zfn>` |
-| 17 | `PiMotiveStep<Dom, M, Of>` | `_match_0::Step_<Ctor><...>` | `Dom`: `IsDomainKind`, `M`: `IsMotiveKind<Dom>`, `Of`: `IsMatcherKind<Dom, M>` |
-| 18 | `PiMotiveLam<Sig, Fn>` | `_match_0::Lam_<Ctor><...>` | `Sig`: `Pi`, `Fn`: `Zfn` |
-| 19 | `InternalType` | `MatchAsType`, `TypeSort` (synthetic `Type`-sort formers only) | — |
-| 20 | `Hole<In, Enclosing>` | `<zfn>::holes::<name>::Hole<Caps...>` | `In`: `Zfn`, `Enclosing`: `IsHoleEnclosingKind` |
-| 21 | `SortBump<Dom>` | `elim::large::SortBump<...>` | `Dom`: `IsDomainKind` |
-| 22 | `SortWrap<Dom>` | `elim::large::SortWrap<..., OutTy>` | `Dom`: `IsDomainKind` |
-| 23 | `DefaultMotive<Dom>` | `elim::large::DefaultMotive<...>` | `Dom`: `IsDomainKind` |
-| 24 | `BelowLargeMatcher<Dom>` | `below::BelowLargeMatcher<M>` | `Dom`: `Expr<__DttExprKind = Zenum>` |
-| 25 | `BRecMotive<Dom>` | `below::BRecMotive<...>` | `Dom`: `Zenum` |
-| 26 | `BRecMatcher<Dom>` | `below::BRecMatcher<F>` | `Dom`: `Zenum` |
-| 27 | `BelowMotiveFamily<Dom, M>` | `_match_k::MotiveFam<...>` | `Dom`: `Zenum`, `M`: `Motive<Dom>` |
-| 28 | `BRecStepImpl<Dom, M>` | `_match_k::StepImpl<...>` | `Dom`: `Zenum`, `M`: `Motive<Dom>` |
-| 29 | `BelowPairType` | kernel `Dtt::BelowPairType<A, B>` | — |
-| 30 | `BelowPair` | kernel `Dtt::BelowPair<Fst, Snd>` | — |
-| 31 | `BelowEntry` | kernel `Dtt::BelowEntry<SubTerm, Ans>` | — |
+| 10 | `Motive<Dom>` | `_match_k::Motive` / `Void::AbsurdMotive` | `Dom`: `IsDomainKind` |
+| 11 | `Matcher<Dom, Of>` | `_match_k::Matcher` / `Void::AbsurdMatcher` | `Dom`: `IsDomainKind`, `Of`: `IsMotiveKind<Dom>` |
+| 12 | `MatchArm<Dom, M, Of>` | `_match_k::Arm{Ctor}<...>` | `Dom`: `IsDomainKind`, `M`: `IsMotiveKind<Dom>`, `Of`: `IsMatcherKind<Dom, M>` |
+| 13 | `StructCarrier<Of>` | `_struct_k::Carrier<...>` | `Of`: `Expr<__DttExprKind = Zstruct>` |
+| 14 | `Block<In>` | `_block_k::Block<...>` | `In`: `Expr<__DttExprKind = Zfn>` |
+| 15 | `Match<In>` | `_match_k::Match<...>` (nested match carrier) | `In`: `Expr<__DttExprKind = Zfn>` |
+| 16 | `PiMotiveStep<Dom, M, Of>` | `_match_0::Step_<Ctor><...>` | `Dom`: `IsDomainKind`, `M`: `IsMotiveKind<Dom>`, `Of`: `IsMatcherKind<Dom, M>` |
+| 17 | `PiMotiveLam<Sig, Fn>` | `_match_0::Lam_<Ctor><...>` | `Sig`: `Pi`, `Fn`: `Zfn` |
+| 18 | `InternalType` | `MatchAsType`, `TypeSort` (synthetic `Type`-sort formers only) | — |
+| 19 | `Hole<In, Enclosing>` | `<zfn>::holes::<name>::Hole<Caps...>` | `In`: `Zfn`, `Enclosing`: `IsHoleEnclosingKind` |
+| 20 | `SortBump<Dom>` | `elim::large::SortBump<...>` | `Dom`: `IsDomainKind` |
+| 21 | `SortWrap<Dom>` | `elim::large::SortWrap<..., OutTy>` | `Dom`: `IsDomainKind` |
+| 22 | `DefaultMotive<Dom>` | `elim::large::DefaultMotive<...>` | `Dom`: `IsDomainKind` |
+| 23 | `BelowLargeMatcher<Dom>` | `below::BelowLargeMatcher<M>` | `Dom`: `Expr<__DttExprKind = Zenum>` |
+| 24 | `BRecMotive<Dom>` | `below::BRecMotive<...>` | `Dom`: `Zenum` |
+| 25 | `BRecMatcher<Dom>` | `below::BRecMatcher<F>` | `Dom`: `Zenum` |
+| 26 | `BelowMotiveFamily<Dom, M>` | `_match_k::MotiveFam<...>` | `Dom`: `Zenum`, `M`: `Motive<Dom>` |
+| 27 | `BRecStepImpl<Dom, M>` | `_match_k::StepImpl<...>` | `Dom`: `Zenum`, `M`: `Motive<Dom>` |
+| 28 | `BelowPairType` | kernel `Dtt::BelowPairType<A, B>` | — |
+| 29 | `BelowPair` | kernel `Dtt::BelowPair<Fst, Snd>` | — |
+| 30 | `BelowEntry` | kernel `Dtt::BelowEntry<SubTerm, Ans>` | — |
 
 ### The Four Sealed Well-Formedness Predicates
 
@@ -490,7 +489,7 @@ pub trait Canonical<T: Type>: Dtt::Canonical + Intro<T> + HasEval<__NF = Self> +
 }
 ```
 
-Application reuses the `#15` mechanism (rigid `F`, same as `DirectElim`): `App__CanCall<T, F, V1, V2>: Dtt::CanCompute` with `__Dtt_Out` bounded by the codomain, `impl ... for Dtt::Evaluator` requiring `<<F as Canonical<T>>::__PiInterface as Interface<T>>::Apply<V1, V2>: HasEval<__NF: ...>`, and the `App__LocalEval<...>` projection alias. Named attachments (`for Adapter = Expr`) emit a `Dtt::ExprKind::PiAdapter<Sig::AsType<...>, Target__Lambda>` adapter struct implementing `Sig::Interface<...>`; the standard library ships `TFn`, `TList::Map`, `TVec::Map`, `TOption::Map`, `TResult::Map`, and `TResult::MapErr`.
+Application reuses the `#15` mechanism (rigid `F`, same as `DirectElim`): `App__CanCall<T, F, V1, V2>: Dtt::CanCompute` with `__Dtt_Out` bounded by the codomain, `impl ... for Dtt::Evaluator` requiring `<<F as Canonical<T>>::__PiInterface as Interface<T>>::Apply<V1, V2>: HasEval<__NF: ...>`, and the `App__LocalEval<...>` projection alias. Attachments (`impl zfn Sig { ... } for Target;`) require at least one of `Sig` or `Target` to be local to the `program!` block and emit `impl Sig::Interface<...> for Target__Lambda`; the standard library ships `TFn`, `TList::Map`, `TVec::Map`, `TOption::Map`, `TResult::Map`, and `TResult::MapErr`.
 
 **Pi-valued motives**: every 1-step changing-argument recursive `zfn` (`TNat::{Sub, Cmp, Min, Max}`, `TVec::{Zip, Index}`) lowers through `RecStrategy::PiMotive` into a synthesized `_pi_motive` signature whose `App` replaces every recursive self-call (`OuterMotive` → `Step_<Ctor>` + `Lam_<Ctor>` → `OuterMatcher`) — **zero self-calls** by construction.
 

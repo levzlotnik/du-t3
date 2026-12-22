@@ -406,9 +406,9 @@ pub struct DomainZfnDetail {
 /// One `decl zfn` Pi attachment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentDetail {
-    /// Adapter module path.
-    pub adapter: String,
-    /// Attached target path (`zfn` or named handle).
+    /// Function lambda handle path (`Target__Lambda`).
+    pub lambda: String,
+    /// Attached target path (`zfn` or constructor lambda handle).
     pub target: String,
     /// Where the attachment was declared.
     #[serde(default, skip_serializing_if = "Option::is_none")]

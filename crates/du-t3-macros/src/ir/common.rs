@@ -4,6 +4,7 @@
 
 use proc_macro2::{Ident, TokenStream};
 
+use crate::convention::names as abi;
 use crate::syntax::LifetimeParam;
 
 /// Where an emitted clause-function or helper module lives, determining how it
@@ -106,6 +107,34 @@ pub struct DomainIndexTable {
     /// Known same-block `zstruct` field projection paths (`Dom::Field`), which
     /// evaluate unconditionally via `Eval<Dom::Field<...>>`.
     pub projections: Vec<String>,
+    /// External `zstruct` domain names and paths imported via `use zstruct ...;`,
+    /// whose non-builtin `Dom::Field<...>` paths evaluate as field projections.
+    pub external_zstructs: Vec<String>,
+}
+
+/// Whether `field` is a built-in domain item emitted by `emit_zstruct` rather
+/// than a user-declared record field projection.
+fn is_non_projection_zstruct_item(field: &str) -> bool {
+    matches!(
+        field,
+        "Data"
+            | abi::AS_TYPE
+            | abi::VALUE
+            | abi::TERM
+            | abi::CANONICAL
+            | abi::ELIM
+            | abi::INTRO
+            | abi::INTERFACE
+            | "Matcher"
+            | "Motive"
+            | "AsDynTrait"
+            | "formation"
+            | "intro"
+            | "elim"
+            | "conv"
+    ) || field.ends_with(abi::CAN_CALL_SUFFIX)
+        || field.ends_with(abi::LOCAL_EVAL_SUFFIX)
+        || field.ends_with(abi::LAMBDA_SUFFIX)
 }
 
 impl DomainIndexTable {
@@ -128,13 +157,47 @@ impl DomainIndexTable {
         }
     }
 
-    /// Whether `segs` refers to a known `zstruct` field projection (`Dom::Field`).
-    pub fn is_projection(&self, segs: &[Ident]) -> bool {
-        if segs.len() < 2 {
+    /// Register one imported `zstruct` domain key (`Dom` or qualified path).
+    pub fn register_external_zstruct(&mut self, key: String) {
+        if !self.external_zstructs.contains(&key) {
+            self.external_zstructs.push(key);
+        }
+    }
+
+    /// Whether `segs` refers to a known `zstruct` field projection (`Dom::Field`),
+    /// either from a same-block `zstruct` or an imported `use zstruct` domain.
+    pub fn is_projection(&self, segs: &[Ident], current_dom: Option<&Ident>) -> bool {
+        if segs.len() < 2 || self.is_zfn(segs, current_dom) {
             return false;
         }
-        let tail2 = format!("{}::{}", segs[segs.len() - 2], segs[segs.len() - 1]);
-        self.projections.contains(&tail2)
+        let field = segs[segs.len() - 1].to_string();
+        let dom_seg = segs[segs.len() - 2].to_string();
+        let tail2 = format!("{dom_seg}::{field}");
+        if self.projections.contains(&tail2) {
+            return true;
+        }
+        if is_non_projection_zstruct_item(&field) {
+            return false;
+        }
+        let dom_segs = &segs[..segs.len() - 1];
+        if self.external_zstructs.contains(&dom_seg) {
+            return true;
+        }
+        let dom_full = dom_segs
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("::");
+        if self.external_zstructs.contains(&dom_full) {
+            return true;
+        }
+        if dom_segs.len() >= 2 {
+            let dom_tail2 = format!("{}::{dom_seg}", dom_segs[dom_segs.len() - 2]);
+            if self.external_zstructs.contains(&dom_tail2) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Whether a path `segs` resolves to a known computational `zfn` (or an

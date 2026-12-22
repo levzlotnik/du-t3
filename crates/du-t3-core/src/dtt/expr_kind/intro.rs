@@ -1,4 +1,4 @@
-//! The 31 relational syntactic expression-kind constructors (`Dtt::ExprKind::intro`).
+//! The 30 relational syntactic expression-kind constructors (`Dtt::ExprKind::intro`).
 
 use core::marker::PhantomData;
 
@@ -103,10 +103,6 @@ unary_kind!(
 unary_kind!(
     /// Kind tag for Pi signature applications (`{Sig}::App<F, Args...>`).
     PiApp[Sig: Expr<__DttExprKind = Pi>]
-);
-binary_kind!(
-    /// Kind tag for Pi attachment adapters.
-    PiAdapter[Sig: Expr<__DttExprKind = Pi>][Fn: Expr<__DttExprKind = Zfn>]
 );
 unary_kind!(
     /// Kind tag for match motives belonging to domain type former `Dom`.

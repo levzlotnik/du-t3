@@ -62,7 +62,7 @@ driver DAG (`crates/du-t3-driver`, `crates/du-t3-lsp`, `crates/du-t3-mcp`,
   7 judgement traits (`Expr` with `__DttExprKind`, `HasEval` with `__NF` plus
   the `Eval<X>` projection alias, `IsDefEq<Rhs>`, `Type`, `InferType`,
   `NormalForm`, `OfType<T>`), uniform `pub mod Unit` and `pub mod Void`
-  (`Void::Absurd`), self-hosted `pub mod Dtt` (`Dtt::ExprKind` 31-constructor
+  (`Void::Absurd`), self-hosted `pub mod Dtt` (`Dtt::ExprKind` 30-constructor
   relational `zenum`, sealed `IsDomainKind` / `IsMotiveKind` / `IsMatcherKind` /
   `IsHoleEnclosingKind`, `Hole<In, Enclosing>`, the sealed computation singleton
   `Dtt::Evaluator` behind `Dtt::CanCompute` / `Dtt::ComputeBlockLayer` /
@@ -259,9 +259,10 @@ lookup sees the default-features `libdu_t3.rlib`):
   `DomainIndexTable` without emitting a Rust `use`. Same-block `zfn`s,
   `decl zfn`s, and `zstruct` projections resolve automatically.
 - **Pi attachments**: `impl[<...>] zfn Sig { TArg = Expr, ... }
-  [: <Idx = Expr, ...>] [<IArgs...>] for [Adapter =] TargetExpr [where ...];`
-  emits `impl Sig::Interface<TArgs...> for Target__Lambda` (or for the minted
-  adapter struct, tagged `Dtt::ExprKind::PiAdapter`) whose `Apply` GAT is
+  [: <Idx = Expr, ...>] [<IArgs...>] for TargetExpr [where ...];`
+  requires at least one of `Sig` (a `decl zfn`) or `Target` (a `zfn` or `zenum`
+  constructor) to be declared in the current `du_t3::program!` block, and emits
+  `impl Sig::Interface<TArgs...> for Target__Lambda` whose `Apply` GAT is
   bounded by the blanket `Sig::intro::__Arg_k` (`Dtt::PiArg`) argument carriers
   and sealed `Dtt::Evaluator: Sig::intro::__ApplyWhere` (`Dtt::PiApplyWhere`)
   precondition, with `{ TArgs... }` as generic parameters on

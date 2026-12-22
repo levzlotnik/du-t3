@@ -27,10 +27,9 @@ pub use expr_kind::{
     BRecMatcherExpr, BRecMotiveExpr, BRecStepImplExpr, BelowEntryExpr, BelowLargeMatcherExpr,
     BelowMotiveFamilyExpr, BelowPairExpr, BelowPairTypeExpr, BlockExpr, DefaultMotiveExpr,
     DomainTypeExpr, ExprKind, HoleEnclosingExpr, HoleExpr, InternalTypeExpr, MatchArmExpr,
-    MatchExpr, MatcherExpr, MatcherLikeExpr, MotiveExpr, MotiveLikeExpr, PiAdapterExpr, PiAppExpr,
-    PiLambdaExpr, PiMotiveLamExpr, PiMotiveStepExpr, PiTypeExpr, SortBumpExpr, SortWrapExpr,
-    StructCarrierExpr, ZenumCtorExpr, ZenumTypeExpr, ZfnAppExpr, ZfnTermExpr, ZstructDataExpr,
-    ZstructTypeExpr,
+    MatchExpr, MatcherExpr, MatcherLikeExpr, MotiveExpr, MotiveLikeExpr, PiAppExpr, PiLambdaExpr,
+    PiMotiveLamExpr, PiMotiveStepExpr, PiTypeExpr, SortBumpExpr, SortWrapExpr, StructCarrierExpr,
+    ZenumCtorExpr, ZenumTypeExpr, ZfnAppExpr, ZfnTermExpr, ZstructDataExpr, ZstructTypeExpr,
 };
 #[allow(unused_imports)]
 pub use ids::{
@@ -50,7 +49,7 @@ pub use types::{
 pub struct Program<'tcx> {
     /// Kernel `DefId`s (`Expr`, `HasEval`, `NormalForm`, `IsDefEq`, `Type`,
     /// `InferType`, `OfType`, `Dtt::Evaluator`, the 27 global `Dtt::*` marker
-    /// traits, `BelowPairProj`, and all 31 `ExprKind` tags).
+    /// traits, `BelowPairProj`, and all 30 `ExprKind` tags).
     pub kernel: KernelDefs,
     /// `du_t3::std` `DefId`s for exact literal pretty-printing (`None` only when
     /// `du_t3::std` is not enabled).

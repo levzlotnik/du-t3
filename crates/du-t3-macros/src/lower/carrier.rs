@@ -225,8 +225,10 @@ pub(crate) fn lower_block(
     let mut extra_obligs: Vec<Oblig> = Vec::new();
 
     for l in lets {
+        let structs_before = block_ctx.struct_counter.get();
         let lowered =
             rewrite_inline_struct_lits(&l.rhs, &cap_lifetimes, &let_ambient, &mut block_ctx)?;
+        let created_struct_lit = block_ctx.struct_counter.get() > structs_before;
         let let_amb_pairs = Amb::as_pairs(&let_ambient);
         let rhs = rewrite_holes(&lowered.expr, &cap_lifetimes, &let_amb_pairs, &mut block_ctx)?;
         let (rhs, rec_obs) = rewrite_structural_self_calls(
@@ -292,7 +294,7 @@ pub(crate) fn lower_block(
             None
         };
 
-        let is_rigid_step = !let_supers.is_empty();
+        let is_rigid_step = !let_supers.is_empty() || created_struct_lit;
         let (layer, step_ref_opt) = if is_rigid_step {
             let mut lvl = dep.map_or(0, |d| d + 1);
             let lname_str = l.name.to_string();

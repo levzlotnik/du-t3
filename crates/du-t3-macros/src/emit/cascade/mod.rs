@@ -352,7 +352,7 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
                 let mentions_zfn_idx_param = param_has_zfn_idx
                     .iter()
                     .any(|p| occurs_bare(p, &cc));
-                if mentions_zfn_idx_param {
+                if spec.is_block_body || mentions_zfn_idx_param {
                     push_unique_ts(&mut impl_only_supers, cc);
                 } else {
                     push_unique_ts(&mut supertraits, cc);

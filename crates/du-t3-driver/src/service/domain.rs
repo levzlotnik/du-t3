@@ -309,15 +309,22 @@ pub(crate) fn build_domain_details<'tcx>(
                         .into_iter()
                         .flatten()
                         .filter_map(|aid| prog.attachments.get(aid))
-                        .map(|att| AttachmentDetail {
-                            adapter: clean_def_path(tcx, att.adapter_def),
-                            target: match att.target {
+                        .map(|att| {
+                            let (lambda, target) = match att.target {
                                 ZfnTarget::Standalone(zid) => {
-                                    clean_def_path(tcx, prog.zfn_display_def_id(zid))
+                                    let target = clean_def_path(tcx, prog.zfn_display_def_id(zid));
+                                    (format!("{target}__Lambda"), target)
                                 }
-                                ZfnTarget::NamedHandle(did) => clean_def_path(tcx, did),
-                            },
-                            span: span_of(tcx, att.span),
+                                ZfnTarget::NamedHandle(did) => {
+                                    let handle = clean_def_path(tcx, did);
+                                    (handle.clone(), handle)
+                                }
+                            };
+                            AttachmentDetail {
+                                lambda,
+                                target,
+                                span: span_of(tcx, att.span),
+                            }
                         })
                         .collect();
                     (

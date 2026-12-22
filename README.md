@@ -131,8 +131,11 @@ du_t3::program! {
     impl zfn NatOp {} for Double<N>;
     impl zfn TFn { A = TNat::AsType, B = TNat::AsType } for Double<X>;
 
-    /// Named partial application: fix the first argument of `TNat::Add` to `1`.
-    impl zfn NatOp {} <N> for AddOne = Add<TNat::lit!(1), N>;
+    /// Local partial application: fix the first argument of `TNat::Add` to `1`.
+    zfn AddOne<N: TNat::Value>: TNat::Value {
+        Add<TNat::lit!(1), N>
+    }
+    impl zfn NatOp {} for AddOne<N>;
 }
 
 /// Apply `Double` across a type-level list using `TList::Map`:

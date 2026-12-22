@@ -75,7 +75,7 @@ du_t3::program! {
     zfn StepImpl<N: TNat::Value>: TNat::Value {
         TNat::Succ<N>
     }
-    impl zfn Step {} <N> for StepAdapter = StepImpl<N>;
+    impl zfn Step {} <N> for StepImpl<N>;
 
     /// The length of a `du_t3::std::TVec`, matching an indexed upstream domain.
     zfn VLen<T: Type, V: TVec::Value<T>>: TNat::Value {

@@ -32,6 +32,6 @@ pub enum Item {
     /// A module-attached block: `impl<Params...> Dom<Args...> { items }`,
     /// merged into the `zenum` / `zstruct` of the same name.
     Impl(ImplBlock),
-    /// A Pi attachment: `impl[<...>] zfn Sig { ... } for [Adapter =] TargetExpr;`.
+    /// A Pi attachment: `impl[<...>] zfn Sig { ... } for TargetExpr;`.
     Attach(Attach),
 }

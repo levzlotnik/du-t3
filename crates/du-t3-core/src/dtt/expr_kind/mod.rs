@@ -1,4 +1,4 @@
-//! `Dtt::ExprKind` — the 31-constructor relational syntactic kinds of every `Expr`.
+//! `Dtt::ExprKind` — the 30-constructor relational syntactic kinds of every `Expr`.
 
 use crate::{Dtt, Expr, HasEval, InferType, IsDefEq, Type};
 
@@ -42,18 +42,18 @@ pub mod formation {
 
 pub use formation::AsType;
 
-/// The introduction position: the `Intro` judgement and the 31 relational
+/// The introduction position: the `Intro` judgement and the 30 relational
 /// syntactic expression kinds.
 pub mod intro;
 
 pub use intro::{
     BRecMatcher, BRecMotive, BRecStepImpl, BelowEntry, BelowLargeMatcher, BelowMotiveFamily,
     BelowPair, BelowPairType, Block, DefaultMotive, Hole, InternalType, Intro, Match, MatchArm,
-    Matcher, Motive, Pi, PiAdapter, PiApp, PiLambda, PiMotiveLam, PiMotiveStep, SortBump,
-    SortWrap, StructCarrier, Zenum, ZenumCtor, Zfn, ZfnApp, Zstruct, ZstructData,
+    Matcher, Motive, Pi, PiApp, PiLambda, PiMotiveLam, PiMotiveStep, SortBump, SortWrap,
+    StructCarrier, Zenum, ZenumCtor, Zfn, ZfnApp, Zstruct, ZstructData,
 };
 
-/// The elimination position: the motive, the exhaustive 31-arm matcher, and
+/// The elimination position: the motive, the exhaustive 30-arm matcher, and
 /// the eliminator.
 pub mod elim;
 
@@ -157,7 +157,7 @@ impl<
 }
 impl<Of: Expr<__DttExprKind = intro::Zstruct>> IsHoleEnclosingKind for intro::StructCarrier<Of> {}
 
-/// The conversion position: the eliminator on each of the 31 constructors.
+/// The conversion position: the eliminator on each of the 30 constructors.
 pub mod conv {
     use super::elim::Matcher as ElimMatcher;
     use super::intro;
@@ -198,12 +198,6 @@ pub mod conv {
     /// `PiApp` eliminates to its arm.
     impl<Sig: Expr<__DttExprKind = intro::Pi>> Elim for intro::PiApp<Sig> {
         type Rec<M: ElimMatcher> = M::PiApp<Sig>;
-    }
-    /// `PiAdapter` eliminates to its arm.
-    impl<Sig: Expr<__DttExprKind = intro::Pi>, Fn: Expr<__DttExprKind = intro::Zfn>> Elim
-        for intro::PiAdapter<Sig, Fn>
-    {
-        type Rec<M: ElimMatcher> = M::PiAdapter<Sig, Fn>;
     }
     /// `Motive` eliminates to its arm.
     impl<Dom: Expr<__DttExprKind: IsDomainKind>> Elim for intro::Motive<Dom> {
