@@ -79,6 +79,10 @@ pub struct HoleContextEntry {
     pub name: String,
     /// Rendered maximal trait or lifetime bounds in clean DTT syntax.
     pub bounds: Vec<String>,
+    /// Fully qualified `zenum` domain path when a bound is a `zenum` judgement,
+    /// derived directly from `Program`'s `DefId` tables.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zenum_domain: Option<String>,
 }
 
 /// Structural site where a named typed hole (`?name`) appears inside its

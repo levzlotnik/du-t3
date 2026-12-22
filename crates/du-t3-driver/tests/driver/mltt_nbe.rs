@@ -370,9 +370,9 @@ fn workspace_service_queries_over_mltt_nbe_abi() {
     let svc = du_t3_driver::service::WorkspaceService::new(workspace_root());
 
     let summary = svc
-        .list_program(Some("du-t3-corpus"))
+        .list_program(None, None, Some("zfn"), Some("du-t3-corpus"))
         .expect("list_program on du-t3-corpus");
-    let fn_names: Vec<&str> = summary.zfns.iter().map(|f| f.name.as_str()).collect();
+    let fn_names: Vec<&str> = summary.items.iter().map(|f| f.name.as_str()).collect();
     for expected in [
         "funcs::Add",
         "funcs::Double",
@@ -386,12 +386,12 @@ fn workspace_service_queries_over_mltt_nbe_abi() {
         );
     }
     let fam = summary
-        .zfns
+        .items
         .iter()
         .find(|f| f.name == "funcs::Fam")
         .expect("Fam summary");
+    assert_eq!(fam.kind, "zfn");
     assert_eq!(fam.return_bound.as_deref(), Some("Type"));
-    assert!(fam.is_matching);
 
     let arms = svc
         .suggest_arms("Vec", Some("du-t3-corpus"))

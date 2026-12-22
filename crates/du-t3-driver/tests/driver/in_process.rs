@@ -609,12 +609,12 @@ pub mod BrokenDom {
     );
 }
 
-/// `WorkspaceService::check_crate` runs `rustc`'s full `analysis` pass when
+/// `WorkspaceService::check` runs `rustc`'s full `analysis` pass when
 /// Phase 2A/2B reports zero DTT errors, catching plain Rust `E0308` / `E0311`
 /// and post-expansion trait-bound errors, while `eval` / `check_eq` accept
 /// imports named after the local crate (`use <crate_name>::...`).
 #[test]
-fn check_crate_runs_rustc_analysis_and_probe_aliases_crate_name() {
+fn check_runs_rustc_analysis_and_probe_aliases_crate_name() {
     let svc = du_t3_driver::service::WorkspaceService::new(workspace_root());
     let corpus_lib = workspace_root().join("crates/du-t3-corpus/src/lib.rs");
     let orig = fs::read_to_string(&corpus_lib).expect("read du-t3-corpus lib.rs");
@@ -646,17 +646,17 @@ fn check_crate_runs_rustc_analysis_and_probe_aliases_crate_name() {
     let broken = format!("{orig}\npub fn __broken_rustc_body() -> usize {{ \"not_a_usize\" }}\n");
     svc.with_overlay(corpus_lib.clone(), broken);
     let res = svc
-        .check_crate(Some("du-t3-corpus"))
-        .expect("check_crate on broken rust body");
+        .check(None, false, 0, Some("du-t3-corpus"))
+        .expect("check on broken rust body");
     svc.clear_overlay(&corpus_lib);
 
     assert!(
         !res.ok,
-        "check_crate must report ok=false when rustc analysis emits E0308: {res:#?}"
+        "check must report ok=false when rustc analysis emits E0308: {res:#?}"
     );
     assert!(
         !res.rustc_errors.is_empty(),
-        "check_crate must surface unclassified rustc analysis errors: {res:#?}"
+        "check must surface unclassified rustc analysis errors: {res:#?}"
     );
     assert!(
         res.rustc_errors
@@ -737,8 +737,8 @@ fn workspace_service_survives_next_solver_pollution_and_path_dep_edits() {
 
     let service = du_t3_driver::service::WorkspaceService::new(root.clone());
     let first = service
-        .check_crate(Some("app"))
-        .expect("initial check_crate succeeds");
+        .check(None, false, 0, Some("app"))
+        .expect("initial check succeeds");
     assert!(first.ok, "expected clean check: {first:#?}");
 
     let polluter = std::process::Command::new(
@@ -757,8 +757,8 @@ fn workspace_service_survives_next_solver_pollution_and_path_dep_edits() {
     );
 
     let after_pollution = service
-        .check_crate(Some("app"))
-        .expect("check_crate after -Znext-solver pollution succeeds");
+        .check(None, false, 0, Some("app"))
+        .expect("check after -Znext-solver pollution succeeds");
     assert!(
         after_pollution.ok,
         "WorkspaceService became stale after -Znext-solver build: {after_pollution:#?}"
@@ -772,8 +772,8 @@ fn workspace_service_survives_next_solver_pollution_and_path_dep_edits() {
     .expect("update up_dep lib.rs with new Pending constructor");
 
     let after_dep_edit = service
-        .check_crate(Some("app"))
-        .expect("check_crate after path dep edit runs");
+        .check(None, false, 0, Some("app"))
+        .expect("check after path dep edit runs");
     assert!(
         !after_dep_edit.ok
             && after_dep_edit
@@ -788,8 +788,8 @@ fn workspace_service_survives_next_solver_pollution_and_path_dep_edits() {
 
 /// A broken target crate's own `src/lib.rs` must never poison the dependency
 /// build: the dependency-only `cargo check` stops before the target's own
-/// sources, so `check_crate` still resolves and reports the target's rustc
-/// diagnostics, and `cargo_check_full` reports the full pipeline's failure
+/// sources, so `check` still resolves and reports the target's rustc
+/// diagnostics, and `cargo_verify` reports the full pipeline's failure
 /// with its exit code and captured output tails.
 #[test]
 fn broken_target_source_still_resolves_dependencies() {
@@ -829,8 +829,8 @@ fn broken_target_source_still_resolves_dependencies() {
 
     let service = du_t3_driver::service::WorkspaceService::new(root.clone());
     let checked = service
-        .check_crate(Some("app"))
-        .expect("check_crate resolves dependencies despite the broken target source");
+        .check(None, false, 0, Some("app"))
+        .expect("check resolves dependencies despite the broken target source");
     assert!(
         !checked.ok,
         "the broken target source must fail the check: {checked:#?}"
@@ -841,11 +841,16 @@ fn broken_target_source_still_resolves_dependencies() {
     );
 
     let full = service
-        .cargo_check_full(Some("app"), Some(300))
-        .expect("cargo_check_full runs despite the broken target source");
+        .cargo_verify(
+            du_t3_driver::service::CargoVerifyMode::Check,
+            None,
+            Some("app"),
+            Some(300),
+        )
+        .expect("cargo_verify runs despite the broken target source");
     assert!(
         !full.ok,
-        "cargo_check_full must report the failing pipeline: {full:#?}"
+        "cargo_verify must report the failing pipeline: {full:#?}"
     );
     assert_ne!(
         full.exit_code,

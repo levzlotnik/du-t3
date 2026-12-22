@@ -30,7 +30,7 @@ In `du-t3`:
 | Constructor & `zstruct` closure / sealing | **Enforced** (`E0277`, `E0603` on private `seal::Sealed`) | Closed-world audit across rogue `InferType` / `Gate` impls |
 | GADT index refinement (ATB bounds) | **Enforced** (`E0271`) | Explicit `missing_atb` check before solver overflow |
 | Non-structural recursion in `below`/`BRecOn` | **Rejected at definition time** (`E0277` via `Dtt::BelowLookup`) | Proactive **Size-Change Termination (SCT)** at definition time |
-| Named typed holes (`?name`) | **Rejected** (`E0277` — uninhabited `Hole` has no `HasEval`) | Full backwards obligation inference, suggestions, `fill-hole` |
+| Named typed holes (`?name`) | **Rejected** (`E0277` — uninhabited `Hole` has no `HasEval`) | Full backwards obligation inference, suggestions, `fill-holes` |
 | Totality / termination | Solver recursion limit (`E0275`) at call sites | Proactive **Size-Change Termination (SCT)** at definition time |
 
 ---
@@ -88,8 +88,8 @@ pub trait OfType<T: Type>: NormalForm<Type: IsDefEq<T>> {}
 2. **Acyclic Tier-0 `HasEval`**: Leaving `__NF` unbounded allows `zfn`s and `decl zfn`s to return ordinary Rust types (`u32`, `&'a str`, `Option<T>`) alongside DTT terms without fake wrappers or cyclic solver recursion.
 3. **Arity-1 `IsDefEq<Rhs>`**: Elaborating `HasEval<__NF = Eval<Rhs>>` directly as a supertrait hands `rustc`'s solver normalized equality in any `where` clause; the blanket `impl` discharges it whenever both sides agree.
 4. **Tier-1 `NormalForm` is blanket**: Any expression that infers a type, evaluates idempotently (`Eval<Eval<X>> == Eval<X>`), and preserves its type (subject reduction) *automatically* is a normal form — no per-domain bookkeeping.
-5. **`OfType<T>` replaces the old closed/open checking split**: users write only `X: OfType<T>`; the blanket `impl` reduces it to `NormalForm<Type: IsDefEq<T>>`.
-6. **Every judgement carries `#[diagnostic::on_unimplemented]`** with a surface-framed message, label, and a note pointing unfinished `?name` holes at `cargo du-t3 holes` / `cargo du-t3 fill-hole` — pure `rustc`, no driver required.
+5. **`OfType<T>` provides one uniform surface bound**: users write only `X: OfType<T>`; the blanket `impl` reduces it to `NormalForm<Type: IsDefEq<T>>`.
+6. **Every judgement carries `#[diagnostic::on_unimplemented]`** with a surface-framed message, label, and a note pointing unfinished `?name` holes at `cargo du-t3 list-holes` / `cargo du-t3 fill-holes` — pure `rustc`, no driver required.
 
 ### The Sealed Computation Singleton (`Dtt::Evaluator` / `Dtt::CanCompute`)
 

@@ -30,7 +30,7 @@ If you come from **Lean 4**, **Agda**, **Coq / Rocq**, or **Idris 2**, this chap
 | **Course-of-values recursion** | `Nat.below` / `brecOn` / `brecOn.go` | automatic (`RecStrategy::BelowBRec`) or `pub mod below` | Every recursive `zenum` emits Lean-exact `below::{MotiveFamily, BelowLargeMatcher, Below, BRecMotive, BRecStep, BRecMatcher, BRecOnGo, BRecOn}` on `Dtt::{BelowPairType, BelowPair, BelowPairProj, BelowEntry, BelowLookup}`; non-structural recursive calls fail with `E0277` via the `BelowLookup` trap. |
 | **Record / Sigma (`Σ`)** | `structure` / `record` | `zstruct Pair<A: Type, B: Type> { type Fst: OfType<A>; ... }` | Weak `Interface: Dtt::Interface` (Expr-color fields, zero-`where` literals); `Data<..., I>(pub I)` newtype (`new`/`into_inner`/accessors/`Deref`/`DerefMut`) with `InferType`/`Intro` unbounded, `Elim` weak, `HasEval`/`Sealed`/`Canonical` ATB-strengthened; auto `AsDynTrait`; field projections `Dom::Field<...>`. |
 | **First-class Pi (`Π`)** | `(x : A) → B x` | `decl zfn Sig { A: Type, X: OfType<A> } -> OfType<B>;` | `#10` ABI: `Interface<TArgs...>: Dtt::PiInterface` with `Apply` GAT bounded by `intro::__Arg_k: Dtt::PiArg` carriers + `Dtt::Evaluator: intro::__ApplyWhere<...>: Dtt::PiApplyWhere`; sealed `Lambda`; `App` + `App__CanCall`/`App__LocalEval` via `Canonical::__PiInterface` (rigid-`F` DirectElim). |
-| **Pi attachment / partial app** | `fun x => f 1 x` | `impl zfn Sig { A = TNat::AsType } <N> for AddOne = TNat::Add<TNat::lit!(1), N>;` | Emits `impl Sig::Interface<...> for Target` (or a named adapter struct tagged `ExprKind::PiAdapter<Sig::AsType<...>, Target__Lambda>`); cross-crate with zero repeated bounds; the old `impl Fn as Sig` syntax is removed. |
+| **Pi attachment / partial app** | `fun x => f 1 x` | `impl zfn Sig { A = TNat::AsType } <N> for AddOne = TNat::Add<TNat::lit!(1), N>;` | Emits `impl Sig::Interface<...> for Target` (or a named adapter struct tagged `ExprKind::PiAdapter<Sig::AsType<...>, Target__Lambda>`); cross-crate with zero repeated bounds. |
 | **Pi-valued motive recursion** | recursors with changing indices (`Vec.zip`) | automatic (`RecStrategy::PiMotive`) | 1-step changing-arg `zfn`s synthesize `pub mod _pi_motive` (a full `decl zfn`); `_match_0` gets `OuterMotive`, per-arm `Step_<Ctor>` (`ExprKind::PiMotiveStep`) + `Step_<Ctor>__CanCall` + `Lam_<Ctor>` (`ExprKind::PiMotiveLam`), and `OuterMatcher` — every self-call rewrites to `_pi_motive::App<Fixed..., IH_Child, NewArgs...>` (zero self-calls). |
 | **Impossible branch (`absurd`)** | `nomatch` / `()` | `VNil<T> => !` | `_match_k::ArmVNil` implements `Expr` + `InferType` + `Input` (exhaustive) while omitting `NormalForm`, `HasEval`, `ArmCheck`, and `__CanCall`. |
 | **Empty type & *Ex Falso*** | `Empty.elim` / `⊥-elim` | `Void::AsType`, `Void::Absurd<T, V>` | `Void` is a full `zenum Void {}` ABI (zero ctors, zero-arm `Matcher`); `Absurd<T, V> = <Eval<V> as elim::small::Elim>::Rec<AbsurdMatcher<T>>: OfType<T>`. |
@@ -100,10 +100,10 @@ Every fixture below declares its expectation as `//! EXPECT_ERROR:` / `//! EXPEC
 
 | DTT Violation | `rustc` Error | Failing ABI Obligation | Live UI Fixture(s) |
 |---|---|---|---|
-| **Unfilled `?name` hole in plain `rustc`** | **`E0277`** | `Hole<Caps...>` omits `impl HasEval` (with the `cargo du-t3 holes` / `fill-hole` note) | `hole_named_fails_rustc.rs` |
+| **Unfilled `?name` hole in plain `rustc`** | **`E0277`** | `Hole<Caps...>` omits `impl HasEval` (with the `cargo du-t3 list-holes` / `fill-holes` note) | `hole_named_fails_rustc.rs` |
 | **Anonymous `?`, keyword hole, duplicate hole, `r#` duplicate** | `compile_error!` | `lower/holes.rs` rejection (per-`zfn` uniqueness, `r#`-normalized) | `hole_{anonymous,keyword,duplicate,raw_duplicate}_rejected.rs` |
 | **`Self` outside `impl Dom`, shadowed `impl` param, wrong `impl` target** | `compile_error!` | Macro lowering / parser rejection | `self_outside_impl.rs`, `self_outside_impl_body.rs`, `impl_param_shadowed.rs`, `impl_{target_not_domain,target_other_block,unknown_target}.rs` |
-| **Removed `zfn as Sig` syntax / unknown top-level keyword** | `compile_error!` | Parser rejection (`zfn as Sig` has been removed; use `impl zfn Sig { ... } for Target;`) | `zfn_as_removed.rs`, `bad_syntax_unknown_keyword.rs` |
+| **Unknown top-level keyword** | `compile_error!` | Parser rejection (expected `zenum`, `zstruct`, `decl`, or `zfn`) | `bad_syntax_unknown_keyword.rs` |
 | **Out-of-range literals** | `compile_error!` | `du-t3-builtins` (`MAX_LITERAL = 256`, `i < n`) | `nat_lit_too_large.rs`, `fin_lit_index_out_of_bounds.rs` |
 
 ---
@@ -114,7 +114,7 @@ Every kernel judgement and emitted computation trait carries a stock-rustc diagn
 
 | Trait | `message` (abridged) | Note highlights |
 |---|---|---|
-| `HasEval` | `` `{Self}` does not satisfy `HasEval`: this expression has no normal form (`__NF`) `` | Points `?name` holes at `cargo du-t3 holes` / `fill-hole` |
+| `HasEval` | `` `{Self}` does not satisfy `HasEval`: this expression has no normal form (`__NF`) `` | Points `?name` holes at `cargo du-t3 list-holes` / `fill-holes` |
 | `IsDefEq` | `` `{Self}` is not definitionally equal to `{Rhs}`: `IsDefEq` failed after normalization under `HasEval` `` | Both sides must reduce to the same normal form; hole guidance |
 | `Type` | `` `{Self}` does not satisfy `Type`: this expression is not a type former `` | Types come from `AsType` formers, signatures, `Type`-bounded generics |
 | `InferType` | `` `{Self}` does not satisfy `InferType`: this expression carries no inferable type `` | Hole guidance |
@@ -144,7 +144,7 @@ Every kernel judgement and emitted computation trait carries a stock-rustc diagn
 | `closed_world_violation` | 2A (`closed_world`) | Rogue `InferType` forgery / `E0277` | Rejects unauthorized `InferType`, `Gate`, or `Sealed` impls across all 31 expression kinds |
 | `seal_privacy` | 3 (`emitter`) | `E0603` private `seal` module | Clean explanation of domain closure |
 | `non_termination` | 2A (`termination`) & 3 (`emitter` — `BelowLookup` trap) | `E0275` solver overflow / `E0277` `BelowLookup` | SCT cycle trace in `notes` (skips `?hole` edges); HIR direct supertraits keep mutual `__CanCall` cycles query-safe |
-| `typed_hole` | 2A (`holes`) | `E0277: Hole: HasEval` | Full `HoleInfoView` + LSP quick-fixes + `fill-hole` |
+| `typed_hole` | Post-2B (`holes`) | `E0277: Hole: HasEval` | Full `HoleInfoView` + LSP quick-fixes + `fill-holes` |
 | `let_bound_mismatch` | 2B (`solver`) | `E0277` / `E0271` on `_Let_d` / `Block__CanCall` | Pretty `expected` bound vs `found` `let` RHS type |
 | `scrutinee_type_mismatch` | 2B (`solver`) | `E0277` (`Elim` unsatisfied) | Pretty `expected` domain `Value` vs `found` scrutinee type |
 | `struct_field_type_mismatch` | 2B (`solver`) | `E0277` / `E0271` on `Interface` | Pretty `expected` field bound vs `found` RHS type |

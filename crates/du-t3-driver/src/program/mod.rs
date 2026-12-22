@@ -4,7 +4,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rustc_hir::def_id::DefId;
 use rustc_middle::ty::{self, Ty, TyCtxt, TyKind};
@@ -78,7 +78,7 @@ pub struct Program<'tcx> {
     pub blocks: HashMap<BlockId, BlockDef<'tcx>>,
     /// All discovered local `_struct_k` struct-literal carrier modules.
     pub struct_lits: HashMap<StructLitId, StructLitDef<'tcx>>,
-    /// All discovered ad-hoc signature attachments (local + upstream).
+    /// All discovered Pi signature attachments (local + upstream).
     pub attachments: HashMap<AttachmentId, AttachmentDef<'tcx>>,
     /// All discovered named typed holes (`?name`) with deep-embedded `'tcx` analysis.
     pub holes: HashMap<HoleId, HoleInfo<'tcx>>,
@@ -130,6 +130,17 @@ pub struct Program<'tcx> {
     pub gate_to_domain: HashMap<DefId, DomainId>,
     /// Reverse index: `zstruct` / `decl zfn` `Interface` trait `DefId` → [`DomainId`].
     pub iface_to_domain: HashMap<DefId, DomainId>,
+    /// Reverse index: `zstruct` `intro::Data` carrier `DefId` → [`ZstructId`].
+    pub data_to_zstruct: HashMap<DefId, ZstructId>,
+    /// Reverse index: return [`DomainId`] → `zfn`s whose `InferType::Type`
+    /// targets that domain, pre-sorted local-first then by `clean_def_path`.
+    pub zfns_by_return_domain: HashMap<DomainId, Vec<ZfnId>>,
+    /// Reverse index: domain [`DomainId`] → `zfn`s defined inside its
+    /// `impl Dom { ... }` module, pre-sorted local-first then by path.
+    pub zfns_by_domain: HashMap<DomainId, Vec<ZfnId>>,
+    /// Expression carrier `DefId`s that contain a named hole or transitively
+    /// depend on a `zfn` whose body contains one.
+    pub hole_dependent_defs: HashSet<DefId>,
     /// Reverse index: `zstruct` nominal field-projection struct `DefId` → [`ZstructId`].
     pub field_proj_to_zstruct: HashMap<DefId, ZstructId>,
     /// Reverse index: bare `pub struct Fn<...>` `DefId` → [`ZfnId`].
@@ -163,6 +174,13 @@ impl<'tcx> Program<'tcx> {
     /// the kernel crate (`du_t3_core`) is not linked.
     pub fn collect(tcx: TyCtxt<'tcx>) -> Option<Self> {
         collect::collect_program(tcx)
+    }
+
+    /// Collect the DTT program without running per-hole goal/suggestion
+    /// analysis; [`Self::holes`] still carries every hole's name, owner, and
+    /// span for fast baseline and non-hole check passes.
+    pub fn collect_light(tcx: TyCtxt<'tcx>) -> Option<Self> {
+        collect::collect_program_light(tcx)
     }
 
     /// Look up any DTT module by its `DefId`, returning a typed [`ModuleRef`].
@@ -226,6 +244,22 @@ impl<'tcx> Program<'tcx> {
         ty: Ty<'tcx>,
     ) -> Option<ExprKind<'tcx>> {
         classify_expr_kind(tcx, &self.kernel, param_env, ty)
+    }
+
+    /// Whether `ty` is or transitively contains a named typed-hole carrier or
+    /// an expression carrier that depends on one.
+    pub fn ty_contains_hole(&self, ty: Ty<'tcx>) -> bool {
+        match ty.kind() {
+            TyKind::Adt(adt, args) => {
+                self.hole_dependent_defs.contains(&adt.did())
+                    || args.types().any(|t| self.ty_contains_hole(t))
+            }
+            TyKind::Alias(_, alias) => alias.args.types().any(|t| self.ty_contains_hole(t)),
+            TyKind::Tuple(tys) => tys.iter().any(|t| self.ty_contains_hole(t)),
+            TyKind::Array(t, _) | TyKind::Slice(t) => self.ty_contains_hole(*t),
+            TyKind::Ref(_, t, _) => self.ty_contains_hole(*t),
+            _ => false,
+        }
     }
 
     /// Whether `def_id` is the kernel's self-hosted `du_t3_core::Dtt::ExprKind`

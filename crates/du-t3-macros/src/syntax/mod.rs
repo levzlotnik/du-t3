@@ -1,6 +1,6 @@
 //! The surface AST for `program!`: `zenum`, `zstruct`, `decl zfn`, `zfn`,
-//! ad-hoc signature attachments (`impl<...> [Name =] Zfn<...> as Sig...;`),
-//! and module-attached `impl Dom { ... }` blocks.
+//! Pi signature attachments (`impl zfn Sig { ... } for ...;`), and
+//! module-attached `impl Dom { ... }` blocks.
 
 mod attach;
 mod attached;
@@ -32,6 +32,6 @@ pub enum Item {
     /// A module-attached block: `impl<Params...> Dom<Args...> { items }`,
     /// merged into the `zenum` / `zstruct` of the same name.
     Impl(ImplBlock),
-    /// An ad-hoc attachment: `impl<...> [Name =] Zfn<...> as Sig<...>(...) [where ...];`.
+    /// A Pi attachment: `impl[<...>] zfn Sig { ... } for [Adapter =] TargetExpr;`.
     Attach(Attach),
 }

@@ -300,6 +300,9 @@ fn check_compute_blocks<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
             else {
                 continue;
             };
+            if prog.ty_contains_hole(rhs_ty) {
+                continue;
+            }
 
             let env = compat::explicit_param_env(tcx, impl_did);
             let impl_tr = compat::impl_trait_ref(tcx, impl_did);
@@ -484,6 +487,9 @@ fn check_expr_scrutinees<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &D
                     let as_type = Ty::new_adt(tcx, tcx.adt_def(dom.as_type()), dom_args);
                     (scrut_ty, Some(compat::normalize_ty(tcx, env, as_type)))
                 };
+                if prog.ty_contains_hole(scrut_ty) {
+                    continue;
+                }
                 let Some(found_ty) = infer_dtt_type(tcx, prog, env, scrut_ty) else {
                     continue;
                 };
@@ -549,6 +555,9 @@ fn check_struct_lits<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagS
             else {
                 continue;
             };
+            if prog.ty_contains_hole(rhs_ty) {
+                continue;
+            }
             let bounds = assoc_type_bounds(tcx, prog, item.def_id, sl.iface_trait_ref.args);
             for b in bounds {
                 if expected_as_type(tcx, prog, b).is_none() {
@@ -636,7 +645,7 @@ fn check_clause_returns<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
         else {
             continue;
         };
-        if prog.is_child_helper_proj(tcx, out_ty) {
+        if prog.is_child_helper_proj(tcx, out_ty) || prog.ty_contains_hole(out_ty) {
             continue;
         }
 

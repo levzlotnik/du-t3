@@ -1,7 +1,7 @@
 //! Phase 1 `DriverCollect` implementations for standalone `zfn`s, `_block_k`
 //! compute blocks, `_struct_k` struct literals, `_match_k` captures (across
 //! all four `MatchKind`s: `Small`, `SmallBelow`, `Large`, `LargeBelow`),
-//! `adapters::pi_<hash>` attachments, and `holes::<name>` typed holes — pure
+//! Pi signature attachments, and `holes::<name>` typed holes — pure
 //! `&CollectCtx` inputs, zero `&mut`, zero trait-name string lookups.
 
 use std::collections::{HashMap, HashSet};

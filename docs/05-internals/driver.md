@@ -6,7 +6,7 @@ Plain stable `rustc` is already a sound kernel — **but** raw trait-solver erro
 
 1. Preempts raw `rustc` noise via proactive Phase 1 / 2A / 2B checks inside `rustc_driver::Callbacks::after_expansion`.
 2. Enforces totality (recursor-first by construction + Lee–Jones–Ben-Amram SCT for kept self-calls and mutual cycles) and closed-world invariants.
-3. Powers CLI queries, named `?name` typed holes (`holes` / `fill-hole`), LSP, and the 10-tool MCP server **entirely in-process** with zero subprocess IPC and zero temp files.
+3. Powers CLI queries, named `?name` typed holes (`list-holes` / `inspect-hole` / `fill-holes`), LSP, and the 13-tool MCP server **entirely in-process** with zero subprocess IPC and zero temp files.
 
 ---
 
@@ -17,19 +17,20 @@ flowchart TD
     hook["<code>rustc_driver::Callbacks::after_expansion</code>"]
     p1["Phase 1: <code>program/</code><br/>KernelDefs (7 judgements + <code>Dtt::Evaluator</code> + 27 markers<br/>+ <code>BelowPairProj</code>/<code>BelowLookup</code> + 31 <code>ExprKind</code> tags)<br/>→ <code>Program&lt;'tcx&gt;</code> + <code>StdDefs</code>"]
     holes["<code>holes/</code> (7 modules)<br/>Deep-embedded <code>HoleInfo&lt;'tcx&gt;</code> on <code>Program&lt;'tcx&gt;.holes</code>"]
-    p2a["Phase 2A: Structural &amp; Totality Checks<br/><code>exhaustiveness</code> · <code>arm_bounds</code> · <code>struct_lits</code> · <code>closed_world</code> · <code>termination</code> (SCT) · <code>holes</code>"]
-    gate{"Phase 2A<br/>error-free?"}
-    p2b["Phase 2B: Targeted Solver Checks<br/><code>solver.rs</code> (Checks 6–9) + <code>def_eq.rs</code> (<code>tcx</code>-level <code>IsDefEq</code>)"]
+    p2a["Phase 2A: Structural &amp; Totality Checks<br/><code>exhaustiveness</code> · <code>arm_bounds</code> · <code>struct_lits</code> · <code>closed_world</code> · <code>termination</code> (SCT)"]
+    gate{"Structural<br/>error-free?"}
+    p2b["Phase 2B: Targeted Solver Checks<br/><code>solver.rs</code> (Checks 6–9) + <code>def_eq.rs</code> (<code>tcx</code>-level <code>IsDefEq</code>)<br/>skips only hole-tainted obligations"]
+    hem["<code>holes::check_with_views</code><br/>emits <code>[dtt] typed hole</code> diagnostics with full <code>HoleInfoView</code>"]
     p3["<code>rustc</code> Trait Solver + Phase 3: <code>DttEmitter</code><br/>suppresses incidental cascades &amp; appends clean <code>[dtt]</code> notes"]
-    abort(["Abort early with clean <code>[dtt]</code> errors"])
 
     hook --> p1
     p1 --> holes
     holes --> p2a
     p2a --> gate
     gate -- "Yes" --> p2b
-    gate -- "No" --> abort
-    p2b --> p3
+    gate -- "No" --> hem
+    p2b --> hem
+    hem --> p3
 ```
 
 ---
@@ -64,7 +65,7 @@ flowchart LR
 
 ## 3. Phase 2A & 2B Verification Checks (`checks/`)
 
-`checks::run_all(tcx, prog, sink)` first emits any Phase 1 `prog.abi_errors` (`MalformedDomain`), then runs 6 Phase 2A structural passes unconditionally; if Phase 2A is error-free, Phase 2B runs 2 targeted solver passes:
+`checks::run_all_with_views(tcx, prog, sink, views)` first emits any Phase 1 `prog.abi_errors` (`MalformedDomain`), then runs the 5 Phase 2A structural passes unconditionally; when those produce no errors, Phase 2B runs the 2 targeted solver passes; finally `holes::check_with_views` emits hole diagnostics. `run_all_for_fill` runs the same structural and solver/def-eq passes without emitting hole diagnostics so `fill_holes` can validate fills even while other functions still contain holes. Phase 2B skips only obligations whose expression carriers contain a hole or transitively reference a hole-tainted `zfn` (`Program::hole_dependent_defs`, computed by `collect/taint.rs`), so a `?hole` in one function can never hide a real `solver`/`def_eq` error in another:
 
 | Pass | Phase | Responsibility |
 |---|---|---|
@@ -73,9 +74,9 @@ flowchart LR
 | `struct_lits.rs` | 2A (Check 3) | Verifies every required (non-defaulted) `type`/`const`/`fn` on `Dom::Interface` is present in `_struct_k::Carrier` (`IncompleteStructLiteral`) |
 | `closed_world.rs` | 2A (Check 4) | Closed-world audit over all 31 expression kinds: rejects any `impl InferType` (local or upstream) targeting a domain `AsType<...>` whose `Self` is neither a canonical introduction (`Ctor`, `Data`, `Lambda`) nor a compiler-emitted carrier (`ZfnApp`, `PiApp`, `PiAdapter`, `Block`, `Match`, `MatchArm`, `PiMotiveStep`, `PiMotiveLam`, or field projection); rejects any local impl of `formation::Gate` / `seal::Sealed` on a non-canonical type (`ClosedWorldViolation`) |
 | `termination.rs` | 2A (Check 5) | Structural termination over the unified call graph of local `zfn`, `_match_k`, `_block_k`, and `_struct_k` modules (details below) |
-| `holes.rs` | 2A | Emits `DiagKind::TypedHole` at each `?name` span with full `HoleInfoView` (`site`, `context`, `goal`, `suggestions`) |
-| `solver.rs` | 2B (Checks 6–9) | Targeted `InfCx` / `check_predicate` queries, inner-before-outer: `ComputeBlock` `let` bindings on `_Let_d` / `Block__CanCall` associated types (`LetBoundMismatch`, preempts `E0275` on recursive callees), expression scrutinees (`ScrutineeTypeMismatch`), `zstruct` literal field RHSs (`StructFieldTypeMismatch`), and `zfn` arm / direct-body return RHSs on `_ReturnCheck` / `ArmCheck` (`ReturnTypeMismatch`). Each RHS is inferred by normalizing `<rhs as InferType>::Type` and then folding through `HasEval::__NF` — the same normal-form output `__CanCall` impls produce — so reducible `ZfnApp` / field-projection nodes are compared after full DTT normalization (`SolverOverflow` guards the residual path) |
-| `def_eq.rs` | 2B | Real `tcx`-level `IsDefEq`: inspects local `fn` / `const` bodies (via HIR + `compat::lower_hir_ty`, without body `typeck` diagnostics or `.long-type-*.txt` dumps) for concrete `L: IsDefEq<R>` obligations on free functions, trait assoc fns, and inherent assoc fns; normalizes both sides through `du_t3_core::HasEval::__NF` in `tcx`, compares the resulting `Ty<'tcx>` values, and emits `AssertEqMismatch` with pretty `expected` vs `found` terms |
+| `holes.rs` | 2A emission | Emits `DiagKind::TypedHole` at each `?name` span with full `HoleInfoView` (`site`, `context`, `goal`, `suggestions`); runs after Phase 2B so hole diagnostics never suppress real solver/def-eq checks |
+| `solver.rs` | 2B (Checks 6–9) | Targeted `InfCx` / `check_predicate` queries, inner-before-outer: `ComputeBlock` `let` bindings on `_Let_d` / `Block__CanCall` associated types (`LetBoundMismatch`, preempts `E0275` on recursive callees), expression scrutinees (`ScrutineeTypeMismatch`), `zstruct` literal field RHSs (`StructFieldTypeMismatch`), and `zfn` arm / direct-body return RHSs on `_ReturnCheck` / `ArmCheck` (`ReturnTypeMismatch`). Each RHS is inferred by normalizing `<rhs as InferType>::Type` and then folding through `HasEval::__NF` — the same normal-form output `__CanCall` impls produce — so reducible `ZfnApp` / field-projection nodes are compared after full DTT normalization (`SolverOverflow` guards the residual path). Obligations referencing a hole-tainted carrier (`Program::ty_contains_hole`) are skipped |
+| `def_eq.rs` | 2B | Real `tcx`-level `IsDefEq`: inspects local `fn` / `const` bodies (via HIR + `compat::lower_hir_ty`, without body `typeck` diagnostics or `.long-type-*.txt` dumps) for concrete `L: IsDefEq<R>` obligations on free functions, trait assoc fns, and inherent assoc fns; normalizes both sides through `du_t3_core::HasEval::__NF` in `tcx`, compares the resulting `Ty<'tcx>` values, and emits `AssertEqMismatch` with pretty `expected` vs `found` terms. Pairs touching hole-tainted carriers are skipped |
 
 ### `termination.rs` — Recursor-First + SCT
 
@@ -144,12 +145,12 @@ Translates `Ty<'tcx>` and `TraitRef<'tcx>` back into surface `du_t3::program!` s
 
 ## 6. Single-Binary `cargo-du-t3`, `WorkspaceService`, LSP & MCP
 
-- **Self-dispatching `cargo-du-t3` (`crates/cargo-du-t3/src/cli/`)**: acts as both user CLI (`check|test|build|clippy|doc|run` wrappers, `check --json` + 8 direct `--json` query commands — `holes`, `fill-hole`, `show-definition`, `list`, `eval`, `check-eq`, `suggest-arms`, `inspect-goal` — plus `init`, `doctor`, `lsp`, `mcp`) and `RUSTC_WORKSPACE_WRAPPER` (`exec`ing real `rustc` on probes/proc-macros/non-`du-t3` crates and calling `du_t3_driver::run` in-process with `--cfg du_t3_driver` on `du-t3` crates).
+- **Self-dispatching `cargo-du-t3` (`crates/cargo-du-t3/src/cli/`)**: acts as both user CLI (`check|test|build|clippy|doc|run` wrappers, `check --json` + direct `--json` query commands — `list-holes`, `inspect-hole`, `fill-holes`, `list-program`, `list-domain`, `find-by-type`, `show-definition`, `suggest-arms`, `inspect-goal`, `eval`, `check-eq`, `cargo-verify` — plus `init`, `doctor`, `lsp`, `mcp`) and `RUSTC_WORKSPACE_WRAPPER` (`exec`ing real `rustc` on probes/proc-macros/non-`du-t3` crates and calling `du_t3_driver::run` in-process with `--cfg du_t3_driver` on `du-t3` crates).
 - **In-process `WorkspaceService` (`crates/du-t3-driver/src/service/`)**:
   - `context.rs`: resolves Cargo metadata, builds dependencies into an isolated `<target>/du-t3-service` target dir, and tracks `manifest_stamp`, `lock_stamp`, workspace dep dirs, and `dep_stamps` for automatic cache invalidation. The dependency build (`deps.rs`) streams `cargo check --message-format=json` and stops the nested Cargo the moment every direct dependency artifact — plus the target's `build-script-executed` when it has a `build.rs` — has been observed, forwarding the build script's `cfg` values into `rustc_args`.
   - `process.rs`: every nested Cargo invocation runs in its own Unix process group under a wall-clock deadline (`DU_T3_CARGO_TIMEOUT_SECS`), with concurrent stdout/stderr drains (64 KiB UTF-8-safe tails), a SIGTERM/SIGKILL group-kill watchdog, and guaranteed reaping — a wedged Cargo can never hang the service.
-  - `COMPILER_LOCK` + bounded `try_lock_compiler` acquisition (`DU_T3_LOCK_TIMEOUT_SECS`, poisoned-lock recovery, explicit `service busy` errors) + 16 MB worker threads + in-memory `FileLoader` overlays power live unsaved editor buffers, speculative `fill-hole` splices, and synthetic query probes.
-  - `query.rs` (`QueryCallbacks`): when Phase 2A/2B reports zero DTT errors, returns `Compilation::Continue` from `after_expansion` and finalizes `ok`/`has_rustc_errors` in **`after_analysis`**, capturing full Fluent-rendered `rustc` errors via `compat::make_capturing_snippet_emitter` into `CheckCrateResult::rustc_errors` (so `check_crate` and `fill_hole` catch plain Rust `E0308`/`E0311` errors too). `eval` and `check_eq` query probes emit `use crate as <crate_name>;` so both `crate::...` and `<crate_name>::...` imports work cleanly.
-  - `source.rs`: exact doc-comment + balanced-body extraction (`show_definition`) and exact span byte-splicing (`fill_hole`, writing to disk only when `apply == true && typechecks == true`).
+  - `COMPILER_LOCK` + bounded `try_lock_compiler` acquisition (`DU_T3_LOCK_TIMEOUT_SECS`, poisoned-lock recovery, explicit `service busy` errors) + 16 MB worker threads + in-memory `FileLoader` overlays power live unsaved editor buffers, batched `fill-holes` splices, and synthetic query probes.
+  - `query.rs` (`QueryCallbacks`): runs in `Analyze`, `Check { include_holes }`, `FillAnalyze`, `HoleSpans`, `Eval`, and `CheckEq` modes; returns `Compilation::Continue` from `after_expansion` when no DTT errors or remaining holes are pending (`Analyze`/`Check` with `ok == true`, `FillAnalyze` with `crate_ok == true`) and finalizes `ok`/`rustc_errors` in **`after_analysis`**, capturing full Fluent-rendered `rustc` errors via `compat::make_capturing_snippet_emitter` into `CheckAnalysis::rustc_errors` / `FillAnalysis::rustc_errors` (so hole-free `check` and crate-completing `fill_holes` runs catch plain Rust `E0308`/`E0311` errors too, while partial-hole `fill_holes` validates all DTT Phase 2A/2B checks). `eval` and `check_eq` query probes emit `use crate as <crate_name>;` so both `crate::...` and `<crate_name>::...` imports work cleanly.
+  - `source.rs`: exact doc-comment + balanced-body extraction (`show_definition`) and exact span byte-splicing for batch `fill_holes` (validating duplicate/overlapping targets, splicing all replacements in one overlay, writing modified files atomically only when `apply == true && typechecks == true`).
 - **LSP (`crates/du-t3-lsp`)**: built on `lsp-server` + `lsp-types` over stdio with UTF-16 ↔ char column conversion (`publishDiagnostics`, `hover`, `inlayHint`, `codeAction`).
-- **MCP (`crates/du-t3-mcp`)**: built on `rmcp` over stdio (`tokio::task::spawn_blocking` → `WorkspaceService`) exposing all 10 DTT tools (`list_program`, `check_fast`, `cargo_check_full`, `get_holes`, `eval`, `check_eq`, `suggest_arms`, `inspect_goal`, `show_definition`, `fill_hole`) under the server name `du_t3_mcp`, every tool wrapped in a wall-clock deadline (`DU_T3_MCP_TIMEOUT_SECS` for the fast in-process tools, `DU_T3_CARGO_CHECK_TIMEOUT_SECS` + 5s margin for `cargo_check_full`).
+- **MCP (`crates/du-t3-mcp`)**: built on `rmcp` over stdio (`tokio::task::spawn_blocking` → `WorkspaceService`) exposing all 13 DTT tools (`check`, `list_holes`, `inspect_hole`, `fill_holes`, `list_program`, `list_domain`, `find_by_type`, `show_definition`, `suggest_arms`, `inspect_goal`, `eval`, `check_eq`, `cargo_verify`) under the server name `du_t3_mcp`, every tool wrapped in a wall-clock deadline (`DU_T3_MCP_TIMEOUT_SECS` for the fast in-process tools, `DU_T3_CARGO_CHECK_TIMEOUT_SECS` + 5s margin for `cargo_verify`).

@@ -1,7 +1,5 @@
 //! Parser for standalone clause-functions (`zfn`): header, optional trailing
-//! `where` clause, leading `use` items, and the body form. Old `zfn as Sig`
-//! syntax is rejected with a spanned diagnostic pointing to ad-hoc
-//! `impl ... as Sig` attachments.
+//! `where` clause, leading `use` items, and the body form.
 
 use proc_macro2::TokenStream;
 
@@ -14,12 +12,6 @@ use crate::syntax::Zfn;
 /// Parse one standalone `zfn` item, with an optional trailing `where` clause
 /// between the result type and the body.
 pub fn parse_zfn(c: &mut Cur, attrs: TokenStream) -> Result<Zfn, Error> {
-    if c.peek_ident("as") {
-        return Err(Error::new(
-            c.span(),
-            "du_t3::program!: `zfn as Sig` has been removed; declare a standalone `zfn` and attach it with `impl<...> [Name =] Zfn<...> as Sig<TypeCell = Expr>(TermCell, ...) [where ...];`",
-        ));
-    }
     let name = c.expect_next_ident("expected zfn name")?;
     let (lifetimes, args) = if c.peek_punct('<') {
         parse_generics_with(c, true)?

@@ -14,7 +14,7 @@ use crate::analyze::rewrite::value_to_astype;
 use crate::convention::names;
 use crate::diagnostics::Error;
 use crate::ir::DomainIndexTable;
-use crate::syntax::Match;
+use crate::syntax::{Arg, Match};
 use crate::tokens::{app, first_span, path_ts, same_tokens, single_ident, split_top_level};
 
 /// One associated-type index binding inside `Dom::Value<Params..., Idx [: Bound] = Value>`.
@@ -300,6 +300,38 @@ pub fn resolve_match_ty(
     }
 }
 
+/// Reject a bare uppercase identifier in a constructor pattern when it is not
+/// an ambient parameter in scope, catching omitted `Name: Bound` binders with a
+/// single clear spanned error instead of leaking downstream `E0425`s.
+fn validate_arm_binders(m: &Match, ambient: &[(Ident, TokenStream)]) -> Result<(), Error> {
+    for arm in &m.arms {
+        for arg in &arm.args {
+            let Arg::Bare { tokens } = arg else {
+                continue;
+            };
+            let mut toks = tokens.clone().into_iter();
+            let (Some(TokenTree::Ident(id)), None) = (toks.next(), toks.next()) else {
+                continue;
+            };
+            let name = id.to_string();
+            let uppercase = name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_uppercase());
+            let ambient_param = ambient.iter().any(|(n, _)| *n == id) || name == "Self";
+            if uppercase && !ambient_param {
+                return Err(Error::new(
+                    id.span(),
+                    format!(
+                        "du_t3::program!: match arm field binder `{name}` requires an explicit bound: write `{name}: Dom::Value`"
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Resolve a match's scrutinee type and parse it once into its `ScrutType`.
 pub fn resolve_scrut(
     m: &Match,
@@ -312,5 +344,6 @@ pub fn resolve_scrut(
             "du_t3::program!: scrutinee type must be `Domain::Value<...>`",
         )
     })?;
+    validate_arm_binders(m, ambient)?;
     Ok(ResolvedScrut { ty, parsed })
 }

@@ -6,5 +6,5 @@ use du_t3::std::TNat;
 
 du_t3::program! {
     /// Identity function on type-level Peano naturals.
-    zfn Id<N: TNat::AsTrait>: TNat::AsTrait { N }
+    zfn Id<N: TNat::Value>: TNat::Value { N }
 }

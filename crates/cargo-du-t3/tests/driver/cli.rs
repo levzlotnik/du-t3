@@ -353,31 +353,43 @@ du_t3::program! {
     assert_eq!(doc_json["has_rustc_driver"], Value::Bool(true));
     assert_eq!(doc_json["has_rust_src"], Value::Bool(true));
 
-    let list_out = pkg.cargo_du_t3(&["du-t3", "list", "--json"]);
+    let list_out = pkg.cargo_du_t3(&["du-t3", "list-program", "--json"]);
     assert!(
         list_out.status.success(),
-        "list failed:\n{}",
+        "list-program failed:\n{}",
         String::from_utf8_lossy(&list_out.stderr)
     );
     let list_json: Value = serde_json::from_slice(&list_out.stdout).expect("parse list json");
-    assert!(list_json["zenums"]
+    assert!(list_json["items"]
         .as_array()
-        .expect("zenums")
+        .expect("items")
         .iter()
         .any(|z| z["name"].as_str().is_some_and(|n| n.ends_with("Shape"))));
+    assert!(list_json["counts"]["zenums"].as_u64().unwrap_or(0) >= 1);
 
-    let holes_out = pkg.cargo_du_t3(&["du-t3", "holes", "--hole", "inner", "--json"]);
+    let holes_out = pkg.cargo_du_t3(&["du-t3", "list-holes", "--json"]);
     assert!(
         holes_out.status.success(),
-        "holes failed:\n{}",
+        "list-holes failed:\n{}",
         String::from_utf8_lossy(&holes_out.stderr)
     );
     let holes_json: Value = serde_json::from_slice(&holes_out.stdout).expect("parse holes json");
-    let hole = &holes_json["Todo::inner"];
-    assert_eq!(hole["name"], "inner");
-    assert_eq!(hole["owner"], "Todo");
+    assert_eq!(holes_json["total"], 1);
+    assert_eq!(holes_json["holes"][0]["key"], "Todo::inner");
+
+    let inspect_out = pkg.cargo_du_t3(&["du-t3", "inspect-hole", "inner", "--json"]);
+    assert!(
+        inspect_out.status.success(),
+        "inspect-hole failed:\n{}",
+        String::from_utf8_lossy(&inspect_out.stderr)
+    );
+    let inspect_json: Value =
+        serde_json::from_slice(&inspect_out.stdout).expect("parse inspect-hole json");
+    assert_eq!(inspect_json["key"], "Todo::inner");
+    assert_eq!(inspect_json["name"], "inner");
+    assert_eq!(inspect_json["owner"], "Todo");
     assert_eq!(
-        hole["goal"]["direct"][0],
+        inspect_json["goal"]["direct"][0],
         "du_t3::std::TNat::Value"
     );
 
@@ -388,11 +400,44 @@ du_t3::program! {
     );
     let check_json: Value = serde_json::from_slice(&check_out.stdout).expect("parse check json");
     assert_eq!(check_json["ok"], Value::Bool(false));
-    assert!(check_json["diagnostics"]
+    assert_eq!(check_json["holes_summary"]["total"], 1);
+    assert!(!check_json["diagnostics"]
         .as_array()
         .expect("diagnostics")
         .iter()
         .any(|d| d["kind"] == "typed_hole"));
+    let check_holes_out = pkg.cargo_du_t3(&["du-t3", "check", "--json", "--include-holes"]);
+    let check_holes_json: Value =
+        serde_json::from_slice(&check_holes_out.stdout).expect("parse check holes json");
+    assert!(check_holes_json["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .any(|d| d["kind"] == "typed_hole"));
+
+    let domain_out = pkg.cargo_du_t3(&["du-t3", "list-domain", "Shape", "--json"]);
+    assert!(
+        domain_out.status.success(),
+        "list-domain failed:\n{}",
+        String::from_utf8_lossy(&domain_out.stderr)
+    );
+    let domain_json: Value =
+        serde_json::from_slice(&domain_out.stdout).expect("parse list-domain json");
+    assert_eq!(domain_json["kind"], "zenum");
+    assert_eq!(domain_json["constructors"].as_array().expect("ctors").len(), 2);
+
+    let find_out = pkg.cargo_du_t3(&["du-t3", "find-by-type", "--returns", "TNat", "--json"]);
+    assert!(
+        find_out.status.success(),
+        "find-by-type failed:\n{}",
+        String::from_utf8_lossy(&find_out.stderr)
+    );
+    let find_json: Value = serde_json::from_slice(&find_out.stdout).expect("parse find-by-type json");
+    assert!(find_json["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .any(|e| e["name"].as_str().is_some_and(|n| n.ends_with("Double"))));
 
     let eval_out = pkg.cargo_du_t3(&[
         "du-t3",
@@ -563,10 +608,10 @@ fn cargo_du_t3_init_bootstrap_and_existing_project_e2e() {
 }
 
 /// End-to-end test for full-block `eval` (`{ let ...; match ... }` and inline
-/// `zstruct` literals), `show-definition`, and `fill-hole` (bad fill rejected,
+/// `zstruct` literals), `show-definition`, and `fill-holes` (bad fill rejected,
 /// progressive sub-hole refinement, and `--apply` writing a verified fill).
 #[test]
-fn cargo_du_t3_block_eval_show_def_and_fill_hole_e2e() {
+fn cargo_du_t3_block_eval_show_def_and_fill_holes_e2e() {
     use serde_json::Value;
 
     const FIXTURE: &str = r#"
@@ -695,7 +740,7 @@ du_t3::program! {
 
     let bad_fill = pkg.cargo_du_t3(&[
         "du-t3",
-        "fill-hole",
+        "fill-holes",
         "inner",
         "Mode::Safe",
         "--apply",
@@ -720,28 +765,34 @@ du_t3::program! {
 
     let refine = pkg.cargo_du_t3(&[
         "du-t3",
-        "fill-hole",
-        "inner",
-        "TNat::Succ<?rest>",
+        "fill-holes",
+        "--fill",
+        "inner=TNat::Succ<?rest>",
         "--json",
     ]);
     assert!(
         refine.status.success(),
-        "progressive sub-hole fill must typecheck:\n{}",
-        String::from_utf8_lossy(&refine.stdout)
+        "progressive sub-hole fill must typecheck:\n{}\n{}",
+        String::from_utf8_lossy(&refine.stdout),
+        String::from_utf8_lossy(&refine.stderr)
     );
     let refine_json: Value = serde_json::from_slice(&refine.stdout).expect("parse refine json");
     assert_eq!(refine_json["typechecks"], Value::Bool(true));
     assert_eq!(refine_json["crate_ok"], Value::Bool(false));
     assert_eq!(refine_json["applied"], Value::Bool(false));
+    assert!(refine_json["new_holes"]
+        .as_array()
+        .expect("new_holes")
+        .iter()
+        .any(|key| key == "Todo::rest"));
     assert_eq!(
-        refine_json["remaining_holes"]["Todo::rest"]["goal"]["direct"][0],
+        refine_json["remaining_holes_in_touched_files"]["Todo::rest"]["goal"]["direct"][0],
         "du_t3::std::TNat::Value"
     );
 
     let good_fill = pkg.cargo_du_t3(&[
         "du-t3",
-        "fill-hole",
+        "fill-holes",
         "Todo::inner",
         "N",
         "--apply",
@@ -756,9 +807,9 @@ du_t3::program! {
     assert_eq!(good_json["typechecks"], Value::Bool(true));
     assert_eq!(good_json["crate_ok"], Value::Bool(true));
     assert_eq!(good_json["applied"], Value::Bool(true));
-    assert!(good_json["remaining_holes"]
+    assert!(good_json["remaining_holes_in_touched_files"]
         .as_object()
-        .expect("remaining_holes")
+        .expect("remaining_holes_in_touched_files")
         .is_empty());
 
     let final_check = pkg.cargo_du_t3(&["du-t3", "check", "--json"]);

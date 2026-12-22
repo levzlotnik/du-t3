@@ -1,6 +1,6 @@
 # Higher-Order Functions & Pi Signatures (`decl zfn` + `impl zfn`)
 
-To pass type-level functions as arguments to higher-order `zfn`s like `TList::Map`, `TVec::Map`, `TOption::Map`, or your own generic combinators, `du-t3` pairs **`decl zfn`** (first-class dependent Pi signatures) with **ad-hoc attachments** (`impl zfn Sig { ... } for Target;`).
+To pass type-level functions as arguments to higher-order `zfn`s like `TList::Map`, `TVec::Map`, `TOption::Map`, or your own generic combinators, `du-t3` pairs **`decl zfn`** (first-class dependent Pi signatures) with **Pi attachments** (`impl zfn Sig { ... } for Target;`).
 
 ---
 
@@ -320,23 +320,4 @@ zfn OneTooLong<
 }
 
 impl zfn AppendSig { T = TNat::AsType } for OneTooLong<V1, V2>; // E0271: N != Succ<Add<N1, N2>>!
-```
-
-### Mistake 3 — Using Removed Legacy Syntax
-
-Both pre-overhaul attachment spellings are rejected at macro-expansion time:
-
-```rust,does_not_compile
-zfn as NatOp Bad<N: TNat::Value>: TNat::Value { N }
-```
-
-```text
-error: du_t3::program!: `zfn as Sig` has been removed; declare a standalone `zfn` and attach it with `impl<...> [Name =] Zfn<...> as Sig<TypeCell = Expr>(TermCell, ...) [where ...];`
-```
-
-and the brace-era `impl<N: TNat::Value> Double<N> as NatOp(N);` form fails with `expected the `impl Dom { ... }` body`. The blessed syntax is always:
-
-```rust
-impl zfn SigPath { TArg = Expr, ... } [: <Idx = Expr, ...>] [<IArgs...>]
-    for [Adapter =] TargetExpr [where ...];
 ```

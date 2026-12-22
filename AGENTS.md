@@ -26,7 +26,7 @@ Design canon (read before nontrivial work; also buildable as an `mdBook` via `bo
 - `docs/01-getting-started/` — installation, quickstart walkthrough, and userspace mental model.
 - `docs/02-language/` — full `du_t3::program!` language reference (`zenum` + stateful ctors, `zstruct` + GATs/defaults, `zfn` + compute blocks, `decl zfn` Pi signatures & attachments, runtime/`AsDynTrait`, `du_t3::std` & macros).
 - `docs/03-patterns-and-examples/` — reusable DTT design patterns and flagship showcase walkthroughs (`examples/tensor`, `examples/registry`).
-- `docs/04-tooling/` — `cargo-du-t3` CLI wrapper/queries, `?name` typed-hole refinement, LSP, 10-tool MCP, and troubleshooting.
+- `docs/04-tooling/` — `cargo-du-t3` CLI wrapper/queries, `?name` typed-hole refinement, LSP, 13-tool MCP, and troubleshooting.
 - `docs/05-internals/` — 5 consolidated reference chapters (`foundations.md`, `macro-compiler.md`, `driver.md`, `type-theory-and-errors.md` backed by 72 UI fixtures, `architecture.md`).
 - `ROADMAP.md` & `IDEAS.md` — phased plan and parked `v0.2+` directions.
 
@@ -132,19 +132,22 @@ driver DAG (`crates/du-t3-driver`, `crates/du-t3-lsp`, `crates/du-t3-mcp`,
   + `lsp-server` + `lsp-types`) — stdio/in-memory Language Server over
   `WorkspaceService` with UTF-16 columns and hole quick-fix code actions.
 - `crates/du-t3-mcp` (lib `du_t3_mcp`; `--features driver` enables `du-t3-driver/driver`
-  + `rmcp` + `tokio` + `schemars`) — 10-tool `rmcp` Model Context Protocol server
-  over `WorkspaceService`.
+  + `rmcp` + `tokio` + `schemars`) — 13-tool `rmcp` Model Context Protocol server
+  over `WorkspaceService` (`check`, `list_holes`, `inspect_hole`, `fill_holes`,
+  `list_program`, `list_domain`, `find_by_type`, `show_definition`,
+  `suggest_arms`, `inspect_goal`, `eval`, `check_eq`, `cargo_verify`).
 - `crates/cargo-du-t3` (lib `cargo_du_t3`, single bin `cargo-du-t3` with
   `required-features = ["driver"]`) — top-level CLI (`src/cli/`, `assets/SKILL.md`):
   self-dispatches as `RUSTC_WORKSPACE_WRAPPER` (`exec`ing plain `rustc` on
   probes / proc-macros / non-`du-t3` crates and running `du_t3_driver::run`
   in-process with `--cfg du_t3_driver` on `du-t3` crates), forwards
   `check|test|build|clippy|doc|run` (injecting `RUSTDOCFLAGS` for `test`/`doc`),
-  serves direct `--json` CLI queries (`check --json`, `holes`, `fill-hole`,
-  `show-definition`, `list`, `eval` including full surface blocks, `check-eq`,
-  `suggest-arms`, `inspect-goal`, `init` with opt-in `--with-mcp`/`--with-skill`
-  from `assets/SKILL.md`, `doctor`), and dispatches `lsp` -> `du_t3_lsp` and
-  `mcp` -> `du_t3_mcp`.
+  serves direct `--json` CLI queries (`check --json`, `list-holes`,
+  `inspect-hole`, `fill-holes`, `list-program`, `list-domain`, `find-by-type`,
+  `show-definition`, `suggest-arms`, `inspect-goal`, `eval` including full
+  surface blocks, `check-eq`, `cargo-verify`, `init` with opt-in
+  `--with-mcp`/`--with-skill` from `assets/SKILL.md`, `doctor`), and dispatches
+  `lsp` -> `du_t3_lsp` and `mcp` -> `du_t3_mcp`.
 - `examples/{tensor,protocol,bytecode,registry}` (`publish = false`) — four
   end-to-end flagship showcase crates depending solely on `du-t3`, verified
   under both plain stable `cargo test` and `cargo-du-t3`.
@@ -263,14 +266,14 @@ lookup sees the default-features `libdu_t3.rlib`):
   and sealed `Dtt::Evaluator: Sig::intro::__ApplyWhere` (`Dtt::PiApplyWhere`)
   precondition, with `{ TArgs... }` as generic parameters on
   `intro::Interface<TArgs...>` and `: <Indices...>` as associated types (zero
-  repeated bounds). The legacy `impl Fn as Sig;` and `zfn as Sig` syntaxes are
-  removed and rejected with spanned migration errors.
+  repeated bounds).
 
 ## Banned vocabulary and commands
 
 The following words (and their derivatives) are banned from usage in both the codebase and in chat:
 - Honesty
 - Settled
+- Backwards compatible (until further notice)
 
 The following shell commands are banned from usage (enforced via `opencode.json` permissions):
 - echo

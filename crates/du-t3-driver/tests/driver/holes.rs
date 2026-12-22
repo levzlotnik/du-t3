@@ -516,6 +516,7 @@ du_t3::program! {
         vec![HoleContextEntry {
             name: "Self".into(),
             bounds: vec!["Boxed::Value".into()],
+            zenum_domain: Some("Boxed".into()),
         }]
     );
 
@@ -525,14 +526,17 @@ du_t3::program! {
             HoleContextEntry {
                 name: "'a".into(),
                 bounds: vec!["'b".into()],
+                zenum_domain: None,
             },
             HoleContextEntry {
                 name: "'b".into(),
                 bounds: vec![],
+                zenum_domain: None,
             },
             HoleContextEntry {
                 name: "N".into(),
                 bounds: vec!["du_t3::std::TNat::Value".into()],
+                zenum_domain: Some("du_t3::std::TNat".into()),
             },
         ]
     );

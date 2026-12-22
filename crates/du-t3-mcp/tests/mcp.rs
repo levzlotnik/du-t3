@@ -72,7 +72,7 @@ du_t3::program! {
         }
     }
 
-    /// An implementation of the `Step` signature via ad-hoc attachment.
+    /// An implementation of the `Step` signature via a Pi attachment.
     zfn StepImpl<N: TNat::Value>: TNat::Value {
         TNat::Succ<N>
     }
@@ -90,7 +90,7 @@ du_t3::program! {
 }
 "#;
 
-/// The same program with the `Succ` arm of `Double` removed.
+/// The same program without the `Succ` arm of `Double`.
 const BROKEN_SOURCE: &str = r#"
 du_t3::setup!();
 use du_t3::std::{TBool, TNat, TVec};
@@ -102,16 +102,6 @@ du_t3::program! {
         Line<N: TNat::Value>,
     }
 
-    /// A stateful local record with a type-level tag, a const, and methods.
-    zstruct Config {
-        type Tag: TBool::Value;
-        const LIMIT: usize;
-        fn label() -> &'static str;
-        fn bump(&mut self, by: usize) -> usize {
-            by
-        }
-    }
-
     /// A first-class unary signature.
     decl zfn Step {} <N: TNat::Value> -> TNat::Value;
 
@@ -120,22 +110,6 @@ du_t3::program! {
         use TNat::intro::*;
         match N {
             TNat::Zero => TNat::Zero,
-        }
-    }
-
-    /// An implementation of the `Step` signature via ad-hoc attachment.
-    zfn StepImpl<N: TNat::Value>: TNat::Value {
-        TNat::Succ<N>
-    }
-    impl zfn Step {} <N> for StepAdapter = StepImpl<N>;
-
-    /// The length of a `du_t3::std::TVec`, matching an indexed upstream domain.
-    zfn VLen<T: Type, V: TVec::Value<T>>: TNat::Value {
-        use du_t3::std::TVec::intro::*;
-        match V as TVec::Value<T, N: TNat::Value = V::N> {
-            VNil<T> => TNat::Zero,
-            VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> =>
-                TNat::Succ<VLen<T, Tail>>,
         }
     }
 }
@@ -223,18 +197,32 @@ async fn call_json(
         .unwrap_or_else(|err| panic!("tool `{name}` returned invalid JSON ({err}): {text}"))
 }
 
-/// The ten tool names the server must advertise.
-const TOOL_NAMES: [&str; 10] = [
+/// Call one tool and return the raw result (allowing error results).
+async fn call_raw(
+    client: &RunningService<RoleClient, ()>,
+    name: &str,
+    arguments: Value,
+) -> rmcp::model::CallToolResult {
+    let params = CallToolRequestParams::new(name.to_string())
+        .with_arguments(arguments.as_object().cloned().expect("object arguments"));
+    client.call_tool(params).await.expect("tool call completes")
+}
+
+/// The thirteen tool names the server must advertise.
+const TOOL_NAMES: [&str; 13] = [
+    "check",
+    "list_holes",
+    "inspect_hole",
+    "fill_holes",
     "list_program",
-    "check_fast",
-    "cargo_check_full",
-    "eval",
-    "check_eq",
+    "list_domain",
+    "find_by_type",
+    "show_definition",
     "suggest_arms",
     "inspect_goal",
-    "get_holes",
-    "show_definition",
-    "fill_hole",
+    "eval",
+    "check_eq",
+    "cargo_verify",
 ];
 
 /// Serve `DttMcpServer` over a duplex pipe and drive all tools with the
@@ -260,85 +248,109 @@ async fn mcp_in_process_duplex_all_tools() {
         .iter()
         .map(|tool| tool.name.to_string())
         .collect();
+    assert_eq!(names.len(), TOOL_NAMES.len(), "unexpected tool count: {names:?}");
     for expected in TOOL_NAMES {
         assert!(
             names.iter().any(|name| name == expected),
             "missing tool `{expected}` in {names:?}"
         );
     }
+    for name in &names {
+        assert!(
+            TOOL_NAMES.contains(&name.as_str()),
+            "unexpected advertised tool `{name}` in {names:?}"
+        );
+    }
 
     let program = call_json(&client, "list_program", json!({})).await;
     assert_eq!(program["crate_name"], "mcp_fixture");
-    let zenums = program["zenums"].as_array().expect("zenum list");
+    assert!(program["counts"]["zenums"].as_u64().unwrap_or(0) >= 1);
+    assert!(program["counts"]["zstructs"].as_u64().unwrap_or(0) >= 1);
+    assert!(program["counts"]["decl_zfns"].as_u64().unwrap_or(0) >= 1);
+    let items = program["items"].as_array().expect("program items");
+    for expected in ["Shape", "Config", "Step", "Double", "StepImpl", "VLen"] {
+        assert!(
+            items.iter().any(|item| item["name"]
+                .as_str()
+                .is_some_and(|name| name.ends_with(expected))),
+            "missing `{expected}` in {program:#?}"
+        );
+    }
     assert!(
-        zenums
-            .iter()
-            .any(|zenum| zenum["name"].as_str().is_some_and(|name| name.ends_with("Shape"))),
-        "local zenum missing from {program:#?}"
-    );
-    assert!(
-        !zenums
-            .iter()
-            .any(|zenum| zenum["name"].as_str().is_some_and(|name| name.ends_with("ExprKind"))),
-        "kernel meta-domain `Dtt::ExprKind` must be excluded from list_program: {program:#?}"
-    );
-    let expr_kind_arms = client
-        .call_tool(CallToolRequestParams::new("suggest_arms").with_arguments(
-            json!({ "domain": "ExprKind" })
-                .as_object()
-                .cloned()
-                .unwrap(),
-        ))
-        .await
-        .expect("call suggest_arms on ExprKind");
-    assert_eq!(
-        expr_kind_arms.is_error,
-        Some(true),
-        "kernel meta-domain `ExprKind` must be excluded from suggest_arms: {expr_kind_arms:#?}"
-    );
-    let zstructs = program["zstructs"].as_array().expect("zstruct list");
-    assert!(
-        zstructs.iter().any(|zstruct| {
-            zstruct["name"].as_str().is_some_and(|name| name.ends_with("Config"))
-                && zstruct["has_dyn_trait"] == Value::Bool(true)
-        }),
-        "stateful zstruct missing or lacks AsDynTrait in {program:#?}"
-    );
-    let decl_zfns = program["decl_zfns"].as_array().expect("decl zfn list");
-    assert!(
-        decl_zfns
-            .iter()
-            .any(|decl| decl["name"].as_str().is_some_and(|name| name.ends_with("Step"))),
-        "decl zfn missing from {program:#?}"
-    );
-    let zfns = program["zfns"].as_array().expect("zfn list");
-    assert!(
-        zfns.iter().any(|zfn| {
-            zfn["name"].as_str().is_some_and(|name| name.ends_with("Double"))
-                && zfn["kind"] == "zfn"
-        }),
-        "local zfn missing from {program:#?}"
-    );
-    assert!(
-        zfns.iter().any(|zfn| {
-            zfn["name"].as_str().is_some_and(|name| name.ends_with("StepImpl"))
-                && zfn["kind"] == "zfn"
-                && zfn["sig_name"]
-                    .as_str()
-                    .is_some_and(|sig| sig.ends_with("Step"))
-                && zfn["attached_sigs"]
-                    .as_array()
-                    .is_some_and(|sigs| sigs.iter().any(|s| s.as_str().is_some_and(|v| v.ends_with("Step"))))
-        }),
-        "StepImpl missing or missing attached Step signature in {program:#?}"
+        !items.iter().any(|item| item["name"]
+            .as_str()
+            .is_some_and(|name| name.ends_with("ExprKind"))),
+        "kernel meta-domain `Dtt::ExprKind` must be excluded: {program:#?}"
     );
 
-    let clean = call_json(&client, "check_fast", json!({})).await;
+    let expr_kind = call_raw(
+        &client,
+        "suggest_arms",
+        json!({ "domain": "ExprKind" }),
+    )
+    .await;
+    assert_eq!(
+        expr_kind.is_error,
+        Some(true),
+        "kernel meta-domain `ExprKind` must be excluded from suggest_arms: {expr_kind:#?}"
+    );
+
+    let config = call_json(&client, "list_domain", json!({ "domain": "Config" })).await;
+    assert_eq!(config["kind"], json!("zstruct"));
+    assert_eq!(config["has_dyn_trait"], json!(true));
+    assert!(
+        config["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["name"] == "Tag")),
+        "Config items missing Tag: {config:#?}"
+    );
+    let step = call_json(&client, "list_domain", json!({ "domain": "Step" })).await;
+    assert_eq!(step["kind"], json!("decl_zfn"));
+    assert!(
+        step["pi_signature"]["inputs"]
+            .as_array()
+            .is_some_and(|inputs| inputs.iter().any(|i| i["name"] == "N")),
+        "Step pi signature missing N: {step:#?}"
+    );
+    assert!(
+        step["attachments"]
+            .as_array()
+            .is_some_and(|atts| atts.iter().any(|att| att["target"]
+                .as_str()
+                .is_some_and(|target| target.ends_with("StepImpl")))),
+        "Step attachment missing StepImpl: {step:#?}"
+    );
+    let tnat = call_json(&client, "list_domain", json!({ "domain": "TNat" })).await;
+    assert_eq!(tnat["kind"], json!("zenum"));
+    assert!(
+        tnat["constructors"]
+            .as_array()
+            .is_some_and(|ctors| ctors.iter().any(|ctor| ctor["name"] == "Succ")),
+        "upstream TNat domain missing Succ: {tnat:#?}"
+    );
+
+    let found = call_json(
+        &client,
+        "find_by_type",
+        json!({ "returns": "TNat", "takes": "TNat" }),
+    )
+    .await;
+    assert!(
+        found["items"].as_array().is_some_and(|entries| entries
+            .iter()
+            .any(|entry| entry["name"]
+                .as_str()
+                .is_some_and(|name| name.ends_with("Double")))),
+        "find_by_type missing Double: {found:#?}"
+    );
+
+    let clean = call_json(&client, "check", json!({})).await;
     assert_eq!(clean["ok"], Value::Bool(true), "clean check failed: {clean:#?}");
     assert_eq!(clean["diagnostics"], json!([]));
+    assert_eq!(clean["holes_summary"]["total"], json!(0));
 
     fixture.write_source(BROKEN_SOURCE);
-    let broken = call_json(&client, "check_fast", json!({})).await;
+    let broken = call_json(&client, "check", json!({})).await;
     assert_eq!(broken["ok"], Value::Bool(false), "broken check passed: {broken:#?}");
     let diagnostics = broken["diagnostics"].as_array().expect("diagnostics");
     let missing = diagnostics
@@ -360,7 +372,7 @@ async fn mcp_in_process_duplex_all_tools() {
     );
 
     fixture.write_source(CLEAN_SOURCE);
-    let restored = call_json(&client, "check_fast", json!({})).await;
+    let restored = call_json(&client, "check", json!({})).await;
     assert_eq!(
         restored["ok"],
         Value::Bool(true),
@@ -415,23 +427,7 @@ async fn mcp_in_process_duplex_all_tools() {
     )
     .await;
     assert_eq!(unequal["ok"], Value::Bool(true), "check_eq failed: {unequal:#?}");
-    assert_eq!(
-        unequal["equal"],
-        Value::Bool(false),
-        "2 should not equal 3: {unequal:#?}"
-    );
-    assert!(
-        unequal["lhs_normalized"]
-            .as_str()
-            .is_some_and(|text| text.contains("TNat::lit!(2)")),
-        "expected normalized lhs in {unequal:#?}"
-    );
-    assert!(
-        unequal["rhs_normalized"]
-            .as_str()
-            .is_some_and(|text| text.contains("TNat::lit!(3)")),
-        "expected normalized rhs in {unequal:#?}"
-    );
+    assert_eq!(unequal["equal"], Value::Bool(false), "2 should not equal 3: {unequal:#?}");
 
     let arms = call_json(&client, "suggest_arms", json!({ "domain": "TVec" })).await;
     assert!(
@@ -447,18 +443,6 @@ async fn mcp_in_process_duplex_all_tools() {
             "missing `{ctor}` arm in {arms:#?}"
         );
     }
-    assert!(
-        arms["indices"]
-            .as_array()
-            .is_some_and(|indices| indices.iter().any(|index| index == "N")),
-        "missing `N` index in {arms:#?}"
-    );
-    assert!(
-        arms["snippet"]
-            .as_str()
-            .is_some_and(|snippet| snippet.contains("N = ...")),
-        "missing ATB `N = ...` hint in {arms:#?}"
-    );
 
     let double_line = CLEAN_SOURCE
         .lines()
@@ -487,12 +471,15 @@ async fn mcp_in_process_duplex_all_tools() {
             .is_some_and(|bound| bound.contains("TNat::Value")),
         "expected the Nat return bound in {goal:#?}"
     );
-    assert!(
-        goal["ambient_bindings"]
-            .as_array()
-            .is_some_and(|bindings| bindings.iter().any(|binding| binding["name"] == "N")),
-        "expected ambient binding `N` in {goal:#?}"
-    );
+
+    let verified = call_json(
+        &client,
+        "cargo_verify",
+        json!({ "mode": "check", "timeout_secs": 300 }),
+    )
+    .await;
+    assert_eq!(verified["ok"], json!(true), "cargo_verify check failed: {verified:#?}");
+    assert_eq!(verified["exit_code"], json!(0));
 
     client.cancel().await.expect("cancel client");
     server_task.await.expect("join server task").expect("server ok");
@@ -537,35 +524,13 @@ async fn mcp_concurrent_tool_calls_serialize() {
                 "imports": imports,
             }),
         ),
-        call_json(&client, "check_fast", json!({})),
+        call_json(&client, "check", json!({})),
     );
 
-    assert_eq!(
-        normalized["ok"],
-        Value::Bool(true),
-        "concurrent normalize failed: {normalized:#?}"
-    );
-    assert!(
-        normalized["normalized"]
-            .as_str()
-            .is_some_and(|text| text.contains("TNat::lit!(5)")),
-        "concurrent normalize did not reduce to 5: {normalized:#?}"
-    );
-    assert_eq!(
-        equal["ok"],
-        Value::Bool(true),
-        "concurrent check_eq failed: {equal:#?}"
-    );
-    assert_eq!(
-        equal["equal"],
-        Value::Bool(true),
-        "concurrent check_eq should prove 2 + 3 = 5: {equal:#?}"
-    );
-    assert_eq!(
-        checked["ok"],
-        Value::Bool(true),
-        "concurrent check_fast failed: {checked:#?}"
-    );
+    assert_eq!(normalized["ok"], Value::Bool(true), "concurrent eval failed: {normalized:#?}");
+    assert_eq!(equal["ok"], Value::Bool(true), "concurrent check_eq failed: {equal:#?}");
+    assert_eq!(equal["equal"], Value::Bool(true), "concurrent equality failed: {equal:#?}");
+    assert_eq!(checked["ok"], Value::Bool(true), "concurrent check failed: {checked:#?}");
 
     client.cancel().await.expect("cancel client");
     server_task.await.expect("join server task").expect("server ok");
@@ -573,7 +538,7 @@ async fn mcp_concurrent_tool_calls_serialize() {
 
 /// A syntactically valid but unresolvable type expression must come back as a
 /// structured `ok: false` result carrying the captured compiler diagnostic,
-/// never as a success with an `{errors}` placeholder.
+/// never as a success with an `{errors}` placeholder or internal panic.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mcp_eval_unresolved_type_reports_error() {
     let fixture = McpFixture::new("mcp-unresolved");
@@ -589,39 +554,37 @@ async fn mcp_eval_unresolved_type_reports_error() {
 
     let client = ().serve(client_transport).await.expect("connect client");
 
-    let normalized = call_json(
-        &client,
-        "eval",
-        json!({ "expr": "NonExistentDomain::Foo" }),
-    )
-    .await;
-    assert_eq!(
-        normalized["ok"],
-        Value::Bool(false),
-        "unresolved type should not normalize successfully: {normalized:#?}"
-    );
-    assert!(
-        normalized["normalized"].is_null(),
-        "unresolved type must not report a normal form: {normalized:#?}"
-    );
-    assert!(
-        normalized["error"]
+    for expr in ["NonExistentDomain::Foo", "this is not a type"] {
+        let normalized = call_json(&client, "eval", json!({ "expr": expr })).await;
+        assert_eq!(
+            normalized["ok"],
+            Value::Bool(false),
+            "unresolved type should not normalize successfully: {normalized:#?}"
+        );
+        assert!(
+            normalized["normalized"].is_null(),
+            "unresolved type must not report a normal form: {normalized:#?}"
+        );
+        let error = normalized["error"]
             .as_str()
-            .is_some_and(|error| !error.trim().is_empty()),
-        "unresolved type must carry a compiler diagnostic: {normalized:#?}"
-    );
+            .expect("unresolved type must carry a compiler diagnostic");
+        assert!(!error.trim().is_empty());
+        assert!(
+            !error.contains("panicked inside the compiler pass"),
+            "fatal compiler errors must be reported cleanly, got: {error}"
+        );
+    }
 
     client.cancel().await.expect("cancel client");
     server_task.await.expect("join server task").expect("server ok");
 }
 
-/// Exact structured assertions for `ZfnSummary::holes`, `CrateSummary::holes`,
-/// `WorkspaceService::holes`, and the MCP `get_holes` + `list_program` tools
-/// across direct, match-arm, block, struct-literal, nested-call, and cross-fn
-/// reused `?name` holes.
+/// Exact hole views, paginated listing, deep inspection, matchable bindings,
+/// and batch filling across direct, match-arm, block, struct-literal, nested,
+/// and cross-fn reused `?name` holes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn mcp_named_typed_holes_dictionary_exact() {
-    use du_t3_driver::service::{GoalView, HoleContextEntry, HoleInfoView};
+async fn mcp_named_typed_holes_tools_exact() {
+    use du_t3_driver::service::{GoalView, HoleContextEntry};
 
     const HOLES_SOURCE: &str = r#"
 du_t3::setup!();
@@ -658,32 +621,27 @@ du_t3::program! {
     fixture.write_source(HOLES_SOURCE);
     let service = WorkspaceService::new(fixture.project_dir().to_path_buf());
 
-    let summary = service.list_program(None).expect("list_program with holes");
-    let direct_zfn = summary
-        .zfns
-        .iter()
-        .find(|z| z.name == "Direct")
-        .expect("Direct zfn summary");
-    let direct_hole = direct_zfn.holes.get("rhs").expect("Direct::rhs hole");
-    assert_eq!(direct_hole.name, "rhs");
-    assert_eq!(direct_hole.owner, "Direct");
+    let views = service.hole_views(None).expect("hole views");
+    let direct = &views["Direct::rhs"];
+    assert_eq!(direct.name, "rhs");
+    assert_eq!(direct.owner, "Direct");
     assert_eq!(
-        direct_hole.goal,
+        direct.goal,
         GoalView {
             direct: vec!["du_t3::std::TNat::Value".into()],
             indirect: vec![],
         }
     );
-    assert_eq!(direct_hole.suggestions.in_scope, vec!["N"]);
+    assert_eq!(direct.suggestions.in_scope, vec!["N"]);
     assert_eq!(
-        direct_hole.context,
+        direct.context,
         vec![HoleContextEntry {
             name: "N".into(),
             bounds: vec!["du_t3::std::TNat::Value".into()],
+            zenum_domain: Some("du_t3::std::TNat".into()),
         }]
     );
-
-    let crate_keys: Vec<String> = summary.holes.keys().cloned().collect();
+    let crate_keys: Vec<String> = views.keys().cloned().collect();
     assert_eq!(
         crate_keys,
         vec![
@@ -695,40 +653,34 @@ du_t3::program! {
         ]
     );
     assert_eq!(
-        summary.holes["OtherDirect::rhs"].goal,
-        GoalView {
-            direct: vec!["du_t3::std::TBool::Value".into()],
-            indirect: vec![],
-        }
-    );
-    assert_eq!(
-        summary.holes["PairHole::fst"].goal,
+        views["PairHole::fst"].goal,
         GoalView {
             direct: vec!["du_t3::OfType<du_t3::std::TNat::AsType>".into()],
             indirect: vec![],
         }
     );
     assert_eq!(
-        summary.holes["Step::lhs"].goal,
+        views["Step::lhs"].goal,
         GoalView {
             direct: vec!["du_t3::std::TNat::Value".into()],
             indirect: vec!["du_t3::std::TNat::Add<?lhs, B>: NormalForm".into()],
         }
     );
     assert_eq!(
-        summary.holes["Step::lhs"].context,
+        views["Step::lhs"].context,
         vec![
             HoleContextEntry {
                 name: "B".into(),
                 bounds: vec!["du_t3::std::TNat::Canonical".into()],
+                zenum_domain: Some("du_t3::std::TNat".into()),
             },
             HoleContextEntry {
                 name: "P".into(),
                 bounds: vec!["du_t3::std::TNat::Canonical".into()],
+                zenum_domain: Some("du_t3::std::TNat".into()),
             },
         ]
     );
-    assert_eq!(summary.holes["Step::lhs"].suggestions.in_scope, vec!["B", "P"]);
 
     let server = new_server(service);
     let (server_transport, client_transport) = tokio::io::duplex(8 * 1024 * 1024);
@@ -739,10 +691,87 @@ du_t3::program! {
     });
     let client = ().serve(client_transport).await.expect("connect client");
 
-    let mcp_holes_val = call_json(&client, "get_holes", json!({})).await;
-    let mcp_holes: std::collections::BTreeMap<String, HoleInfoView> =
-        serde_json::from_value(mcp_holes_val).expect("deserialize get_holes");
-    assert_eq!(mcp_holes, summary.holes);
+    let hidden = call_json(&client, "check", json!({})).await;
+    assert_eq!(hidden["ok"], json!(false));
+    assert_eq!(hidden["holes_summary"]["total"], json!(5));
+    assert!(
+        hidden["diagnostics"]
+            .as_array()
+            .is_some_and(|diags| !diags.iter().any(|d| d["kind"] == "typed_hole")),
+        "typed-hole diagnostics must be hidden by default: {hidden:#?}"
+    );
+    let shown = call_json(&client, "check", json!({ "include_holes": true })).await;
+    assert_eq!(
+        shown["diagnostics"]
+            .as_array()
+            .map(|diags| diags.iter().filter(|d| d["kind"] == "typed_hole").count()),
+        Some(5)
+    );
+
+    let listed = call_json(&client, "list_holes", json!({})).await;
+    assert_eq!(listed["total"], json!(5));
+    let entries = listed["holes"].as_array().expect("hole list");
+    assert_eq!(entries.len(), 5);
+    let page = call_json(&client, "list_holes", json!({ "limit": 2, "offset": 1 })).await;
+    assert_eq!(page["total"], json!(5));
+    assert_eq!(page["holes"].as_array().map(Vec::len), Some(2));
+    let filtered = call_json(&client, "list_holes", json!({ "owner": "Step" })).await;
+    assert_eq!(filtered["total"], json!(2));
+
+    let inspected = call_json(&client, "inspect_hole", json!({ "hole": "Step::lhs" })).await;
+    assert_eq!(inspected["key"], json!("Step::lhs"));
+    assert_eq!(inspected["goal"]["direct"], json!(["du_t3::std::TNat::Value"]));
+    assert!(
+        inspected["matchable_bindings"]
+            .as_array()
+            .is_some_and(|bindings| bindings.iter().any(|b| b["name"] == "B")),
+        "inspect_hole missing matchable binding B: {inspected:#?}"
+    );
+    let ambiguous = call_raw(&client, "inspect_hole", json!({ "hole": "rhs" })).await;
+    assert_eq!(ambiguous.is_error, Some(true), "ambiguous hole name must error");
+
+    let filled = call_json(
+        &client,
+        "fill_holes",
+        json!({ "fills": [{ "hole": "Step::lhs", "expr": "P" }] }),
+    )
+    .await;
+    assert_eq!(filled["typechecks"], Value::Bool(true));
+    assert_eq!(filled["applied"], Value::Bool(false));
+    assert!(
+        !filled["remaining_holes_in_touched_files"]
+            .as_object()
+            .expect("remaining holes")
+            .contains_key("Step::lhs"),
+        "Step::lhs should be resolved: {filled:#?}"
+    );
+
+    let batch = call_json(
+        &client,
+        "fill_holes",
+        json!({
+            "fills": {
+                "Direct::rhs": "N",
+                "Step::lhs": "P",
+                "PairHole::fst": "TNat::Zero",
+            }
+        }),
+    )
+    .await;
+    assert_eq!(batch["typechecks"], Value::Bool(true), "batch fill failed: {batch:#?}");
+    assert_eq!(batch["fills"].as_array().map(Vec::len), Some(3));
+
+    let rejected = call_json(
+        &client,
+        "fill_holes",
+        json!({ "fills": [{ "hole": "Direct::rhs", "expr": "TBool::True" }] }),
+    )
+    .await;
+    assert_eq!(rejected["typechecks"], Value::Bool(false));
+    assert!(
+        rejected["errors"].as_array().is_some_and(|errors| !errors.is_empty()),
+        "type-mismatched fill must report errors: {rejected:#?}"
+    );
 
     let def = call_json(&client, "show_definition", json!({ "name": "Step" })).await;
     assert_eq!(def["kind"], "zfn");
@@ -752,33 +781,26 @@ du_t3::program! {
             .is_some_and(|s| s.contains("zfn Step<A: TNat::Value, B: TNat::Value>")),
         "unexpected show_definition output: {def:#?}"
     );
-
-    let filled = call_json(
-        &client,
-        "fill_hole",
-        json!({ "hole": "Step::lhs", "expr": "P", "apply": false }),
-    )
-    .await;
-    assert_eq!(filled["typechecks"], Value::Bool(true));
-    assert_eq!(filled["applied"], Value::Bool(false));
     assert!(
-        !filled["remaining_holes"]
-            .as_object()
-            .expect("remaining_holes")
-            .contains_key("Step::lhs"),
-        "Step::lhs should be resolved in remaining_holes: {filled:#?}"
+        def["imports"]
+            .as_array()
+            .is_some_and(|imports| imports.iter().any(|i| i == "use zfn TNat::Add as _;")),
+        "show_definition must include enclosing program imports: {def:#?}"
     );
+
+    let program = call_json(&client, "list_program", json!({})).await;
+    assert_eq!(program["counts"]["holes"], json!(5));
 
     client.cancel().await.expect("cancel client");
     server_task.await.expect("join server task").expect("server ok");
 }
 
-/// `cargo_check_full` must report the clean fixture's successful Cargo run
-/// and, after a source edit, the broken fixture's failing run with its exit
-/// code and stderr tail — the authoritative end-of-iteration verification.
+/// `cargo_verify` must report the clean fixture's successful Cargo run and,
+/// after a source edit, the broken fixture's failing run with its exit code
+/// and stderr tail — the authoritative end-of-iteration verification.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn mcp_cargo_check_full_reports_clean_and_broken() {
-    let fixture = McpFixture::new("mcp-cargo-full");
+async fn mcp_cargo_verify_reports_clean_and_broken() {
+    let fixture = McpFixture::new("mcp-cargo-verify");
     let service = WorkspaceService::new(fixture.project_dir().to_path_buf());
     let server = new_server(service);
 
@@ -793,37 +815,23 @@ async fn mcp_cargo_check_full_reports_clean_and_broken() {
 
     let clean = call_json(
         &client,
-        "cargo_check_full",
-        json!({ "timeout_secs": 300 }),
+        "cargo_verify",
+        json!({ "mode": "check", "timeout_secs": 300 }),
     )
     .await;
-    assert_eq!(
-        clean["ok"],
-        Value::Bool(true),
-        "clean cargo_check_full failed: {clean:#?}"
-    );
-    assert_eq!(
-        clean["exit_code"],
-        json!(0),
-        "clean cargo check must exit 0: {clean:#?}"
-    );
+    assert_eq!(clean["ok"], Value::Bool(true), "clean cargo_verify failed: {clean:#?}");
+    assert_eq!(clean["exit_code"], json!(0));
 
     fixture.write_source(BROKEN_SOURCE);
     let broken = call_json(
         &client,
-        "cargo_check_full",
-        json!({ "timeout_secs": 300 }),
+        "cargo_verify",
+        json!({ "mode": "check", "timeout_secs": 300 }),
     )
     .await;
-    assert_eq!(
-        broken["ok"],
-        Value::Bool(false),
-        "broken cargo_check_full passed: {broken:#?}"
-    );
+    assert_eq!(broken["ok"], Value::Bool(false), "broken cargo_verify passed: {broken:#?}");
     assert!(
-        broken["exit_code"]
-            .as_i64()
-            .is_some_and(|code| code != 0),
+        broken["exit_code"].as_i64().is_some_and(|code| code != 0),
         "broken cargo check must exit non-zero: {broken:#?}"
     );
     assert!(

@@ -91,7 +91,7 @@ RUN mkdir -p /opt/cargo-home-seed /opt/cargo-target-seed /work \
     && cd /tmp/warm \
     && CARGO_HOME=/opt/cargo-home-seed CARGO_TARGET_DIR=/opt/cargo-target-seed cargo check \
     && CARGO_HOME=/opt/cargo-home-seed CARGO_TARGET_DIR=/opt/cargo-target-seed cargo du-t3 check \
-    && CARGO_HOME=/opt/cargo-home-seed CARGO_TARGET_DIR=/opt/cargo-target-seed cargo du-t3 list --json >/dev/null \
+    && CARGO_HOME=/opt/cargo-home-seed CARGO_TARGET_DIR=/opt/cargo-target-seed cargo du-t3 list-program --json >/dev/null \
     && CARGO_HOME=/opt/cargo-home-seed CARGO_TARGET_DIR=/opt/cargo-target-seed \
          timeout 15 cargo-du-t3 mcp --project-dir /tmp/warm < /tmp/mcp-init.json \
          | head -n 1 \

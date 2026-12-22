@@ -20,7 +20,7 @@ use super::types::{
 };
 
 /// Render the non-lifetime parameters of `def_id` (excluding `Self`).
-fn param_names(tcx: TyCtxt<'_>, def_id: DefId) -> Vec<String> {
+pub(crate) fn param_names(tcx: TyCtxt<'_>, def_id: DefId) -> Vec<String> {
     tcx.generics_of(def_id)
         .own_params
         .iter()
@@ -31,7 +31,7 @@ fn param_names(tcx: TyCtxt<'_>, def_id: DefId) -> Vec<String> {
 }
 
 /// Render the first declared bound on an associated type, if any.
-fn assoc_bound<'tcx>(
+pub(crate) fn assoc_bound<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
     assoc: DefId,
@@ -54,7 +54,7 @@ fn assoc_bound<'tcx>(
 }
 
 /// Render a span through the source map.
-fn span_of(tcx: TyCtxt<'_>, span: Span) -> Option<SpanInfo> {
+pub(crate) fn span_of(tcx: TyCtxt<'_>, span: Span) -> Option<SpanInfo> {
     diag::span_info(tcx.sess.source_map(), span)
 }
 
@@ -71,7 +71,7 @@ fn primary_match<'a, 'tcx>(prog: &'a Program<'tcx>, zfn: &ZfnDef) -> Option<&'a 
 
 /// Recover the declared surface return bound of a `zfn` from its
 /// `_ReturnCheck`, `Type` impl, or `InferType` + `Intro` impls.
-fn zfn_return_bound<'tcx>(
+pub(crate) fn zfn_return_bound<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
     zfn: &ZfnDef,
@@ -267,7 +267,7 @@ pub(crate) fn build_summary<'tcx>(
 }
 
 /// Render an associated item kind.
-fn assoc_kind_name(kind: ty::AssocKind) -> String {
+pub(crate) fn assoc_kind_name(kind: ty::AssocKind) -> String {
     match kind {
         ty::AssocKind::Type { .. } => "type".to_string(),
         ty::AssocKind::Const { .. } => "const".to_string(),
@@ -733,7 +733,7 @@ pub(crate) fn build_domains<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Ve
 }
 
 /// Render ambient bindings from a function's `HasEval` (or `InferType`) impl.
-fn ambient_bindings<'tcx>(
+pub(crate) fn ambient_bindings<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
     zfn: &ZfnDef,

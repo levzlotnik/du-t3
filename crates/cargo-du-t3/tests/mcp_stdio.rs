@@ -71,7 +71,7 @@ du_t3::program! {
         }
     }
 
-    /// An implementation of the `Step` signature via ad-hoc attachment.
+    /// An implementation of the `Step` signature via a Pi attachment.
     zfn StepImpl<N: TNat::Value>: TNat::Value {
         TNat::Succ<N>
     }
@@ -166,18 +166,21 @@ async fn call_json(
         .unwrap_or_else(|err| panic!("tool `{name}` returned invalid JSON ({err}): {text}"))
 }
 
-/// The ten tool names the server must advertise.
-const TOOL_NAMES: [&str; 10] = [
+/// The thirteen tool names the server must advertise.
+const TOOL_NAMES: [&str; 13] = [
+    "check",
+    "list_holes",
+    "inspect_hole",
+    "fill_holes",
     "list_program",
-    "check_fast",
-    "cargo_check_full",
-    "eval",
-    "check_eq",
+    "list_domain",
+    "find_by_type",
+    "show_definition",
     "suggest_arms",
     "inspect_goal",
-    "get_holes",
-    "show_definition",
-    "fill_hole",
+    "eval",
+    "check_eq",
+    "cargo_verify",
 ];
 
 /// Spawn the real `cargo-du-t3` binary and drive it over stdio with the
@@ -214,15 +217,15 @@ async fn mcp_stdio_child_process_e2e() {
 
     let program = call_json(&client, "list_program", json!({})).await;
     assert!(
-        program["zfns"]
+        program["items"]
             .as_array()
-            .is_some_and(|zfns| zfns.iter().any(|zfn| {
-                zfn["name"].as_str().is_some_and(|name| name.ends_with("Double"))
+            .is_some_and(|items| items.iter().any(|item| {
+                item["name"].as_str().is_some_and(|name| name.ends_with("Double"))
             })),
         "child server did not list Double: {program:#?}"
     );
 
-    let checked = call_json(&client, "check_fast", json!({})).await;
+    let checked = call_json(&client, "check", json!({})).await;
     assert_eq!(
         checked["ok"],
         Value::Bool(true),
@@ -231,14 +234,14 @@ async fn mcp_stdio_child_process_e2e() {
 
     let full = call_json(
         &client,
-        "cargo_check_full",
-        json!({ "timeout_secs": 600 }),
+        "cargo_verify",
+        json!({ "mode": "check", "timeout_secs": 600 }),
     )
     .await;
     assert_eq!(
         full["ok"],
         Value::Bool(true),
-        "child server cargo_check_full failed: {full:#?}"
+        "child server cargo_verify failed: {full:#?}"
     );
     assert_eq!(
         full["exit_code"],

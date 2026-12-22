@@ -612,16 +612,16 @@ pub struct StructLitDef<'tcx> {
     pub carrier_args: &'tcx [GenericArg<'tcx>],
 }
 
-/// Discovered ad-hoc signature attachment (`impl ... [Handle =] Zfn<...> as Sig<...>(...)`).
+/// Discovered Pi signature attachment (`impl zfn Sig { ... } for [Adapter =] TargetExpr;`).
 #[derive(Clone, Debug)]
 pub struct AttachmentDef<'tcx> {
-    /// Typed `adapters::pi_<hash>` module ID.
+    /// Typed module ID enclosing the attachment carrier.
     pub id: AttachmentId,
     /// Target `decl zfn` signature ID.
     pub sig_id: DeclZfnId,
     /// Attached standalone `zfn` or named handle target.
     pub target: ZfnTarget,
-    /// The `adapters::pi_<hash>::Adapter` struct `DefId`.
+    /// The adapter struct `DefId`.
     pub adapter_def: DefId,
     /// The corresponding `impl Sig::Interface for Target` `DefId`, if found.
     pub iface_impl: Option<DefId>,

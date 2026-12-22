@@ -1,5 +1,5 @@
 //! Source-text helpers for `show_definition` (extracting original surface item
-//! snippets with doc comments and balanced delimiters) and `fill_hole`
+//! snippets with doc comments and balanced delimiters) and `fill_holes`
 //! (converting 1-based `SpanInfo` coordinates to byte offsets for exact
 //! in-memory or on-disk splicing).
 
@@ -42,6 +42,7 @@ pub(crate) fn line_col_to_byte(source: &str, line_1: usize, col_1: usize) -> Opt
 }
 
 /// Replace `span` inside `source` with `replacement`.
+#[cfg(test)]
 pub(crate) fn splice_span(
     source: &str,
     span: &SpanInfo,
@@ -257,6 +258,57 @@ fn scan_balanced_end(lines: &[&str], header_idx: usize, stop_at_semi: bool) -> u
     }
 
     header_idx
+}
+
+/// Collect the `use` imports declared inside the enclosing `du_t3::program!`
+/// block that contains `span`.
+pub(crate) fn enclosing_program_imports(source: &str, span: &SpanInfo) -> Vec<String> {
+    let lines: Vec<&str> = source.lines().collect();
+    if lines.is_empty() || span.line == 0 {
+        return Vec::new();
+    }
+    let target = span.line - 1;
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut idx = 0usize;
+    while idx < lines.len() {
+        if lines[idx].contains("program!")
+            && lines[idx][lines[idx].find("program!").unwrap_or(0)..].contains('{')
+        {
+            let end = scan_balanced_end(&lines, idx, false);
+            if end < idx {
+                idx += 1;
+            } else {
+                ranges.push((idx, end));
+                idx = end + 1;
+            }
+        } else {
+            idx += 1;
+        }
+    }
+    let Some((start, end)) = ranges
+        .into_iter()
+        .find(|(start, end)| *start <= target && target <= *end)
+    else {
+        return Vec::new();
+    };
+    let mut imports = Vec::new();
+    let mut i = start;
+    while i <= end {
+        let trimmed = lines[i].trim();
+        if trimmed.starts_with("use ") || trimmed.starts_with("pub use ") {
+            let mut statement = trimmed.to_string();
+            while !statement.ends_with(';') && i < end {
+                i += 1;
+                statement.push(' ');
+                statement.push_str(lines[i].trim());
+            }
+            if statement.ends_with(';') {
+                imports.push(statement);
+            }
+        }
+        i += 1;
+    }
+    imports
 }
 
 #[cfg(test)]

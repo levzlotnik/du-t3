@@ -3,7 +3,7 @@
 `du-t3` splits cleanly into two pieces so your library crates stay 100% stable Rust while your day-to-day workflow gets full interactive compiler tooling:
 
 1. **The `du-t3` library crate** — 100% stable Rust (`#![no_std]`-compatible kernel and stdlib), the **only** dependency you ever add to your `Cargo.toml`.
-2. **The `cargo-du-t3` companion binary** (Linux & macOS) — a single self-dispatching executable that layers proactive `[dtt]` diagnostics, Size-Change Termination (SCT), named `?name` typed holes, CLI queries (`eval`, `check-eq`, `holes`, `fill-hole`), LSP, and MCP right on top of `rustc`.
+2. **The `cargo-du-t3` companion binary** (Linux & macOS) — a single self-dispatching executable that layers proactive `[dtt]` diagnostics, Size-Change Termination (SCT), named `?name` typed holes, CLI queries (`eval`, `check-eq`, `list-holes`, `inspect-hole`, `fill-holes`), LSP, and MCP right on top of `rustc`.
 
 ---
 

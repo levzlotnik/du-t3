@@ -8,6 +8,7 @@
 extern crate rustc_hir;
 extern crate rustc_middle;
 
+mod checks_regression;
 mod common;
 mod holes;
 mod holes_stress;

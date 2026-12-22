@@ -1,5 +1,5 @@
-//! The in-process analysis service shared by the MCP server, the Phase 3.4
-//! language server, and direct Rust callers.
+//! The in-process analysis service shared by the MCP server, the language
+//! server, CLI queries, and direct Rust callers.
 //!
 //! [`WorkspaceService`] resolves a Cargo package into a crate context, runs the
 //! DTT compiler pass on worker threads, and caches the resulting analysis keyed
@@ -9,29 +9,36 @@
 
 mod context;
 mod deps;
+mod domain;
 mod extract;
+mod holes;
 mod process;
 mod query;
 mod source;
 mod span_match;
 mod types;
+mod verify;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 pub use types::{
-    AmbientBinding, CargoCheckFullResult, CheckCrateResult, CheckEqResult, CrateSummary,
-    CtorSummary, DeclZfnSummary, DefinitionResult, EvalResult, FillHoleResult, GoalView,
-    HoleContextEntry, HoleInfoView, HoleSiteView, HoverInfo, InlayHintInfo, InspectGoalResult,
-    ProgramSummary, SpanInfo, StructItemSummary, SuggestArmsResult, SuggestionsView, ZenumSummary,
+    AmbientBinding, AttachmentDetail, CargoVerifyMode, CargoVerifyResult, CheckEqResult,
+    CheckResult, CtorFieldDetail, CtorSummary, DeclZfnSummary, DefinitionResult, DomainCtorDetail,
+    DomainDetail, DomainItemDetail, DomainZfnDetail, EvalResult, FillHoleEntry, FillHolesResult,
+    FindByTypeResult, GoalView, HoleContextEntry, HoleInfoView, HoleListItem, HoleSiteView,
+    HolesSummary, HoverInfo, InlayHintInfo, InspectGoalResult, InspectHoleResult,
+    ListDomainResult, ListHolesResult, ListProgramResult, MatchableBinding, ModuleCount,
+    PiInputDetail, PiSignatureDetail, ProgramCounts, ProgramItem, ProgramSummary, SearchEntry,
+    SearchParam, SpanInfo, StructItemSummary, SuggestArmsResult, SuggestionsView, ZenumSummary,
     ZfnSummary, ZstructSummary,
 };
 
 pub use span_match::same_file;
 
 use context::CrateContext;
+use domain::ModuleAccumulator;
 
 /// The shared in-process analysis service.
 #[derive(Clone)]
@@ -52,8 +59,10 @@ struct ServiceInner {
     context_lock: Mutex<()>,
     /// Serializes crate analysis misses so concurrent callers share cached work.
     analysis_lock: Mutex<()>,
-    /// Cached analyses keyed by `(package key, source fingerprint)`.
+    /// Cached full analyses keyed by `(package key, source fingerprint)`.
     analyses: Mutex<HashMap<(String, u64), Arc<query::AnalysisOutput>>>,
+    /// Cached lightweight check results keyed by `(package, fingerprint, include_holes)`.
+    checks: Mutex<HashMap<(String, u64, bool), Arc<query::CheckAnalysis>>>,
 }
 
 impl WorkspaceService {
@@ -68,6 +77,7 @@ impl WorkspaceService {
                 context_lock: Mutex::new(()),
                 analysis_lock: Mutex::new(()),
                 analyses: Mutex::new(HashMap::new()),
+                checks: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -100,102 +110,214 @@ impl WorkspaceService {
         overlays.remove(file);
     }
 
-    /// List the DTT program of `package`.
-    pub fn list_program(&self, package: Option<&str>) -> Result<ProgramSummary, String> {
+    /// Return a scoped, grouped program index for `package`.
+    pub fn list_program(
+        &self,
+        file: Option<&str>,
+        module: Option<&str>,
+        kind: Option<&str>,
+        package: Option<&str>,
+    ) -> Result<ListProgramResult, String> {
         let analysis = self.analysis(package)?;
-        Ok(analysis.summary.clone())
-    }
-
-    /// Return all named typed holes (`?name`) in `package`, keyed by `"{fn_name}::{hole_name}"`.
-    pub fn holes(&self, package: Option<&str>) -> Result<BTreeMap<String, HoleInfoView>, String> {
-        let analysis = self.analysis(package)?;
-        Ok(analysis.summary.holes.clone())
-    }
-
-    /// Run every DTT check and rustc analysis over `package`.
-    pub fn check_crate(&self, package: Option<&str>) -> Result<CheckCrateResult, String> {
-        let analysis = self.analysis(package)?;
-        let rustc_errors = if analysis.has_rustc_errors {
-            analysis.captured_errors.clone()
-        } else {
-            Vec::new()
+        let summary = &analysis.summary;
+        let counts = ProgramCounts {
+            zenums: summary.zenums.len(),
+            zstructs: summary.zstructs.len(),
+            decl_zfns: summary.decl_zfns.len(),
+            zfns: summary.zfns.len(),
+            holes: summary.holes.len(),
         };
-        Ok(CheckCrateResult {
-            ok: analysis.ok,
-            crate_name: analysis.crate_name.clone(),
-            diagnostics: analysis.diagnostics.clone(),
-            rustc_errors,
+        let kind_filter = kind
+            .map(|k| k.trim().to_ascii_lowercase().replace([' ', '-'], "_"))
+            .filter(|k| !k.is_empty() && k != "all" && k != "*");
+        let module_filter = module.map(str::trim).filter(|m| !m.is_empty());
+        let file_filter = file.map(str::trim).filter(|f| !f.is_empty());
+        let matches_module = |item_module: &str| {
+            module_filter.is_none_or(|filter| {
+                item_module == filter || item_module.ends_with(&format!("::{filter}"))
+            })
+        };
+        let matches_file = |span: &Option<SpanInfo>| {
+            file_filter.is_none_or(|filter| {
+                span.as_ref()
+                    .is_some_and(|span| same_file(&span.file, filter))
+            })
+        };
+
+        let mut modules = ModuleAccumulator::new();
+        let mut items = Vec::new();
+        for z in &summary.zenums {
+            let module = domain::item_module(&z.name);
+            modules.add(&module, "zenum", 0);
+            if kind_filter.as_deref().is_none_or(|k| k == "zenum")
+                && matches_module(&module)
+                && matches_file(&z.span)
+            {
+                items.push(ProgramItem {
+                    name: z.name.clone(),
+                    kind: "zenum".to_string(),
+                    module,
+                    params: z.params.clone(),
+                    return_bound: None,
+                    holes: 0,
+                    span: z.span.clone(),
+                });
+            }
+        }
+        for s in &summary.zstructs {
+            let module = domain::item_module(&s.name);
+            modules.add(&module, "zstruct", 0);
+            if kind_filter.as_deref().is_none_or(|k| k == "zstruct")
+                && matches_module(&module)
+                && matches_file(&s.span)
+            {
+                items.push(ProgramItem {
+                    name: s.name.clone(),
+                    kind: "zstruct".to_string(),
+                    module,
+                    params: s.params.clone(),
+                    return_bound: None,
+                    holes: 0,
+                    span: s.span.clone(),
+                });
+            }
+        }
+        for d in &summary.decl_zfns {
+            let module = domain::item_module(&d.name);
+            modules.add(&module, "decl_zfn", 0);
+            if kind_filter
+                .as_deref()
+                .is_none_or(|k| k == "decl_zfn" || k == "declzfn" || k == "decl" || k == "pi")
+                && matches_module(&module)
+                && matches_file(&d.span)
+            {
+                items.push(ProgramItem {
+                    name: d.name.clone(),
+                    kind: "decl_zfn".to_string(),
+                    module,
+                    params: d.params.clone(),
+                    return_bound: d.return_bound.clone(),
+                    holes: 0,
+                    span: d.span.clone(),
+                });
+            }
+        }
+        for z in &summary.zfns {
+            let module = domain::item_module(&z.name);
+            let holes = z.holes.len();
+            modules.add(&module, "zfn", holes);
+            if kind_filter.as_deref().is_none_or(|k| k == "zfn")
+                && matches_module(&module)
+                && matches_file(&z.span)
+            {
+                items.push(ProgramItem {
+                    name: z.name.clone(),
+                    kind: "zfn".to_string(),
+                    module,
+                    params: z.params.clone(),
+                    return_bound: z.return_bound.clone(),
+                    holes,
+                    span: z.span.clone(),
+                });
+            }
+        }
+        items.sort_by(|a, b| (&a.kind, &a.name).cmp(&(&b.kind, &b.name)));
+        Ok(ListProgramResult {
+            crate_name: summary.crate_name.clone(),
+            counts,
+            modules: modules.into_vec(),
+            items,
         })
     }
 
-    /// Run a full `cargo check` through Cargo's manifest/target/build-script
-    /// pipeline in `project_dir`, bounded by a wall-clock deadline
-    /// (`timeout_secs`, falling back to `DU_T3_CARGO_CHECK_TIMEOUT_SECS`,
-    /// default 600s) in its own Unix process group with concurrent stdout /
-    /// stderr capture and a SIGTERM/SIGKILL group kill on expiry.
-    ///
-    /// When this process *is* the `cargo-du-t3` binary, the nested Cargo run
-    /// gets `RUSTC_WORKSPACE_WRAPPER` set to the current executable so the
-    /// full driver-verified pipeline runs; any other executable (a test
-    /// harness, a bare MCP host) falls back to `DU_T3_WRAPPER_BIN` or a plain
-    /// `cargo check` rather than pointing Cargo at a broken wrapper.
-    pub fn cargo_check_full(
+    /// Run the DTT checks with non-hole errors first, optionally including
+    /// typed-hole diagnostics, plus a compact holes summary.
+    pub fn check(
         &self,
+        file: Option<&str>,
+        include_holes: bool,
+        max_errors: usize,
         package: Option<&str>,
-        timeout_secs: Option<u64>,
-    ) -> Result<CargoCheckFullResult, String> {
-        let project_dir = self.project_dir();
-        let manifest = project_dir.join("Cargo.toml");
-        if !manifest.is_file() {
-            return Err(format!("no Cargo.toml in {}", project_dir.display()));
+    ) -> Result<CheckResult, String> {
+        let (crate_name, ok, all_diagnostics, holes_summary, rustc_errors) = if include_holes {
+            let analysis = self.analysis(package)?;
+            let rustc_errors = if analysis.has_rustc_errors || !analysis.captured_errors.is_empty() {
+                analysis.captured_errors.clone()
+            } else {
+                Vec::new()
+            };
+            (
+                analysis.crate_name.clone(),
+                analysis.ok,
+                analysis.diagnostics.clone(),
+                holes::holes_summary_from_views(&analysis.summary.holes),
+                rustc_errors,
+            )
+        } else {
+            let check = self.check_analysis(package, false)?;
+            let rustc_errors = if check.has_rustc_errors || !check.captured_errors.is_empty() {
+                check.captured_errors.clone()
+            } else {
+                Vec::new()
+            };
+            (
+                check.crate_name.clone(),
+                check.ok,
+                check.diagnostics.clone(),
+                holes::holes_summary_from_spans(&check.hole_spans),
+                rustc_errors,
+            )
+        };
+        let keep_file = |diag: &crate::diag::DttDiagnostic| {
+            file.is_none_or(|file| {
+                diag.span
+                    .as_ref()
+                    .is_some_and(|span| same_file(&span.file, file))
+            })
+        };
+        let mut errors: Vec<_> = all_diagnostics
+            .iter()
+            .filter(|d| {
+                keep_file(d)
+                    && d.kind != crate::diag::DiagKind::TypedHole
+                    && d.severity == crate::diag::Severity::Error
+            })
+            .cloned()
+            .collect();
+        let warnings: Vec<_> = all_diagnostics
+            .iter()
+            .filter(|d| {
+                keep_file(d)
+                    && d.kind != crate::diag::DiagKind::TypedHole
+                    && d.severity != crate::diag::Severity::Error
+            })
+            .cloned()
+            .collect();
+        let typed_holes: Vec<_> = all_diagnostics
+            .iter()
+            .filter(|d| {
+                keep_file(d)
+                    && d.kind == crate::diag::DiagKind::TypedHole
+            })
+            .cloned()
+            .collect();
+        let total_errors = errors.len();
+        let cap = if max_errors == 0 { usize::MAX } else { max_errors };
+        let truncated = total_errors > cap;
+        errors.truncate(cap);
+        let mut diagnostics = errors;
+        diagnostics.extend(warnings);
+        if include_holes {
+            diagnostics.extend(typed_holes);
         }
-        let timeout = Duration::from_secs(
-            timeout_secs
-                .filter(|secs| *secs > 0)
-                .unwrap_or_else(|| process::env_timeout_secs("DU_T3_CARGO_CHECK_TIMEOUT_SECS", 600)),
-        );
-
-        let mut cmd = std::process::Command::new(context::cargo_bin());
-        cmd.arg("check").arg("--manifest-path").arg(&manifest);
-        if let Some(package) = package {
-            cmd.arg("-p").arg(package);
-        }
-        cmd.current_dir(project_dir);
-        match std::env::current_exe() {
-            Ok(exe)
-                if exe
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .is_some_and(|stem| stem == "cargo-du-t3") =>
-            {
-                cmd.env("RUSTC_WORKSPACE_WRAPPER", exe);
-            }
-            Ok(_) => {
-                if let Ok(wrapper) = std::env::var("DU_T3_WRAPPER_BIN") {
-                    if !wrapper.trim().is_empty() {
-                        cmd.env("RUSTC_WORKSPACE_WRAPPER", wrapper);
-                    }
-                }
-            }
-            Err(err) => {
-                return Err(format!("cannot resolve the current executable: {err}"));
-            }
-        }
-
-        let run = process::run_bounded(&mut cmd, timeout)
-            .map_err(|err| format!("cannot run cargo check: {err}"))?;
-        if run.timed_out {
-            let stderr = run.stderr_tail.trim();
-            return Err(format!(
-                "cargo check timed out after {}s and was killed:\n{stderr}",
-                timeout.as_secs()
-            ));
-        }
-        Ok(CargoCheckFullResult {
-            ok: run.success(),
-            exit_code: run.exit_code,
-            stdout_tail: process::tail_text(&run.stdout),
-            stderr_tail: run.stderr_tail,
+        Ok(CheckResult {
+            ok,
+            crate_name,
+            diagnostics,
+            total_errors,
+            truncated,
+            holes_summary,
+            rustc_errors,
         })
     }
 
@@ -222,37 +344,6 @@ impl WorkspaceService {
         let ctx = self.context(package)?;
         let overlays = self.overlays();
         query::check_eq(&ctx, &overlays, lhs, rhs, imports)
-    }
-
-    /// Suggest the paste-ready arms of `domain`.
-    pub fn suggest_arms(
-        &self,
-        domain: &str,
-        package: Option<&str>,
-    ) -> Result<SuggestArmsResult, String> {
-        let analysis = self.analysis(package)?;
-        let found = analysis
-            .domains
-            .iter()
-            .find(|candidate| candidate.domain == domain)
-            .or_else(|| {
-                analysis.domains.iter().find(|candidate| {
-                    candidate
-                        .domain
-                        .rsplit("::")
-                        .next()
-                        .is_some_and(|short| short == domain)
-                        || candidate.domain.ends_with(&format!("::{domain}"))
-                })
-            })
-            .ok_or_else(|| format!("unknown DTT domain `{domain}`"))?;
-        Ok(SuggestArmsResult {
-            domain: found.domain.clone(),
-            indices: found.indices.clone(),
-            scrutinee_hint: found.scrutinee_hint.clone(),
-            arms: found.arms.clone(),
-            snippet: found.snippet.clone(),
-        })
     }
 
     /// Return the original surface source snippet defining `name` (any local
@@ -299,10 +390,8 @@ impl WorkspaceService {
             .iter()
             .filter(|(n, _, _)| n == query)
             .collect();
-        let chosen = if exact.len() == 1 {
-            exact[0]
-        } else if exact.len() > 1 {
-            exact[0]
+        let chosen = if let Some(first) = exact.first() {
+            *first
         } else {
             let suffix = format!("::{query}");
             let matched: Vec<_> = candidates
@@ -333,124 +422,13 @@ impl WorkspaceService {
             )
         })?;
         let (snippet_span, snippet) = source::extract_definition_snippet(&text, raw_span, kind);
+        let imports = source::enclosing_program_imports(&text, raw_span);
         Ok(DefinitionResult {
             name: item_name.clone(),
             kind: (*kind).to_string(),
             span: snippet_span,
             source: snippet,
-        })
-    }
-
-    /// Speculatively substitute `expr` for a named typed hole (`?name`) inside
-    /// an in-memory overlay, re-run the DTT verifier, and optionally write the
-    /// result to disk when `apply == true` and the fill introduces zero
-    /// non-hole errors.
-    pub fn fill_hole(
-        &self,
-        hole: &str,
-        expr: &str,
-        apply: bool,
-        package: Option<&str>,
-    ) -> Result<FillHoleResult, String> {
-        let ctx = self.context(package)?;
-        let analysis = self.analysis(package)?;
-        let query = hole.trim().trim_start_matches('?');
-        if query.is_empty() {
-            return Err("hole name cannot be empty".to_string());
-        }
-
-        let (hole_key, info) = if let Some((k, v)) = analysis.summary.holes.get_key_value(query) {
-            (k.clone(), v.clone())
-        } else {
-            let suffix = format!("::{query}");
-            let matched: Vec<(&String, &HoleInfoView)> = analysis
-                .summary
-                .holes
-                .iter()
-                .filter(|(k, v)| k.ends_with(&suffix) || v.name == query)
-                .collect();
-            match matched.as_slice() {
-                [] => return Err(format!("unknown named typed hole `{hole}`")),
-                [(k, v)] => ((*k).clone(), (*v).clone()),
-                many => {
-                    let keys: Vec<&str> = many.iter().map(|(k, _)| k.as_str()).collect();
-                    return Err(format!(
-                        "ambiguous hole name `{hole}`; matches: {}",
-                        keys.join(", ")
-                    ));
-                }
-            }
-        };
-
-        let span = info
-            .span
-            .clone()
-            .ok_or_else(|| format!("hole `{hole_key}` has no recorded source span"))?;
-        let original = self
-            .source_text(&span.file)
-            .ok_or_else(|| format!("cannot read source file `{}`", span.file))?;
-        let updated = source::splice_span(&original, &span, expr)?;
-
-        let file_path = self.resolve_overlay_path(Path::new(&span.file));
-        let mut speculative_overlays = self.overlays();
-        speculative_overlays.insert(file_path.clone(), updated.clone());
-
-        let checked = query::analyze_crate(&ctx, &speculative_overlays)?;
-        let mut errors: Vec<crate::diag::DttDiagnostic> = checked
-            .diagnostics
-            .iter()
-            .filter(|d| {
-                d.severity == crate::diag::Severity::Error
-                    && d.kind != crate::diag::DiagKind::TypedHole
-            })
-            .cloned()
-            .collect();
-        if errors.is_empty() && checked.has_rustc_errors {
-            let detail = checked
-                .captured_errors
-                .iter()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("; ");
-            let message = if detail.is_empty() {
-                "replacement failed Rust parsing or name resolution".to_string()
-            } else {
-                detail
-            };
-            errors.push(crate::diag::DttDiagnostic {
-                kind: crate::diag::DiagKind::InferTypeMismatch,
-                severity: crate::diag::Severity::Error,
-                message,
-                span: Some(span.clone()),
-                expected: None,
-                found: None,
-                help: None,
-                notes: Vec::new(),
-                suggestion: None,
-            });
-        }
-        let typechecks = errors.is_empty();
-
-        let applied = if apply && typechecks {
-            std::fs::write(&file_path, &updated)
-                .map_err(|err| format!("cannot write `{}`: {err}", file_path.display()))?;
-            self.clear_overlay(&file_path);
-            true
-        } else {
-            false
-        };
-
-        Ok(FillHoleResult {
-            hole: hole_key,
-            replacement: expr.to_string(),
-            file: span.file.clone(),
-            span,
-            typechecks,
-            crate_ok: checked.ok,
-            applied,
-            errors,
-            remaining_holes: checked.summary.holes,
+            imports,
         })
     }
 
@@ -493,11 +471,6 @@ impl WorkspaceService {
     }
 
     /// Rich hover information at `file:line:col`.
-    ///
-    /// The lookup prefers an innermost recorded hover span (a `let` binding or
-    /// a clause return inside a function definition), then attempts a live
-    /// normalization of the DTT expression under the cursor, and finally falls
-    /// back to the enclosing `zfn` goal context.
     pub fn hover(
         &self,
         file: &str,
@@ -663,7 +636,7 @@ impl WorkspaceService {
         Ok(output)
     }
 
-    /// Return a cached analysis for `key`, if one exists.
+    /// Return a cached full analysis for `key`, if one exists.
     fn cached_analysis(&self, key: &(String, u64)) -> Option<Arc<query::AnalysisOutput>> {
         let analyses = self
             .inner
@@ -671,6 +644,53 @@ impl WorkspaceService {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         analyses.get(key).cloned()
+    }
+
+    /// Run or reuse a lightweight check pass for `include_holes`.
+    fn check_analysis(
+        &self,
+        package: Option<&str>,
+        include_holes: bool,
+    ) -> Result<Arc<query::CheckAnalysis>, String> {
+        let ctx = self.context(package)?;
+        let overlays = self.overlays();
+        let fingerprint = ctx.source_fingerprint(&overlays);
+        let key = (package_key(package), fingerprint, include_holes);
+        if let Some(cached) = self
+            .inner
+            .checks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            return Ok(cached);
+        }
+        let _guard = crate::try_lock_with_timeout(
+            &self.inner.analysis_lock,
+            crate::lock_timeout(),
+            "the DTT check pass",
+        )?;
+        if let Some(cached) = self
+            .inner
+            .checks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            return Ok(cached);
+        }
+        let output = Arc::new(query::analyze_check_crate(&ctx, &overlays, include_holes)?);
+        let mut checks = self
+            .inner
+            .checks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        checks.retain(|(existing, _, mode), _| existing != &key.0 || *mode != key.2);
+        checks.insert(key, output.clone());
+        drop(checks);
+        Ok(output)
     }
 
     /// Resolve an overlay path against the project directory.
@@ -736,8 +756,6 @@ fn char_to_byte(line: &str, index: usize) -> usize {
         .unwrap_or(line.len())
 }
 
-/// Extract a DTT expression (a path plus a balanced angle-bracket argument
-/// list) that contains the 1-based `col` on `line`.
 /// Find the byte offset of the `>` matching the `<` at `open_byte`, skipping
 /// arrow tails (`->`, `=>`).
 fn matching_angle_str(s: &str, open_byte: usize) -> Option<usize> {
@@ -760,6 +778,8 @@ fn matching_angle_str(s: &str, open_byte: usize) -> Option<usize> {
     None
 }
 
+/// Extract a DTT expression (a path plus a balanced angle-bracket argument
+/// list) that contains the 1-based `col` on `line`.
 fn expression_in_line(line: &str, col: usize) -> Option<String> {
     let chars: Vec<char> = line.chars().collect();
     let cursor = col.saturating_sub(1).min(chars.len());

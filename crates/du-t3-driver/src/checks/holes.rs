@@ -5,18 +5,41 @@
 //! [`crate::holes::HoleInfo`] into its surface [`crate::diag::HoleInfoView`]
 //! and emits a structured [`DiagKind::TypedHole`] error at `?name`'s span.
 
+use std::collections::BTreeMap;
+
 use rustc_middle::ty::TyCtxt;
 
-use crate::diag::{DiagKind, DiagSink, DttDiagnostic};
-use crate::program::Program;
+use crate::diag::{DiagKind, DiagSink, DttDiagnostic, HoleInfoView};
+use crate::program::{HoleId, Program};
 
-/// Emit `DiagKind::TypedHole` diagnostics for every local named typed hole.
-pub fn check<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
+/// Compute surface views for every local named typed hole exactly once.
+pub(crate) fn views<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+) -> BTreeMap<HoleId, HoleInfoView> {
+    prog.local_holes
+        .iter()
+        .filter_map(|&hid| {
+            let hole = prog.holes.get(&hid)?;
+            Some((hid, hole.to_view(tcx, prog)))
+        })
+        .collect()
+}
+
+/// Emit `DiagKind::TypedHole` diagnostics using precomputed hole views.
+pub(crate) fn check_with_views<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    sink: &DiagSink,
+    views: &BTreeMap<HoleId, HoleInfoView>,
+) {
     for &hid in &prog.local_holes {
         let Some(hole) = prog.holes.get(&hid) else {
             continue;
         };
-        let view = hole.to_view(tcx, prog);
+        let Some(view) = views.get(&hid) else {
+            continue;
+        };
         let direct_display = if view.goal.direct.is_empty() {
             "<inferred>".to_string()
         } else {

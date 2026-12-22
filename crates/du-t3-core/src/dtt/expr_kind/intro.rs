@@ -89,7 +89,7 @@ unit_kind!(
     Pi
 );
 unary_kind!(
-    /// Kind tag for canonical `zfn as Sig` lambda carriers belonging to `Of`.
+    /// Kind tag for canonical Pi attachment lambda carriers belonging to `Of`.
     PiLambda[Of: Expr<__DttExprKind = Pi>]
 );
 unit_kind!(
@@ -105,7 +105,7 @@ unary_kind!(
     PiApp[Sig: Expr<__DttExprKind = Pi>]
 );
 binary_kind!(
-    /// Kind tag for ad-hoc Pi attachments (`impl Fn as Sig;`).
+    /// Kind tag for Pi attachment adapters.
     PiAdapter[Sig: Expr<__DttExprKind = Pi>][Fn: Expr<__DttExprKind = Zfn>]
 );
 unary_kind!(

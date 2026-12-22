@@ -10,15 +10,18 @@
 
 mod domains;
 mod funcs;
+mod indexes;
 mod kernel;
 mod match_detect;
+mod scrutinees;
+mod taint;
 pub mod traits;
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 
 use rustc_hir::def::DefKind;
-use rustc_hir::def_id::{DefId, LocalDefId};
+use rustc_hir::def_id::DefId;
 use rustc_middle::ty::{self, Ty, TyCtxt, TyKind};
 
 use crate::compat;
@@ -317,6 +320,19 @@ impl<'tcx> CollectCtx<'tcx> {
 
 /// Eagerly collect the entire DTT [`Program`] in one unified pass.
 pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Program<'tcx>> {
+    collect_program_inner(tcx, true)
+}
+
+/// Collect the DTT [`Program`] without per-hole goal/suggestion analysis.
+pub(in crate::program) fn collect_program_light<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Program<'tcx>> {
+    collect_program_inner(tcx, false)
+}
+
+/// Shared Phase 1 collection driver, optionally skipping hole analysis.
+fn collect_program_inner<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    analyze_holes: bool,
+) -> Option<Program<'tcx>> {
     let kernel = kernel::discover_kernel(tcx)?;
     let (global_traits, mut abi_errors) = GlobalTraits::discover(tcx, &kernel);
     let (ctx, infer_type_impls) = CollectCtx::scan(tcx, kernel, global_traits);
@@ -360,7 +376,9 @@ pub(in crate::program) fn collect_program<'tcx>(tcx: TyCtxt<'tcx>) -> Option<Pro
         infer_type_impls,
         abi_errors,
     );
-    crate::holes::analyze_program_holes(tcx, &mut prog);
+    if analyze_holes {
+        crate::holes::analyze_program_holes(tcx, &mut prog);
+    }
     Some(prog)
 }
 
@@ -407,6 +425,7 @@ fn build_program<'tcx>(
     let mut brec_step_to_zenum = HashMap::new();
     let mut gate_to_domain = HashMap::new();
     let mut iface_to_domain = HashMap::new();
+    let mut data_to_zstruct = HashMap::new();
     let mut field_proj_to_zstruct = HashMap::new();
     let mut app_struct_to_zfn = HashMap::new();
     let mut step_alias_to_zfn = HashMap::new();
@@ -502,6 +521,7 @@ fn build_program<'tcx>(
             large_unwrap_to_domain.insert(lu, dom);
         }
         iface_to_domain.insert(s.iface, dom);
+        data_to_zstruct.insert(s.data, s.id);
         for &fp in &s.field_projections {
             field_proj_to_zstruct.insert(fp, s.id);
         }
@@ -682,7 +702,7 @@ fn build_program<'tcx>(
         }
     }
 
-    let found_scrutinees = discover_expr_scrutinees(
+    let found_scrutinees = scrutinees::discover_expr_scrutinees(
         tcx,
         &kernel,
         &elim_assoc_to_domain,
@@ -733,6 +753,17 @@ fn build_program<'tcx>(
 
     let local_gate_impls = collect_local_gate_impls(tcx, &gate_to_domain);
     let std_defs = kernel::discover_std_defs(tcx, &zenums);
+    let (zfns_by_return_domain, zfns_by_domain) =
+        indexes::build_zfn_domain_indexes(tcx, &kernel, &modules, &zfns, &as_type_to_domain);
+    let hole_dependent_defs = taint::compute_hole_dependent_defs(
+        tcx,
+        &exprs,
+        &zfns,
+        &matches,
+        &blocks,
+        &struct_lits,
+        &holes,
+    );
 
     Program {
         kernel,
@@ -774,6 +805,10 @@ fn build_program<'tcx>(
         brec_step_to_zenum,
         gate_to_domain,
         iface_to_domain,
+        data_to_zstruct,
+        zfns_by_return_domain,
+        zfns_by_domain,
+        hole_dependent_defs,
         field_proj_to_zstruct,
         app_struct_to_zfn,
         step_alias_to_zfn,
@@ -878,109 +913,3 @@ fn def_sort_key(tcx: TyCtxt<'_>, def_id: DefId) -> (rustc_span::BytePos, u32, u3
     )
 }
 
-/// Discover `MatchScrut::Expr` scrutinee types by scanning each local `zfn`
-/// tree's impl `where`-clauses and RHS types for `<Eval<Scrut> as Elim>::Rec<Matcher<...>>`.
-#[allow(clippy::too_many_arguments)]
-fn discover_expr_scrutinees<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    kernel: &KernelDefs,
-    elim_assoc_to_domain: &HashMap<DefId, DomainId>,
-    large_unwrap_to_domain: &HashMap<DefId, DomainId>,
-    brec_matcher_to_zenum: &HashMap<DefId, ZenumId>,
-    step_alias_to_zfn: &HashMap<DefId, ZfnId>,
-    matcher_struct_to_match: &HashMap<DefId, MatchId>,
-    zfns: &HashMap<ZfnId, ZfnDef>,
-    matches: &HashMap<MatchId, MatchDef<'tcx>>,
-    blocks: &HashMap<BlockId, BlockDef<'tcx>>,
-    struct_lits: &HashMap<StructLitId, StructLitDef<'tcx>>,
-) -> HashMap<MatchId, Ty<'tcx>> {
-    let mut found = HashMap::new();
-    for zfn in zfns.values() {
-        if !zfn.is_local {
-            continue;
-        }
-        let mut impls: Vec<LocalDefId> = Vec::new();
-        match zfn.body {
-            ZfnBody::Direct { eval_impl, .. } | ZfnBody::Match { eval_impl, .. } => {
-                if let Some(im) = eval_impl {
-                    impls.push(im);
-                }
-            }
-        }
-        if let Some(local_mod) = zfn.id.0.as_local() {
-            for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
-                if tcx.impl_is_of_trait(impl_local) && !impls.contains(&impl_local) {
-                    impls.push(impl_local);
-                }
-            }
-        }
-        for &mid in &zfn.matches {
-            if let Some(m) = matches.get(&mid) {
-                impls.extend(m.arms.iter().filter_map(|arm| arm.eval_impl));
-                impls.extend(m.arms.iter().filter_map(|arm| arm.large_infer_impl));
-            }
-            if let Some(local_mod) = mid.0.as_local() {
-                for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
-                    if tcx.impl_is_of_trait(impl_local) && !impls.contains(&impl_local) {
-                        impls.push(impl_local);
-                    }
-                }
-            }
-        }
-        for &bid in &zfn.blocks {
-            if let Some(b) = blocks.get(&bid) {
-                impls.push(b.impl_def_id);
-            }
-            if let Some(local_mod) = bid.0.as_local() {
-                for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
-                    if tcx.impl_is_of_trait(impl_local) && !impls.contains(&impl_local) {
-                        impls.push(impl_local);
-                    }
-                }
-            }
-        }
-        for &sid in &zfn.struct_lits {
-            if let Some(s) = struct_lits.get(&sid) {
-                impls.push(s.impl_def_id);
-            }
-        }
-        for impl_local in impls {
-            for (clause, _) in compat::explicit_predicates_of(tcx, impl_local.to_def_id()) {
-                let ty::ClauseKind::Trait(tp) = clause.kind().skip_binder() else {
-                    continue;
-                };
-                if let Some(parent_mod) = tcx.opt_parent(tp.def_id()) {
-                    let candidate_mid = MatchId(parent_mod);
-                    if let Some(m) = matches.get(&candidate_mid) {
-                        if let MatchScrut::Expr { slot, .. } = m.scrut {
-                            let non_self_args =
-                                compat::term_args(&tp.trait_ref.args.as_slice()[1..]);
-                            if let Some(arg_ty) = non_self_args.get(slot).and_then(|a| a.as_type())
-                            {
-                                let scrut_ty = match_detect::unwrap_nf(kernel, arg_ty);
-                                found.entry(candidate_mid).or_insert(scrut_ty);
-                            }
-                        }
-                    }
-                }
-                let unwrapped = match_detect::unwrap_elim_projection(
-                    tcx,
-                    kernel,
-                    large_unwrap_to_domain,
-                    step_alias_to_zfn,
-                    tp.self_ty(),
-                );
-                if let Some((mid, scrut_ty)) = match_detect::extract_elim_matcher(
-                    kernel,
-                    elim_assoc_to_domain,
-                    brec_matcher_to_zenum,
-                    matcher_struct_to_match,
-                    unwrapped,
-                ) {
-                    found.entry(mid).or_insert(scrut_ty);
-                }
-            }
-        }
-    }
-    found
-}

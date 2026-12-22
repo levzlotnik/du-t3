@@ -20,8 +20,11 @@
 //!   render as their surface parameter name (`__Self` → `Self`).
 
 use rustc_hir::def_id::DefId;
-use rustc_middle::ty::{self, GenericArg, GenericArgKind, Ty, TyCtxt, TyKind};
+use rustc_middle::ty::{
+    self, GenericArg, GenericArgKind, Ty, TyCtxt, TyKind, TypeVisitableExt,
+};
 
+use crate::compat;
 use crate::program::{ExprKind, Program, StdDefs};
 
 const ABI_SEGMENTS: [&str; 5] = [
@@ -453,6 +456,120 @@ pub fn pretty_ty<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, ty: Ty<'tcx>) ->
         | TyKind::CoroutineClosure(_, _)
         | TyKind::Pat(_, _)
         | TyKind::UnsafeBinder(_) => ty.to_string(),
+    }
+}
+
+/// Maximum recursive `zstruct` unfolding depth before falling back to plain
+/// structural rendering.
+const MAX_ZSTRUCT_UNFOLD_DEPTH: usize = 8;
+
+/// Render a normalized type, unfolding `zstruct` data carriers into
+/// `Dom { Field = Value, ... }` records using `Program` `DefId` tables.
+pub fn pretty_normal_ty<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    param_env: ty::ParamEnv<'tcx>,
+    ty: Ty<'tcx>,
+) -> String {
+    pretty_normal_ty_at(tcx, prog, param_env, ty, 0)
+}
+
+/// Render `ty` at unfold recursion depth `depth`.
+fn pretty_normal_ty_at<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    param_env: ty::ParamEnv<'tcx>,
+    ty: Ty<'tcx>,
+    depth: usize,
+) -> String {
+    let normalized = compat::normalize_ty(tcx, param_env, ty);
+    if depth < MAX_ZSTRUCT_UNFOLD_DEPTH {
+        if let Some(unfolded) =
+            unfold_zstruct_data(tcx, prog, param_env, normalized, depth)
+        {
+            return unfolded;
+        }
+    }
+    pretty_ty(tcx, prog, normalized)
+}
+
+/// Unfold a `zstruct` `Dom::Data<..., I>` carrier into `Dom { Field = Value }`.
+fn unfold_zstruct_data<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    param_env: ty::ParamEnv<'tcx>,
+    ty: Ty<'tcx>,
+    depth: usize,
+) -> Option<String> {
+    let TyKind::Adt(adt, args) = ty.kind() else {
+        return None;
+    };
+    let sid = *prog.data_to_zstruct.get(&adt.did())?;
+    let zs = prog.zstructs.get(&sid)?;
+    let witness = args.types().last()?;
+    let iface_args = if let Some(trait_ref) = prog
+        .struct_lits
+        .values()
+        .find(|sl| {
+            matches!(
+                sl.iface_trait_ref.self_ty().kind(),
+                TyKind::Adt(carrier, _)
+                    if matches!(witness.kind(), TyKind::Adt(w, _) if w.did() == carrier.did())
+            )
+        })
+        .map(|sl| sl.iface_trait_ref.args)
+    {
+        trait_ref
+    } else {
+        let mut all = Vec::with_capacity(args.len());
+        all.push(GenericArg::from(witness));
+        all.extend(args.iter().take(args.len().saturating_sub(1)));
+        tcx.mk_args(&all)
+    };
+
+    let mut fields = Vec::new();
+    for item in &zs.items {
+        if !matches!(item.kind, ty::AssocKind::Type { .. })
+            || !tcx.generics_of(item.def_id).own_params.is_empty()
+        {
+            continue;
+        }
+        let projection = Ty::new_projection_from_args(
+            tcx,
+            ty::IsRigid::No,
+            item.def_id,
+            iface_args,
+        );
+        let mut field_ty = compat::normalize_ty(tcx, param_env, projection);
+        if field_ty == projection
+            || field_ty.references_error()
+            || compat::as_projection(field_ty).is_some()
+        {
+            if let Some(evaluated) =
+                compat::eval_normalize(tcx, prog.kernel.nf_assoc, param_env, projection)
+            {
+                field_ty = evaluated;
+            }
+        }
+        if !field_ty.references_error() {
+            if let Some(evaluated) =
+                compat::eval_normalize(tcx, prog.kernel.nf_assoc, param_env, field_ty)
+            {
+                field_ty = evaluated;
+            }
+        }
+        let rendered = if field_ty.references_error() {
+            "?".to_string()
+        } else {
+            pretty_normal_ty_at(tcx, prog, param_env, field_ty, depth + 1)
+        };
+        fields.push(format!("{} = {}", item.name, rendered));
+    }
+    let dom_path = clean_def_path(tcx, zs.id.0);
+    if fields.is_empty() {
+        Some(format!("{dom_path} {{}}"))
+    } else {
+        Some(format!("{dom_path} {{ {} }}", fields.join(", ")))
     }
 }
 

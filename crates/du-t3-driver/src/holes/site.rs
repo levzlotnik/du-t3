@@ -54,6 +54,13 @@ fn unwrap_nf_rhs<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, mut ty: Ty<'tcx>
 }
 
 /// Resolve the hole's exact site in O(1) directly from `hole.enclosing`.
+///
+/// A hole directly enclosed by a nested `_match_k::Match` carrier *is* the
+/// match expression itself: the carrier exposes no finer structural sub-site
+/// (its arms report `MatchArm`, its scrutinee reports `Matcher` /
+/// `BRecStepImpl`), so the site stays unresolved while `context`, `goal`, and
+/// suggestions still derive from the hole's own generics via `DefId`
+/// reflection on `hole.owner_fn`.
 pub(super) fn resolve_site<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -358,12 +365,6 @@ pub(super) fn resolve_site<'tcx>(
                 include_impl_where: false,
             })
         }
-        /// A hole directly enclosed by a nested `_match_k::Match` carrier *is*
-        /// the match expression itself: the carrier exposes no finer structural
-        /// sub-site (its arms report `MatchArm`, its scrutinee reports
-        /// `Matcher` / `BRecStepImpl`), so the site stays unresolved while
-        /// `context`, `goal`, and suggestions still derive from the hole's own
-        /// generics via `DefId` reflection on `hole.owner_fn`.
         HoleEnclosingExpr::Match(_) => None,
         HoleEnclosingExpr::StructCarrier(sc_expr) => {
             let sid = StructLitId(tcx.parent(sc_expr.def_id));

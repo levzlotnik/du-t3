@@ -6,7 +6,6 @@
       "du_t3_mcp": {
         "type": "local",
         "command": ["cargo-du-t3", "mcp"],
-        "protocol": "legacy",
         "codemode": false
       }
     }
@@ -16,6 +15,10 @@
     { "action": "external_directory", "resource": "/opt/du-t3-docs/*", "effect": "allow" },
     { "action": "read", "resource": "/opt/du-t3-docs", "effect": "allow" },
     { "action": "read", "resource": "/opt/du-t3-docs/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "/tmp/coder-home/.local/share/opencode/tool-output", "effect": "allow" },
+    { "action": "external_directory", "resource": "/tmp/coder-home/.local/share/opencode/tool-output/*", "effect": "allow" },
+    { "action": "read", "resource": "/tmp/coder-home/.local/share/opencode/tool-output", "effect": "allow" },
+    { "action": "read", "resource": "/tmp/coder-home/.local/share/opencode/tool-output/*", "effect": "allow" },
     { "action": "shell", "resource": "echo *", "effect": "deny" },
     { "action": "shell", "resource": "sed *", "effect": "deny" },
     { "action": "shell", "resource": "printf *", "effect": "deny" },
@@ -34,13 +37,15 @@
     { "action": "external_directory", "resource": "/opt/cargo-home-seed/*", "effect": "deny" },
     { "action": "external_directory", "resource": "/opt/cargo-target-seed/*", "effect": "deny" },
     { "action": "external_directory", "resource": "/usr/local/cargo/*", "effect": "deny" },
-    { "action": "external_directory", "resource": "/tmp/coder-home/*", "effect": "deny" },
+    { "action": "external_directory", "resource": "/tmp/coder-home/.config/*", "effect": "deny" },
+    { "action": "external_directory", "resource": "/tmp/coder-home/.local/share/opencode/auth.json", "effect": "deny" },
     { "action": "external_directory", "resource": "/host-config/*", "effect": "deny" },
     { "action": "read", "resource": "/opt/du-t3/*", "effect": "deny" },
     { "action": "read", "resource": "/opt/cargo-home-seed/*", "effect": "deny" },
     { "action": "read", "resource": "/opt/cargo-target-seed/*", "effect": "deny" },
     { "action": "read", "resource": "/usr/local/cargo/*", "effect": "deny" },
-    { "action": "read", "resource": "/tmp/coder-home/*", "effect": "deny" },
+    { "action": "read", "resource": "/tmp/coder-home/.config/*", "effect": "deny" },
+    { "action": "read", "resource": "/tmp/coder-home/.local/share/opencode/auth.json", "effect": "deny" },
     { "action": "read", "resource": "/host-config/*", "effect": "deny" }
   ]
 }

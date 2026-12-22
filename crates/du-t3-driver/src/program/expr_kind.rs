@@ -153,7 +153,7 @@ pub struct PiAppExpr<'tcx> {
     pub sig: PiTypeExpr<'tcx>,
 }
 
-/// An ad-hoc signature attachment adapter (`adapters::pi_<hash>::Adapter<...>`).
+/// A Pi signature attachment adapter (`Dtt::ExprKind::PiAdapter<...>`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PiAdapterExpr<'tcx> {
     /// The `Adapter<...>` type.
@@ -588,7 +588,7 @@ pub enum ExprKind<'tcx> {
     ZfnApp(ZfnAppExpr<'tcx>),
     /// Higher-order Pi application (`Sig::App<...>`).
     PiApp(PiAppExpr<'tcx>),
-    /// Ad-hoc attachment adapter (`adapters::pi_<hash>::Adapter<...>`).
+    /// Pi attachment adapter (`Dtt::ExprKind::PiAdapter<...>`).
     PiAdapter(PiAdapterExpr<'tcx>),
     /// Eliminator motive (`_match_k::Motive<...>`).
     Motive(MotiveExpr<'tcx>),

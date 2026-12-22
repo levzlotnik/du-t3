@@ -79,6 +79,7 @@ fn render_binding<'tcx>(
             HoleContextEntry {
                 name: display,
                 bounds,
+                zenum_domain: None,
             }
         }
         HoleBinding::Type { name, bounds, .. } => {
@@ -87,6 +88,13 @@ fn render_binding<'tcx>(
             } else {
                 name.as_str().to_string()
             };
+            let zenum_domain = bounds.iter().find_map(|ob| match ob {
+                DirectObligation::Trait {
+                    domain: Some(crate::program::DomainId::Zenum(zid)),
+                    ..
+                } => Some(pretty::clean_def_path(tcx, zid.0)),
+                _ => None,
+            });
             let rendered = bounds
                 .iter()
                 .map(|ob| render_direct_obligation(tcx, prog, ob))
@@ -94,11 +102,13 @@ fn render_binding<'tcx>(
             HoleContextEntry {
                 name: display,
                 bounds: rendered,
+                zenum_domain,
             }
         }
         HoleBinding::Const { name, ty, .. } => HoleContextEntry {
             name: name.as_str().to_string(),
             bounds: vec![pretty::pretty_ty(tcx, prog, *ty)],
+            zenum_domain: None,
         },
     }
 }

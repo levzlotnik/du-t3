@@ -837,7 +837,7 @@ pub fn diag_plain_text(diag: &DiagInner) -> String {
 /// On stable Rust, `proc_macro2::Span::join` returns `None`, so `du-t3-macros`
 /// falls back to the identifier's span (`name`) without the preceding `?`.
 /// Extending to `?` through rustc's `SourceMap` ensures diagnostics, LSP
-/// ranges, and `fill_hole` splices always cover the full `?name` surface token
+/// ranges, and `fill_holes` splices always cover the full `?name` surface token
 /// identically on both stable and bootstrap builds.
 pub fn hole_surface_span(tcx: TyCtxt<'_>, span: rustc_span::Span) -> rustc_span::Span {
     let sm = tcx.sess.source_map();

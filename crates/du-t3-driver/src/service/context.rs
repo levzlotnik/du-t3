@@ -108,7 +108,7 @@ impl CrateContext {
             path.is_file()
                 && recorded
                     .zip(FileStamp::read(path))
-                    .is_some_and(|(old, cur)| old == cur)
+                    .is_some_and(|(prev, cur)| prev == cur)
         })
     }
 

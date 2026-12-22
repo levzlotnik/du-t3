@@ -67,6 +67,7 @@ if [[ "$READ_ONLY" == "1" ]]; then
 fi
 
 SERVE_PID=""
+RUN_PID=""
 CLEANED_UP=0
 AGENT_EXIT=0
 GATES_EXIT="skipped"
@@ -254,6 +255,17 @@ cleanup() {
 
 on_signal() {
   AGENT_EXIT="$1"
+  if [[ -n "$RUN_PID" ]]; then
+    kill -TERM "$RUN_PID" >/dev/null 2>&1 || true
+    for _ in $(seq 1 20); do
+      if ! kill -0 "$RUN_PID" >/dev/null 2>&1; then
+        break
+      fi
+      sleep 0.1
+    done
+    wait "$RUN_PID" >/dev/null 2>&1 || true
+    RUN_PID=""
+  fi
   cleanup
   exit "$1"
 }
@@ -266,12 +278,17 @@ run_opencode() {
   local status=0
   set +e
   if [[ -d /logs ]]; then
-    opencode "$@" 2>&1 | tee /logs/transcript.txt
-    status=${PIPESTATUS[0]}
+    opencode "$@" > >(tee /logs/transcript.txt) 2>&1 &
+    RUN_PID=$!
+    wait "$RUN_PID"
+    status=$?
   else
-    opencode "$@"
+    opencode "$@" &
+    RUN_PID=$!
+    wait "$RUN_PID"
     status=$?
   fi
+  RUN_PID=""
   set -e
   return "$status"
 }

@@ -253,37 +253,21 @@ fn matching_functions<'tcx>(
     if target_domains.is_empty() {
         return Vec::new();
     }
-    let mut local_matches = Vec::new();
-    let mut upstream_matches = Vec::new();
-
-    for (&zid, zfn) in &prog.zfns {
-        let Some(infer_impl) = zfn.infer_impl else {
-            continue;
-        };
-        let Some((_, ret_ty, _)) =
-            compat::impl_assoc_type_by_def(tcx, infer_impl, prog.kernel.infer_type_assoc)
-        else {
-            continue;
-        };
-        let matches = match ret_ty.kind() {
-            TyKind::Adt(adt, _) => prog
-                .as_type_to_domain
-                .get(&adt.did())
-                .is_some_and(|dom| target_domains.contains(dom)),
-            _ => false,
-        };
-        if matches {
-            if zfn.is_local {
-                local_matches.push(zid);
-            } else {
-                upstream_matches.push(zid);
-            }
+    let mut matches = Vec::new();
+    for dom in target_domains {
+        if let Some(ids) = prog.zfns_by_return_domain.get(dom) {
+            matches.extend(ids.iter().copied());
         }
     }
-    local_matches.sort_by_key(|&id| compat::clean_def_path(tcx, prog.zfn_display_def_id(id)));
-    upstream_matches.sort_by_key(|&id| compat::clean_def_path(tcx, prog.zfn_display_def_id(id)));
-    local_matches.extend(upstream_matches);
-    local_matches
+    matches.sort_by_key(|&id| {
+        let local = prog.zfns.get(&id).is_some_and(|z| z.is_local);
+        (
+            !local,
+            compat::clean_def_path(tcx, prog.zfn_display_def_id(id)),
+        )
+    });
+    matches.dedup();
+    matches
 }
 
 /// Format a `zenum` constructor template like `TNat::Zero` or `TNat::Succ<?_>`

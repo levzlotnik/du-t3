@@ -20,7 +20,7 @@ Welcome to the documentation for **`du-t3`**: a practical dependent-type layer e
 1. **[Part I — Getting Started](01-getting-started/installation.md)**: install `du-t3` and `cargo-du-t3`, run your first `du_t3::program!`, and build a crisp userspace mental model (`AsType` vs. `Value`, direct `Fn<...>` calls, `OfType<T>`).
 2. **[Part II — The `du_t3::program!` Language](02-language/zenum.md)**: master `zenum` (including GADTs and stateful runtime constructors), `zstruct` (including GATs, default items, and inline literals), `zfn` and `{ let ...; ... }` compute blocks, `decl zfn` Pi signatures (and *why* they exist), runtime interop + `AsDynTrait`, and `du_t3::std`.
 3. **[Part III — Practical Patterns & Flagship Showcases](03-patterns-and-examples/patterns.md)**: learn reusable DTT idioms and walk through two complete multi-file flagship crates — [`examples/tensor`](03-patterns-and-examples/example-tensor.md) (pointer-sized strided tensors with quarantined `unsafe`) and [`examples/registry`](03-patterns-and-examples/example-registry.md) (`#![forbid(unsafe_code)]` statically typed columnar tables with static lenses).
-4. **[Part IV — Tooling & Interactive Workflows](04-tooling/cli.md)**: use `cargo-du-t3` CLI queries, iterative `?name` typed-hole refinement (`holes` / `fill-hole`), the LSP server, the 10-tool MCP server, and the troubleshooting guide.
+4. **[Part IV — Tooling & Interactive Workflows](04-tooling/cli.md)**: use `cargo-du-t3` CLI queries, iterative `?name` typed-hole refinement (`list-holes` / `inspect-hole` / `fill-holes`), the LSP server, the 13-tool MCP server, and the troubleshooting guide.
 
 ### I come from Lean 4, Agda, Coq/Rocq, or Idris — or I am contributing to `du-t3`
 Jump to **[Part V — Internals & Architecture](05-internals/foundations.md)**, five comprehensive reference chapters covering:
@@ -39,7 +39,7 @@ Throughout this book, Rust snippets carry a corner status badge indicating how t
 - **`compiles`** — compiles cleanly under both plain stable `rustc` and `cargo-du-t3`.
 - **`does not compile`** — rejected at compile time by `rustc` (the exact error code is explained alongside).
 - **`cargo-du-t3 error`** — caught proactively by `cargo-du-t3` (such as Size-Change Termination or missing ATB bindings).
-- **`typed hole`** — unfinished snippet containing a named `?hole` intended for interactive inspection and `fill-hole` refinement.
+- **`typed hole`** — unfinished snippet containing a named `?hole` intended for interactive inspection and `fill-holes` refinement.
 
 ---
 

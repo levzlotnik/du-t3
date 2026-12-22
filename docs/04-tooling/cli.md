@@ -6,7 +6,7 @@ One single executable handles everything:
 1. **Cargo wrapper (`RUSTC_WORKSPACE_WRAPPER`)** — runs proactive DTT verification alongside `rustc` for `check`, `test`, `build`, `clippy`, `doc`, and `run`.
 2. **Direct in-process query CLI** — evaluates type-level expressions and surface blocks, checks definitional equality, synthesizes exhaustive match arms, inspects cursor goals, prints original source snippets, and refines named `?name` typed holes.
 3. **Project scaffolding & health checks** — `init` and `doctor`.
-4. **Protocol servers** — `lsp` (editor integration) and `mcp` (10-tool AI-agent server).
+4. **Protocol servers** — `lsp` (editor integration) and `mcp` (13-tool AI-agent server).
 
 `cargo-du-t3 --help` prints the full subcommand map:
 
@@ -23,14 +23,19 @@ Cargo commands (run under the du-t3 verification pass):
   run            Run `cargo run`
 
 Query commands (add `--json` for machine-readable output):
-  holes            Inspect named `?name` typed holes (`--hole <name>`, `--json`)
-  fill-hole        Speculatively test/apply a fill: fill-hole <hole> <expr> [--apply]
-  show-definition  Print the original surface definition: show-definition <name>
-  list             Summarize `zenum`, `zstruct`, `decl zfn`, `zfn`, and holes
-  eval             Evaluate a DTT expression or surface block: eval <expr>
-  check-eq         Decide definitional equality: check-eq <lhs> <rhs>
+  check --json     Run DTT checks in-process; `--include-holes` shows holes
+  list-holes       Paginate named typed holes (`--file`, `--owner`, `--limit`, `--offset`)
+  inspect-hole     Deep-dive one hole with goals, suggestions, matchable bindings
+  fill-holes       Batch-test hole fills: fill-holes [--fill <hole>=<expr>]... [--apply]
+  list-program     Scoped program index (`--file`, `--module`, `--kind`)
+  list-domain      Describe a local or stdlib DTT domain in full
+  find-by-type     Search functions by `--returns` and/or `--takes` bounds
+  show-definition  Print surface definition plus enclosing `use` imports
   suggest-arms     Print paste-ready match arms: suggest-arms <domain>
   inspect-goal     Inspect proof goal at cursor: inspect-goal <file:line:col>
+  eval             Evaluate a DTT expression or surface block: eval <expr>
+  check-eq         Decide definitional equality: check-eq <lhs> <rhs>
+  cargo-verify     Run `cargo check|test|doc` under a deadline (`--mode`)
 
 Project & servers:
   init           Configure an existing crate or bootstrap a new one (`--with-mcp`, `--with-skill`)
@@ -161,15 +166,19 @@ Every query subcommand runs **in-process** through `WorkspaceService` (with isol
 
 | Command | What It Does |
 |---|---|
-| `cargo du-t3 check --json` | Runs Phase 2A/2B + full `rustc` `after_analysis` and returns `{ ok, crate_name, diagnostics, rustc_errors? }` (`rustc_errors` is omitted when empty) |
-| `cargo du-t3 list [--json]` | Enumerates every `zenum`, `zstruct`, `decl zfn`, `zfn`, and named `?hole` in the crate |
-| `cargo du-t3 show-definition <Name> [--json]` | Prints the exact original surface snippet (including leading `///` doc comments and balanced body) |
-| `cargo du-t3 eval "<expr or block>" [--import "..."]... [--json]` | Evaluates a type-level expression **or** full `du_t3::program!` surface block and reports `{norm} : {ty}` |
+| `cargo du-t3 check --json [--include-holes]` | Runs Phase 2A/2B + full `rustc` `after_analysis` and returns `{ ok, crate_name, diagnostics, holes_summary, rustc_errors }`; typed-hole diagnostics are hidden unless `--include-holes` |
+| `cargo du-t3 list-holes [--file <f>] [--owner <fn>] [--limit N] [--offset N] [--json]` | Paginates a compact index of named `?name` holes (key, file/line, expected goal, in-scope count) |
+| `cargo du-t3 inspect-hole <hole> [--max-functions N] [--json]` | Deep-dives one hole with its `site`, `context`, `goal.{direct,indirect}`, `suggestions`, and paste-ready `matchable_bindings` |
+| `cargo du-t3 fill-holes --fill <hole>=<expr> ... [--apply] [--json]` | Batch-tests hole fills in one compiler pass (positional `<hole> <expr>` pairs or `hole=expr` specs also work) and writes atomically only when every fill typechecks and `--apply` is passed |
+| `cargo du-t3 list-program [--file <f>] [--module <m>] [--kind <k>] [--json]` | Returns a scoped, grouped program index (counts, modules, items) across `zenum`, `zstruct`, `decl zfn`, `zfn`, and holes |
+| `cargo du-t3 list-domain <Domain> [--json]` | Describes any local or stdlib DTT domain in full: constructors, arm skeletons, items/defaults, Pi signature, attached `zfn`s, macros, and attachments |
+| `cargo du-t3 find-by-type [--returns <text>] [--takes <text>] [--file <f>] [--limit N] [--json]` | Searches DTT functions and constructors by return and/or argument bounds |
+| `cargo du-t3 show-definition <Name> [--json]` | Prints the exact original surface snippet (including leading `///` doc comments and balanced body) plus enclosing `use` imports |
+| `cargo du-t3 eval "<expr or block>" [--import "..."]... [--json]` | Evaluates a type-level expression **or** full `du_t3::program!` surface block (unfolding `zstruct` carriers) and reports `{norm} : {ty}` |
 | `cargo du-t3 check-eq "<lhs>" "<rhs>" [--import "..."]... [--json]` | Decides `IsDefEq<Lhs, Rhs>` and prints both normalized sides |
 | `cargo du-t3 suggest-arms <Domain> [--json]` | Prints a paste-ready exhaustive `match` snippet with index names and a scrutinee ascription hint |
 | `cargo du-t3 inspect-goal <file:line:col> [--json]` | Reports enclosing `zfn`, return bound, ambient bindings, scrutinee domain, missing arms, and holes at a cursor |
-| `cargo du-t3 holes [--hole <name>] [--json]` | Lists every named `?name` hole with its `site`, `context`, `goal.{direct,indirect}`, and `suggestions` |
-| `cargo du-t3 fill-hole <hole> "<expr>" [--apply] [--json]` | Speculatively tests a replacement expression (and writes to disk only when `--apply` is passed and it typechecks cleanly) |
+| `cargo du-t3 cargo-verify --mode check\|test\|doc [--filter <f>] [--timeout-secs N]` | Runs the full Cargo pipeline under a deadline (`cargo check`, `cargo test`, or `cargo doc --no-deps`) and reports captured tails |
 
 ---
 
@@ -178,31 +187,22 @@ Every query subcommand runs **in-process** through `WorkspaceService` (with isol
 ### Example 1 — Listing & Reading Definitions in `examples/registry`
 
 ```bash
-$ cargo du-t3 list -p du-t3-example-registry
+$ cargo du-t3 list-program -p du-t3-example-registry
 crate: du_t3_example_registry
-zenums (13):
-  du_t3::Unit [Tt]
-  du_t3::Void []
-  du_t3::std::TBool [True, False]
+counts: 13 zenum, 8 zstruct, 1 decl zfn, 11 zfn, 0 hole(s)
+modules (4):
+  du_t3::std [10 zenum, 0 zstruct, 1 decl zfn, 0 zfn, 0 hole(s)]
+  kind [1 zenum, 0 zstruct, 0 decl zfn, 2 zfn, 0 hole(s)]
   ...
-  du_t3::std::TVec [VNil, VCons]
-  kind::ColKind [Int, Float, Text, Flag]
-  storage::Columns [Empty, Cons]
-  storage::Row [Empty, Cons]
-zstructs (8):
-  column::ColumnView { col_name, kind_tag, is_nullable, row_count, format_cell, summary }
+items (33):
+  [zenum] du_t3::std::TVec
+  [zstruct] schema::ColSpec
+  [zfn] kind::ColKind::ByteWidth -> du_t3::std::TNat::Value
   ...
-  schema::ColSpec { Repr, NAME }
-  storage::SchemaOps { Cols, Row, new_cols, push_row, row_count, visit_views }
-decl zfns (1):
-  du_t3::std::TFn -> _
-zfns (11):
-  kind::ColKind::ByteWidth -> du_t3::std::TNat::Value
-  kind::ColKind::EqKind -> du_t3::std::TBool::Value
-  kind::ColKind::Repr -> kind::ColRepr::Value
-  ...
-  schema::RowWidth -> du_t3::std::TNat::Value
+  [zfn] schema::RowWidth -> du_t3::std::TNat::Value
 ```
+
+Use `list-domain <Dom>` for full domain details, `find-by-type --returns ... --takes ...` to search reusable functions, and `--file` / `--module` / `--kind` to scope `list-program` on large crates.
 
 Inspect any item's exact original surface definition without searching files:
 
@@ -297,7 +297,7 @@ $ cargo du-t3 suggest-arms TVec --json -p du-t3-example-registry
 }
 ```
 
-Paste the `snippet` into your `zfn`, fill the `...` bodies (or drop `?name` typed holes in them and continue with `cargo du-t3 holes` / `cargo du-t3 fill-hole` — see [Typed-Hole Driven Development](typed-holes.md)).
+Paste the `snippet` into your `zfn`, fill the `...` bodies (or drop `?name` typed holes in them and continue with `cargo du-t3 list-holes` / `cargo du-t3 inspect-hole` / `cargo du-t3 fill-holes` — see [Typed-Hole Driven Development](typed-holes.md)).
 
 ### Example 5 — Machine-Readable CI Verification (`check --json`)
 

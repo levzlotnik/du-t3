@@ -268,7 +268,13 @@ fn check_def_eq_pair<'tcx>(
     span: Span,
     sink: &DiagSink,
 ) {
-    if lhs.has_param() || rhs.has_param() || lhs.references_error() || rhs.references_error() {
+    if lhs.has_param()
+        || rhs.has_param()
+        || lhs.references_error()
+        || rhs.references_error()
+        || prog.ty_contains_hole(lhs)
+        || prog.ty_contains_hole(rhs)
+    {
         return;
     }
     let Some(lhs_norm) = compat::eval_normalize(tcx, prog.kernel.nf_assoc, env, lhs) else {

@@ -44,12 +44,12 @@ You are the read-only adversarial `audit` agent for `du-t3` (Dependent Uniform T
 
 ## Rules
 
-- This workflow is **strictly read-only**: do not attempt to modify files (`src/` and `tests/` are mounted read-only). If you use `du_t3_mcp_fill_hole` to test a hypothesis, ALWAYS pass `apply: false`.
+- This workflow is **strictly read-only**: do not attempt to modify files (`src/` and `tests/` are mounted read-only). If you use `du_t3_mcp_fill_holes` to test a hypothesis, ALWAYS pass `apply: false`.
 - Call the `skill` tool with id `du-t3` first. You may consult `/opt/du-t3-docs/` for reference. Do NOT inspect `/opt/du-t3/`.
 
 ## Audit Checklist
 
-1. Run `du_t3_mcp_list_program`, `du_t3_mcp_check_fast`, `du_t3_mcp_get_holes`, `cargo du-t3 test`, `cargo clippy --all-targets`, and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`.
+1. Run `du_t3_mcp_list_program` (with `kind`/`module` filters), `du_t3_mcp_check` (including `include_holes: true` to audit hole goals), `du_t3_mcp_list_holes`, `du_t3_mcp_list_domain` / `du_t3_mcp_find_by_type` as needed, `cargo du-t3 test`, `cargo clippy --all-targets`, and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`.
 2. Read every `.rs` file in `src/` and `tests/` thoroughly.
 3. Hunt for:
    - Unsound `unsafe` blocks, unchecked pointer/index math, or missing DTT invariants protecting runtime operations.

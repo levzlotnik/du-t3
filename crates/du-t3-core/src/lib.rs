@@ -65,7 +65,7 @@ pub trait Expr {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not satisfy `HasEval`: this expression has no normal form (`__NF`)",
     label = "`{Self}` is not evaluable (`HasEval`)",
-    note = "if `{Self}` is a named typed hole (`?name`), the program is unfinished: inspect it with `cargo du-t3 holes` and refine it with `cargo du-t3 fill-hole <name>`"
+    note = "if `{Self}` is a named typed hole (`?name`), the program is unfinished: inspect it with `cargo du-t3 list-holes` and refine it with `cargo du-t3 fill-holes --fill <name>=<expr>`"
 )]
 pub trait HasEval: Expr {
     /// The evaluated output of `Self`.
@@ -83,7 +83,7 @@ pub type Eval<X: HasEval> = <X as HasEval>::__NF;
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not definitionally equal to `{Rhs}`: `IsDefEq` failed after normalization under `HasEval`",
     label = "`{Self}` does not satisfy `IsDefEq<{Rhs}>`",
-    note = "both sides must reduce under `HasEval` to the same normal form; if either side is a named typed hole (`?name`), the program is unfinished: inspect it with `cargo du-t3 holes` and refine it with `cargo du-t3 fill-hole <name>`"
+    note = "both sides must reduce under `HasEval` to the same normal form; if either side is a named typed hole (`?name`), the program is unfinished: inspect it with `cargo du-t3 list-holes` and refine it with `cargo du-t3 fill-holes --fill <name>=<expr>`"
 )]
 pub trait IsDefEq<Rhs: HasEval>: HasEval<__NF = Eval<Rhs>> {}
 
@@ -105,7 +105,7 @@ pub trait Type: HasEval {}
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not satisfy `InferType`: this expression carries no inferable type",
     label = "`{Self}` has no inferable type (`InferType`)",
-    note = "if `{Self}` is a named typed hole (`?name`), the program is unfinished: inspect it with `cargo du-t3 holes` and refine it with `cargo du-t3 fill-hole <name>`"
+    note = "if `{Self}` is a named typed hole (`?name`), the program is unfinished: inspect it with `cargo du-t3 list-holes` and refine it with `cargo du-t3 fill-holes --fill <name>=<expr>`"
 )]
 pub trait InferType: Expr {
     /// The type of `Self`.

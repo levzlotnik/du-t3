@@ -43,14 +43,14 @@ And holes work **nested inside constructor or function arguments** too (`TNat::S
    ```text
    error[E0277]: `<expr>` does not satisfy `HasEval`: this expression has no normal form (`__NF`)
    = note: if `<expr>` is a named typed hole (`?name`), the program is unfinished:
-           inspect it with `cargo du-t3 holes` and refine it with `cargo du-t3 fill-hole <name>`
+           inspect it with `cargo du-t3 list-holes` and refine it with `cargo du-t3 fill-holes --fill <name>=<expr>`
    ```
 
 ---
 
 ## 2. Anatomy of a Hole Report (`HoleInfoView`)
 
-When you run `cargo du-t3 holes --json` (or `cargo du-t3 holes --hole Fn::name --json`), each hole returns structured sections:
+`cargo du-t3 list-holes` paginates a compact hole index; `cargo du-t3 inspect-hole <hole>` deep-dives one hole. `--json` on `inspect-hole` returns structured sections:
 
 - **`name` / `owner` / `span`**: the hole name, the owning `zfn`, and the exact source span.
 - **`site`**: the structural role (`match_arm`, `zfn_body`, `let_rhs`, …) and the pretty-printed enclosing expression (for example `du_t3::std::TNat::Add<?lhs, B>`). Compute-block sites render their enclosing expression as the evaluation projection, e.g. `<?first as du_t3::HasEval>::__NF`.
@@ -61,6 +61,7 @@ When you run `cargo du-t3 holes --json` (or `cargo du-t3 holes --hole Fn::name -
   - **`in_scope`**: local variables whose bounds satisfy every direct obligation.
   - **`constructors`**: GADT-filtered constructor templates (for example `TVec::VNil` is automatically excluded when `goal.direct` demands `N = TNat::Succ<K>`!), with fresh `?param` placeholders for their type arguments (`TVec::VCons<?t, ?head, ?tail>`).
   - **`functions`**: callable `zfn` templates whose return bound satisfies `goal.direct` (`TNat::Add<?self, ?m>`, `Step<?a, ?b>`, …).
+- **`matchable_bindings`**: for each in-scope `zenum` binding, a paste-ready `match` skeleton plus the binding's domain and scrutinee ascription, so agents can split on a local GADT immediately.
 
 ---
 
@@ -116,10 +117,10 @@ error: aborting due to 2 previous errors
 
 Note the `additional obligation` note: `?lhs` sits inside the call `TNat::Add<?lhs, B>`, so besides the direct `TNat::Value` goal the solver also demands that the *whole call* reduce to a normal form.
 
-### Step 2: Inspect One Hole in Detail (`cargo du-t3 holes --hole Step::lhs`)
+### Step 2: Inspect One Hole in Detail (`cargo du-t3 inspect-hole Step::lhs`)
 
 ```bash
-$ cargo du-t3 holes --hole Step::lhs
+$ cargo du-t3 inspect-hole Step::lhs
 ?lhs (Step::lhs) at /path/to/src/lib.rs:12:53
   site (match_arm): du_t3::std::TNat::Add<?lhs, B>
   direct:   du_t3::std::TNat::Value
@@ -133,15 +134,19 @@ $ cargo du-t3 holes --hole Step::lhs
   zfns:     Step<?a, ?b>, du_t3::std::TList::Length<?t, ?self>, du_t3::std::TNat::Add<?self, ?m>, ...
 ```
 
-`--json` adds `name`, `owner`, `span`, and the full `goal.{direct,indirect}` / `suggestions.{in_scope,constructors,functions}` structure (the same payload the MCP `get_holes` tool returns).
+`--json` returns the full `InspectHoleResult` (`key`, `name`, `owner`, `file`/`line`, `site`, `context`, `goal.{direct,indirect}`, `suggestions.{in_scope,constructors,functions}`, and `matchable_bindings`) — the same payload the MCP `inspect_hole` tool returns.
 
 ### Step 3: Explore Sub-Holes in Dry-Run Mode
 
 Not ready to write the whole expression? Fill a hole with a term containing a **new sub-hole** and test it without touching disk (omitting `--apply`):
 
 ```bash
-$ cargo du-t3 fill-hole Step::base "TNat::Succ<?rest>"
-dry-run ok: filled `Step::base` with `TNat::Succ<?rest>` (2 remaining hole(s))
+$ cargo du-t3 fill-holes --fill Step::base="TNat::Succ<?rest>"
+dry-run ok: 1 fill(s) typecheck (crate_ok=false)
+  - Step::base -> `TNat::Succ<?rest>`
+new holes:
+  - Step::rest
+remaining holes in touched files (2):
   - ?lhs (Step::lhs): du_t3::std::TNat::Value
   - ?rest (Step::rest): du_t3::std::TNat::Value
 ```
@@ -149,39 +154,44 @@ dry-run ok: filled `Step::base` with `TNat::Succ<?rest>` (2 remaining hole(s))
 `cargo-du-t3` infers the sub-hole's goal immediately — and while `?rest` remains, the termination checker **skips recursive edges through it** (SCT only sees holes as leaves). One caveat: a sub-hole in a *recursive call argument* (`TNat::Add<Step<?rec, B>, B>`) is rejected — structural recursion cannot prove a hole structurally smaller:
 
 ```bash
-$ cargo du-t3 fill-hole Step::lhs "TNat::Add<Step<?rec, B>, B>"
-[dtt] fill `Step::lhs` -> `TNat::Add<Step<?rec, B>, B>` failed typechecking (1 error(s)):
+$ cargo du-t3 fill-holes --fill Step::lhs="TNat::Add<Step<?rec, B>, B>"
+[dtt] fill-holes failed typechecking (1 error(s)):
   - [dtt] DTT call/signature mismatch: check argument domain bounds and signature types
 ```
 
 ### Step 4: The Ill-Typed Fill Guard
 
-`fill-hole` tests the splice in an in-memory overlay first and **never writes an ill-typed fill to disk**. With `?lhs` already resolved, an obviously wrong fill is rejected with the real bound error:
+`fill-holes` tests every splice in an in-memory overlay first (batch several fills in one pass with repeated `--fill <hole>=<expr>` flags) and **never writes a DTT-ill-typed fill to disk** (and once the final hole in the crate is filled, `after_analysis` catches plain Rust errors as well). With `?lhs` already resolved, an obviously wrong fill is rejected with the real bound error:
 
 ```bash
-$ cargo du-t3 fill-hole Step::lhs "TNat::Add<Step<P, B>, B>" --apply
-applied: filled `Step::lhs` with `TNat::Add<Step<P, B>, B>` (1 remaining hole(s))
+$ cargo du-t3 fill-holes --fill Step::lhs="TNat::Add<Step<P, B>, B>" --apply
+applied: 1 fill(s) typecheck (crate_ok=false)
+  - Step::lhs -> `TNat::Add<Step<P, B>, B>`
+remaining holes in touched files (1):
   - ?base (Step::base): du_t3::std::TNat::Value
 
-$ cargo du-t3 fill-hole Step::base "du_t3::std::TBool::True"
-[dtt] fill `Step::base` -> `du_t3::std::TBool::True` failed typechecking (1 error(s)):
+$ cargo du-t3 fill-holes --fill Step::base="du_t3::std::TBool::True"
+[dtt] fill-holes failed typechecking (1 error(s)):
   - [dtt] return expression `du_t3::std::TBool::True` in `Step` does not satisfy `du_t3::std::TNat::Value` (found `du_t3::std::TBool::AsType`)
 # exit code 1; src/lib.rs is completely untouched!
 ```
 
-> **Cascade-suppression caveat**: while *any* hole remains in a `zfn`, that function's other bound checks are suppressed (the hole makes the match non-evaluable, so the `Arm*__CanCall` / `_ReturnCheck` cascade cannot resolve — and Phase 2B solver/`IsDefEq` checks are skipped entirely while Phase 2A reports errors). A dry-run fill is therefore only *fully* trustworthy once it is the **last** hole in its `zfn`: fill the remaining holes first, and re-verify with `cargo du-t3 check`.
+> **Hole-taint scoping**: Phase 2B (`solver` + `IsDefEq`) skips only obligations that touch a `zfn` containing a hole (or transitively call one), so an unfinished hole in `Step` never hides a real error in an unrelated `zfn`. Within `Step` itself, other bound checks are still suppressed while `?base` remains; fill the remaining holes and re-verify with `cargo du-t3 check`.
 
 ### Step 5: Apply Verified Fills to Disk
 
 ```bash
-$ cargo du-t3 fill-hole Step::base "B" --apply
-applied: filled `Step::base` with `B` (0 remaining hole(s))
+$ cargo du-t3 fill-holes --fill Step::base=B --apply
+applied: 1 fill(s) typecheck (crate_ok=true)
+  - Step::base -> `B`
 
 $ cargo du-t3 check --json
 {
   "ok": true,
   "crate_name": "my_app",
-  "diagnostics": []
+  "diagnostics": [],
+  "holes_summary": { "total": 0, "by_file": {} },
+  "rustc_errors": []
 }
 ```
 
@@ -215,7 +225,7 @@ Inspecting `Prepend::out` shows:
 - **`suggestions.constructors`**: **only `TVec::VCons<?t, ?head, ?tail>`** — `TVec::VNil<T>` is automatically excluded because its `N = TNat::Zero` cannot unify with `TNat::Succ<K>`!
 
 ```bash
-$ cargo du-t3 holes --hole Prepend::out
+$ cargo du-t3 inspect-hole Prepend::out
 ?out (Prepend::out) at /path/to/src/lib.rs:14:9
   site (zfn_body): ?out
   direct:   du_t3::std::TVec::Value<T, N = du_t3::std::TNat::Succ<K>>
@@ -231,8 +241,9 @@ $ cargo du-t3 holes --hole Prepend::out
 Now refine `?out` into the GADT-filtered constructor:
 
 ```bash
-$ cargo du-t3 fill-hole Prepend::out "TVec::VCons<T, X, V>" --apply
-applied: filled `Prepend::out` with `TVec::VCons<T, X, V>` (0 remaining hole(s))
+$ cargo du-t3 fill-holes --fill Prepend::out="TVec::VCons<T, X, V>" --apply
+applied: 1 fill(s) typecheck (crate_ok=true)
+  - Prepend::out -> `TVec::VCons<T, X, V>`
 ```
 
 The `X: OfType<T>` and `V: TVec::Value<T, N = K>` bounds discharge the `VCons` field obligations in one step — zero guesswork!
@@ -267,7 +278,10 @@ du_t3::program! {
 The three holes report three distinct sites:
 
 ```bash
-$ cargo du-t3 holes
+$ cargo du-t3 list-holes
+?first (BlockHoles::first) at /path/to/src/lib.rs:11:38
+...
+$ cargo du-t3 inspect-hole BlockHoles::first
 ?first (BlockHoles::first) at /path/to/src/lib.rs:11:38
   site (let_rhs): <?first as du_t3::HasEval>::__NF
   direct:   du_t3::std::TNat::Value
@@ -300,7 +314,7 @@ Notice how `?tail`'s context lists the `let` binding `First` (a bare name — un
 
 ## 6. Tips for Fast Hole-Driven Authoring
 
-1. **Start every complex `match` from `suggest-arms`**: it emits every arm with the exact index bindings and scrutinee ascription — then drop `?name` holes into the `...` bodies yourself and refine with `holes` / `fill-hole`.
-2. **Use `fill-hole` without `--apply` to explore**: dry-run refinement lets you test different recursive decompositions in seconds without dirtying your file; sub-holes (`TNat::Succ<?rest>`) get their goals inferred immediately (except in recursive call arguments, where structural termination cannot see through them).
+1. **Start every complex `match` from `suggest-arms` or `inspect-hole`'s `matchable_bindings`**: they emit every arm with the exact index bindings and scrutinee ascription — then drop `?name` holes into the `...` bodies yourself and refine with `list-holes` / `inspect-hole` / `fill-holes`.
+2. **Use `fill-holes` without `--apply` to explore**: dry-run refinement lets you test different recursive decompositions and batch multiple holes in one compiler pass without dirtying your file; sub-holes (`TNat::Succ<?rest>`) get their goals inferred immediately (except in recursive call arguments, where structural termination cannot see through them).
 3. **Watch `goal.indirect` on generic calls**: if `goal.direct` looks satisfied but a fill still fails, `goal.indirect` tells you which `NormalForm` / `IsDefEq` side condition on the enclosing expression still needs a `where` bound or ATB narrowing.
-4. **Remember the suppression order**: Phase 2B (solver + `IsDefEq`) runs only when Phase 2A is clean, and a `zfn` with holes hides its other bound errors — always finish with `cargo du-t3 check` after the last hole.
+4. **Understand hole taint**: Phase 2B skips only obligations touching a `zfn` that contains (or transitively calls) a hole, so unrelated functions keep getting full solver/`IsDefEq` checking. A `zfn` with holes still hides its own other bound errors — always finish with `cargo du-t3 check` after the last hole.

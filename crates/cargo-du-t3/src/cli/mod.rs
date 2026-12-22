@@ -1,8 +1,10 @@
 //! Unified `cargo-du-t3` command-line entrypoint:
 //! - Self-dispatching `RUSTC_WORKSPACE_WRAPPER` (`wrapper.rs`)
 //! - Cargo forwarding (`check`, `test`, `build`, `clippy`, `doc`, `run`)
-//! - Direct CLI queries (`check --json`, `holes`, `list`, `eval`, `check-eq`,
-//!   `suggest-arms`, `inspect-goal`)
+//! - Direct CLI queries mirroring the 13 MCP tools (`check --json`,
+//!   `list-holes`, `inspect-hole`, `fill-holes`, `list-program`, `list-domain`,
+//!   `find-by-type`, `show-definition`, `suggest-arms`, `inspect-goal`, `eval`,
+//!   `check-eq`, `cargo-verify`)
 //! - Project scaffolding (`init`) and toolchain preflight (`doctor`)
 //! - In-process stdio servers (`mcp`, `lsp`)
 
@@ -34,14 +36,19 @@ fn help_text(program: &str) -> String {
          \x20 run            Run `cargo run`\n\
          \n\
          Query commands (add `--json` for machine-readable output):\n\
-         \x20 holes            Inspect named `?name` typed holes (`--hole <name>`, `--json`)\n\
-         \x20 fill-hole        Speculatively test/apply a fill: fill-hole <hole> <expr> [--apply]\n\
-         \x20 show-definition  Print the original surface definition: show-definition <name>\n\
-         \x20 list             Summarize `zenum`, `zstruct`, `decl zfn`, `zfn`, and holes\n\
-         \x20 eval             Evaluate a DTT expression or surface block: eval <expr>\n\
-         \x20 check-eq         Decide definitional equality: check-eq <lhs> <rhs>\n\
+         \x20 check --json     Run DTT checks in-process; `--include-holes` shows holes\n\
+         \x20 list-holes       Paginate named typed holes (`--file`, `--owner`, `--limit`, `--offset`)\n\
+         \x20 inspect-hole     Deep-dive one hole with goals, suggestions, matchable bindings\n\
+         \x20 fill-holes       Batch-test hole fills: fill-holes [--fill <hole>=<expr>]... [--apply]\n\
+         \x20 list-program     Scoped program index (`--file`, `--module`, `--kind`)\n\
+         \x20 list-domain      Describe a local or stdlib DTT domain in full\n\
+         \x20 find-by-type     Search functions by `--returns` and/or `--takes` bounds\n\
+         \x20 show-definition  Print surface definition plus enclosing `use` imports\n\
          \x20 suggest-arms     Print paste-ready match arms: suggest-arms <domain>\n\
          \x20 inspect-goal     Inspect proof goal at cursor: inspect-goal <file:line:col>\n\
+         \x20 eval             Evaluate a DTT expression or surface block: eval <expr>\n\
+         \x20 check-eq         Decide definitional equality: check-eq <lhs> <rhs>\n\
+         \x20 cargo-verify     Run `cargo check|test|doc` under a deadline (`--mode`)\n\
          \n\
          Project & servers:\n\
          \x20 init           Configure an existing crate or bootstrap a new one (`--with-mcp`, `--with-skill`)\n\
@@ -152,14 +159,18 @@ pub fn main() -> ExitCode {
         }
         "check" if tail.iter().any(|a| a == "--json") => query::run_check_json(tail),
         sub if CARGO_SUBCOMMANDS.contains(&sub) => wrapper::run_cargo(sub, tail),
-        "holes" => query::run_holes(tail),
-        "fill-hole" => query::run_fill_hole(tail),
+        "list-holes" => query::run_list_holes(tail),
+        "inspect-hole" => query::run_inspect_hole(tail),
+        "fill-holes" => query::run_fill_holes(tail),
+        "list-program" => query::run_list_program(tail),
+        "list-domain" => query::run_list_domain(tail),
+        "find-by-type" => query::run_find_by_type(tail),
         "show-definition" => query::run_show_definition(tail),
-        "list" => query::run_list(tail),
-        "eval" => query::run_eval(tail),
-        "check-eq" => query::run_check_eq(tail),
         "suggest-arms" => query::run_suggest_arms(tail),
         "inspect-goal" => query::run_inspect_goal(tail),
+        "eval" => query::run_eval(tail),
+        "check-eq" => query::run_check_eq(tail),
+        "cargo-verify" => query::run_cargo_verify(tail),
         "init" => init::run_init(tail),
         "doctor" => doctor::run_doctor(tail),
         "mcp" => run_mcp(tail),

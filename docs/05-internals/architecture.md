@@ -8,7 +8,7 @@ This chapter documents the workspace crate dependency graph, traces one user sou
 
 1. **One kernel, zero parallel type checker**: `rustc`'s trait solver verifies every DTT term. `du-t3-core` stays minimal and zero-dependency (7 judgement traits, sealed `Dtt::Evaluator`, 27 `Dtt::*` markers, 31 `Dtt::ExprKind`s); `du-t3-macros` stays untrusted; `du-t3-driver` adds proactive checks, totality (recursor-first + SCT), typed holes, and DX without ever bypassing `rustc`.
 2. **One user dependency (`du-t3`)**: Downstream crates depend solely on `du-t3` and open files with `du_t3::setup!();`.
-3. **One companion binary (`cargo-du-t3`)**: A single self-dispatching executable serves as `RUSTC_WORKSPACE_WRAPPER`, Cargo subcommand wrapper, `--json` query engine, LSP server, and 10-tool MCP server — all in-process over `WorkspaceService`.
+3. **One companion binary (`cargo-du-t3`)**: A single self-dispatching executable serves as `RUSTC_WORKSPACE_WRAPPER`, Cargo subcommand wrapper, `--json` query engine, LSP server, and 13-tool MCP server — all in-process over `WorkspaceService`.
 4. **Strict code hygiene**: Zero `syn` in proc-macros, docstrings (`///`, `//!`) only across all `.rs` files, every `.rs` file (`src/` and `tests/`) under 1000 LoC, and zero crate-level `#![allow(...)]` required in user code.
 
 ---
@@ -27,7 +27,7 @@ flowchart TD
     examples["<code>examples/*</code><br/>(<code>tensor</code>, <code>registry</code>, <code>protocol</code>, <code>bytecode</code>)"]
     driver["<code>du-t3-driver</code><br/>(pure lib: verifier, holes, <code>WorkspaceService</code>)"]
     lsp["<code>du-t3-lsp</code><br/>(lib: LSP server over <code>WorkspaceService</code>)"]
-    mcp["<code>du-t3-mcp</code><br/>(lib: 10-tool MCP server over <code>WorkspaceService</code>)"]
+    mcp["<code>du-t3-mcp</code><br/>(lib: 13-tool MCP server over <code>WorkspaceService</code>)"]
     cli["<code>cargo-du-t3</code><br/>(bin: <code>cargo-du-t3</code>, <code>--features driver</code>)"]
 
     core --> facade
@@ -51,7 +51,7 @@ flowchart TD
 | `du-t3` | `crates/du-t3` | Yes | 100% stable (`#![no_std]`) | User-facing facade re-exporting core, macros, builtins; defines `pub mod std` (`TBool`, `TNat`, `TOrdering`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn` + `Map` combinators `TList::Map`/`TVec::Map`/`TOption::Map`/`TResult::Map`/`TResult::MapErr` + `lit!` + `Reify`, default `std` feature), `setup!()`, and opt-in `require-driver` |
 | `du-t3-driver` | `crates/du-t3-driver` | Yes | Library stable (`diag`); analysis requires `--features driver` (`rustc_private`, Unix) | Pure library (`serde` + `serde_json` only): 3-layer `Program<'tcx>`, `holes/`, Phase 2A/2B, `DttEmitter`, `WorkspaceService` |
 | `du-t3-lsp` | `crates/du-t3-lsp` | Yes | Empty lib on stable; `--features driver` enables LSP | `lsp-server` + `lsp-types` Language Server over `WorkspaceService` |
-| `du-t3-mcp` | `crates/du-t3-mcp` | Yes | Empty lib on stable; `--features driver` enables MCP | 10-tool `rmcp` MCP server over `WorkspaceService` |
+| `du-t3-mcp` | `crates/du-t3-mcp` | Yes | Empty lib on stable; `--features driver` enables MCP | 13-tool `rmcp` MCP server over `WorkspaceService` (`check`, `list_holes`, `inspect_hole`, `fill_holes`, `list_program`, `list_domain`, `find_by_type`, `show_definition`, `suggest_arms`, `inspect_goal`, `eval`, `check_eq`, `cargo_verify`) |
 | `cargo-du-t3` | `crates/cargo-du-t3` | Yes | Empty lib on stable; bin requires `--features driver` (`rustc_private`, Unix) | Single `cargo-du-t3` binary: `RUSTC_WORKSPACE_WRAPPER`, CLI queries, `init` (`assets/SKILL.md`), `doctor`, dispatching `lsp` / `mcp` |
 | `du-t3-corpus` | `crates/du-t3-corpus` | `false` | 100% stable | End-to-end passing corpus (14 `tests/pass/*.rs` files) + 72-fixture failing UI test harness (`tests/fail.rs` + `tests/ui/*.rs`) |
 | `du-t3-example-*` | `examples/{tensor,registry,protocol,bytecode}` | `false` | 100% stable | Flagship showcase crates depending solely on `du-t3` |
@@ -64,7 +64,7 @@ flowchart TD
 flowchart TD
     user(["User / Editor / AI Agent"])
     cargo["<code>cargo du-t3 check|test|build|doc</code><br/>(<code>RUSTC_WORKSPACE_WRAPPER = self</code>)"]
-    svc["<code>WorkspaceService</code> (in-process)<br/>CLI queries · LSP · 10-tool MCP"]
+    svc["<code>WorkspaceService</code> (in-process)<br/>CLI queries · LSP · 13-tool MCP"]
     probe{"Links <code>du_t3</code> /<br/><code>du_t3_core</code>?"}
     plain["<code>exec</code> real <code>rustc</code><br/>(zero overhead)"]
     macro["<code>du-t3-macros</code> + <code>du-t3-builtins</code><br/><code>program!{}</code> → <code>{formation,intro,elim,conv}</code> +<br/><code>{Canonical,Term,Value}</code> + <code>__du_t3_compute_&lt;Fn&gt;</code> +<br/><code>_match_k</code>/<code>_block_k</code>/<code>_struct_k</code>/<code>_pi_motive</code>/<code>below</code> + <code>holes</code>"]

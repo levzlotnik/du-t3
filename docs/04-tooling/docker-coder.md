@@ -1,6 +1,6 @@
 # Containerized OpenCode Coder (`docker/coder`)
 
-`docker/coder/` packages a container-isolated OpenCode coding agent preloaded with the pinned Rust `1.99.1` toolchain (`rustc-dev`, `rust-src`, `rust-analyzer`, `clippy`, `rustfmt`), `cargo-du-t3` (CLI wrapper + 10-tool MCP server), the 4 public userspace `du-t3` crates at `/opt/du-t3`, the full public userspace documentation book at `/opt/du-t3-docs/`, and the canonical `du-t3` skill.
+`docker/coder/` packages a container-isolated OpenCode coding agent preloaded with the pinned Rust `1.99.1` toolchain (`rustc-dev`, `rust-src`, `rust-analyzer`, `clippy`, `rustfmt`), `cargo-du-t3` (CLI wrapper + 13-tool MCP server), the 4 public userspace `du-t3` crates at `/opt/du-t3`, the full public userspace documentation book at `/opt/du-t3-docs/`, and the canonical `du-t3` skill.
 
 ---
 
@@ -15,7 +15,7 @@ docker build -f docker/coder/Dockerfile -t du-t3-coder .
 The build runs three stages:
 1. **`base`**: Debian bookworm-slim + `build-essential`, `ca-certificates`, `curl`, `diffutils`, `jq`, and rustup `1.99.1` with all components pinned in `rust-toolchain.toml`.
 2. **`builder`**: Compiles `cargo-du-t3 --release --features driver` using BuildKit cache mounts.
-3. **`runtime`**: Installs `opencode`, copies `cargo-du-t3`, the 4 public userspace crates (`/opt/du-t3`), the public docs (`/opt/du-t3-docs/`), static workspace templates (`/opt/du-t3-template/`), and pre-warms `/opt/cargo-home-seed` + `/opt/cargo-target-seed` while smoke-testing `cargo du-t3 check`, `cargo du-t3 list --json`, and the `cargo-du-t3 mcp` stdio `initialize` handshake.
+3. **`runtime`**: Installs `opencode`, copies `cargo-du-t3`, the 4 public userspace crates (`/opt/du-t3`), the public docs (`/opt/du-t3-docs/`), static workspace templates (`/opt/du-t3-template/`), and pre-warms `/opt/cargo-home-seed` + `/opt/cargo-target-seed` while smoke-testing `cargo du-t3 check`, `cargo du-t3 list-program --json`, and the `cargo-du-t3 mcp` stdio `initialize` handshake.
 
 ---
 
@@ -60,7 +60,7 @@ Every run applies:
 - Only `src/` (and `tests/` if present) bind-mounted into `/work`; `.git/` and the Docker socket are never mounted
 - Read-only mounts (`:ro`) for `--read-only` and `--workflow explore|audit`
 - Writable per-container `/tmp/cargo-home` and `/tmp/cargo-target` seeded from `/opt/cargo-*-seed` (fast warm builds for `du-t3`, plus full `crates.io` support when adding external crates)
-- Explicit `opencode.json` allow rules for `/opt/du-t3-docs/*` and deny rules protecting `/opt/du-t3/*`, `/tmp/coder-home/*` (`auth.json`), and `/host-config/*`
+- Explicit `opencode.json` allow rules for `/opt/du-t3-docs/*` and OpenCode's `/tmp/coder-home/.local/share/opencode/tool-output/*` spillover directory, plus deny rules protecting `/opt/du-t3/*`, `/tmp/coder-home/.config/*`, `/tmp/coder-home/.local/share/opencode/auth.json`, and `/host-config/*`
 
 ---
 
@@ -73,7 +73,7 @@ Each workflow is its own OpenCode agent Markdown file with dedicated instruction
 | `build` *(default)* | read-write | General userspace `du-t3` development |
 | `new_project` | read-write | Two-phase crate bootstrap (scaffold with `?name` holes → refine → test) |
 | `new_feature` | read-write | Two-phase feature implementation in an existing crate |
-| `fill_holes` | read-write | Typed-hole refinement loop without weakening signatures |
+| `fill_holes` | read-write | Batch typed-hole refinement loop (`list_holes` / `inspect_hole` / `fill_holes`) without weakening signatures |
 | `fix` | read-write | Minimal surgical compiler/driver/test repair |
 | `explore` | **`:ro`**, headless default | Read-only exploration (`edit`/`write` denied; only read-only `cargo` commands allowed) |
 | `audit` | **`:ro`**, headless default | Read-only adversarial audit (`edit`/`write` denied; only read-only `cargo` commands allowed) |

@@ -153,7 +153,7 @@ The kernel and the macro emitter attach `#[diagnostic::on_unimplemented]` messag
 
 | Trait / carrier | Message | Typical cause |
 |---|---|---|
-| `HasEval` | `` `{Self}` does not satisfy `HasEval`: this expression has no normal form (`__NF`) `` | Unfilled `?name` hole (the note points at `cargo du-t3 holes` / `fill-hole`), un-imported `zfn` call (§1.9), or a stuck projection |
+| `HasEval` | `` `{Self}` does not satisfy `HasEval`: this expression has no normal form (`__NF`) `` | Unfilled `?name` hole (the note points at `cargo du-t3 list-holes` / `fill-holes`), un-imported `zfn` call (§1.9), or a stuck projection |
 | `IsDefEq<Rhs>` | `` `{Self}` is not definitionally equal to `{Rhs}`: `IsDefEq` failed after normalization under `HasEval` `` | A `where`-clause shape equality that does not reduce (check both sides with `eval`) |
 | `Type` | `` `{Self}` does not satisfy `Type`: this expression is not a type former `` | Using a term where a type is required |
 | `InferType` | `` `{Self}` does not satisfy `InferType`: this expression carries no inferable type `` | A hole or un-imported call in a type position |

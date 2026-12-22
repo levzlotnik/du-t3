@@ -43,7 +43,7 @@ pub struct BlockId(pub DefId);
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct StructLitId(pub DefId);
 
-/// Module `DefId` of a lowered `adapters::pi_<hash>` attachment module.
+/// Module `DefId` enclosing a lowered Pi attachment carrier.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AttachmentId(pub DefId);
 
@@ -144,7 +144,7 @@ impl MatchKind {
 pub enum ZfnTarget {
     /// A standalone `zfn` module (`Fn::AsTerm`).
     Standalone(ZfnId),
-    /// A named attachment handle struct (`impl Name = ... as Sig(...)`).
+    /// A named attachment handle struct (`for Adapter = ...`).
     NamedHandle(DefId),
 }
 
@@ -266,7 +266,7 @@ pub enum ModuleId {
     Block(BlockId),
     /// A `_struct_k` struct-literal module.
     StructLit(StructLitId),
-    /// A `adapters::pi_<hash>` attachment module.
+    /// A Pi attachment carrier module.
     Attachment(AttachmentId),
     /// A `holes::<name>` named typed-hole module.
     Hole(HoleId),
@@ -306,7 +306,7 @@ pub enum ModuleRef<'a, 'tcx> {
     Block(&'a BlockDef<'tcx>),
     /// A `_struct_k` struct-literal definition.
     StructLit(&'a StructLitDef<'tcx>),
-    /// An ad-hoc attachment definition.
+    /// A Pi attachment definition.
     Attachment(&'a AttachmentDef<'tcx>),
     /// A named typed-hole definition and deep-embedded `'tcx` analysis.
     Hole(&'a HoleInfo<'tcx>),

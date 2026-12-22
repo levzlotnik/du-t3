@@ -297,7 +297,7 @@ fn collect_compiler_artifact(
 /// `out_dir` is intentionally NOT forwarded: `rustc_driver::run_compiler`
 /// runs in-process, and setting `OUT_DIR` would mutate process-global
 /// environment (unsafe in edition 2024). The full manifest/target/build-script
-/// pipeline remains available through `WorkspaceService::cargo_check_full`.
+/// pipeline remains available through `WorkspaceService::cargo_verify`.
 fn collect_build_script_cfgs(msg: &Value, out: &mut Vec<String>) {
     for key in ["cfgs", "check_cfgs"] {
         let Some(values) = msg.get(key).and_then(Value::as_array) else {

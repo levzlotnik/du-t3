@@ -285,7 +285,7 @@ fn publish_diagnostics(
 ) {
     let path_string = path.to_string_lossy();
     let source = service.source_text(&path_string);
-    let diagnostics = match service.check_crate(None) {
+    let diagnostics = match service.check(None, true, 0, None) {
         Ok(result) => result
             .diagnostics
             .iter()
@@ -484,7 +484,7 @@ fn code_action_response(
     let Some(path) = uri_to_path(&params.text_document.uri) else {
         return Ok(Vec::new());
     };
-    let result = service.check_crate(None)?;
+    let result = service.check(Some(&path.display().to_string()), true, 0, None)?;
     let path_string = path.to_string_lossy();
     let source = service.source_text(&path_string);
     let mut actions = Vec::new();
@@ -525,7 +525,7 @@ fn code_action_response(
         }));
     }
 
-    if let Ok(holes) = service.holes(None) {
+    if let Ok(holes) = service.hole_views(None) {
         for info in holes.values() {
             let Some(span) = &info.span else {
                 continue;
