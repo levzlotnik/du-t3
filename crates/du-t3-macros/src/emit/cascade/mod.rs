@@ -14,8 +14,8 @@ use quote::{format_ident, quote, quote_spanned};
 
 use crate::analyze::cancall::{bridge_param_arg, lower_cancall_expr, push_unique_ts};
 use crate::analyze::{
-    BoundMode, Oblig, canonical_field_bound, dedup_obligs, has_value_conjunct, translate_bound,
-    translate_where_pred,
+    BoundMode, Oblig, canonical_field_bound, dedup_obligs, has_value_conjunct, parse_value_bound,
+    subst_idents, translate_bound, translate_where_pred,
 };
 use crate::convention::names;
 use crate::diagnostics::compile_error;
@@ -541,8 +541,65 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
     }
     cc_impl_obligs.extend(user_canon_where);
     cc_impl_obligs.extend(cc_impl_extra_obligs);
-    let cc_impl_where = where_ts(&dedup_obligs(cc_impl_obligs));
-    let canon_head = impl_head_spanned(&canon_decl, body_span);
+
+    let data_gate = if spec.is_block_body {
+        raw_pairs.iter().enumerate().find_map(|(idx, (pname, raw_b))| {
+            let vp = parse_value_bound(raw_b)?;
+            if !vp.indices.is_empty() || !table.is_zstruct(&vp.dom_segs) {
+                return None;
+            }
+            let used_in_other_param = canon_pairs
+                .iter()
+                .enumerate()
+                .any(|(j, (_, b))| j != idx && occurs_bare(pname, b));
+            if used_in_other_param {
+                return None;
+            }
+            Some((idx, pname.clone(), vp))
+        })
+    } else {
+        None
+    };
+
+    let (cc_impl_head, cc_impl_ref, cc_impl_where, cc_impl_rhs_final) =
+        if let Some((idx, pname, vp)) = data_gate {
+            let i_ident = Ident::new("__Dtt_I", body_span);
+            let mut data_args = vp.positional;
+            data_args.push(quote! { #i_ident });
+            let dom_path = vp.dom_path;
+            let data_ty = app(quote! { #dom_path::Data }, &data_args);
+            let mut impl_pairs = canon_pairs.clone();
+            let orig_canon_bound = impl_pairs[idx].1.clone();
+            impl_pairs[idx] = (i_ident, TokenStream::new());
+            let impl_decl = decls_with_lifetimes(lifetimes, &impl_pairs);
+            let map = [(pname.to_string(), data_ty.clone())];
+            let impl_ref = subst_idents(&cc_ref, &map);
+            let impl_rhs = subst_idents(&cc_impl_rhs, &map);
+            let mut impl_obligs: Vec<Oblig> = cc_impl_obligs
+                .into_iter()
+                .map(|o| Oblig {
+                    pred: subst_idents(&o.pred, &map),
+                })
+                .collect();
+            if !orig_canon_bound.is_empty() {
+                impl_obligs.push(Oblig {
+                    pred: quote! { #data_ty: #orig_canon_bound },
+                });
+            }
+            (
+                impl_head_spanned(&impl_decl, body_span),
+                impl_ref,
+                where_ts(&dedup_obligs(impl_obligs)),
+                impl_rhs,
+            )
+        } else {
+            (
+                impl_head_spanned(&canon_decl, body_span),
+                cc_ref.clone(),
+                where_ts(&dedup_obligs(cc_impl_obligs)),
+                cc_impl_rhs,
+            )
+        };
 
     let mut le_params: Vec<TokenStream> = life_args.clone();
     le_params.push(quote! { __E: #cc_ref });
@@ -613,8 +670,8 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
         pub type __LocalEval<#(#le_params),*> #cc_trait_where = <__E as #cc_ref>::#out_id;
 
         #[doc = "Evaluates this clause-function on `Dtt::Evaluator`."]
-        #canon_head #cc_ref for Dtt::Evaluator #cc_impl_where {
-            type #out_id = #cc_impl_rhs;
+        #cc_impl_head #cc_impl_ref for Dtt::Evaluator #cc_impl_where {
+            type #out_id = #cc_impl_rhs_final;
         }
 
         #[doc = "Evaluates this clause-function expression by delegating solely to `Dtt::Evaluator: __CanCall`."]

@@ -107,6 +107,8 @@ pub struct DomainIndexTable {
     /// Known same-block `zstruct` field projection paths (`Dom::Field`), which
     /// evaluate unconditionally via `Eval<Dom::Field<...>>`.
     pub projections: Vec<String>,
+    /// Same-block `zstruct` domain names declared in the current `program!` block.
+    pub zstructs: Vec<String>,
     /// External `zstruct` domain names and paths imported via `use zstruct ...;`,
     /// whose non-builtin `Dom::Field<...>` paths evaluate as field projections.
     pub external_zstructs: Vec<String>,
@@ -157,11 +159,48 @@ impl DomainIndexTable {
         }
     }
 
+    /// Register one same-block `zstruct` domain name.
+    pub fn register_zstruct(&mut self, key: String) {
+        if !self.zstructs.contains(&key) {
+            self.zstructs.push(key);
+        }
+    }
+
     /// Register one imported `zstruct` domain key (`Dom` or qualified path).
     pub fn register_external_zstruct(&mut self, key: String) {
         if !self.external_zstructs.contains(&key) {
             self.external_zstructs.push(key);
         }
+    }
+
+    /// Whether `dom_segs` refers to a known `zstruct` domain (same-block or
+    /// imported via `use zstruct`).
+    pub fn is_zstruct(&self, dom_segs: &[Ident]) -> bool {
+        let Some(last) = dom_segs.last() else {
+            return false;
+        };
+        let last_s = last.to_string();
+        if dom_segs.len() == 1 && self.zstructs.contains(&last_s) {
+            return true;
+        }
+        if self.external_zstructs.contains(&last_s) {
+            return true;
+        }
+        let full = dom_segs
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("::");
+        if self.external_zstructs.contains(&full) {
+            return true;
+        }
+        if dom_segs.len() >= 2 {
+            let tail2 = format!("{}::{last_s}", dom_segs[dom_segs.len() - 2]);
+            if self.external_zstructs.contains(&tail2) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Whether `segs` refers to a known `zstruct` field projection (`Dom::Field`),

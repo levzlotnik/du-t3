@@ -100,6 +100,7 @@ pub fn build_domain_index_table(items: &[Item]) -> DomainIndexTable {
                 });
             }
             Item::Zstruct(s) => {
+                table.register_zstruct(s.name.to_string());
                 for si in &s.items {
                     if let crate::syntax::StructItem::Type {
                         name,
