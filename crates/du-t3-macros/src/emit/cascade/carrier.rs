@@ -65,12 +65,12 @@ pub(crate) fn emit_block(spec: &BlockSpec, table: &DomainIndexTable) -> TokenStr
 
     let block_app = app(quote! { Block }, &cap_names);
     let block_struct_def = if unb_decl.is_empty() {
-        quote! { pub struct Block; }
+        quote! { #[doc(hidden)] pub struct Block; }
     } else {
         let mut ph: Vec<TokenStream> = life_phantoms(lifetimes);
         ph.extend(raw_pairs.iter().map(|(n, _)| quote! { #n }));
         let tuple = phantom_tuple(&ph);
-        quote! { pub struct Block<#unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+        quote! { #[doc(hidden)] pub struct Block<#unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
     };
 
     let cc_ref = app(quote! { Block__CanCall }, &cap_names);
@@ -376,7 +376,7 @@ pub(crate) fn emit_carrier(spec: &CarrierSpec, table: &DomainIndexTable) -> Toke
 
     let carrier = app(quote! { Carrier }, &cap_names);
     let carrier_decl = if unb_decl.is_empty() {
-        quote! { pub struct Carrier; }
+        quote! { #[doc(hidden)] pub struct Carrier; }
     } else {
         let mut phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
         phantoms.extend(spec.captures.params.iter().map(|p| {
@@ -384,7 +384,7 @@ pub(crate) fn emit_carrier(spec: &CarrierSpec, table: &DomainIndexTable) -> Toke
             quote! { #n }
         }));
         let tuple = phantom_tuple(&phantoms);
-        quote! { pub struct Carrier<#unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+        quote! { #[doc(hidden)] pub struct Carrier<#unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
     };
 
     let head = impl_head_spanned(&decl, span);

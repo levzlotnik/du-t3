@@ -48,12 +48,12 @@ pub(crate) fn emit_large_match_capture(spec: &MatchCaptureSpec) -> TokenStream {
     }));
     let matcher_app = app(quote! { Matcher }, &cap_names);
     let matcher_struct_def = if cap_names.is_empty() {
-        quote! { pub struct Matcher; }
+        quote! { #[doc(hidden)] pub struct Matcher; }
     } else {
         let mut phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
         phantoms.extend(cap_unbounded.iter().map(|(n, _)| quote! { #n }));
         let tuple = phantom_tuple(&phantoms);
-        quote! { pub struct Matcher<#cap_struct_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+        quote! { #[doc(hidden)] pub struct Matcher<#cap_struct_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
     };
 
     let idx_params: Vec<(Ident, Ident, TokenStream)> = spec
@@ -217,6 +217,7 @@ pub(crate) fn emit_match_as_type(
         let mat_eval_out = app(quote! { #match_as_type_id }, &mat_eval_outs);
         let def = quote! {
             #[doc = "Index-parameterized motive type former for this match."]
+            #[doc(hidden)]
             pub struct #match_as_type_id<#mat_unb_decl>(::core::marker::PhantomData<fn() -> #mat_phantom>);
 
             impl<#mat_unb_decl> Dtt::#expr_id for #mat_app {
@@ -233,6 +234,7 @@ pub(crate) fn emit_match_as_type(
         if mat_nf.mat_params.is_empty() {
             let def = quote! {
                 #[doc = "Constant motive type former evaluating to the match's real return `Type`."]
+                #[doc(hidden)]
                 pub struct #match_as_type_id;
 
                 impl Dtt::#expr_id for #match_as_type_id {
@@ -267,6 +269,7 @@ pub(crate) fn emit_match_as_type(
             let mat_ty_decl = ts_decls(&mat_nf.mat_params);
             let def = quote! {
                 #[doc = "Parameterized motive type former evaluating to the match's real return `Type`."]
+                #[doc(hidden)]
                 pub struct #match_as_type_id<#mat_unb_decl>(::core::marker::PhantomData<fn() -> #mat_phantom>);
 
                 impl<#mat_unb_decl> Dtt::#expr_id for #mat_app {
@@ -282,6 +285,7 @@ pub(crate) fn emit_match_as_type(
     } else {
         let def = quote! {
             #[doc = "Zero-generic constant motive type former for this match."]
+            #[doc(hidden)]
             pub struct #match_as_type_id;
 
             impl Dtt::#expr_id for #match_as_type_id {

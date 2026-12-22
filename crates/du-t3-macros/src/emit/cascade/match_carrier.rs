@@ -307,12 +307,12 @@ pub(crate) fn emit_nested_match_carrier(
 
     let match_app = app(quote! { Match }, &all_names);
     let match_struct_def = if unb_decl.is_empty() {
-        quote! { pub struct Match; }
+        quote! { #[doc(hidden)] pub struct Match; }
     } else {
         let mut ph: Vec<TokenStream> = life_phantoms(lifetimes);
         ph.extend(raw_pairs.iter().map(|(n, _)| quote! { #n }));
         let tuple = phantom_tuple(&ph);
-        quote! { pub struct Match<#unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+        quote! { #[doc(hidden)] pub struct Match<#unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
     };
 
     let cc_ref = app(quote! { Match__CanCall }, &all_names);

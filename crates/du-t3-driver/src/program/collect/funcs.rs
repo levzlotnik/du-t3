@@ -47,7 +47,23 @@ impl<'tcx> DriverCollect<'tcx> for ZfnDef {
             }
             let mod_id = zfn_id.0;
             let app_struct = app_by_zfn.get(&zfn_id).copied();
-            let display_did = app_struct.unwrap_or(mod_id);
+            let surface_alias = app_struct.and_then(|app_did| {
+                let parent_mod = tcx.opt_parent(mod_id)?;
+                if tcx.def_kind(parent_mod) != DefKind::Mod {
+                    return None;
+                }
+                compat::module_children(tcx, parent_mod)
+                    .into_iter()
+                    .find_map(|(_, did, kind)| {
+                        if kind != DefKind::TyAlias || tcx.opt_parent(did) != Some(parent_mod) {
+                            return None;
+                        }
+                        let ty = compat::type_of(tcx, did);
+                        matches!(ty.kind(), TyKind::Adt(adt, _) if adt.did() == app_did)
+                            .then_some(did)
+                    })
+            });
+            let display_did = surface_alias.or(app_struct).unwrap_or(mod_id);
             let return_check_trait = ctx
                 .global_traits
                 .return_checks
@@ -102,6 +118,7 @@ impl<'tcx> DriverCollect<'tcx> for ZfnDef {
                     is_local: mod_id.is_local(),
                     as_term: e.def_id,
                     app_struct,
+                    surface_alias,
                     infer_impl,
                     normal_form_impl,
                     intro_impl,

@@ -493,8 +493,12 @@ pub struct ZfnDef {
     pub is_local: bool,
     /// Zero-generic `AsTerm` token struct `DefId`.
     pub as_term: DefId,
-    /// The bare `pub struct Fn<...>` unevaluated application struct.
+    /// The `#[doc(hidden)] pub struct Fn<...>` unevaluated application struct
+    /// inside `__du_t3_compute_<Fn>`.
     pub app_struct: Option<DefId>,
+    /// The documented surface `pub type Fn<...> = __du_t3_compute_<Fn>::Fn<...>`
+    /// alias in the enclosing module.
+    pub surface_alias: Option<DefId>,
     /// `impl InferType for Fn<...>` `DefId` (`None` for `MatchKind::Large`).
     pub infer_impl: Option<DefId>,
     /// `impl HasEval for Fn<...>` `DefId` (local or upstream; carries strong `Value` bounds).
@@ -523,7 +527,7 @@ impl ZfnDef {
     /// The `DefId` carrying the user-facing surface path (`Fn` or `Dom::Fn`),
     /// avoiding the hidden `__du_t3_compute_<Fn>` module segment.
     pub fn display_def_id(&self) -> DefId {
-        self.app_struct.unwrap_or(self.id.0)
+        self.surface_alias.or(self.app_struct).unwrap_or(self.id.0)
     }
 }
 

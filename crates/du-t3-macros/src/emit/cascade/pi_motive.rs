@@ -71,12 +71,12 @@ pub(crate) fn emit_pi_motive_match(spec: &PiMotiveSpec, table: &DomainIndexTable
     let motive_typed_head = impl_head(&motive_typed_decl);
     let motive_app = app(quote! { OuterMotive }, &motive_names);
     let motive_def = if motive_unb_decl.is_empty() {
-        quote! { pub struct OuterMotive; }
+        quote! { #[doc(hidden)] pub struct OuterMotive; }
     } else {
         let mut ph = life_phantoms(lifetimes);
         ph.extend(motive_unb.iter().map(|(n, _)| quote! { #n }));
         let tuple = phantom_tuple(&ph);
-        quote! { pub struct OuterMotive<#motive_unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+        quote! { #[doc(hidden)] pub struct OuterMotive<#motive_unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
     };
 
     let mut dom_motive_args = dom_params.clone();
@@ -209,12 +209,12 @@ pub(crate) fn emit_pi_motive_match(spec: &PiMotiveSpec, table: &DomainIndexTable
         let step_unb_head = impl_head_spanned(&step_unb_decl, arm.span);
         let step_app = app(quote! { #step_id }, &step_names);
         let step_def = if step_unb_decl.is_empty() {
-            quote! { pub struct #step_id; }
+            quote! { #[doc(hidden)] pub struct #step_id; }
         } else {
             let mut ph = life_phantoms(lifetimes);
             ph.extend(step_unb.iter().map(|(n, _)| quote! { #n }));
             let tuple = phantom_tuple(&ph);
-            quote! { pub struct #step_id<#step_unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+            quote! { #[doc(hidden)] pub struct #step_id<#step_unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
         };
 
         let mut step_weak_pairs = fixed_canon.clone();
@@ -345,12 +345,12 @@ pub(crate) fn emit_pi_motive_match(spec: &PiMotiveSpec, table: &DomainIndexTable
         let lam_typed_head = impl_head_spanned(&lam_typed_decl, arm.span);
         let lam_app = app(quote! { #lam_id }, &lam_names);
         let lam_def = if lam_unb_decl.is_empty() {
-            quote! { pub struct #lam_id; }
+            quote! { #[doc(hidden)] pub struct #lam_id; }
         } else {
             let mut ph = life_phantoms(lifetimes);
             ph.extend(lam_unb.iter().map(|(n, _)| quote! { #n }));
             let tuple = phantom_tuple(&ph);
-            quote! { pub struct #lam_id<#lam_unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+            quote! { #[doc(hidden)] pub struct #lam_id<#lam_unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
         };
 
         let idx_assigns: Vec<TokenStream> = arm
@@ -496,12 +496,12 @@ pub(crate) fn emit_pi_motive_match(spec: &PiMotiveSpec, table: &DomainIndexTable
     let matcher_typed_head = impl_head(&matcher_typed_decl);
     let matcher_app = app(quote! { OuterMatcher }, &fixed_names);
     let matcher_def = if matcher_unb_decl.is_empty() {
-        quote! { pub struct OuterMatcher; }
+        quote! { #[doc(hidden)] pub struct OuterMatcher; }
     } else {
         let mut ph = life_phantoms(lifetimes);
         ph.extend(fixed_unb.iter().map(|(n, _)| quote! { #n }));
         let tuple = phantom_tuple(&ph);
-        quote! { pub struct OuterMatcher<#matcher_unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+        quote! { #[doc(hidden)] pub struct OuterMatcher<#matcher_unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
     };
 
     let dom_matcher_trait = app(quote! { #dom_path::Matcher }, dom_params);

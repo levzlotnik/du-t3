@@ -299,7 +299,7 @@ pub(crate) fn ctor_template(
 pub(crate) fn fn_template(tcx: TyCtxt<'_>, prog: &Program<'_>, zid: ZfnId) -> Option<String> {
     let zfn = prog.zfns.get(&zid)?;
     let app = zfn.app_struct?;
-    let path = compat::clean_def_path(tcx, app);
+    let path = compat::clean_def_path(tcx, zfn.display_def_id());
     let gens = tcx.generics_of(app);
     let mut placeholders = Vec::new();
     for param in &gens.own_params {

@@ -199,11 +199,11 @@ fn pretty_alias<'tcx>(
 
             if def_id == prog.kernel.nf_assoc {
                 if let TyKind::Adt(self_adt, self_args) = alias.self_ty().kind() {
-                    if prog.app_struct_to_zfn.contains_key(&self_adt.did()) {
+                    if let Some(&zid) = prog.app_struct_to_zfn.get(&self_adt.did()) {
                         return generic_path(
                             tcx,
                             prog,
-                            &clean_def_path(tcx, self_adt.did()),
+                            &clean_def_path(tcx, prog.zfn_display_def_id(zid)),
                             self_args.as_slice(),
                         );
                     }
@@ -342,7 +342,12 @@ pub fn pretty_ty<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, ty: Ty<'tcx>) ->
                     }
                 }
             }
-            generic_path(tcx, prog, &clean_def_path(tcx, did), args.as_slice())
+            let display_did = prog
+                .app_struct_to_zfn
+                .get(&did)
+                .map(|&zid| prog.zfn_display_def_id(zid))
+                .unwrap_or(did);
+            generic_path(tcx, prog, &clean_def_path(tcx, display_did), args.as_slice())
         }
         TyKind::Alias(_, alias) => pretty_alias(tcx, prog, alias),
         TyKind::Param(p) => {

@@ -254,12 +254,13 @@ pub(crate) fn emit_match_capture(
 
         if arm.first_for_ctor {
             let struct_def = if arm_arg_names.is_empty() {
-                quote_spanned! { arm.span => pub struct #arm_struct; }
+                quote_spanned! { arm.span => #[doc(hidden)] pub struct #arm_struct; }
             } else {
                 let mut phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
                 phantoms.extend(struct_unbounded.iter().map(|(n, _)| quote! { #n }));
                 let tuple = phantom_tuple(&phantoms);
                 quote_spanned! { arm.span =>
+                    #[doc(hidden)]
                     pub struct #arm_struct<#struct_decl>(::core::marker::PhantomData<fn() -> #tuple>);
                 }
             };
@@ -505,21 +506,21 @@ pub(crate) fn emit_match_capture(
     let matcher_app = app(quote! { Matcher }, &cap_names);
 
     let motive_struct_def = if motive_names.is_empty() {
-        quote! { pub struct Motive; }
+        quote! { #[doc(hidden)] pub struct Motive; }
     } else {
         let mut phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
         phantoms.extend(motive_struct_unb.iter().map(|(n, _)| quote! { #n }));
         let tuple = phantom_tuple(&phantoms);
-        quote! { pub struct Motive<#motive_struct_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+        quote! { #[doc(hidden)] pub struct Motive<#motive_struct_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
     };
 
     let matcher_struct_def = if cap_names.is_empty() {
-        quote! { pub struct Matcher; }
+        quote! { #[doc(hidden)] pub struct Matcher; }
     } else {
         let mut phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
         phantoms.extend(cap_unbounded.iter().map(|(n, _)| quote! { #n }));
         let tuple = phantom_tuple(&phantoms);
-        quote! { pub struct Matcher<#cap_struct_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+        quote! { #[doc(hidden)] pub struct Matcher<#cap_struct_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
     };
 
     let mut motive_trait_args: Vec<TokenStream> = dom_life_args.clone();
@@ -602,12 +603,12 @@ pub(crate) fn emit_match_capture(
         mf_names.extend(extra_mat_names.iter().cloned());
         let mf_app = app(quote! { MotiveFam }, &mf_names);
         let mf_struct_def = if mf_names.is_empty() {
-            quote! { pub struct MotiveFam; }
+            quote! { #[doc(hidden)] pub struct MotiveFam; }
         } else {
             let mut ph: Vec<TokenStream> = life_phantoms(lifetimes);
             ph.extend(extra_mat_names.iter().cloned());
             let tuple = phantom_tuple(&ph);
-            quote! { pub struct MotiveFam<#mf_unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+            quote! { #[doc(hidden)] pub struct MotiveFam<#mf_unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
         };
         let mut mf_impl_pairs = dom_param_pairs.clone();
         mf_impl_pairs.extend(extra_mat_params.clone());
@@ -638,12 +639,12 @@ pub(crate) fn emit_match_capture(
 
         let step_app = app(quote! { StepImpl }, &cap_names);
         let step_struct_def = if cap_names.is_empty() {
-            quote! { pub struct StepImpl; }
+            quote! { #[doc(hidden)] pub struct StepImpl; }
         } else {
             let mut phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
             phantoms.extend(cap_unbounded.iter().map(|(n, _)| quote! { #n }));
             let tuple = phantom_tuple(&phantoms);
-            quote! { pub struct StepImpl<#cap_struct_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+            quote! { #[doc(hidden)] pub struct StepImpl<#cap_struct_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
         };
         let dom_step = app(quote! { #dom_path::below::BRecStep }, &spec.dom_params);
         quote_spanned! { span =>

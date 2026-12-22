@@ -22,8 +22,6 @@ pub(crate) fn scope_imports(nesting: &ScopeNesting, fn_name: &Ident) -> TokenStr
         ScopeNesting::TopLevel => quote! {
             use super::*;
             #[allow(unused_imports)]
-            pub use super::#fn_name as #fn_name;
-            #[allow(unused_imports)]
             pub use super::#fn_cc as #fn_cc;
             #[allow(unused_imports)]
             pub use super::#fn_le as #fn_le;
@@ -36,8 +34,6 @@ pub(crate) fn scope_imports(nesting: &ScopeNesting, fn_name: &Ident) -> TokenStr
             use super::super::*;
             #[allow(unused_imports)]
             use super::super::#dom;
-            #[allow(unused_imports)]
-            pub use super::#fn_name as #fn_name;
             #[allow(unused_imports)]
             pub use super::#fn_cc as #fn_cc;
             #[allow(unused_imports)]

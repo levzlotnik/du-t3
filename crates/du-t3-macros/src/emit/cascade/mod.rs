@@ -100,21 +100,35 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
     let mut bridged_args: Vec<TokenStream> = life_args.clone();
     bridged_args.extend(raw_pairs.iter().map(|(n, b)| bridge_param_arg(n, b)));
 
-    let struct_def = if arg_names.is_empty() {
-        quote_spanned! { span =>
-            #attrs
-            #[allow(non_camel_case_types)]
-            pub struct #name;
-        }
+    let (surface_alias, hidden_struct_def) = if arg_names.is_empty() {
+        (
+            quote_spanned! { span =>
+                #attrs
+                #[allow(non_camel_case_types)]
+                pub type #name = #compute_mod::#name;
+            },
+            quote_spanned! { span =>
+                #[doc(hidden)]
+                #[allow(non_camel_case_types)]
+                pub struct #name;
+            },
+        )
     } else {
         let mut phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
         phantoms.extend(raw_pairs.iter().map(|(n, _)| quote! { #n }));
         let tuple = phantom_tuple(&phantoms);
-        quote_spanned! { span =>
-            #attrs
-            #[allow(non_camel_case_types)]
-            pub struct #name<#unb_decl>(::core::marker::PhantomData<fn() -> #tuple>);
-        }
+        (
+            quote_spanned! { span =>
+                #attrs
+                #[allow(non_camel_case_types)]
+                pub type #name<#unb_decl> = #compute_mod::#name<#(#arg_names),*>;
+            },
+            quote_spanned! { span =>
+                #[doc(hidden)]
+                #[allow(non_camel_case_types)]
+                pub struct #name<#unb_decl>(::core::marker::PhantomData<fn() -> #tuple>);
+            },
+        )
     };
 
     let is_large_match = matches!(
@@ -140,6 +154,7 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
     let type_sort = if needs_type_sort {
         quote! {
             #[doc = "Internal sort for type-returning clause-function expressions."]
+            #[doc(hidden)]
             pub struct TypeSort;
             impl Dtt::Expr for TypeSort {
                 type __DttExprKind = Dtt::ExprKind::InternalType;
@@ -774,7 +789,7 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
     let cc_doc = format!("Call judgement for clause-function `{name}`.");
 
     quote_spanned! { span =>
-        #struct_def
+        #surface_alias
 
         #[doc = #lambda_doc]
         #[allow(non_camel_case_types)]
@@ -795,7 +810,10 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
             #scope_imports
             #(#[allow(unused_imports)] #use_items)*
 
+            #hidden_struct_def
+
             #[doc = "Zero-generic term token identifying this clause-function."]
+            #[doc(hidden)]
             pub struct #as_term_id;
 
             #[doc = "The function term token is an expression."]
@@ -865,12 +883,13 @@ fn emit_one_hole(hole: &HoleSpec, table: &DomainIndexTable) -> TokenStream {
     args.extend(pairs.iter().map(|(n, _)| quote! { #n }));
     let applied = app(quote! { #hole_id }, &args);
     let struct_def = if args.is_empty() {
-        quote_spanned! { span => pub struct #hole_id; }
+        quote_spanned! { span => #[doc(hidden)] pub struct #hole_id; }
     } else {
         let mut ph: Vec<TokenStream> = life_phantoms(lifetimes);
         ph.extend(pairs.iter().map(|(n, _)| quote! { #n }));
         let tuple = phantom_tuple(&ph);
         quote_spanned! { span =>
+            #[doc(hidden)]
             pub struct #hole_id<#decl>(::core::marker::PhantomData<fn() -> #tuple>);
         }
     };
