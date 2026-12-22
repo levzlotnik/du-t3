@@ -9,7 +9,7 @@ use crate::analyze::cancall::{lower_cancall_expr, push_unique_ts};
 use crate::analyze::recursion::{collect_needed_root_params, rewrite_structural_self_calls};
 use crate::analyze::{
     BoundMode, Oblig, canonical_from_bound, capture_closure, capture_lifetimes, dedup_obligs,
-    has_typecheck_conjunct, has_value_conjunct, recognize_inline_struct_lit, rewrite_let_assoc,
+    has_of_type_conjunct, has_value_conjunct, recognize_inline_struct_lit, rewrite_let_assoc,
     scan_body, scan_struct_lit, subst_idents, translate_bound,
 };
 use crate::convention::names;
@@ -41,7 +41,7 @@ fn let_assoc_canon_bound(
     cc_ref: &TokenStream,
     table: &crate::ir::DomainIndexTable,
 ) -> TokenStream {
-    if !has_value_conjunct(bound) && has_typecheck_conjunct(bound) {
+    if !has_value_conjunct(bound) && has_of_type_conjunct(bound) {
         let mut out = Vec::new();
         for c in crate::tokens::split_top_level(bound, '+') {
             if single_ident(&c)
@@ -264,7 +264,7 @@ pub(crate) fn lower_block(
             block_ctx.domain_table,
             &mut let_supers,
         );
-        let canon_rhs = if (has_value_conjunct(&l.bound) || has_typecheck_conjunct(&l.bound))
+        let canon_rhs = if (has_value_conjunct(&l.bound) || has_of_type_conjunct(&l.bound))
             && !is_already_canon_head(&canon_rhs_raw)
         {
             quote! { Eval<#canon_rhs_raw> }
@@ -379,7 +379,7 @@ pub(crate) fn lower_block(
     let ret_spec = parse_ret_spec(&ret_subst, block_ctx.domain_table);
     let tail_canon_expr = if matches!(
         ret_spec.kind,
-        crate::ir::RetKind::Value(_) | crate::ir::RetKind::TypeCheck(_)
+        crate::ir::RetKind::Value(_) | crate::ir::RetKind::OfType(_)
     ) && !is_already_canon_head(&tail_canon_raw)
     {
         quote! { Eval<#tail_canon_raw> }

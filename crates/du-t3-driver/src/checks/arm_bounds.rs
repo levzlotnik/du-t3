@@ -247,7 +247,7 @@ fn trait_bound_allowed<'tcx>(
         }
     }
 
-    if expected.def_id == prog.kernel.type_check {
+    if expected.def_id == prog.kernel.of_type {
         if let Some(expected_type_arg) = expected.args.types().nth(1) {
             if let TyKind::Adt(as_type_adt, as_type_args) = expected_type_arg.kind() {
                 if let Some(&dom_id) = prog.as_type_to_domain.get(&as_type_adt.did()) {
@@ -261,7 +261,7 @@ fn trait_bound_allowed<'tcx>(
         }
     }
 
-    if written.def_id == prog.kernel.type_check {
+    if written.def_id == prog.kernel.of_type {
         if let Some(written_type_arg) = written.args.types().nth(1) {
             if let TyKind::Adt(as_type_adt, as_type_args) = written_type_arg.kind() {
                 if let Some(&dom_id) = prog.as_type_to_domain.get(&as_type_adt.did()) {

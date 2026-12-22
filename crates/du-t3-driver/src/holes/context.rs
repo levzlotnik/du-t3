@@ -365,7 +365,7 @@ fn is_internal_ih_binding<'tcx>(
             if lattice::is_internal_supertrait(tcx, prog, tp.def_id()) {
                 continue;
             }
-            if tp.def_id() == prog.kernel.type_check {
+            if tp.def_id() == prog.kernel.of_type {
                 if let Some(arg_ty) = tp.trait_ref.args.types().nth(1) {
                     if is_internal_target(arg_ty) {
                         saw_internal = true;

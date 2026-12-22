@@ -1,8 +1,22 @@
 //! Spanned diagnostics for the `program!` compiler phases, lowered to spanned
-//! `compile_error!` tokens.
+//! `compile_error!` tokens. Every message carries the standard
+//! `du_t3::program!: ` prefix (added idempotently, so messages that already
+//! spell it out are never double-prefixed).
 
 use proc_macro2::{Span, TokenStream};
 use quote::quote_spanned;
+
+/// The standard prefix every `program!` diagnostic message carries.
+const PROGRAM_PREFIX: &str = "du_t3::program!: ";
+
+/// Prepend [`PROGRAM_PREFIX`] unless `msg` already starts with it.
+fn prefixed(msg: String) -> String {
+    if msg.starts_with(PROGRAM_PREFIX) {
+        msg
+    } else {
+        format!("{PROGRAM_PREFIX}{msg}")
+    }
+}
 
 /// A diagnostic carrying the surface span of the offending token.
 #[derive(Debug, Clone)]
@@ -18,7 +32,7 @@ impl Error {
     pub fn new(span: Span, msg: impl Into<String>) -> Self {
         Self {
             span,
-            msg: msg.into(),
+            msg: prefixed(msg.into()),
         }
     }
 
@@ -32,5 +46,6 @@ impl Error {
 
 /// Emit a spanned `compile_error!` token stream directly.
 pub fn compile_error(span: Span, msg: &str) -> TokenStream {
+    let msg = prefixed(msg.to_string());
     quote_spanned! { span => compile_error!(#msg); }
 }

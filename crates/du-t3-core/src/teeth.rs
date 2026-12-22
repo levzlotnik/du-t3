@@ -1,6 +1,6 @@
 //! Kernel regression teeth: compile-time assertions and runtime sanity tests
 //! pinning the judgement traits, the uniform `Unit` / `Void` MLTT domain
-//! contracts, the 28-constructor relational `Dtt::ExprKind` (including
+//! contracts, the 31-constructor relational `Dtt::ExprKind` (including
 //! `IsDomainKind`, `IsMotiveKind`, `IsMatcherKind`, and `IsHoleEnclosingKind`),
 //! and zero-collision projection of `Out` / `Kind` associated types.
 
@@ -116,7 +116,7 @@ impl HasEval for ArmTagType {
 }
 impl Type for ArmTagType {}
 
-/// Distinct witness type per `Dtt::ExprKind` arm (`0..27`), so any swapped arm
+/// Distinct witness type per `Dtt::ExprKind` arm (`0..30`), so any swapped arm
 /// in `Dtt::ExprKind::conv` fails `IsDefEq` at compile time.
 struct ArmTag<const N: usize>;
 impl<const N: usize> Expr for ArmTag<N> {
@@ -135,7 +135,7 @@ impl Dtt::ExprKind::elim::Motive for ExprKindTagMotive {
     type At<P: Dtt::ExprKind::Elim> = ArmTagType;
 }
 
-/// Exhaustive 28-arm matcher assigning each `Dtt::ExprKind` constructor a
+/// Exhaustive 31-arm matcher assigning each `Dtt::ExprKind` constructor a
 /// distinct `ArmTag<N>` witness.
 struct ExprKindTagMatcher;
 impl Dtt::ExprKind::elim::Matcher for ExprKindTagMatcher {
@@ -334,14 +334,19 @@ where
 {
 }
 
-/// `IsHoleEnclosingKind` is implemented for all five enclosing carrier kinds.
+/// `IsHoleEnclosingKind` is implemented for all eight enclosing carrier kinds.
 fn hole_enclosing_kinds_check()
 where
     Dtt::ExprKind::ZfnApp<SampleZfn>: Dtt::ExprKind::IsHoleEnclosingKind,
     Dtt::ExprKind::MatchArm<SampleType, SampleMotive, SampleMatcher>:
         Dtt::ExprKind::IsHoleEnclosingKind,
     Dtt::ExprKind::Matcher<SampleType, SampleMotive>: Dtt::ExprKind::IsHoleEnclosingKind,
+    Dtt::ExprKind::BRecStepImpl<SampleType, SampleMotive>:
+        Dtt::ExprKind::IsHoleEnclosingKind,
     Dtt::ExprKind::Block<SampleZfn>: Dtt::ExprKind::IsHoleEnclosingKind,
+    Dtt::ExprKind::Match<SampleZfn>: Dtt::ExprKind::IsHoleEnclosingKind,
+    Dtt::ExprKind::PiMotiveStep<SampleType, SampleMotive, SampleMatcher>:
+        Dtt::ExprKind::IsHoleEnclosingKind,
     Dtt::ExprKind::StructCarrier<SampleZstruct>: Dtt::ExprKind::IsHoleEnclosingKind,
     Dtt::ExprKind::Hole<SampleZfn, SampleZfnApp>: Dtt::ExprKind::Value,
     Dtt::ExprKind::Hole<SampleZfn, SampleMatchArm>: Dtt::ExprKind::Value,
@@ -351,11 +356,11 @@ where
 {
 }
 
-/// Every one of the 28 relational `Dtt::ExprKind` constructors satisfies
+/// Every one of the 31 relational `Dtt::ExprKind` constructors satisfies
 /// `Dtt::ExprKind::Canonical` / `Value`, checks against `Dtt::ExprKind::AsType`,
 /// carries `ZenumCtor<Dtt::ExprKind::AsType>`, and eliminates through
 /// `Dtt::ExprKind::conv` to its exact own arm in `ExprKindTagMatcher`.
-fn expr_kind_all_28_and_conv()
+fn expr_kind_all_31_and_conv()
 where
     Dtt::ExprKind::AsType: Type + Expr<__DttExprKind = Dtt::ExprKind::Zenum>,
     Dtt::ExprKind::Zenum: Dtt::ExprKind::Canonical
@@ -376,6 +381,11 @@ where
         Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
     Dtt::ExprKind::StructCarrier<SampleZstruct>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
     Dtt::ExprKind::Block<SampleZfn>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
+    Dtt::ExprKind::Match<SampleZfn>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
+    Dtt::ExprKind::PiMotiveStep<SampleType, SampleMotive, SampleMatcher>:
+        Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
+    Dtt::ExprKind::PiMotiveLam<SamplePi, SampleZfn>:
+        Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
     Dtt::ExprKind::InternalType: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
     Dtt::ExprKind::Hole<SampleZfn, SampleZfnApp>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
     Dtt::ExprKind::SortBump<SampleType>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
@@ -420,6 +430,13 @@ where
         IsDefEq<ArmTag<13>>,
     <Dtt::ExprKind::Block<SampleZfn> as Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>:
         IsDefEq<ArmTag<14>>,
+    <Dtt::ExprKind::Match<SampleZfn> as Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>:
+        IsDefEq<ArmTag<28>>,
+    <Dtt::ExprKind::PiMotiveStep<SampleType, SampleMotive, SampleMatcher> as
+        Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>: IsDefEq<ArmTag<29>>,
+    <Dtt::ExprKind::PiMotiveLam<SamplePi, SampleZfn> as Dtt::ExprKind::Elim>::Rec<
+        ExprKindTagMatcher,
+    >: IsDefEq<ArmTag<30>>,
     <Dtt::ExprKind::InternalType as Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>:
         IsDefEq<ArmTag<15>>,
     <Dtt::ExprKind::Hole<SampleZfn, SampleZfnApp> as Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>:
@@ -471,7 +488,7 @@ fn kernel_compile_time_teeth_run() {
     assert_eq_call();
     domain_kinds_check();
     hole_enclosing_kinds_check();
-    expr_kind_all_28_and_conv();
+    expr_kind_all_31_and_conv();
     out_and_kind_project_unambiguously();
     assert_void_checks_compiles();
 }
@@ -485,7 +502,7 @@ fn unit_markers_are_zero_sized_and_instantiable() {
 }
 
 #[test]
-fn expr_kind_all_28_constructors_are_zero_sized() {
+fn expr_kind_all_31_constructors_are_zero_sized() {
     assert_eq!(core::mem::size_of::<Dtt::ExprKind::AsType>(), 0);
     assert_eq!(core::mem::size_of::<Dtt::ExprKind::Zenum>(), 0);
     assert_eq!(core::mem::size_of::<Dtt::ExprKind::ZenumCtor<SampleType>>(), 0);

@@ -10,8 +10,8 @@
 //!     (or `Idx = Expr` for non-`NormalForm` indices).
 //! - **Rule 2**: arbitrary non-`::Value` trait bounds (`Copy`, `Type`, user
 //!   Rust traits) are copied verbatim.
-//! - **Rule 3 (`AnyTrait + TypeCheck<SomeAsType>`)**: when weakening, strip
-//!   plain Rust conjuncts while preserving `TypeCheck<SomeAsType>` and any
+//! - **Rule 3 (`AnyTrait + OfType<SomeAsType>`)**: when weakening, strip
+//!   plain Rust conjuncts while preserving `OfType<SomeAsType>` and any
 //!   sibling DTT `::Value` conjuncts.
 
 use proc_macro2::{Group, Ident, Span, TokenStream, TokenTree};
@@ -232,7 +232,7 @@ pub fn bound_implies_has_eval(bound: &TokenStream) -> bool {
         {
             return true;
         }
-        if parse_typecheck(&c).is_some() {
+        if parse_of_type(&c).is_some() {
             return true;
         }
         if let Some(vp) = parse_value_bound(&c) {
@@ -326,7 +326,7 @@ pub fn canonical_path(vp: &ValuePath, table: Option<&DomainIndexTable>) -> Token
 }
 
 /// Parse an `OfType<T>` bound conjunct and return its inner `T`.
-pub fn parse_typecheck(ts: &TokenStream) -> Option<TokenStream> {
+pub fn parse_of_type(ts: &TokenStream) -> Option<TokenStream> {
     let toks: Vec<TokenTree> = ts.clone().into_iter().collect();
     let (segs, consumed) = leading_path(&toks)?;
     if segs.last().is_none_or(|s| s != abi::OF_TYPE) {
@@ -344,9 +344,9 @@ pub fn parse_typecheck(ts: &TokenStream) -> Option<TokenStream> {
     Some(toks[consumed + 1..end - 1].iter().cloned().collect())
 }
 
-/// Whether `ts` is `TypeCheck<...::AsType<...>>` (Rule 3 trigger).
-fn is_typecheck_as_type(ts: &TokenStream) -> bool {
-    let Some(inner) = parse_typecheck(ts) else {
+/// Whether `ts` is `OfType<...::AsType<...>>` (Rule 3 trigger).
+fn is_of_type_as_type(ts: &TokenStream) -> bool {
+    let Some(inner) = parse_of_type(ts) else {
         return false;
     };
     let toks: Vec<TokenTree> = inner.into_iter().collect();
@@ -386,11 +386,11 @@ pub fn translate_bound(
         return bound.clone();
     }
     let strip_rust_for_rule3 =
-        mode == BoundMode::Weak && conjuncts.iter().any(is_typecheck_as_type);
+        mode == BoundMode::Weak && conjuncts.iter().any(is_of_type_as_type);
     let mut out = Vec::new();
     for c in conjuncts {
         if strip_rust_for_rule3
-            && parse_typecheck(&c).is_none()
+            && parse_of_type(&c).is_none()
             && parse_value_bound(&c).is_none()
         {
             continue;
@@ -411,7 +411,7 @@ pub fn translate_bound(
             };
             out.push(translated);
         } else if mode == BoundMode::Weak {
-            if let Some(tc) = parse_typecheck(&c) {
+            if let Some(tc) = parse_of_type(&c) {
                 out.push(quote! { InferType<Type: IsDefEq<#tc>> });
             } else {
                 out.push(c);
@@ -428,11 +428,11 @@ pub fn has_value_conjunct(bound: &TokenStream) -> bool {
     dtt_bound_path(bound).is_some()
 }
 
-/// Whether any `+`-conjunct of `bound` is a `TypeCheck<T>` judgement.
-pub fn has_typecheck_conjunct(bound: &TokenStream) -> bool {
+/// Whether any `+`-conjunct of `bound` is an `OfType<T>` judgement.
+pub fn has_of_type_conjunct(bound: &TokenStream) -> bool {
     split_top_level(bound, '+')
         .iter()
-        .any(|c| parse_typecheck(c).is_some())
+        .any(|c| parse_of_type(c).is_some())
 }
 
 /// Whether `ts` is an `IsDefEq<...>` conjunct (which adds `HasEval<__NF = ...>`
@@ -455,9 +455,9 @@ pub fn canonical_field_bound(
     table: Option<&DomainIndexTable>,
 ) -> TokenStream {
     let conjuncts = split_top_level(bound, '+');
-    let strip_rust = conjuncts.iter().any(is_typecheck_as_type);
+    let strip_rust = conjuncts.iter().any(is_of_type_as_type);
     let has_val = has_value_conjunct(bound);
-    if !has_val && has_typecheck_conjunct(bound) {
+    if !has_val && has_of_type_conjunct(bound) {
         let mut out = Vec::new();
         for c in conjuncts {
             if single_ident(&c).is_some_and(|id| id == abi::NORMAL_FORM || id == abi::HAS_EVAL)
@@ -465,7 +465,7 @@ pub fn canonical_field_bound(
             {
                 continue;
             }
-            if strip_rust && parse_typecheck(&c).is_none() && parse_value_bound(&c).is_none() {
+            if strip_rust && parse_of_type(&c).is_none() && parse_value_bound(&c).is_none() {
                 continue;
             }
             out.push(c);
@@ -477,7 +477,7 @@ pub fn canonical_field_bound(
             if is_def_eq_conjunct(&c) {
                 continue;
             }
-            if strip_rust && parse_typecheck(&c).is_none() && parse_value_bound(&c).is_none() {
+            if strip_rust && parse_of_type(&c).is_none() && parse_value_bound(&c).is_none() {
                 continue;
             }
             if let Some(vp) = parse_value_bound(&c) {

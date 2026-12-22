@@ -1,9 +1,9 @@
 //! `zenum` elimination emitters: one inlined `Matcher` arm per constructor
-//! for both `elim::small::Matcher` (term-level `TypeCheck`) and
+//! for both `elim::small::Matcher` (term-level `OfType`) and
 //! `elim::large::Matcher` (universe-bumped `LargeInfer`).
 
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
 
 use crate::analyze::{
     CtorView, apply_sigma, canonical_field_bound, is_self_value, rewrite_self,
@@ -117,7 +117,7 @@ fn emit_matcher_arm_kind(
     let arm_doc = format!(
         "The {cname} arm: canonical constructor fields first, then inductive hypotheses."
     );
-    quote! {
+    quote_spanned! { c.name.span() =>
         #[doc = #arm_doc]
         type #cname #gat_decl : #out_bound;
     }

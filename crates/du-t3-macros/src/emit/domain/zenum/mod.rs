@@ -30,6 +30,35 @@ use crate::tokens::app;
 pub fn emit_zenum(z: &Zenum, attached: &TokenStream, table: &DomainIndexTable) -> TokenStream {
     let dom = &z.name;
     let dom_str = dom.to_string();
+
+    let canon_diag_msg = format!(
+        "`{{Self}}` does not satisfy `{dom_str}::Canonical`: not a canonical normal-form value of the `{dom_str}` domain"
+    );
+    let canon_diag_label = format!("`{{Self}}` is not a canonical `{dom_str}` value");
+    let canon_diag_note = format!(
+        "canonical `{dom_str}` values are exactly the domain's constructors with well-formed fields and indices"
+    );
+    let term_diag_msg = format!(
+        "`{{Self}}` does not satisfy `{dom_str}::Term`: not a syntactically well-typed `{dom_str}` term"
+    );
+    let term_diag_label = format!("`{{Self}}` is not a syntactic `{dom_str}` term");
+    let term_diag_note = format!(
+        "a `{dom_str}` term is a constructor application whose inferred type is the `{dom_str}` `AsType` former"
+    );
+    let value_diag_msg = format!(
+        "`{{Self}}` does not satisfy `{dom_str}::Value`: not a computable `{dom_str}` term"
+    );
+    let value_diag_label = format!("`{{Self}}` is not a computable `{dom_str}` value");
+    let value_diag_note = format!(
+        "a `{dom_str}` value evaluates to a canonical normal form whose indices match the declared bounds"
+    );
+    let seal_diag_msg = format!(
+        "`{{Self}}` cannot implement the `Sealed` trait of the `{dom_str}` domain: DTT domains are closed to external implementors"
+    );
+    let seal_diag_label = format!("`Sealed` is closed to types outside the `{dom_str}` domain");
+    let seal_diag_note =
+        "only the domain's own constructors and lifts are `Sealed`, preserving the DTT closed-world invariant";
+
     let lifetimes = &z.lifetimes;
     let params: Vec<(Ident, TokenStream)> = z
         .params
@@ -416,6 +445,11 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream, table: &DomainIndexTable) -
 
                 pub(super) mod seal {
                     #[doc = "Sealed witness for `SortBump`."]
+                    #[diagnostic::on_unimplemented(
+                        message = #seal_diag_msg,
+                        label = #seal_diag_label,
+                        note = #seal_diag_note
+                    )]
                     pub trait Sealed {}
                 }
 
@@ -552,6 +586,11 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream, table: &DomainIndexTable) -
         let term_blanket_decl = decls_with_lifetimes(lifetimes, &term_blanket_entries);
         quote! {
             #[doc = "Pure syntactic well-typed terms (no evaluation bound on `Self`)."]
+            #[diagnostic::on_unimplemented(
+                message = #term_diag_msg,
+                label = #term_diag_label,
+                note = #term_diag_note
+            )]
             pub trait Term #generics :
                 Dtt::Term + InferType<Type: IsDefEq<#as_type_self>>
             {}
@@ -571,6 +610,11 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream, table: &DomainIndexTable) -
         let term_blanket_decl = decls_with_lifetimes(lifetimes, &term_blanket_entries);
         quote! {
             #[doc = "Pure syntactic well-typed terms (exposes syntactic indices without evaluation on `Self`)."]
+            #[diagnostic::on_unimplemented(
+                message = #term_diag_msg,
+                label = #term_diag_label,
+                note = #term_diag_note
+            )]
             pub trait Term #generics :
                 Dtt::Term + #intro_trait + InferType<Type: IsDefEq<#as_type_self>>
             {}
@@ -612,6 +656,11 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream, table: &DomainIndexTable) -
 
     let judgements = quote::quote_spanned! { dom.span() =>
         #[doc = "Canonical normal-form values (sealed)."]
+        #[diagnostic::on_unimplemented(
+            message = #canon_diag_msg,
+            label = #canon_diag_label,
+            note = #canon_diag_note
+        )]
         pub trait Canonical #generics :
             Dtt::Canonical + #elim_trait + HasEval<__NF = Self> + formation::Gate
         {}
@@ -622,6 +671,11 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream, table: &DomainIndexTable) -
         #term_decl_and_blanket
 
         #[doc = "Computable terms (normalization by evaluation)."]
+        #[diagnostic::on_unimplemented(
+            message = #value_diag_msg,
+            label = #value_diag_label,
+            note = #value_diag_note
+        )]
         pub trait Value #generics :
             Dtt::Value + #value_term_self + HasEval<__NF: #value_canon_self>
         {}

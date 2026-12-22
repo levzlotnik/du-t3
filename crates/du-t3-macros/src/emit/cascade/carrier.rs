@@ -10,8 +10,8 @@ use crate::convention::names;
 use crate::emit::cascade::emit_child_mod;
 use crate::emit::cascade::traits::{abi_ident, scope_imports};
 use crate::emit::render::{
-    angle, decls_with_lifetimes, impl_head, life_names, life_phantoms, module_allow, phantom_tuple,
-    where_ts,
+    angle, decls_with_lifetimes, impl_head, impl_head_spanned, life_names, life_phantoms,
+    module_allow, phantom_tuple, where_ts,
 };
 use crate::ir::{BlockSpec, CarrierSpec, DomainIndexTable, RetKind, ScopeNesting};
 use crate::lower::ret::index_where_preds;
@@ -154,8 +154,19 @@ pub(crate) fn emit_block(spec: &BlockSpec, table: &DomainIndexTable) -> TokenStr
         step_impl_obligs.extend(spec.extra_obligs.iter().cloned());
         let step_impl_where = where_ts(&dedup_obligs(step_impl_obligs));
         let group_span = group[0].span;
+        let let_diag_msg = format!(
+            "cannot evaluate the `let` bindings of this compute block (frontier layer `{step_id}`)"
+        );
+        let let_diag_label = format!("`{{Self}}` does not satisfy `{step_id}`");
+        let let_diag_note =
+            "a rigid `let` binding must evaluate to a canonical value of its declared bound before the block's tail expression";
         let_step_items.push(quote_spanned! { group_span =>
             #[doc = "Topological-frontier `let` layer supertrait (O(DAG depth), O(N) sharing)."]
+            #[diagnostic::on_unimplemented(
+                message = #let_diag_msg,
+                label = #let_diag_label,
+                note = #let_diag_note
+            )]
             pub trait #step_id #canon_generics : #(#step_supers)+* #trait_extra_where {
                 #(#decls)*
             }
@@ -257,7 +268,7 @@ pub(crate) fn emit_block(spec: &BlockSpec, table: &DomainIndexTable) -> TokenStr
                 #intro_impl
             }
         }
-        RetKind::TypeCheck(t) => quote! {
+        RetKind::OfType(t) => quote! {
             #weak_head InferType for #block_app {
                 type Type = #t;
             }
@@ -307,7 +318,9 @@ pub(crate) fn emit_block(spec: &BlockSpec, table: &DomainIndexTable) -> TokenStr
 
             #[doc = "Computation trait for this compute block (inherits all chained `_Let_i` associated types)."]
             #[diagnostic::on_unimplemented(
-                message = "cannot evaluate compute block"
+                message = "cannot evaluate compute block",
+                label = "`{Self}` does not satisfy `Block__CanCall`",
+                note = "check the `let` bindings and the tail expression of this compute block"
             )]
             pub trait Block__CanCall #canon_generics : #super_chain #trait_extra_where {
                 #(#non_rigid_decls)*
@@ -374,7 +387,7 @@ pub(crate) fn emit_carrier(spec: &CarrierSpec, table: &DomainIndexTable) -> Toke
         quote! { pub struct Carrier<#unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
     };
 
-    let head = impl_head(&decl);
+    let head = impl_head_spanned(&decl, span);
     let dom = &spec.dom_path;
     let iface = app(quote! { #dom::Interface }, &spec.targs);
     let dom_as_type = app(quote! { #dom::AsType }, &spec.targs);

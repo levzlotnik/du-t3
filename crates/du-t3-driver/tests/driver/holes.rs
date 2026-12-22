@@ -125,6 +125,7 @@ fn holes_program_ir_and_expr_kind_exact() {
                 HoleEnclosingExpr::Matcher(_) => "Matcher",
                 HoleEnclosingExpr::BRecStepImpl(_) => "BRecStepImpl",
                 HoleEnclosingExpr::Block(_) => "Block",
+                HoleEnclosingExpr::Match(_) => "Match",
                 HoleEnclosingExpr::StructCarrier(_) => "StructCarrier",
             };
             collected.push((

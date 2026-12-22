@@ -4,14 +4,14 @@ You do **not** need to memorize type-theory formalism or `du-t3`'s emitted Rust 
 
 ---
 
-## 1. `Dom::AsType` vs. `Dom::AsTrait`
+## 1. `Dom::AsType` vs. `Dom::Value`
 
-In Rust, **types** sit in generic argument slots (`TVec<T>`), while **traits** sit in bounds (`N: Trait`). Because `du-t3` embeds dependent types straight into Rust's trait system, every domain (`zenum`, `zstruct`, or `decl zfn`) exports **both**:
+In Rust, **types** sit in generic argument slots (`TVec<T>`), while **bounds** sit after `:`. Because `du-t3` embeds dependent types straight into Rust's trait system, every domain (`zenum`, `zstruct`, or `decl zfn`) exports **both**:
 
 | Path | Kind in Rust | Where You Write It | Example |
 |---|---|---|---|
-| **`Dom::AsType<...>`** | Zero-sized `struct` (`impl Type`) | As a **type argument** passed to a `: Type` parameter | `TVec::AsTrait<TNat::AsType>`, `TypeCheck<ColSpec::AsType>` |
-| **`Dom::AsTrait<...>`** | Sealed `trait` | As a **bound** constraining a term of `Dom` | `N: TNat::AsTrait`, `V: TVec::AsTrait<T, N = K>` |
+| **`Dom::AsType<...>`** | Zero-sized `struct` (`impl Type`) | As a **type argument** passed to a `: Type` parameter | `TVec::Value<TNat::AsType>`, `OfType<ColSpec::AsType>` |
+| **`Dom::Value<...>`** | Sealed `trait` | As a **bound** constraining a term of `Dom` | `N: TNat::Value`, `V: TVec::Value<T, N = K>` |
 
 ### Side-by-Side Example
 
@@ -20,14 +20,16 @@ du_t3::setup!();
 use du_t3::std::{TNat, TVec};
 
 du_t3::program! {
-    /// `TNat::AsType` is passed as the element TYPE to `TVec::AsTrait<...>`.
-    /// `TVec::AsTrait<...>` and `TNat::AsTrait` are TRAIT BOUNDS on `V` and the return value.
-    zfn SumVec<V: TVec::AsTrait<TNat::AsType>>: TNat::AsTrait {
+    use zfn TNat::Add;
+
+    /// `TNat::AsType` is passed as the element TYPE to `TVec::Value<...>`.
+    /// `TVec::Value<...>` and `TNat::Value` are VALUE BOUNDS on `V` and the return.
+    zfn SumVec<V: TVec::Value<TNat::AsType>>: TNat::Value {
         use du_t3::std::TVec::intro::*;
-        match V as TVec::AsTrait<TNat::AsType, N: TNat::AsTrait = V::N> {
+        match V as TVec::Value<TNat::AsType, N: TNat::Value = V::N> {
             VNil<TNat::AsType> => TNat::Zero,
-            VCons<TNat::AsType, Head: TNat::AsTrait, Tail: TVec::AsTrait<TNat::AsType>> =>
-                TNat::Add::Call<Head, SumVec::Call<Tail>>,
+            VCons<TNat::AsType, Head: TNat::Value, Tail: TVec::Value<TNat::AsType>> =>
+                TNat::Add<Head, SumVec<Tail>>,
         }
     }
 }
@@ -36,51 +38,57 @@ du_t3::program! {
 Swapping them is one of the most common first-day mistakes:
 
 ```rust,does_not_compile
-// WRONG: `TNat::AsTrait` is a trait, not a type argument!
-zfn Broken<V: TVec::AsTrait<TNat::AsTrait>>: TNat::AsType { /* ... */ }
+// WRONG: `TNat::Value` is a trait, not a type argument!
+zfn Broken<V: TVec::Value<TNat::Value>>: TNat::AsType { /* ... */ }
 //                                           ^^^^^^^^^^^^
-// WRONG: `TNat::AsType` is a struct, not a return trait bound!
+// WRONG: `TNat::AsType` is a struct, not a value bound!
 ```
 
-> **Rule of thumb:** Passing a domain to `<T: Type>`? Write **`AsType`**. Constraining a term after `:`? Write **`AsTrait`**.
+> **Rule of thumb:** Passing a domain to `<T: Type>`? Write **`AsType`**. Constraining a term after `:`? Write **`Value`**.
 
 ---
 
-## 2. `TypeCheck<T>` vs. `Dom::AsTrait`
+## 2. `OfType<T>` vs. `Dom::Value`
 
-Why do polymorphic containers like `TList<T: Type>`, `TVec<T: Type>`, and `TOption<T: Type>` write `Head: TypeCheck<T>` instead of `Head: T`?
+Why do polymorphic containers like `TList<T: Type>`, `TVec<T: Type>`, and `TOption<T: Type>` write `Head: OfType<T>` instead of `Head: T`?
 
-Because in Rust you cannot write `Head: T` when `T` is a generic type parameter (`T` is a type, not a trait). `du-t3` bridges that gap with **`TypeCheck<T>`**:
+Because in Rust you cannot write `Head: T` when `T` is a generic type parameter (`T` is a type, not a trait). `du-t3` bridges that gap with **`OfType<T>`**:
 
-- **Upcasting is automatic (`Dom::AsTrait` ⇒ `TypeCheck<Dom::AsType>`)**: Every domain's `AsTrait` has `TypeCheck<AsType>` as a supertrait (the *`AsTrait` supertrait axiom*), so any `N: TNat::AsTrait` can be placed straight into `TVec::VCons<TNat::AsType, N, Tail>`.
-- **Eliminating requires `Dom::AsTrait`**: `TypeCheck<T>` is an *open* conversion judgement — you can store and pass a `TypeCheck<T>` value polymorphically, but to `match` on it or project a GADT index (`V::N`), you need the concrete sealed `Dom::AsTrait<...>`.
+- **`OfType<T>`** means "a normalizing term whose inferred type is definitionally equal to `T`" (`NormalForm<Type: IsDefEq<T>>`). It is the open, polymorphic inhabitant judgement.
+- **`Dom::Value<...>`** is the sealed point judgement of a concrete domain: it carries the domain's elimination machinery (indices like `V::N`, motive/matcher elimination, `Canonical` normal forms). To `match` on a value or project a GADT index (`V::N`), you need the concrete sealed `Dom::Value<...>`; to store or pass a term of an abstract type `T`, `OfType<T>` suffices.
 
-### Concrete Example: Polymorphic `TVec::Head` vs. Specialized `SizeHead`
+### Concrete Example: Polymorphic `Head` vs. Specialized `NatHead`
 
-`du_t3::std::TVec::Head` works for *any* `T: Type`, so its return bound is `TypeCheck<T>`. Inside `examples/tensor/src/layout.rs`, we need the leading axis extent as a full `Size::AsTrait` (so we can pass it to `Size::Pred::Call<...>` and `Size::Mul::Call<...>`). Writing a 6-line domain-specialized helper narrows the `VCons` arm field directly to `Head: Size::AsTrait`:
+`du_t3::std::TVec::Head` works for *any* `T: Type`, so its return bound is `OfType<T>`. Inside `examples/tensor/src/layout.rs`, we need the leading axis extent as a full `Size::Value` (so we can pass it to `Size::Pred<...>` and `Size::Mul<...>`). The same trick — narrowing an arm field from `OfType<T>` to the concrete domain judgement — works for `TNat`:
 
 ```rust,compiles
 du_t3::program! {
-    /// Polymorphic `TVec::Head` returns `TypeCheck<Size::AsType>`.
-    /// `SizeHead` narrows the `VCons` arm to return a full `Size::AsTrait`!
-    zfn SizeHead<
-        K: TNat::AsTrait,
-        V: TVec::AsTrait<Size::AsType, N = TNat::Succ<K>>,
-    >: Size::AsTrait {
+    /// Polymorphic `Head` over any element type `T`: returns `OfType<T>`.
+    zfn PolyHead<T: Type, K: TNat::Value, V: TVec::Value<T, N = TNat::Succ<K>>>: OfType<T> {
         use du_t3::std::TVec::intro::*;
-        match V as TVec::AsTrait<Size::AsType, N: TNat::AsTrait = TNat::Succ<K>> {
-            VNil<Size::AsType> => !,
-            VCons<Size::AsType, Head: Size::AsTrait, Tail: TVec::AsTrait<Size::AsType>> => Head,
+        match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
+            VNil<T> => !,
+            VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> => Head,
+        }
+    }
+
+    /// Specialized `Head` over `TNat`: narrows the `VCons` arm field to a
+    /// full `TNat::Value` judgement!
+    zfn NatHead<K: TNat::Value, V: TVec::Value<TNat::AsType, N = TNat::Succ<K>>>: TNat::Value {
+        use du_t3::std::TVec::intro::*;
+        match V as TVec::Value<TNat::AsType, N: TNat::Value = TNat::Succ<K>> {
+            VNil<TNat::AsType> => !,
+            VCons<TNat::AsType, Head: TNat::Value, Tail: TVec::Value<TNat::AsType>> => Head,
         }
     }
 }
 ```
 
-The same rule applies to `TBool::If`: if your function returns `TNat::AsTrait` (not `TypeCheck<T>`), `match B` directly instead of routing through `TBool::If::Call<...>`.
+The same rule applies to `TBool::If`: if your function returns `TNat::Value` (not `OfType<T>`), `match B` directly instead of routing through `TBool::If<...>`.
 
 ---
 
-## 3. `Fn::Call<...>` vs. `Fn::App<...>` vs. `Fn::CanCall<...>` vs. `Fn::AsTerm`
+## 3. The Four Handles of a `zfn`: `Name<...>`, `Eval<...>`, `__CanCall`, `__Lambda`
 
 Every `zfn Name<Args...>: RetBound` exports four distinct handles. Here is how all four show up in real code:
 
@@ -89,49 +97,49 @@ du_t3::setup!();
 use du_t3::std::{TFn, TList, TNat};
 
 du_t3::program! {
-    zfn Double<N: TNat::AsTrait>: TNat::AsTrait {
-        TNat::Add::Call<N, N>
+    use decl zfn TFn;
+    use zfn TNat::Add;
+
+    zfn Double<N: TNat::Value>: TNat::Value {
+        Add<N, N>
     }
 
-    impl<X: TypeCheck<TNat::AsType>> Double<X>
-        as TFn<A = TNat::AsType, B = TNat::AsType>(X)
-    where
-        X: TNat::AsTrait;
+    impl zfn TFn { A = TNat::AsType, B = TNat::AsType } for Double<X>;
 }
 
-/// 1. `Call<...>` — evaluated normal form in expressions and type aliases:
-type Six = Double::Call<TNat::lit!(3)>;
+/// 1. `Double<...>` — the direct call: an unevaluated expression that
+///    `HasEval` normalizes on demand in `type` aliases and `IsDefEq` bounds:
+type Six = Double<TNat::lit!(3)>;
 
-/// 2. `App<...>` — unevaluated carrier for `IsDefEq` bounds in `where` clauses:
-pub fn require_same_double<A: TNat::AsTrait, B: TNat::AsTrait>()
+/// 2. `Dtt::Evaluator: Double__CanCall<...>` — the callability precondition
+///    when calling `Double` generically from plain Rust; `Eval<Double<N>>`
+///    is the evaluated normal form it produces:
+pub fn double_runtime<N: TNat::Value>() -> usize
 where
-    Double::App<A>: IsDefEq<Double::App<B>>,
-{}
-
-/// 3. `CanCall<...>` — callability precondition when calling `Call` generically from plain Rust:
-pub fn double_runtime<N: TNat::AsTrait>() -> usize
-where
-    (): Double::CanCall<N>,
-    Double::Call<N>: TNat::Reify,
+    Dtt::Evaluator: Double__CanCall<Eval<N>>,
+    Eval<Double<N>>: TNat::Reify,
 {
-    TNat::to_usize::<Double::Call<N>>()
+    TNat::to_usize::<Double<N>>()
 }
 
-/// 4. `AsTerm` — zero-generic handle passed to higher-order `decl zfn` lambdas:
-type Mapped = TList::Map::Call<
+/// 3. `Double__Lambda` — zero-generic function handle passed to
+///    higher-order `decl zfn` lambdas:
+type Mapped = TList::Map<
     TNat::AsType,
-    TNat::AsType,
-    TFn::Lambda<TNat::AsType, TNat::AsType, Double::AsTerm>,
     TList::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2)],
+    TNat::AsType,
+    TFn::Lambda<TNat::AsType, TNat::AsType, Double__Lambda>,
 >;
 ```
 
 | Handle | Role | Rule of Thumb |
 |---|---|---|
-| **`Name::Call<...>`** | Evaluated output (`<App as Eval>::__DttEvalOut`) | Use everywhere you want the computed result |
-| **`Name::App<...>`** | Unevaluated expression (`impl Expr + Eval`) | Use inside `L: IsDefEq<R>` bounds over generic arguments |
-| **`Name::CanCall<...>`** | Call-site precondition (`(): Name::CanCall<...>`) | Add to plain Rust generic `fn`/`impl` blocks calling `Name::Call` |
-| **`Name::AsTerm`** | First-class handle for `Name` itself | Pass into `Sig::Lambda<..., Name::AsTerm>` |
+| **`Name<...>`** | The clause-function application: unevaluated in `Expr` position, normalized by `HasEval` on demand | Use everywhere you want the computed result (`assert_defeq::<Name<...>, Expected>()`) |
+| **`Eval<Name<...>>`** | The evaluated normal form (`<Name<...> as HasEval>::__NF`) | Use inside bounds over the *result* (`Eval<Name<N>>: TNat::Reify`) |
+| **`Dtt::Evaluator: Name__CanCall<...>`** | Call-site precondition (`Name__LocalEval<E, ...>` projects the output) | Add to plain Rust generic `fn`/`impl` blocks calling `Name<...>` over abstract arguments |
+| **`Name__Lambda`** | First-class handle for `Name` itself | Pass into `Sig::Lambda<..., Name__Lambda>` |
+
+Kind-tagged imports bring the handles into scope: `use zfn TNat::Add;` binds `Add`, `Add__CanCall`, `Add__LocalEval`, and `Add__Lambda` at once (see [Functions & Compute Blocks](../02-language/zfn.md)).
 
 ---
 
@@ -143,17 +151,17 @@ When modeling a new abstraction in a `du-t3` crate:
 - Choose **`zstruct`** for **dependent records, runtime interfaces, lenses, and reification carriers** (`TensorLayout`, `BufferStorage`, `ColRepr`, `ColSpec`, `ColumnView`, `SchemaOps`, `ColLens`). Every `zstruct` automatically gives you:
   1. `Dom::Interface` (implementable on any concrete Rust struct `I`),
   2. `Dom::Data<..., I>` (transparent wrapper with `new`, `into_inner`, `Deref`, `DerefMut`),
-  3. `Dom::AsTrait` (sealed DTT judgement usable inside `zfn`s and `TVec`s),
+  3. `Dom::Value` (sealed DTT judgement usable inside `zfn`s and `TVec`s),
   4. `Dom::AsDynTrait` (automatic object-safe trait for `&dyn Dom::AsDynTrait` heterogeneous dispatch), and
   5. top-level projection aliases (`Dom::Field<C>`).
 
-Because `zstruct` integrates directly with `zfn`, inline literals (`Dom::AsTrait { ... }`), `TVec`, and `dyn` dispatch, idiomatic `du-t3` crates rarely write plain Rust `trait`s — both flagship crates (`examples/tensor` and `examples/registry`) contain **zero plain Rust traits**.
+Because `zstruct` integrates directly with `zfn`, inline literals (`Dom::Value { ... }`), `TVec`, and `dyn` dispatch, idiomatic `du-t3` crates rarely write plain Rust `trait`s — both flagship crates (`examples/tensor` and `examples/registry`) contain **zero plain Rust traits**.
 
 ---
 
 ## 5. Zero Runtime Baggage ("Duty-Free")
 
-Every pure type-level `zenum` constructor, `AsType`, `App`, `IsDefEq` bound, and ZST `zstruct` witness is a **zero-sized type (ZST)** erased completely by LLVM:
+Every pure type-level `zenum` constructor, `AsType`, clause-function application, `IsDefEq` bound, and ZST `zstruct` witness is a **zero-sized type (ZST)** erased completely by LLVM:
 
 ```rust,compiles
 use core::mem::size_of;
@@ -167,4 +175,4 @@ assert_eq!(
 );
 ```
 
-And in `examples/registry`, borrowing column 1 (`table.column::<TFin::lit!(1 below 4)>()`) compiles straight to `&self.cols.rest.col.as_inner().as_slice()` — returning `&[Option<f32>]` with zero loop, zero runtime tag check, and zero `Option` unwrap.
+And in `examples/registry`, borrowing column 1 (`table.column::<TFin::lit!(1 below 4)>()`) compiles straight to `<Focus<S, Ix> as ColLens::Value<S>>::get(&self.cols).as_inner().as_slice()` — returning `&[Option<f32>]` with zero loop, zero runtime tag check, and zero `Option` unwrap.

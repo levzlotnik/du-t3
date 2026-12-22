@@ -2,11 +2,17 @@
 //! Size-Change Termination (SCT) over the unified call graph of local `zfn`,
 //! `_match_k`, `_block_k`, and `_struct_k` modules.
 //!
-//! Recursor-first functions (`PureIh` / `BelowBRec` / `Large` / `LargeBelow` /
-//! `PiMotive`) emit zero self-calls and terminate trivially by construction;
-//! `Direct` functions and mutual-recursion cycles are verified via full SCT
-//! closure over both RHS type trees (expanding `__LocalEval`) and explicit
-//! `where`-clauses.
+//! Recursor-first functions emit zero self-calls and terminate trivially by
+//! construction: `PureIh` under `MatchKind::Large` (rewritten to
+//! `IH::__DttUnwrap`), `PiMotive` (rewritten to `_pi_motive::App`), and
+//! destructured `BelowBRec` under `MatchKind::LargeBelow` / `SmallBelow`
+//! (rewritten to `BelowPairProj` / `BelowLookup` projections). Kept
+//! self-calls — `PureIh` under `MatchKind::Small`, undestructured
+//! `SmallBelow` `BelowBRec`, `Direct` bodies, and mutual-recursion cycles —
+//! are verified via full SCT closure over both RHS type trees (expanding
+//! `__LocalEval` and following nested `_match_k::Match`, `_block_k::Block`,
+//! and `_struct_k::Carrier` carrier ADTs plus eliminator projections) and
+//! explicit `where`-clauses.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -219,7 +225,7 @@ fn collect_ty_targets<'tcx>(
                 }
             } else if let Some(entry) = prog.exprs.get(&did) {
                 match &entry.kind {
-                    ExprKind::Block(_) | ExprKind::StructCarrier(_) => {
+                    ExprKind::Block(_) | ExprKind::StructCarrier(_) | ExprKind::Match(_) => {
                         let m = entry.mod_id;
                         if m != from_node && node_arity.contains_key(&m) {
                             out.push((m, compat::term_args(args.as_slice()).to_vec()));

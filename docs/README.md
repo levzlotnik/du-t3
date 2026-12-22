@@ -17,17 +17,17 @@ Welcome to the documentation for **`du-t3`**: a practical dependent-type layer e
 ## How This Book Is Organized
 
 ### I want to start writing Rust with `du-t3`
-1. **[Part I — Getting Started](01-getting-started/installation.md)**: install `du-t3` and `cargo-du-t3`, run your first `du_t3::program!`, and build a crisp userspace mental model (`AsType` vs. `AsTrait`, `App` vs. `Call`, `TypeCheck<T>`).
+1. **[Part I — Getting Started](01-getting-started/installation.md)**: install `du-t3` and `cargo-du-t3`, run your first `du_t3::program!`, and build a crisp userspace mental model (`AsType` vs. `Value`, direct `Fn<...>` calls, `OfType<T>`).
 2. **[Part II — The `du_t3::program!` Language](02-language/zenum.md)**: master `zenum` (including GADTs and stateful runtime constructors), `zstruct` (including GATs, default items, and inline literals), `zfn` and `{ let ...; ... }` compute blocks, `decl zfn` Pi signatures (and *why* they exist), runtime interop + `AsDynTrait`, and `du_t3::std`.
 3. **[Part III — Practical Patterns & Flagship Showcases](03-patterns-and-examples/patterns.md)**: learn reusable DTT idioms and walk through two complete multi-file flagship crates — [`examples/tensor`](03-patterns-and-examples/example-tensor.md) (pointer-sized strided tensors with quarantined `unsafe`) and [`examples/registry`](03-patterns-and-examples/example-registry.md) (`#![forbid(unsafe_code)]` statically typed columnar tables with static lenses).
 4. **[Part IV — Tooling & Interactive Workflows](04-tooling/cli.md)**: use `cargo-du-t3` CLI queries, iterative `?name` typed-hole refinement (`holes` / `fill-hole`), the LSP server, the 10-tool MCP server, and the troubleshooting guide.
 
 ### I come from Lean 4, Agda, Coq/Rocq, or Idris — or I am contributing to `du-t3`
 Jump to **[Part V — Internals & Architecture](05-internals/foundations.md)**, five comprehensive reference chapters covering:
-1. **[Kernel & Trait-Solver Foundations](05-internals/foundations.md)** — the 6 judgement traits, `AsTrait` axiom, uniform `{formation, intro, elim, conv}` ABI, recursive module nesting, `Dtt::ExprKind`, and `-Znext-solver`.
-2. **[Macro & Builtins Compiler](05-internals/macro-compiler.md)** — zero-`syn` 7-stage compiler, formal grammar, lowering cascades, exact emitted Rust ABI, and `du-t3-builtins`.
+1. **[Kernel & Trait-Solver Foundations](05-internals/foundations.md)** — the 7 judgement traits (`Expr`, `HasEval`, `IsDefEq`, `Type`, `InferType`, `NormalForm`, `OfType` plus `Eval<X>`), the two-color (`Expr` | `Value`) system, uniform `{formation, intro, elim, conv}` ABI, recursive module nesting, `Dtt::ExprKind`, and `-Znext-solver`.
+2. **[Macro & Builtins Compiler](05-internals/macro-compiler.md)** — zero-`syn` compiler, formal grammar, lowering cascades, exact emitted Rust ABI, and the 10 `du-t3-builtins` macros.
 3. **[Driver & Interactive DX Stack](05-internals/driver.md)** — trait-system reflection into `Program<'tcx>`, Phase 2A/2B verification, the 7-file `holes/` engine, `pretty.rs` & `DttEmitter`, and in-process `WorkspaceService` / CLI / LSP / MCP.
-4. **[Type Theory Rosetta Stone & Error Maps](05-internals/type-theory-and-errors.md)** — Lean/Agda/Idris Rosetta Stone, exact stable `rustc` error-code map (backed by 58 UI fixtures), and `[dtt]` driver diagnostics map.
+4. **[Type Theory Rosetta Stone & Error Maps](05-internals/type-theory-and-errors.md)** — Lean/Agda/Idris Rosetta Stone, exact stable `rustc` error-code map (backed by 72 UI fixtures), and `[dtt]` driver diagnostics map.
 5. **[System Architecture & Testing](05-internals/architecture.md)** — workspace crate graph, end-to-end compilation lifecycle, toolchain pinning & `compat.rs`, and the 4-layer testing pyramid.
 
 ---

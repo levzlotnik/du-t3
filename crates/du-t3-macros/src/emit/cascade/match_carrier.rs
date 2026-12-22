@@ -79,7 +79,7 @@ pub(crate) fn emit_small_arm_cancall(
             segs.push(Ident::new(names::CANONICAL, rhs_span));
             app(crate::tokens::path_ts(&segs), &info.positional)
         }
-        RetKind::TypeCheck(t) => quote! { OfType<#t> + HasEval<__NF = #out_self_proj> },
+        RetKind::OfType(t) => quote! { OfType<#t> + HasEval<__NF = #out_self_proj> },
         RetKind::Type => TokenStream::new(),
         RetKind::Other => quote! { HasEval },
     };
@@ -97,12 +97,12 @@ pub(crate) fn emit_small_arm_cancall(
                 .iter()
                 .find(|(n, _)| *n == id)
                 .is_some_and(|(_, b)| b.is_empty());
-            if stripped_cap && matches!(arm_ret_spec.kind, RetKind::TypeCheck(_)) {
+            if stripped_cap && matches!(arm_ret_spec.kind, RetKind::OfType(_)) {
                 (quote! { Eval<#id> }, true)
             } else {
                 (canon_expr.clone(), false)
             }
-        } else if matches!(arm_ret_spec.kind, RetKind::TypeCheck(_))
+        } else if matches!(arm_ret_spec.kind, RetKind::OfType(_))
             && !canon_expr.to_string().contains(names::LOCAL_EVAL_SUFFIX)
             && !canon_expr.to_string().starts_with("Eval <")
         {
@@ -119,7 +119,7 @@ pub(crate) fn emit_small_arm_cancall(
         .any(|(_, b)| crate::analyze::has_interface(b));
     if has_iface_field {
         match &arm_ret_spec.kind {
-            RetKind::TypeCheck(t) => {
+            RetKind::OfType(t) => {
                 let ctoks: Vec<proc_macro2::TokenTree> =
                     canon_expr_effective.clone().into_iter().collect();
                 let inner: TokenStream = if ctoks.len() >= 3
@@ -153,7 +153,7 @@ pub(crate) fn emit_small_arm_cancall(
             && crate::tokens::angle_end(&ctoks, 1) == Some(ctoks.len())
         {
             let inner: TokenStream = ctoks[2..ctoks.len() - 1].iter().cloned().collect();
-            if !matches!(arm_ret_spec.kind, RetKind::TypeCheck(_)) {
+            if !matches!(arm_ret_spec.kind, RetKind::OfType(_)) {
                 trait_extra.push(Oblig {
                     pred: quote! { #inner: HasEval<__NF: #out_bound> },
                 });
@@ -208,6 +208,8 @@ pub(crate) fn emit_small_arm_cancall(
         .collect();
     let check_res = quote_spanned! { rhs_span => type Result = #expr; };
     let arm_diag_msg = format!("cannot evaluate match arm `{}`", arm.ctor_name);
+    let arm_diag_label = format!("`{{Self}}` does not satisfy `{cc_id}`");
+    let arm_diag_note = "check the arm's pattern bounds and the arm body expression";
 
     let arm_out_decl = if out_bound.is_empty() {
         quote! { type #out_id; }
@@ -217,7 +219,11 @@ pub(crate) fn emit_small_arm_cancall(
     let cc_trait_and_impl = if arm.first_for_ctor {
         quote_spanned! { rhs_span =>
             #[doc = "Computation trait for this match arm."]
-            #[diagnostic::on_unimplemented(message = #arm_diag_msg)]
+            #[diagnostic::on_unimplemented(
+                message = #arm_diag_msg,
+                label = #arm_diag_label,
+                note = #arm_diag_note
+            )]
             pub trait #cc_id #cc_generics : #super_chain #trait_where {
                 #[doc = "Evaluated canonical output of this arm."]
                 #arm_out_decl
@@ -342,7 +348,7 @@ pub(crate) fn emit_nested_match_carrier(
         });
     }
     impl_obligs.extend(spec.capture_index_preds.iter().cloned());
-    if let RetKind::TypeCheck(t) = &spec.ret_spec.kind {
+    if let RetKind::OfType(t) = &spec.ret_spec.kind {
         impl_obligs.push(Oblig {
             pred: quote! { #elim_expr: HasEval },
         });
@@ -413,7 +419,7 @@ pub(crate) fn emit_nested_match_carrier(
                 #intro_impl
             }
         }
-        RetKind::TypeCheck(t) => quote! {
+        RetKind::OfType(t) => quote! {
             #weak_head InferType for #match_app {
                 type Type = #t;
             }
@@ -446,7 +452,9 @@ pub(crate) fn emit_nested_match_carrier(
 
         #[doc = "Computation trait for this nested match."]
         #[diagnostic::on_unimplemented(
-            message = "cannot evaluate nested `match`"
+            message = "cannot evaluate nested `match`",
+            label = "`{Self}` does not satisfy `Match__CanCall`",
+            note = "check the match scrutinee type and every arm body"
         )]
         pub trait Match__CanCall #canon_generics : #super_chain #trait_where {
             #[doc = "Evaluated canonical output of the nested match."]

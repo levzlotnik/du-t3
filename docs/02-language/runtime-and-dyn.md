@@ -13,69 +13,106 @@ pub struct Data<Params..., I: Interface<Params...>>(pub I, PhantomData<...>);
 ```
 
 - When `I` is a zero-sized type (ZST), `Data<..., I>` is **0 bytes**.
-- When `I` holds runtime state (`NonNull<f32>`, `Vec<CellOf<C>>`, `&'a str`), `Data<..., I>` has the **exact same size and memory layout as `I`**.
-- `Data` automatically provides `Data::new(inner: I) -> Self`, `Data::into_inner(self) -> I`, `as_inner(&self) -> &I`, `as_inner_mut(&mut self) -> &mut I`, `Deref<Target = I>`, and `DerefMut`.
+- When `I` holds runtime state (`Vec<f32>`, `&'a str`, `NonNull<...>`), `Data<..., I>` has the **exact same size and memory layout as `I`**.
+- `Data` automatically provides `Data::new(inner: I) -> Self` (a `const fn`), `Data::into_inner(self) -> I`, `as_inner(&self) -> &I`, `as_inner_mut(&mut self) -> &mut I`, `Deref<Target = I>`, and `DerefMut`.
 
-### Example — Stateful Storage with Default Methods (`examples/tensor`)
+### Calling `zstruct` Methods
+
+Record methods are declared on `Dom::Interface` (with defaults kept) and forwarded bodylessly onto `Dom::Canonical` / `Dom::Value` / `Dom::AsDynTrait`, with a forwarding `impl Canonical for Data`. Three call styles cover everything:
 
 ```rust,compiles
 du_t3::setup!();
+use du_t3::std::TNat;
 
 du_t3::program! {
-    zstruct BufferStorage<N: Size::AsTrait> {
-        /// Receiverless or `&self`/`&mut self`/`self` methods all work:
-        fn as_ptr(&self) -> *const f32;
-        fn as_slice(&self) -> &[f32];
-        fn get_idx(&self, idx: SafeIndex<N>) -> &f32;
-        fn as_ref_storage(&self) -> BufferRef<'_, N, f32>;
+    zstruct SliceView<'a, N: TNat::Value> {
+        fn as_slice(&self) -> &'a [u8];
+        fn tag(&self) -> &'a str;
 
-        /// Default methods inherited automatically by every `Interface` witness:
-        fn len(&self) -> usize {
-            self.as_slice().len()
-        }
-
-        fn sum(&self) -> f32 {
-            self.as_slice().iter().copied().sum()
+        /// Default method inherited by every witness:
+        fn describe(&self) -> String {
+            format!("{}:{}", self.tag(), self.as_slice().len())
         }
     }
 }
+
+pub struct BorrowedPacket<'a> {
+    tag: &'a str,
+    bytes: &'a [u8],
+}
+
+impl<'a, N: TNat::Value> SliceView::Interface<'a, N> for BorrowedPacket<'a> {
+    fn as_slice(&self) -> &'a [u8] { self.bytes }
+    fn tag(&self) -> &'a str { self.tag }
+}
+
+pub fn inspect_packet<'a, N: TNat::Value>(
+    pkt: &SliceView::Data<'a, N, BorrowedPacket<'a>>,
+) -> (&'a str, usize) {
+    use SliceView::Canonical as _; // record methods resolve through Canonical
+    (pkt.tag(), pkt.as_slice().len())
+}
+
+#[test]
+fn data_derefs_to_inner_and_traits_resolve() {
+    let pkt = BorrowedPacket { tag: "hdr", bytes: &[1, 2, 3] };
+    let view: SliceView::Data<'_, TNat::Zero, BorrowedPacket<'_>> =
+        SliceView::Data::new(pkt);
+    assert_eq!(inspect_packet(&view), ("hdr", 3));
+    use SliceView::Canonical as _;
+    assert_eq!(view.describe(), "hdr:3");
+    let inner: &BorrowedPacket = view.as_inner();
+    assert_eq!(inner.tag, "hdr");
+}
 ```
 
-Supported receiver forms inside `zstruct`:
-- Receiverless associated `fn name(...) -> R`
-- `&self`, `&mut self`, `self`, `mut self`, `&'a self`, `&'a mut self`
+Three rules to remember:
+
+1. **`&self` / `&mut self` / `self` methods on `Data`**: bring `Dom::Canonical` into scope (`use Dom::Canonical as _;`) — method resolution then forwards through `Data`'s `Deref`/`Canonical` impls, including generic and by-value methods (`h.bump(3)`, `h.consume()`, `h.tagged::<u8>()`).
+2. **Receiverless methods**: call through the judgement — `<H as Handler::Value>::kind()`.
+3. **Plain field access** works through `Deref` (`h.hits += 1`) because `Data` derefs to `I`.
+
+Because `SliceView::Data<'a, N, BorrowedPacket<'a>>` is an ordinary Rust struct carrying `'a`, `rustc`'s borrow checker enforces all lifetime rules verbatim.
 
 ---
 
 ## 2. Stateful `zenum` Values (Inductive Runtime Structures)
 
-When a runtime container's shape itself is inductive — such as a schema-indexed database row or column set — put runtime fields directly on `zenum` constructors instead of boxing elements into `Vec<Box<dyn ...>>`:
+When a runtime container's shape itself is inductive — such as a schema-indexed database row or a length-indexed cell chain — put runtime fields directly on `zenum` constructors instead of boxing elements into `Vec<Box<dyn ...>>`:
 
 ```rust,compiles
+du_t3::setup!();
+use du_t3::std::TNat;
+
 du_t3::program! {
-    /// A runtime row whose GADT index `S` is the exact table schema.
-    zenum Row: <S: TVec::AsTrait<ColSpec::AsType>> -> Type {
-        Empty => Row::AsTrait<S = TVec::VNil<ColSpec::AsType>>,
-        Cons<
-            Head: ColSpec::AsTrait,
-            Tail: TVec::AsTrait<ColSpec::AsType>,
-            Rest: Row::AsTrait<S = Tail>,
-        > {
-            value: CellOf<Head>,
+    /// A runtime linked list of `u32` cells indexed by exact length `N`.
+    zenum Cells: <N: TNat::Value> -> Type {
+        /// The empty cell chain (stays a ZST unit struct).
+        Nil => Cells::Value<N = TNat::Zero>,
+
+        /// One `u32` cell followed by the rest of the chain.
+        More<K: TNat::Value, Rest: Cells::Value<N = K>> {
+            value: u32,
             rest: Rest,
-        } => Row::AsTrait<S = TVec::VCons<ColSpec::AsType, Head, Tail>>,
+        } => Cells::Value<N = TNat::Succ<K>>,
     }
+}
+
+#[test]
+fn stateful_zenum_fields_and_new() {
+    // Constructing a 2-cell chain with zero heap indirection (the index `K`
+    // is pinned by turbofish; container builders like the registry's `row!`
+    // macro pin it from the expected row type instead):
+    let cells = Cells::More::<TNat::Succ<TNat::Zero>, _>::new(
+        7,
+        Cells::More::<TNat::Zero, _>::new(9, Cells::Nil),
+    );
+    assert_eq!(cells.value, 7);
+    assert_eq!(cells.rest.value, 9);
 }
 ```
 
-Every stateful constructor gets a generated **`pub fn new(...) -> Self`** that hides `_dtt_phantom`, and all declared fields are `pub` for direct zero-cost struct field access (`row.value`, `row.rest`):
-
-```rust,compiles
-// Constructing a 2-column row (`[i64, Option<f32>]`) with zero heap indirection:
-let row = Row::Cons::new(42_i64, Row::Cons::new(Some(9.5_f32), Row::Empty));
-let id: i64 = row.value;
-let score: Option<f32> = row.rest.value;
-```
+Every stateful constructor gets a generated **`pub fn new(...) -> Self`** that hides `_dtt_phantom`, and all declared fields are `pub` for direct zero-cost struct field access (`cells.value`, `cells.rest`). This is exactly how `Row` and `Columns` are built in [`examples/registry`](../03-patterns-and-examples/example-registry.md) (via its `row![]` builder macro).
 
 ---
 
@@ -85,12 +122,14 @@ For every `zstruct Dom<'a..., Params...>`, `du_t3::program!` automatically inspe
 
 ```rust,compiles
 pub trait AsDynTrait<'a..., Params...> { /* dyn-compatible methods */ }
-impl<'a..., Params..., T: AsTrait<'a..., Params...>> AsDynTrait<'a..., Params...> for T { ... }
+impl<'a..., Params..., T: Canonical<'a..., Params...>> AsDynTrait<'a..., Params...> for T { ... }
 ```
+
+Because of that blanket impl, **every** `Dom::Value` witness coerces to `&dyn Dom::AsDynTrait<...>` with zero extra glue — no hand-written `impl`, no `Box`, no wrapper.
 
 ### Example A — Uniform Erased View Over Typed Column Buffers (`examples/registry`)
 
-In `examples/registry`, each column stores a homogeneous `Vec<CellOf<C>>` (`Vec<i64>`, `Vec<Option<f32>>`, `Vec<String>`, `Vec<bool>`) inside `ColumnView::Data<ColumnBuf<C>>`. Without writing a single extra trait or `impl`, every column automatically coerces to `&dyn ColumnView::AsDynTrait`:
+In `examples/registry`, each column stores a homogeneous `Vec<CellOf<C>>` (`Vec<i64>`, `Vec<Option<f32>>`, `Vec<String>`, `Vec<bool>`) inside `ColumnView::Data<ColumnBuf<C>>`. Every column automatically coerces to `&dyn ColumnView::AsDynTrait`, and heterogeneous inspection is a one-liner:
 
 ```rust,compiles
 du_t3::program! {
@@ -101,6 +140,8 @@ du_t3::program! {
         fn row_count(&self) -> usize;
         fn format_cell(&self, row: usize) -> Option<String>;
 
+        /// Default methods are dyn-compatible too, so `summary` lands in
+        /// `AsDynTrait` automatically:
         fn summary(&self) -> String {
             format!(
                 "{}:{} (nullable={}, rows={})",
@@ -113,53 +154,31 @@ du_t3::program! {
     }
 }
 
-/// Heterogeneous inspection works on `&dyn ColumnView::AsDynTrait` with zero extra glue:
+/// Heterogeneous inspection works on `&dyn ColumnView::AsDynTrait`:
 pub fn print_columns(views: &[&dyn ColumnView::AsDynTrait]) -> Vec<String> {
     views.iter().map(|v| v.summary()).collect()
 }
 ```
 
+(`examples/registry/src/table.rs` does exactly this: `TableRegistry::describe_schema` visits every column through `&dyn ColumnView::AsDynTrait` and calls the inherited `summary()`.)
+
 ### Example B — Owned & Borrowed Tensor Storage Behind One `dyn` View (`examples/tensor`)
 
-In `examples/tensor`, `Tensor::as_dyn(&self) -> &dyn BufferStorage::AsDynTrait<BufLen>` erases whether a tensor owns a `Buffer<BufLen, f32>` or borrows a `BufferRef<'a, BufLen, f32>`, while **keeping the compile-time capacity `BufLen` in the trait type**!
+In `examples/tensor`, `Tensor::as_dyn(&self) -> &dyn BufferStorage::AsDynTrait<BufLen>` erases whether a tensor owns a `Buffer<BufLen, f32>` or borrows a `BufferRef<'a, BufLen, f32>`, while **keeping the compile-time capacity `BufLen` in the trait type**:
 
-Non-dyn-compatible methods (generic methods or by-value `self` methods) remain callable on `Dom::AsTrait` and `Dom::Data` while being cleanly excluded from `Dom::AsDynTrait`.
+```rust,compiles
+// From examples/tensor/src/lib.rs:
+//   storage: &dyn BufferStorage::AsDynTrait<N>,
+//   assert_eq!(storage_at(a.as_dyn(), safe_idx!(4 below 6)), 5.0);
+```
+
+Non-dyn-compatible methods (generic methods or by-value `self` methods) remain callable on `Dom::Data` while being cleanly excluded from `Dom::AsDynTrait`.
 
 ---
 
 ## 4. First-Class Lifetimes (`'a`)
 
-Lifetimes are first-class parameters across `zenum`, `zstruct`, `decl zfn`, `zfn`, `impl<'a, ...> Dom<'a, ...>`, and attachments — always ordered **before** type parameters:
-
-```rust,compiles
-du_t3::setup!();
-use du_t3::std::TNat;
-
-du_t3::program! {
-    zstruct SliceView<'a, N: TNat::AsTrait> {
-        fn as_slice(&self) -> &'a [u8];
-        fn tag(&self) -> &'a str;
-    }
-}
-
-pub struct BorrowedPacket<'a> {
-    tag: &'a str,
-    bytes: &'a [u8],
-}
-
-impl<'a, N: TNat::AsTrait> SliceView::Interface<'a, N> for BorrowedPacket<'a> {
-    fn as_slice(&self) -> &'a [u8] { self.bytes }
-    fn tag(&self) -> &'a str { self.tag }
-}
-
-pub fn inspect_packet<'a, N: TNat::AsTrait>(
-    pkt: &SliceView::Data<'a, N, BorrowedPacket<'a>>,
-) -> (&'a str, usize) {
-    (pkt.tag(), pkt.as_slice().len())
-}
-```
-
-Because `SliceView::Data<'a, N, BorrowedPacket<'a>>` is an ordinary Rust struct carrying `'a`, `rustc`'s borrow checker enforces all lifetime rules verbatim.
+Lifetimes are first-class parameters across `zenum`, `zstruct`, `decl zfn`, `zfn`, `impl<'a, ...> Dom<'a, ...>`, and attachments — always ordered **before** type parameters. The `SliceView` example in section 1 already exercises the full loop: `zstruct SliceView<'a, N: TNat::Value>`, `impl<'a, N: TNat::Value> SliceView::Interface<'a, N> for BorrowedPacket<'a>`, and `SliceView::Data<'a, N, BorrowedPacket<'a>>` as an ordinary borrowed-carrying Rust struct. The `du_t3::std::TList`/`TVec` domains and `crates/du-t3-corpus/src/lifetimes.rs` (`Borrowed::Data::new(StrRef(s))`, `Box<dyn Borrowed::AsDynTrait<'a>>`) show the same pattern at library scale.
 
 ---
 
@@ -171,53 +190,77 @@ Because `SliceView::Data<'a, N, BorrowedPacket<'a>>` is an ordinary Rust struct 
 |---|---|---|
 | `TBool` | `TBool::to_bool::<B>()` / `<B as TBool::Reify>::VALUE` | `const bool` |
 | `TNat` | `TNat::to_usize::<N>()` / `<N as TNat::Reify>::VALUE` | `const usize` |
-| `TOrdering` | `TOrdering::to_ordering::<O>()` | `const core::cmp::Ordering` |
+| `TOrdering` | `TOrdering::to_ordering::<O>()` / `<O as TOrdering::Reify>::VALUE` | `const core::cmp::Ordering` |
 | `TFin` | `TFin::to_usize::<I>()`, `TFin::bound::<I>()` | `const usize` |
 | `TVec` | `TNat::to_usize::<V::N>()` | `const usize` |
 
 ### Option B — Zero-Plain-Trait Reification via `zstruct` + `zfn` (`examples/tensor`)
 
-You can project *any* custom DTT type into runtime constants or `Vec<usize>` without writing a single plain Rust `trait` — just define a tiny `zstruct` carrier and a `zfn` returning inline struct literals:
+You can project *any* custom DTT type into runtime constants without writing a single plain Rust `trait` — just define a tiny `zstruct` carrier and a `zfn` returning inline struct literals (this is the real `examples/tensor/src/size.rs` `USize` bridge):
 
 ```rust,compiles
+du_t3::setup!();
+use du_t3::std::TNat;
+
 du_t3::program! {
+    /// Compile-time `usize` carrier.
     zstruct USize {
+        /// The compile-time `usize` value.
         const SIZE: usize;
     }
 
-    zfn NatToUSize<N: TNat::AsTrait>: USize::AsTrait {
-        use du_t3::std::TNat::intro::*;
+    /// Bridges any Peano natural `N: TNat` (`>= 0`) into a `USize` carrier.
+    zfn NatToUSize<N: TNat::Value>: USize::Value {
+        use TNat::intro::*;
         match N {
-            Zero => USize::AsTrait { const SIZE: usize = 0; },
-            Succ<K: TNat::AsTrait> => {
-                let Prev: USize::AsTrait = NatToUSize::Call<K>;
-                USize::AsTrait { const SIZE: usize = 1 + Prev::SIZE; }
+            Zero => USize::Value {
+                const SIZE: usize = 0;
+            },
+            Succ<K: TNat::Value> => {
+                let Prev: USize::Value = NatToUSize<K>;
+                USize::Value {
+                    const SIZE: usize = 1 + <Prev as USize::Value>::SIZE;
+                }
             },
         }
     }
 }
 
-pub const fn nat_usize<N: TNat::AsTrait>() -> usize
+/// Runtime element count of `N` — projects the DTT computation into a plain
+/// `usize` with zero plain-Rust traits:
+#[inline]
+pub fn nat_usize<N>() -> usize
 where
-    (): NatToUSize::CanCall<N>,
+    N: TNat::Value,
+    NatToUSize<N>: USize::Value,
 {
-    <NatToUSize::Call<N> as USize::AsTrait>::SIZE
+    <NatToUSize<N> as USize::Value>::SIZE
+}
+
+#[test]
+fn reify_carrier_projects_to_usize() {
+    assert_eq!(nat_usize::<TNat::lit!(6)>(), 6);
 }
 ```
+
+The bound `NatToUSize<N>: USize::Value` is all a *bound-position* projection needs; inside generic function **bodies** that must evaluate the call, add the callability precondition `Dtt::Evaluator: NatToUSize__CanCall<Eval<N>>` (see [Functions & Compute Blocks](zfn.md#calling-a-zfn-the-four-handles)).
 
 ---
 
 ## 6. Mixing Ordinary Rust Types, Traits & Pass-Through Items
 
-Parameters inside `du_t3::program!` accept ordinary Rust types (bounded or unbounded), and `impl Dom { ... }` accepts pass-through Rust items (`pub trait`, `impl`, `pub fn`, `pub const`, `pub type`) emitted straight into `pub mod Dom`:
+Parameters inside `du_t3::program!` accept ordinary Rust types (bounded or unbounded — e.g. `zfn KeepClone<T: Clone, ...>` or `zenum Tagged<K: core::fmt::Debug>`), and `impl Dom { ... }` accepts pass-through Rust items (`pub trait`, `impl`, `pub fn`, `pub const`, `pub type`, `pub macro_rules!`) emitted straight into `pub mod Dom`:
 
 ```rust,compiles
+du_t3::setup!();
+use du_t3::std::TNat;
+
 du_t3::program! {
     zstruct Wrapper<T> {
         fn describe() -> &'static str;
     }
 
-    zfn KeepClone<T: Clone, N: TNat::AsTrait>: TNat::AsTrait {
+    zfn KeepClone<T: Clone, N: TNat::Value>: TNat::Value {
         N
     }
 }
@@ -243,9 +286,19 @@ error[E0599]: no method named `tagged` found for reference `&dyn Handler::AsDynT
 error[E0599]: no method named `consume` found for reference `&dyn Handler::AsDynTrait` in the current scope
 ```
 
-**Fix**: call `&self` / `&mut self` methods through `&dyn Handler::AsDynTrait`, or accept `T: Handler::AsTrait` when you need generic or `self`-consuming methods.
+**Fix**: call `&self` / `&mut self` methods through `&dyn Handler::AsDynTrait`, or accept `H: Handler::Data<...>` / a concrete witness when you need generic or `self`-consuming methods.
 
-### Mistake 2 — Escaping a Short-Lived Borrow Into `'static`
+### Mistake 2 — Forgetting the Record Trait in Scope
+
+```rust,does_not_compile
+fn inspect(pkt: &SliceView::Data<'_, TNat::Zero, BorrowedPacket<'_>>) -> usize {
+    pkt.as_slice().len() // E0599: items from traits can only be used if the trait is in scope
+}
+```
+
+**Fix**: add `use SliceView::Canonical as _;` (see section 1).
+
+### Mistake 3 — Escaping a Short-Lived Borrow Into `'static`
 
 ```rust,does_not_compile
 fn needs_static(_: SliceView::Data<'static, TNat::Zero, BorrowedPacket<'static>>) {}

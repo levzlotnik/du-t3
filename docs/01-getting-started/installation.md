@@ -25,7 +25,7 @@ du-t3 = "0.1"
 
 ### Minimal Kernel-Only (`#![no_std]` / No Standard Library Domains)
 
-If you want only the 6 kernel judgement traits (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`), `Unit`, `Void`, `Dtt`, and `du_t3::program!` — without `du_t3::std` — disable default features:
+If you want only the 7 kernel judgement traits (`Expr`, `HasEval` plus the `Eval<X>` projection alias, `IsDefEq`, `Type`, `InferType`, `NormalForm`, `OfType`), `Unit`, `Void`, `Dtt`, and `du_t3::program!` — without `du_t3::std` — disable default features:
 
 ```toml
 [dependencies]
@@ -78,11 +78,15 @@ Run `doctor` to confirm the binary, active toolchain, and components match clean
 
 ```bash
 $ cargo du-t3 doctor
-[ok] cargo-du-t3 built against rustc 1.99.1
-[ok] active rustc matches 1.99.1
-[ok] rustc-dev component present
-[ok] rust-src component present
+cargo-du-t3 0.1.0
+  built rustc:   rustc 1.99.1 (58cf8f9c3 2026-10-13)
+  active rustc:  rustc 1.99.1 (58cf8f9c3 2026-10-13) (ok)
+  sysroot:       /home/you/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu
+  rustc-dev:     ok
+  rust-src:      ok
 ```
+
+Add `--json` for a machine-readable `DoctorReport` (used by editor integrations).
 
 ---
 
@@ -117,7 +121,6 @@ Every `.rs` file that contains a `du_t3::program! { ... }` block opens with `du_
 
 ```rust,compiles
 du_t3::setup!();
-use du_t3::std::*;
 
 du_t3::program! {
     /// Your first domain lives right alongside normal Rust items.
@@ -128,7 +131,7 @@ du_t3::program! {
     }
 
     impl TrafficLight {
-        zfn Next<Self>: TrafficLight::AsTrait {
+        zfn Next<Self>: TrafficLight::Value {
             match Self {
                 TrafficLight::Red => TrafficLight::Green,
                 TrafficLight::Green => TrafficLight::Yellow,
@@ -139,19 +142,19 @@ du_t3::program! {
 }
 
 /// Ordinary Rust functions can live in the exact same file!
-pub fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 #[test]
 fn traffic_light_cycles() {
-    assert_defeq::<TrafficLight::Next::Call<TrafficLight::Red>, TrafficLight::Green>();
-    assert_defeq::<TrafficLight::Next::Call<TrafficLight::Green>, TrafficLight::Yellow>();
-    assert_defeq::<TrafficLight::Next::Call<TrafficLight::Yellow>, TrafficLight::Red>();
+    assert_defeq::<TrafficLight::Next<TrafficLight::Red>, TrafficLight::Green>();
+    assert_defeq::<TrafficLight::Next<TrafficLight::Green>, TrafficLight::Yellow>();
+    assert_defeq::<TrafficLight::Next<TrafficLight::Yellow>, TrafficLight::Red>();
 }
 ```
 
 ### Three Ergonomic Guarantees
 
-1. **`du_t3::setup!();` never clashes with `use du_t3;`**: It expands strictly to `use ::du_t3::prelude::*;` (bringing `Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`, `Unit`, `Void`, and `Dtt` into scope) and never re-binds the `du_t3` crate identifier.
+1. **`du_t3::setup!();` never clashes with `use du_t3;`**: It expands strictly to `use ::du_t3::prelude::*;` (bringing `Expr`, `HasEval`, `Eval`, `IsDefEq`, `Type`, `InferType`, `NormalForm`, `OfType`, `Unit`, `Void`, and `Dtt` into scope) and never re-binds the `du_t3` crate identifier.
 2. **`use du_t3::std::*;` never shadows Rust's prelude**: Every standard domain uses a `T*` prefix (`TVec`, `TOption`, `TResult`, `TOrdering`, `TNat`, `TBool`, `TFin`, `TList`, `TPair`, `TFn`), so Rust's `Vec`, `Option`, `Result`, and `Ordering` stay completely untouched.
 3. **Zero crate-level `#![allow(...)]` boilerplate**: Every module emitted by `du_t3::program!` stamps its own `#[allow(non_snake_case, non_camel_case_types, type_alias_bounds)]` so your crate compiles warning-free even under `#![deny(warnings)]`.
 

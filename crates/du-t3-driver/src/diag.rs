@@ -67,7 +67,8 @@ pub enum DiagKind {
     SolverOverflow,
     /// An unfinished named typed hole (`?name`) inside a `zfn`.
     TypedHole,
-    /// A domain or compute block violates the required uniform DTT ABI (e.g. missing `HasElim`).
+    /// A domain or compute block violates the required uniform DTT ABI (e.g. missing
+    /// `Dtt::Elim`, `Dtt::SmallEliminator`, or `Dtt::LargeEliminator`).
     MalformedDomain,
 }
 

@@ -1,6 +1,6 @@
 //! Attempting to project a recursive call from `TNat::below::BRecStep::Zero`'s
-//! `B: TypeCheck<Unit::AsType>` (no smaller term exists below `Zero`) is
-//! rejected at definition time by `rustc` with `E0277` — before any call site.
+//! `B: InferType<Type: IsDefEq<Unit::AsType>>` bound (no smaller term exists below
+//! `Zero`) is rejected at definition time by `rustc` with `E0277` — before any call site.
 //! EXPECT_ERROR: E0277
 
 du_t3::setup!();

@@ -265,7 +265,7 @@ impl<'tcx> Program<'tcx> {
         if let Some(dom) = self.domain_judgement_to_domain(tr) {
             return Some(dom);
         }
-        if tr == self.kernel.type_check {
+        if tr == self.kernel.of_type {
             if let Some(arg_ty) = tp.trait_ref.args.types().nth(1) {
                 if let TyKind::Adt(adt, _) = arg_ty.kind() {
                     return self.as_type_to_domain.get(&adt.did()).copied();

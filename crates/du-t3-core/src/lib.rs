@@ -62,6 +62,11 @@ pub trait Expr {
 
 /// Tier-0 evaluation: reduces an `Expr` to its output `__NF` (unbounded, so
 /// bare Rust types like `u32` or `T: Clone` normalize cleanly too).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` does not satisfy `HasEval`: this expression has no normal form (`__NF`)",
+    label = "`{Self}` is not evaluable (`HasEval`)",
+    note = "if `{Self}` is a named typed hole (`?name`), the program is unfinished: inspect it with `cargo du-t3 holes` and refine it with `cargo du-t3 fill-hole <name>`"
+)]
 pub trait HasEval: Expr {
     /// The evaluated output of `Self`.
     type __NF;
@@ -75,6 +80,11 @@ pub type Eval<X: HasEval> = <X as HasEval>::__NF;
 /// under `HasEval` to the same type, and exposes
 /// `<Self as HasEval>::__NF == Eval<Rhs>` as an elaborated supertrait
 /// equality.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not definitionally equal to `{Rhs}`: `IsDefEq` failed after normalization under `HasEval`",
+    label = "`{Self}` does not satisfy `IsDefEq<{Rhs}>`",
+    note = "both sides must reduce under `HasEval` to the same normal form; if either side is a named typed hole (`?name`), the program is unfinished: inspect it with `cargo du-t3 holes` and refine it with `cargo du-t3 fill-hole <name>`"
+)]
 pub trait IsDefEq<Rhs: HasEval>: HasEval<__NF = Eval<Rhs>> {}
 
 /// The blanket witness: two evaluable expressions with equal outputs are
@@ -83,10 +93,20 @@ impl<L: HasEval, R: HasEval<__NF = Eval<L>>> IsDefEq<R> for L {}
 
 /// The sort of types: every type evaluates under `HasEval`. Open: any crate
 /// may form types.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` does not satisfy `Type`: this expression is not a type former",
+    label = "`{Self}` is not a type (`Type`)",
+    note = "types are formed by domain `AsType` formers, `zenum` / `zstruct` / `decl zfn` signatures, and `Type`-bounded generics"
+)]
 pub trait Type: HasEval {}
 
 /// The inference judgement (term-level): every typed expression carries its
 /// `Type` syntactically without forcing evaluation of `Self`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` does not satisfy `InferType`: this expression carries no inferable type",
+    label = "`{Self}` has no inferable type (`InferType`)",
+    note = "if `{Self}` is a named typed hole (`?name`), the program is unfinished: inspect it with `cargo du-t3 holes` and refine it with `cargo du-t3 fill-hole <name>`"
+)]
 pub trait InferType: Expr {
     /// The type of `Self`.
     type Type: Type;
@@ -95,6 +115,11 @@ pub trait InferType: Expr {
 /// Tier-1 typed normal form: `Self` infers a `Type`, evaluates under `HasEval`
 /// to an idempotent normal form (`Eval<Eval<Self>> == Eval<Self>`), and
 /// preserves its inferred type under evaluation (subject reduction).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` does not satisfy `NormalForm`: this expression does not infer a type stable under evaluation",
+    label = "`{Self}` is not a typed normal form (`NormalForm`)",
+    note = "a normal form infers a type, evaluates to an idempotent normal form, and preserves its inferred type under evaluation"
+)]
 pub trait NormalForm:
     InferType
     + HasEval<
@@ -115,6 +140,11 @@ where
 
 /// The polymorphic value judgement: `Self` is a normalizing term whose type is
 /// definitionally equal to `T`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` does not satisfy `OfType`: the inferred type of this expression is not the target type",
+    label = "`{Self}` does not inhabit the target type (`OfType`)",
+    note = "check that the inferred type of the term reduces to the same normal form as the target type"
+)]
 pub trait OfType<T: Type>: NormalForm<Type: IsDefEq<T>> {}
 
 /// Every normalizing term whose inferred type is definitionally equal to `T`

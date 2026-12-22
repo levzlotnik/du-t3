@@ -8,6 +8,37 @@ One single executable handles everything:
 3. **Project scaffolding & health checks** — `init` and `doctor`.
 4. **Protocol servers** — `lsp` (editor integration) and `mcp` (10-tool AI-agent server).
 
+`cargo-du-t3 --help` prints the full subcommand map:
+
+```text
+cargo-du-t3 0.1.0
+Usage: cargo-du-t3 <subcommand> [arguments...]
+
+Cargo commands (run under the du-t3 verification pass):
+  check          Run `cargo check` (or `check --json` for structured diagnostics)
+  test           Run `cargo test`
+  build          Run `cargo build`
+  clippy         Run `cargo clippy`
+  doc            Run `cargo doc`
+  run            Run `cargo run`
+
+Query commands (add `--json` for machine-readable output):
+  holes            Inspect named `?name` typed holes (`--hole <name>`, `--json`)
+  fill-hole        Speculatively test/apply a fill: fill-hole <hole> <expr> [--apply]
+  show-definition  Print the original surface definition: show-definition <name>
+  list             Summarize `zenum`, `zstruct`, `decl zfn`, `zfn`, and holes
+  eval             Evaluate a DTT expression or surface block: eval <expr>
+  check-eq         Decide definitional equality: check-eq <lhs> <rhs>
+  suggest-arms     Print paste-ready match arms: suggest-arms <domain>
+  inspect-goal     Inspect proof goal at cursor: inspect-goal <file:line:col>
+
+Project & servers:
+  init           Configure an existing crate or bootstrap a new one (`--with-mcp`, `--with-skill`)
+  doctor         Check rustc toolchain pin, `rustc-dev`, and `rust-src`
+  mcp            Run the stdio MCP server: mcp [--project-dir <dir>]
+  lsp            Run the stdio LSP server: lsp [--project-dir <dir>]
+```
+
 ---
 
 ## 1. Everyday Cargo Wrapper Commands
@@ -24,6 +55,8 @@ cargo du-t3 doc                # rustdoc under the driver
 cargo du-t3 run                # build and run binaries under the driver
 ```
 
+Note the dispatch split: plain `cargo du-t3 check` forwards to the Cargo wrapper (rustc stderr carries the `[dtt]` diagnostics), while `cargo du-t3 check --json` runs the **in-process** `WorkspaceService` check and prints structured JSON.
+
 ### How Zero-Overhead Dispatch Works
 
 When you run `cargo du-t3 check`, `cargo-du-t3` invokes `cargo` with `RUSTC_WORKSPACE_WRAPPER` pointing to itself:
@@ -33,35 +66,34 @@ When you run `cargo du-t3 check`, `cargo-du-t3` invokes `cargo` with `RUSTC_WORK
 
 ### Example: Plain `cargo check` vs. `cargo du-t3 check`
 
-Suppose you write a non-exhaustive match on `TVec`:
+Suppose you write a non-exhaustive match on `TVec` (the `VNil` arm is missing):
 
 ```rust,does_not_compile
 du_t3::setup!();
 use du_t3::std::{TNat, TVec};
 
 du_t3::program! {
-    zfn BadLen<T: Type, V: TVec::AsTrait<T>>: TNat::AsTrait {
+    zfn BadLen<T: Type, V: TVec::Value<T>>: TNat::Value {
         use TVec::intro::*;
-        match V as TVec::AsTrait<T, N: TNat::AsTrait = V::N> {
-            VCons<T, K: TNat::AsTrait, Head: TypeCheck<T>, Tail: TVec::AsTrait<T, N = K>> =>
-                TNat::Succ<K>,
+        match V as TVec::Value<T, N: TNat::Value = V::N> {
+            VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> => TNat::Zero,
         }
     }
 }
 ```
 
-- Under **plain `cargo check`**: `rustc` rejects it soundly with `E0046: not all trait items implemented, missing: VNil` referencing the internal `_match_0::Matcher` impl.
-- Under **`cargo du-t3 check`**: Phase 2A preempts the raw trait-solver output before `analysis` even starts and prints a paste-ready arm directly on `BadLen`:
+- Under **plain `cargo check`**: `rustc` rejects it soundly with `E0046: not all trait items implemented, missing: VNil`, but the span lands on the internal `_match_0::Matcher` impl — noise, not signal.
+- Under **`cargo du-t3 check`**: Phase 2A preempts the raw trait-solver output (the driver stops compilation before analysis) and anchors the diagnostic **directly on the `zfn` name**, with a paste-ready arm in the help text:
 
 ```text
-error: [dtt] non-exhaustive match on `TVec` in `BadLen`: missing `VNil`
-  --> src/lib.rs:5:9
-   |
- 5 |     zfn BadLen<T: Type, V: TVec::AsTrait<T>>: TNat::AsTrait {
-   |         ^^^^^^
-   |
-   = help: add the missing arm(s):
-               VNil<T> => ...
+error: [dtt] non-exhaustive match on `du_t3::std::TVec` in `BadLen`: missing `VNil`
+ --> src/lib.rs:7:9
+  |
+7 |     zfn BadLen<T: Type, V: TVec::Value<T>>: TNat::Value {
+  |         ^^^^^^
+  |
+  = help: add the missing arm(s):
+              VNil<T> => ...
 
 error: aborting due to 1 previous error
 ```
@@ -72,32 +104,49 @@ error: aborting due to 1 previous error
 
 ### Checking Toolchain Health (`cargo du-t3 doctor`)
 
-Before starting work on a machine or after updating `rustup`, run:
+Before starting work on a machine or after updating `rustup`, run `cargo du-t3 doctor` (add `--json` for a structured `DoctorReport`):
 
 ```bash
 $ cargo du-t3 doctor
-[ok] cargo-du-t3 built against rustc 1.99.1
-[ok] active rustc matches 1.99.1
-[ok] rustc-dev component present
-[ok] rust-src component present
+cargo-du-t3 0.1.0
+  built rustc:   rustc 1.99.1 (58cf8f9c3 2026-10-13)
+  active rustc:  rustc 1.99.1 (58cf8f9c3 2026-10-13) (ok)
+  sysroot:       /home/you/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu
+  rustc-dev:     ok
+  rust-src:      ok
 ```
 
-If the active toolchain drifts from the compiler `cargo-du-t3` was linked against, or if `rustc-dev`/`rust-src` is missing, `doctor` prints the exact `rustup` command needed to fix it.
+`doctor` verifies that the active `rustc` matches the exact compiler build `cargo-du-t3` was linked against (`(ok)` vs `(MISMATCH)`) and that `rustc-dev` (`librustc_driver`) and `rust-src` are present in the sysroot. When something is wrong it prints an `Issues:` list with the exact remediation (e.g. `run \`rustup component add rustc-dev\``), and the Cargo wrapper's fast preflight refuses to forward commands on a provable mismatch with a `toolchain mismatch:` hint pointing at `rust-toolchain.toml`.
 
 ### Configuring or Bootstrapping a Crate (`cargo du-t3 init`)
 
 ```bash
 cargo du-t3 init                         # writes rust-toolchain.toml + adds du-t3 dep
-cargo du-t3 init --with-mcp              # also writes .mcp.json pointing at `cargo-du-t3 mcp`
+cargo du-t3 init --with-mcp              # also writes .mcp.json pointing at `cargo du-t3 mcp`
 cargo du-t3 init --with-skill            # also installs .agents/skills/du-t3/SKILL.md
 cargo du-t3 init --with-mcp --with-skill # full agent-ready setup
+cargo du-t3 init my-app --name my-app --du-t3-path /path/to/du-t3 --force
 ```
 
 What `init` touches (and what it intentionally leaves alone):
-- Writes **`rust-toolchain.toml`** pinning the matching Rust channel with `components = ["rustc-dev", "rust-src"]` (it does **not** write or overwrite `.cargo/config.toml`).
-- Adds `du-t3` to `Cargo.toml` if it is not already listed.
-- Creates a starter `src/lib.rs` **only if no `src/lib.rs` exists yet** — existing source files are never modified.
-- Only creates `.mcp.json` / `.agents/skills/du-t3/SKILL.md` when you pass `--with-mcp` / `--with-skill`.
+- Writes **`rust-toolchain.toml`** pinning channel `1.99.1` with `components = ["rustc-dev", "rust-src", "rust-analyzer"]` (it does **not** write or overwrite `.cargo/config.toml`).
+- When **bootstrapping** (no `Cargo.toml` yet): renders a starter `Cargo.toml` (edition 2024) with the dependency line `du-t3 = { version = "0.1.0", features = ["require-driver"] }` (or `path = "..."` with `--du-t3-path`), plus a starter `src/lib.rs` exercising `zfn Double<N>` + `IsDefEq` that compiles and tests cleanly.
+- When **configuring an existing crate**: inserts the `du-t3` dependency into `[dependencies]` only if not already listed (`(added du-t3)` / `(du-t3 already present)`) and never touches existing source files.
+- Existing files are skipped unless you pass `--force`.
+- Only creates `.mcp.json` / `.agents/skills/du-t3/SKILL.md` when you pass `--with-mcp` / `--with-skill`. The generated `.mcp.json` is:
+
+```json
+{
+  "mcpServers": {
+    "du_t3_mcp": {
+      "command": "cargo",
+      "args": ["du-t3", "mcp", "--project-dir", "."]
+    }
+  }
+}
+```
+
+It finishes by printing the next steps (`cd <dir>` when a target directory was given, then `cargo du-t3 test`).
 
 ---
 
@@ -112,12 +161,12 @@ Every query subcommand runs **in-process** through `WorkspaceService` (with isol
 
 | Command | What It Does |
 |---|---|
-| `cargo du-t3 check --json` | Runs Phase 2A/2B + full `rustc` `after_analysis` and returns `{ ok, crate_name, diagnostics, rustc_errors }` |
+| `cargo du-t3 check --json` | Runs Phase 2A/2B + full `rustc` `after_analysis` and returns `{ ok, crate_name, diagnostics, rustc_errors? }` (`rustc_errors` is omitted when empty) |
 | `cargo du-t3 list [--json]` | Enumerates every `zenum`, `zstruct`, `decl zfn`, `zfn`, and named `?hole` in the crate |
 | `cargo du-t3 show-definition <Name> [--json]` | Prints the exact original surface snippet (including leading `///` doc comments and balanced body) |
-| `cargo du-t3 eval "<expr or block>" [--import "..."] [--json]` | Evaluates a type-level expression **or** full `du_t3::program!` surface block and reports `{norm} : {ty}` |
-| `cargo du-t3 check-eq "<lhs>" "<rhs>" [--import "..."] [--json]` | Decides `IsDefEq<Lhs, Rhs>` and prints both normalized sides |
-| `cargo du-t3 suggest-arms <Domain> [--json]` | Prints paste-ready exhaustive `match` arms, ATB index hints, and a full `match` snippet |
+| `cargo du-t3 eval "<expr or block>" [--import "..."]... [--json]` | Evaluates a type-level expression **or** full `du_t3::program!` surface block and reports `{norm} : {ty}` |
+| `cargo du-t3 check-eq "<lhs>" "<rhs>" [--import "..."]... [--json]` | Decides `IsDefEq<Lhs, Rhs>` and prints both normalized sides |
+| `cargo du-t3 suggest-arms <Domain> [--json]` | Prints a paste-ready exhaustive `match` snippet with index names and a scrutinee ascription hint |
 | `cargo du-t3 inspect-goal <file:line:col> [--json]` | Reports enclosing `zfn`, return bound, ambient bindings, scrutinee domain, missing arms, and holes at a cursor |
 | `cargo du-t3 holes [--hole <name>] [--json]` | Lists every named `?name` hole with its `site`, `context`, `goal.{direct,indirect}`, and `suggestions` |
 | `cargo du-t3 fill-hole <hole> "<expr>" [--apply] [--json]` | Speculatively tests a replacement expression (and writes to disk only when `--apply` is passed and it typechecks cleanly) |
@@ -130,43 +179,54 @@ Every query subcommand runs **in-process** through `WorkspaceService` (with isol
 
 ```bash
 $ cargo du-t3 list -p du-t3-example-registry
-zenum ColKind { Int, Float, Text, Flag }
-zenum Row : <S> -> Type { Empty, Cons }
-zenum Columns : <S> -> Type { Empty, Cons }
-zstruct NullableType { type Ty; const IS_NULLABLE; fn format_value; }
-zstruct ColRepr { type Kind; type Nullable; type CellTy; const KIND_TAG; const IS_NULLABLE; fn format_value; }
-zstruct ColSpec { type Repr; const NAME; }
-zstruct ColLens<S> { type Spec; type Columns; fn get; }
-zfn WrapType<T, Nullable>
-zfn ColKind::ByteWidth<Self>
-zfn ColKind::Repr<Self, Nullable>
-zfn RowWidth<S>
-zfn NullableCount<S>
-zfn Focus<S, Ix>
+crate: du_t3_example_registry
+zenums (13):
+  du_t3::Unit [Tt]
+  du_t3::Void []
+  du_t3::std::TBool [True, False]
+  ...
+  du_t3::std::TVec [VNil, VCons]
+  kind::ColKind [Int, Float, Text, Flag]
+  storage::Columns [Empty, Cons]
+  storage::Row [Empty, Cons]
+zstructs (8):
+  column::ColumnView { col_name, kind_tag, is_nullable, row_count, format_cell, summary }
+  ...
+  schema::ColSpec { Repr, NAME }
+  storage::SchemaOps { Cols, Row, new_cols, push_row, row_count, visit_views }
+decl zfns (1):
+  du_t3::std::TFn -> _
+zfns (11):
+  kind::ColKind::ByteWidth -> du_t3::std::TNat::Value
+  kind::ColKind::EqKind -> du_t3::std::TBool::Value
+  kind::ColKind::Repr -> kind::ColRepr::Value
+  ...
+  schema::RowWidth -> du_t3::std::TNat::Value
 ```
 
 Inspect any item's exact original surface definition without searching files:
 
 ```bash
 $ cargo du-t3 show-definition ColKind::ByteWidth -p du-t3-example-registry
-/// The fixed byte width of a column kind.
-zfn ByteWidth<Self>: TNat::AsTrait {
-    match Self {
-        ColKind::Int => TNat::lit!(8),
-        ColKind::Float => TNat::lit!(4),
-        ColKind::Text => TNat::lit!(16),
-        ColKind::Flag => TNat::lit!(1),
-    }
-}
+zfn `kind::ColKind::ByteWidth` (/path/to/examples/registry/src/kind.rs:81-89):
+        /// The fixed byte width of a column kind.
+        zfn ByteWidth<Self>: TNat::Value {
+            match Self {
+                ColKind::Int => TNat::lit!(8),
+                ColKind::Float => TNat::lit!(4),
+                ColKind::Text => TNat::lit!(16),
+                ColKind::Flag => TNat::lit!(1),
+            }
+        }
 ```
 
 ### Example 2 — Evaluating Plain Expressions AND Full Surface Blocks (`eval`)
 
-`eval` prints `{normalized} : {inferred_type}`:
+`eval` prints `{normalized} : {inferred_type}`. Calls are **direct** — no `::Call` suffix:
 
 ```bash
 # Plain type-level expression (imports accept either `crate::...` or `<crate_name>::...`):
-$ cargo du-t3 eval "ColKind::ByteWidth::Call<ColKind::Int>" \
+$ cargo du-t3 eval "ColKind::ByteWidth<ColKind::Int>" \
     --import "use du_t3_example_registry::ColKind;" \
     -p du-t3-example-registry
 du_t3::std::TNat::lit!(8) : du_t3::std::TNat::AsType
@@ -175,14 +235,15 @@ du_t3::std::TNat::lit!(8) : du_t3::std::TNat::AsType
 You can also pass a full **`du_t3::program!` compute block** (`{ let ...; ... }`, `match ...`, inline `zstruct` literals) directly to `eval`:
 
 ```bash
-$ cargo du-t3 eval "{ let A: TNat::AsTrait = TNat::lit!(2); TNat::Add::Call<A, TNat::lit!(3)> }"
+$ cargo du-t3 eval "{ let A: TNat::Value = TNat::lit!(2); TNat::Add<A, TNat::lit!(3)> }" \
+    --import "use du_t3::std::TNat;"
 du_t3::std::TNat::lit!(5) : du_t3::std::TNat::AsType
 ```
 
 And evaluate a schema measure across the entire `FourColumnSchema`:
 
 ```bash
-$ cargo du-t3 eval "RowWidth::Call<FourColumnSchema>" \
+$ cargo du-t3 eval "RowWidth<FourColumnSchema>" \
     --import "use du_t3_example_registry::{RowWidth, FourColumnSchema};" \
     -p du-t3-example-registry
 du_t3::std::TNat::lit!(29) : du_t3::std::TNat::AsType
@@ -194,51 +255,53 @@ Verify whether two expressions normalize to the same type before committing them
 
 ```bash
 $ cargo du-t3 check-eq \
-    "RowWidth::Call<FourColumnSchema>" \
+    "RowWidth<FourColumnSchema>" \
     "du_t3::std::TNat::lit!(29)" \
     --import "use du_t3_example_registry::{RowWidth, FourColumnSchema};" \
     -p du-t3-example-registry
-equal: true
-  lhs: du_t3::std::TNat::lit!(29)
-  rhs: du_t3::std::TNat::lit!(29)
+equal (du_t3::std::TNat::lit!(29))
 ```
 
-When two expressions disagree, `check-eq` shows both normalized forms side by side:
+When two expressions disagree, `check-eq` shows both normalized forms side by side (and exits non-zero):
 
 ```bash
 $ cargo du-t3 check-eq \
-    "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>" \
-    "TNat::lit!(6)"
-equal: false
+    "TNat::Add<TNat::lit!(2), TNat::lit!(3)>" \
+    "TNat::lit!(6)" \
+    --import "use du_t3::std::TNat;"
+not equal:
   lhs: du_t3::std::TNat::lit!(5)
   rhs: du_t3::std::TNat::lit!(6)
 ```
 
 ### Example 4 — Synthesizing Exhaustive GADT Match Arms (`suggest-arms`)
 
-Never type indexed GADT match boilerplate by hand — ask `suggest-arms`:
+Never type indexed GADT match boilerplate by hand — ask `suggest-arms`. Without `--json` it prints the complete `match` snippet; with `--json` you also get the domain, index parameter names, and the scrutinee ascription hint:
 
 ```bash
-$ cargo du-t3 suggest-arms TVec --json
+$ cargo du-t3 suggest-arms TVec --json -p du-t3-example-registry
 ```
 
 ```json
 {
   "domain": "du_t3::std::TVec",
-  "atb_hints": ["N: du_t3::std::TNat::AsTrait = Scrut::N"],
-  "arms": [
-    "VNil<T> => ?vnil,",
-    "VCons<T, K: du_t3::std::TNat::AsTrait, Head: TypeCheck<T>, Tail: du_t3::std::TVec::AsTrait<T, N = K>> => ?vcons,"
+  "indices": [
+    "N"
   ],
-  "snippet": "match Scrut as du_t3::std::TVec::AsTrait<T, N: du_t3::std::TNat::AsTrait = Scrut::N> {\n    VNil<T> => ?vnil,\n    VCons<T, K: du_t3::std::TNat::AsTrait, Head: TypeCheck<T>, Tail: du_t3::std::TVec::AsTrait<T, N = K>> => ?vcons,\n}"
+  "scrutinee_hint": "du_t3::std::TVec::Value<..., N = ...>",
+  "arms": [
+    "VNil<T> => ...",
+    "VCons<T, Head: du_t3::OfType<T>, Tail: du_t3::std::TVec::Value<T>> => ..."
+  ],
+  "snippet": "match <scrutinee> as du_t3::std::TVec::Value<..., N = ...> {\n    VNil<T> => ...,\n    VCons<T, Head: du_t3::OfType<T>, Tail: du_t3::std::TVec::Value<T>> => ...,\n}"
 }
 ```
 
-Notice how `suggest-arms` even drops ready-to-refine named typed holes (`?vnil`, `?vcons`) into the skeleton so you can immediately continue with `cargo du-t3 holes` and `cargo du-t3 fill-hole`!
+Paste the `snippet` into your `zfn`, fill the `...` bodies (or drop `?name` typed holes in them and continue with `cargo du-t3 holes` / `cargo du-t3 fill-hole` — see [Typed-Hole Driven Development](typed-holes.md)).
 
 ### Example 5 — Machine-Readable CI Verification (`check --json`)
 
-In scripts or CI pipelines, `cargo du-t3 check --json` runs both DTT Phase 2A/2B checks **and** `rustc`'s full `after_analysis` pass (capturing even plain Rust `E0308`/`E0311` errors inside `rustc_errors` when `ok` is `false`):
+In scripts or CI pipelines, `cargo du-t3 check --json` runs both DTT Phase 2A/2B checks **and** `rustc`'s full `after_analysis` pass. Clean crates print an empty `diagnostics` array; unclassified plain Rust errors (e.g. `E0308`/`E0311`) additionally appear under `rustc_errors` when `ok` is `false`:
 
 ```bash
 $ cargo du-t3 check --json -p du-t3-example-tensor

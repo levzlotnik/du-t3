@@ -52,7 +52,7 @@ fn resolve_kernel_defs(tcx: TyCtxt<'_>, kernel_crate: CrateNum, root: DefId) -> 
     let type_trait = compat::find_child(tcx, root, "Type")?.0;
     let infer_type = compat::find_child(tcx, root, "InferType")?.0;
     let infer_type_assoc = single_assoc_type(infer_type)?;
-    let type_check = compat::find_child(tcx, root, "OfType")?.0;
+    let of_type = compat::find_child(tcx, root, "OfType")?.0;
 
     let dtt_mod = compat::find_child_mod(tcx, root, "Dtt")?;
     let dtt_evaluator = compat::find_child(tcx, dtt_mod, "Evaluator")?.0;
@@ -105,7 +105,7 @@ fn resolve_kernel_defs(tcx: TyCtxt<'_>, kernel_crate: CrateNum, root: DefId) -> 
         type_trait,
         infer_type,
         infer_type_assoc,
-        type_check,
+        of_type,
         dtt_evaluator,
         dtt_can_compute,
         dtt_intro,

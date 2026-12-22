@@ -114,7 +114,7 @@ impl MatchKind {
 }
 
 /// Optional real-type normal form for `_match_k::MatchAsType` (`impl NormalForm for MatchAsType { type __NF = ...; }`).
-/// When present, `TypeCheck<MatchAsType>` is definitionally `TypeCheck<RetAsType>` (`Dom::Term`),
+/// When present, `OfType<MatchAsType>` is definitionally `OfType<RetAsType>` (`Dom::Term`),
 /// eliminating double `Eval` and redundant `IH: NormalForm` `where` clauses.
 #[derive(Clone)]
 pub struct MatchAsTypeNf {

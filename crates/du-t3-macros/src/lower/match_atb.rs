@@ -224,7 +224,7 @@ fn split_head_args(ts: &TokenStream) -> Option<(String, Vec<TokenStream>)> {
 /// (`impl NormalForm for MatchAsType<...> { type __NF = <RetAsType>; }`).
 ///
 /// Enabled for non-indexed `small` matches whose return bound is either a
-/// non-indexed `Dom::Value<PosArgs...>` or a plain `TypeCheck<T>` independent
+/// non-indexed `Dom::Value<PosArgs...>` or a plain `OfType<T>` independent
 /// of the scrutinee parameter and lifetimes, with every referenced capture
 /// parameter satisfying a `NormalForm`-implying bound.
 pub(crate) fn compute_match_as_type_nf(
@@ -255,7 +255,7 @@ pub(crate) fn compute_match_as_type_nf(
             let nf = app(quote! { #dp::AsType }, &eval_args);
             (raw, nf)
         }
-        RetKind::TypeCheck(t) => {
+        RetKind::OfType(t) => {
             let toks: Vec<TokenTree> = t.clone().into_iter().collect();
             let is_plain = single_ident(&t).is_some()
                 || leading_path(&toks).is_some_and(|(segs, _)| {

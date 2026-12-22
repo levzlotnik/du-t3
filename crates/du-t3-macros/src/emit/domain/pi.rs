@@ -38,6 +38,36 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
     let span = name.span();
     let lint = module_allow();
 
+    let dom_str = name.to_string();
+    let canon_diag_msg = format!(
+        "`{{Self}}` does not satisfy `{dom_str}::Canonical`: not a canonical Pi point of the `{dom_str}` signature"
+    );
+    let canon_diag_label = format!("`{{Self}}` is not a canonical `{dom_str}` Pi point");
+    let canon_diag_note = format!(
+        "canonical `{dom_str}` points are exactly the sealed lambda carriers of the `{dom_str}` signature"
+    );
+    let term_diag_msg = format!(
+        "`{{Self}}` does not satisfy `{dom_str}::Term`: not a syntactically well-typed `{dom_str}` Pi term"
+    );
+    let term_diag_label = format!("`{{Self}}` is not a syntactic `{dom_str}` Pi term");
+    let term_diag_note = format!(
+        "a `{dom_str}` Pi term is an `Expr`-color witness inferring the `{dom_str}` `AsType` former"
+    );
+    let value_diag_msg = format!(
+        "`{{Self}}` does not satisfy `{dom_str}::Value`: not a computable `{dom_str}` Pi term"
+    );
+    let value_diag_label = format!("`{{Self}}` is not a computable `{dom_str}` Pi point");
+    let value_diag_note = format!(
+        "a `{dom_str}` value evaluates to a canonical Pi point encapsulating its interface witness"
+    );
+    let seal_diag_msg = format!(
+        "`{{Self}}` cannot implement the `Sealed` trait of the `{dom_str}` domain: DTT domains are closed to external implementors"
+    );
+    let seal_diag_label = format!("`Sealed` is closed to types outside the `{dom_str}` domain");
+    let seal_diag_note = format!(
+        "only the `{dom_str}` signature's own lambda carriers are `Sealed`, preserving the DTT closed-world invariant"
+    );
+
     let lifetimes = &d.lifetimes;
     let life_args = life_names(lifetimes);
     let targ_raw: Vec<(Ident, TokenStream)> = d
@@ -177,7 +207,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
             }
             app(quote! { #dp::Term }, &args)
         }
-        RetKind::TypeCheck(t) => {
+        RetKind::OfType(t) => {
             let t_self = subst_idents(t, &idx_self_map);
             let _ = lower_cancall_expr(
                 &t_self,
@@ -366,11 +396,21 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
         (
             quote! {
                 #[doc = "`Expr`-color Pi term judgement."]
+                #[diagnostic::on_unimplemented(
+                    message = #term_diag_msg,
+                    label = #term_diag_label,
+                    note = #term_diag_note
+                )]
                 pub trait Term #targ_generics : Dtt::Term + InferType<Type: IsDefEq<#as_type_app>> {}
                 #t_blank_head #term_ref for #x_id {}
             },
             quote! {
                 #[doc = "`Value`-color Pi judgement."]
+                #[diagnostic::on_unimplemented(
+                    message = #value_diag_msg,
+                    label = #value_diag_label,
+                    note = #value_diag_note
+                )]
                 pub trait Value #targ_generics : Dtt::Value + #term_ref + HasEval<__NF: #canon_ref> {}
                 #v_blank_head #value_ref for #x_id {}
             },
@@ -408,11 +448,21 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
         (
             quote! {
                 #[doc = "`Expr`-color indexed Pi term judgement."]
+                #[diagnostic::on_unimplemented(
+                    message = #term_diag_msg,
+                    label = #term_diag_label,
+                    note = #term_diag_note
+                )]
                 pub trait Term #targ_generics : Dtt::Term + #intro_ref + InferType<Type: IsDefEq<#as_type_self>> {}
                 #t_blank_head #term_ref for #x_id {}
             },
             quote! {
                 #[doc = "`Value`-color indexed Pi judgement (`flip_value_eq`)."]
+                #[diagnostic::on_unimplemented(
+                    message = #value_diag_msg,
+                    label = #value_diag_label,
+                    note = #value_diag_note
+                )]
                 pub trait Value #targ_generics : Dtt::Value + #term_f_self + HasEval<__NF: #canon_e_self> {}
                 #v_blank_head #value_ref for #x_id {}
             },
@@ -448,7 +498,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
     app_weak.push((f_id.clone(), term_ref.clone()));
     for (n, b) in &iarg_raw {
         let bf = subst_idx_in_bound(b, &idx_f_map);
-        let mode = if matches!(&ret_spec.kind, RetKind::TypeCheck(t) if crate::analyze::token_occurs(&n.to_string(), t)) {
+        let mode = if matches!(&ret_spec.kind, RetKind::OfType(t) if crate::analyze::token_occurs(&n.to_string(), t)) {
             BoundMode::Verbatim
         } else {
             BoundMode::Weak
@@ -498,7 +548,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
                 #intro_impl
             }
         }
-        RetKind::TypeCheck(t) => quote! {
+        RetKind::OfType(t) => quote! {
             #app_weak_head InferType for #app_struct_app #app_infer_where {
                 type Type = #t;
             }
@@ -547,7 +597,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
         });
     }
     match &ret_spec_f.kind {
-        RetKind::TypeCheck(t) => {
+        RetKind::OfType(t) => {
             cc_impl_obligs.push(Oblig {
                 pred: quote! { #apply_proj: HasEval },
             });
@@ -625,6 +675,11 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
 
                 pub(super) mod seal {
                     #[doc = "Private seal preventing external forging of `Canonical`."]
+                    #[diagnostic::on_unimplemented(
+                        message = #seal_diag_msg,
+                        label = #seal_diag_label,
+                        note = #seal_diag_note
+                    )]
                     pub trait Sealed {}
                 }
 
@@ -687,6 +742,11 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
             pub use intro::{Interface, Intro, #lam_id};
 
             #[doc = "Sealed canonical Pi point encapsulating its `Interface` witness."]
+            #[diagnostic::on_unimplemented(
+                message = #canon_diag_msg,
+                label = #canon_diag_label,
+                note = #canon_diag_note
+            )]
             pub trait Canonical #targ_generics :
                 Dtt::Canonical + #intro_ref + HasEval<__NF = Self> + Gate #user_where_ts
             {
@@ -712,7 +772,9 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
 
             #[doc = "Canonical-headed computation trait for Pi application."]
             #[diagnostic::on_unimplemented(
-                message = "cannot evaluate Pi application"
+                message = "cannot evaluate Pi application",
+                label = "`{Self}` does not satisfy `App__CanCall`",
+                note = "check that the function argument is a canonical Pi point and that every argument inhabits its declared bound"
             )]
             pub trait App__CanCall #cc_generics : #cc_super_chain #user_where_ts {
                 #[doc = "Evaluated canonical output of Pi application."]

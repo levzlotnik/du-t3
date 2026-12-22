@@ -36,6 +36,29 @@ pub fn emit_zstruct(
 ) -> TokenStream {
     let dom = &s.name;
     let dom_str = dom.to_string();
+
+    let canon_diag_msg = format!(
+        "`{{Self}}` does not satisfy `{dom_str}::Canonical`: not a canonical normal-form record of the `{dom_str}` domain"
+    );
+    let canon_diag_label = format!("`{{Self}}` is not a canonical `{dom_str}` record");
+    let canon_diag_note = format!(
+        "canonical `{dom_str}` records are exactly the domain's data carriers with well-formed record items"
+    );
+    let term_diag_msg = format!(
+        "`{{Self}}` does not satisfy `{dom_str}::Term`: not a syntactically well-typed `{dom_str}` record term"
+    );
+    let term_diag_label = format!("`{{Self}}` is not a syntactic `{dom_str}` record term");
+    let term_diag_note = format!(
+        "a `{dom_str}` record term is a syntactic carrier whose inferred type is the `{dom_str}` `AsType` former"
+    );
+    let value_diag_msg = format!(
+        "`{{Self}}` does not satisfy `{dom_str}::Value`: not a computable `{dom_str}` record term"
+    );
+    let value_diag_label = format!("`{{Self}}` is not a computable `{dom_str}` record");
+    let value_diag_note = format!(
+        "a `{dom_str}` value evaluates to a canonical record whose items forward through the canonical normal form"
+    );
+
     let lifetimes = &s.lifetimes;
     let params: Vec<(Ident, TokenStream)> = s
         .params
@@ -95,7 +118,7 @@ pub fn emit_zstruct(
             if igen.is_empty()
                 && !bound.is_empty()
                 && (crate::analyze::has_value_conjunct(bound)
-                    || crate::analyze::has_typecheck_conjunct(bound))
+                    || crate::analyze::has_of_type_conjunct(bound))
             {
                 let strong_b = translate_bound(bound, BoundMode::Verbatim, Some(table));
                 iface_value_args.push(quote! { #iname: #strong_b });
@@ -163,6 +186,7 @@ pub fn emit_zstruct(
     };
     let intro = data::emit_intro_mod(&config);
     let elim = elim::emit_elim_mod(&elim::ElimConfig {
+        dom_str: &dom_str,
         lifetimes,
         params: &params,
         generics: &generics,
@@ -184,6 +208,11 @@ pub fn emit_zstruct(
         .collect();
     let canonical_decl = quote_spanned! { dom.span() =>
         #[doc = "Canonical normal-form records, carrying all record items and runtime methods."]
+        #[diagnostic::on_unimplemented(
+            message = #canon_diag_msg,
+            label = #canon_diag_label,
+            note = #canon_diag_note
+        )]
         pub trait Canonical #generics :
             Dtt::Canonical + #elim_trait + HasEval<__NF = Self> + formation::Gate #user_where
         {
@@ -229,12 +258,22 @@ pub fn emit_zstruct(
 
     let term_value = quote_spanned! { dom.span() =>
         #[doc = "Pure syntactic well-typed record terms (no evaluation bound on `Self`)."]
+        #[diagnostic::on_unimplemented(
+            message = #term_diag_msg,
+            label = #term_diag_label,
+            note = #term_diag_note
+        )]
         pub trait Term #generics : Dtt::Term + InferType<Type: IsDefEq<#as_type>> #user_where {}
 
         #[doc = "The blanket witness of the syntactic record term judgement."]
         impl<#term_blanket_decl> #term_trait for #term_id #user_where {}
 
         #[doc = "Computable record terms (forwarding items through the canonical normal form)."]
+        #[diagnostic::on_unimplemented(
+            message = #value_diag_msg,
+            label = #value_diag_label,
+            note = #value_diag_note
+        )]
         pub trait Value #generics :
             Dtt::Value + #term_trait + HasEval<__NF: #canonical_trait> #user_where
         {
@@ -304,7 +343,7 @@ pub fn emit_zstruct(
 /// - Non-GAT, non-`where`, non-indexed `Path::Value<...>` items get nominal
 ///   unbounded projection structs (`struct Field<..., R>`) implementing `Expr`,
 ///   `InferType` (weak on `R: Term`), and `NormalForm` (on `R: Value`).
-/// - All other `type` items (unbounded, `TypeCheck<T>`, Rust-trait-bounded, or
+/// - All other `type` items (unbounded, `OfType<T>`, Rust-trait-bounded, or
 ///   GATs) get top-level projection type aliases `pub type Field<..., D: Value, ...>`.
 #[allow(clippy::too_many_arguments)]
 fn emit_projections(

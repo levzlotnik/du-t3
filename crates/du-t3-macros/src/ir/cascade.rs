@@ -44,8 +44,8 @@ pub struct ValueRetInfo {
 pub enum RetKind {
     /// `Dom::Value<...>`.
     Value(ValueRetInfo),
-    /// `TypeCheck<T>`.
-    TypeCheck(TokenStream),
+    /// `OfType<T>`.
+    OfType(TokenStream),
     /// Bare `Type`: a type-returning function.
     Type,
     /// Any other unsupported return bound (diagnosed at emit time).

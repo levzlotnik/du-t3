@@ -6,8 +6,8 @@ use proc_macro2::{Ident, TokenStream, TokenTree};
 use quote::quote;
 
 use crate::analyze::bounds::{
-    BoundMode, canonical_field_bound, has_typecheck_conjunct, has_value_conjunct,
-    index_uses_def_eq, parse_typecheck, parse_value_bound, strip_capture_atbs, strip_value_atbs,
+    BoundMode, canonical_field_bound, has_of_type_conjunct, has_value_conjunct,
+    index_uses_def_eq, parse_of_type, parse_value_bound, strip_capture_atbs, strip_value_atbs,
     translate_bound,
 };
 use crate::analyze::rewrite::value_to_astype;
@@ -124,7 +124,7 @@ pub fn scrut_intro_no_atbs(st: &ScrutType) -> TokenStream {
 /// Extract the qualifying trait path for projecting associated items of a
 /// parameter with `bound`: for a DTT value bound `Dom::Value<Params..., ...>`,
 /// projects through `Dom::Intro<Params...>` (which declares ATB indices on
-/// `zenum`s); falls back to the first non-`Type`/`TypeCheck` conjunct otherwise.
+/// `zenum`s); falls back to the first non-`Type`/`OfType` conjunct otherwise.
 pub fn qual_trait_of_bound(bound: &TokenStream) -> Option<TokenStream> {
     if bound.is_empty() {
         return None;
@@ -138,7 +138,7 @@ pub fn qual_trait_of_bound(bound: &TokenStream) -> Option<TokenStream> {
     if single_ident(bound).is_some_and(|id| id == names::TYPE) {
         return None;
     }
-    if parse_typecheck(bound).is_some() {
+    if parse_of_type(bound).is_some() {
         return None;
     }
     split_top_level(bound, '+').into_iter().next()
@@ -210,12 +210,12 @@ pub fn value_conjunct(bound: &TokenStream) -> Option<TokenStream> {
 
 /// Compute `(matcher_bound, arm_bound)` for one match-arm field:
 /// - `matcher_bound` is restated on `impl Dom::Matcher` (ambient-capture ATBs
-///   stripped; legitimate `TypeCheck<T>` narrowings mapped back to `TypeCheck<T>`;
+///   stripped; legitimate `OfType<T>` narrowings mapped back to `OfType<T>`;
 ///   real DTT value fields canonicalized via `BoundMode::Canonical`).
 /// - `arm_bound` rides on `Arm*`'s `Input` / `NormalForm` / `ArmCheck` impls
 ///   (preserving user ATB refinements; keeping `Value` rather than `Canonical`
-///   for narrowed `TypeCheck<T>` fields because polymorphic containers do not
-///   force `Eval` on `TypeCheck<T>` payloads).
+///   for narrowed `OfType<T>` fields because polymorphic containers do not
+///   force `Eval` on `OfType<T>` payloads).
 pub fn arm_field_bounds(
     fname: &Ident,
     bound: &TokenStream,
@@ -234,7 +234,7 @@ pub fn arm_field_bounds(
             translate_bound(bound, BoundMode::Canonical, table),
         );
     }
-    if !has_value_conjunct(bound) && has_typecheck_conjunct(bound) {
+    if !has_value_conjunct(bound) && has_of_type_conjunct(bound) {
         let t = canonical_field_bound(fname, bound, table);
         return (t.clone(), t);
     }

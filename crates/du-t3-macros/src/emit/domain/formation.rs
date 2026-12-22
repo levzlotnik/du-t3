@@ -104,6 +104,13 @@ pub fn emit_formation_mod(
     let seal_mod_doc = format!("The domain seal — canonical values are exactly the {member_kind}.");
     let seal_trait_doc =
         format!("The seal trait: implemented only by this domain's {member_kind}.");
+    let seal_diag_msg = format!(
+        "`{{Self}}` cannot implement the `Sealed` trait of the `{dom_str}` domain: DTT domains are closed to external implementors"
+    );
+    let seal_diag_label = format!("`Sealed` is closed to types outside the `{dom_str}` domain");
+    let seal_diag_note = format!(
+        "only this domain's {member_kind} are `Sealed`, preserving the DTT closed-world invariant"
+    );
     quote_spanned! { dom_span =>
         #[doc = #formation_doc]
         pub mod formation {
@@ -112,6 +119,11 @@ pub fn emit_formation_mod(
             #[doc = #seal_mod_doc]
             pub(super) mod seal {
                 #[doc = #seal_trait_doc]
+                #[diagnostic::on_unimplemented(
+                    message = #seal_diag_msg,
+                    label = #seal_diag_label,
+                    note = #seal_diag_note
+                )]
                 pub trait Sealed {}
             }
 

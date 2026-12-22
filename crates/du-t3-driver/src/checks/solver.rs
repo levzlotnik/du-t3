@@ -45,7 +45,7 @@ fn expected_as_type<'tcx>(
     prog: &Program<'tcx>,
     bound_tr: ty::TraitRef<'tcx>,
 ) -> Option<Ty<'tcx>> {
-    if bound_tr.def_id == prog.kernel.type_check || bound_tr.def_id == prog.kernel.is_def_eq {
+    if bound_tr.def_id == prog.kernel.of_type || bound_tr.def_id == prog.kernel.is_def_eq {
         return bound_tr.args.types().nth(1);
     }
     if let Some(dom_id) = prog.domain_judgement_to_domain(bound_tr.def_id) {
@@ -65,7 +65,7 @@ fn expected_as_type<'tcx>(
 fn format_bound<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, tr: ty::TraitRef<'tcx>) -> String {
     if tr.def_id == prog.kernel.is_def_eq {
         if let Some(target_ty) = tr.args.types().nth(1) {
-            let synth = ty::TraitRef::new(tcx, prog.kernel.type_check, [tr.self_ty(), target_ty]);
+            let synth = ty::TraitRef::new(tcx, prog.kernel.of_type, [tr.self_ty(), target_ty]);
             return pretty::pretty_trait_ref(tcx, prog, synth);
         }
     }

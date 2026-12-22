@@ -1,4 +1,4 @@
-//! The 28 relational syntactic expression-kind constructors (`Dtt::ExprKind::intro`).
+//! The 31 relational syntactic expression-kind constructors (`Dtt::ExprKind::intro`).
 
 use core::marker::PhantomData;
 

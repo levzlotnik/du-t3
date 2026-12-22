@@ -7,7 +7,7 @@ use quote::{quote, quote_spanned};
 
 use crate::analyze::{
     BoundMode, CtorView, Oblig, bound_implies_has_eval, canonical_field_bound, dedup_obligs,
-    has_typecheck_conjunct, has_value_conjunct, is_self_value, rewrite_self, translate_bound,
+    has_of_type_conjunct, has_value_conjunct, is_self_value, rewrite_self, translate_bound,
 };
 use crate::emit::render::{
     angle, decls_with_lifetimes, impl_head, life_names, life_phantoms, phantom_tuple, where_ts,
@@ -243,7 +243,7 @@ pub fn emit_intro_ctor(
 
     let mut eval_out_args: Vec<TokenStream> = life_names(&z.lifetimes);
     for (n, b) in &view.generics {
-        if !is_coord(n) && (has_value_conjunct(b) || has_typecheck_conjunct(b)) {
+        if !is_coord(n) && (has_value_conjunct(b) || has_of_type_conjunct(b)) {
             eval_out_args.push(quote! { Eval<#n> });
         } else {
             eval_out_args.push(quote! { #n });

@@ -23,28 +23,30 @@
 
 ## Practical Dependent Types for Stable Rust
 
-`du-t3` embeds a dependent type layer directly inside Rust where **`rustc`'s own trait solver is the sole soundness kernel**. The `du_t3::program!` proc-macro lowers four surface constructs (`zenum`, `zstruct`, `decl zfn`, `zfn`, plus module-attached `impl Dom { ... }` and ad-hoc Pi attachments) into a uniform `{formation, intro, elim, conv}` trait ABI — zero custom type checker, 100% stable library crates, and zero runtime overhead.
+`du-t3` embeds an **MLTT + NbE** (Martin-Löf type theory with normalization-by-evaluation) dependent-type layer directly inside Rust where **`rustc`'s own trait solver is the sole soundness kernel**. The `du_t3::program!` proc-macro lowers four surface constructs (`zenum`, `zstruct`, `decl zfn`, `zfn`, plus module-attached `impl Dom { ... }` blocks and `impl zfn Sig { ... } for Target;` Pi attachments) into the uniform two-color (`Expr` | `Value`) `{formation, intro, elim, conv}` trait ABI — zero custom type checker, 100% stable library crates, and zero runtime overhead.
 
 - **Built for real Rust engineering, not theorem proving**: Formal theorem proving (`Eq`, `Not`, `Decidable`) is an explicit non-goal (parked in [`IDEAS.md`](IDEAS.md)). `du-t3` focuses on compile-time computation, indexed data structures (`TVec`, `TFin`), protocol typestates, checked bytecode/tensors/schemas, borrowed `'a` records, and dyn-compatible runtime dispatch (`AsDynTrait`).
 - **One facade dependency (`du-t3`)**: Add `du-t3`, write `du_t3::setup!();`, and drop `du_t3::program! { ... }` directly alongside ordinary Rust code — no crate-level `#![allow(...)]` required, and `use du_t3::std::*;` never shadows Rust's prelude `Vec`, `Option`, or `Result`.
-- **First-class interactive DX (`cargo-du-t3`)**: A single `rustc_private` companion binary preempts raw trait-solver noise with crisp `[dtt]` diagnostics, Size-Change Termination (SCT), closed-world sealing, named `?name` typed holes, speculative `fill-hole`, full-block `eval`, an LSP server, and a 10-tool MCP server for AI coding agents.
+- **First-class interactive DX (`cargo-du-t3`)**: A single `rustc_private` companion binary preempts raw trait-solver noise with crisp `[dtt]` diagnostics, recursor-first termination checking, closed-world sealing, named `?name` typed holes, speculative `fill-hole`, full-block `eval`, an LSP server, and a 10-tool MCP server for AI coding agents.
 
 ---
 
-## A 25-Line Taste
+## A Quick Taste
 
 ```rust
 du_t3::setup!();
-use du_t3::std::*;
+use du_t3::std::{TList, TNat};
 
 du_t3::program! {
+    use zfn TNat::Mul;
+
     /// Multiply all dimensions of a type-level tensor shape `S: TList<TNat>`.
-    zfn Numel<S: TList::AsTrait<TNat::AsType>>: TNat::AsTrait {
-        use du_t3::std::TList::intro::*;
-        match S as TList::AsTrait<TNat::AsType> {
+    zfn Numel<S: TList::Value<TNat::AsType>>: TNat::Value {
+        use TList::intro::*;
+        match S {
             Nil<TNat::AsType> => TNat::lit!(1),
-            Cons<TNat::AsType, Head: TNat::AsTrait, Tail: TList::AsTrait<TNat::AsType>> =>
-                TNat::Mul::Call<Head, Numel::Call<Tail>>,
+            Cons<TNat::AsType, Head: TNat::Value, Tail: TList::Value<TNat::AsType>> =>
+                TNat::Mul<Head, Numel<Tail>>,
         }
     }
 }
@@ -52,15 +54,16 @@ du_t3::program! {
 /// Zero-copy reshape: only compiles when `Numel<S>` equals `Numel<S2>` definitionally.
 pub fn reshape<S, S2>(buf: Vec<f32>) -> Vec<f32>
 where
-    S: TList::AsTrait<TNat::AsType>,
-    S2: TList::AsTrait<TNat::AsType>,
-    Numel::App<S>: IsDefEq<Numel::App<S2>>,
+    S: TList::Value<TNat::AsType>,
+    S2: TList::Value<TNat::AsType>,
+    Dtt::Evaluator: Numel__CanCall<Eval<S>> + Numel__CanCall<Eval<S2>>,
+    Numel<S>: IsDefEq<Numel<S2>>,
 {
     buf
 }
 ```
 
-At compile time, `reshape::<TList::lit![TNat::AsType; TNat::lit!(2), TNat::lit!(3)], TList::lit![TNat::AsType; TNat::lit!(3), TNat::lit!(2)]>(v)` compiles to a no-op move — while reshaping `2 × 3` into `2 × 4` is rejected by `rustc` (`E0271`) and surfaced cleanly by `cargo du-t3 check`.
+At compile time, `reshape::<S2x3, S3x2>(v)` — with `S2x3 = TList::lit![TNat::AsType; TNat::lit!(2), TNat::lit!(3)]` and `S3x2 = TList::lit![TNat::AsType; TNat::lit!(3), TNat::lit!(2)]` — compiles to a no-op move, while reshaping `2 × 3` into `2 × 4` is rejected by `rustc` (`E0271`) and surfaced cleanly by `cargo du-t3 check`.
 
 ---
 
@@ -73,27 +76,26 @@ Inductive families carry varying indices via Associated Type Bounds (`: <Indices
 
 ```rust
 du_t3::setup!();
-use du_t3::std::*;
+use du_t3::std::{TBool, TNat};
 
 du_t3::program! {
     /// Length-indexed vectors: `VNil` fixes `N = Zero`, `VCons` fixes `N = Succ<K>`.
-    zenum Vec<T: Type>: <N: TNat::AsTrait> -> Type {
-        VNil<T> => Vec::AsTrait<T, N = TNat::Zero>,
-        VCons<T, K: TNat::AsTrait, Head: TypeCheck<T>, Tail: Vec::AsTrait<T, N = K>>
-            => Vec::AsTrait<T, N = TNat::Succ<K>>,
+    zenum Vec<T: Type>: <N: TNat::Value> -> Type {
+        VNil<T> => Vec::Value<T, N = TNat::Zero>,
+        VCons<T, K: TNat::Value, Head: OfType<T>, Tail: Vec::Value<T, N = K>>
+            => Vec::Value<T, N = TNat::Succ<K>>,
     }
 
     /// Safe `Head` — calling on `VNil` is a compile-time error; the `VNil` arm is `!`.
-    zfn Head<T: Type, K: TNat::AsTrait, V: Vec::AsTrait<T, N = TNat::Succ<K>>>: TypeCheck<T> {
-        use Vec::intro::*;
-        match V as Vec::AsTrait<T, N: TNat::AsTrait = TNat::Succ<K>> {
-            VNil<T> => !,
-            VCons<T, M: TNat::AsTrait, H: TypeCheck<T>, Tail: Vec::AsTrait<T, N = M>> => H,
+    zfn Head<T: Type, K: TNat::Value, V: Vec::Value<T, N = TNat::Succ<K>>>: OfType<T> {
+        match V as Vec::Value<T, N: TNat::Value = TNat::Succ<K>> {
+            Vec::VNil<T> => !,
+            Vec::VCons<T, M: TNat::Value, H: OfType<T>, Tail: Vec::Value<T, N = M>> => H,
         }
     }
 
     /// Large elimination: compute a type from a boolean.
-    zfn PickType<B: TBool::AsTrait, T: Type, F: Type>: Type {
+    zfn PickType<B: TBool::Value, T: Type, F: Type>: Type {
         match B {
             TBool::True => T,
             TBool::False => F,
@@ -107,37 +109,38 @@ du_t3::program! {
 <details>
 <summary><strong>2. First-Class Pi Signatures (<code>decl zfn</code>) &amp; Ad-Hoc Attachments</strong></summary>
 
-`zfn` definitions are completely decoupled from higher-order signatures. Any standalone `zfn` (even from an upstream crate, or partially applied) can be attached to any compatible `decl zfn` signature after the fact:
+`zfn` definitions are completely decoupled from higher-order signatures. Any standalone `zfn` (even from an upstream crate, or partially applied) can be attached to any compatible `decl zfn` signature after the fact with `impl zfn Sig { ... } for Target;`:
 
 ```rust
 du_t3::setup!();
-use du_t3::std::{TList, TNat, TFn};
+use du_t3::std::{TFn, TList, TNat};
 
 du_t3::program! {
+    use decl zfn TFn;
+    use zfn TNat::Add;
+
     /// Standalone function — knows nothing about `TFn` or `NatOp`.
-    zfn Double<N: TNat::AsTrait>: TNat::AsTrait {
-        TNat::Add::Call<N, N>
+    zfn Double<N: TNat::Value>: TNat::Value {
+        Add<N, N>
     }
 
-    /// First-class unary endomorphism signature on `TNat`.
-    decl zfn NatOp<N: TNat::AsTrait>: TNat::AsTrait;
+    /// First-class unary endofunction signature on `TNat`.
+    decl zfn NatOp {} <N: TNat::Value> -> TNat::Value;
 
     /// Attach `Double` to `NatOp` and to the standard library's `TFn`.
-    impl<N: TNat::AsTrait> Double<N> as NatOp(N);
-    impl<X: TypeCheck<TNat::AsType>> Double<X> as TFn<A = TNat::AsType, B = TNat::AsType>(X)
-    where
-        X: TNat::AsTrait;
+    impl zfn NatOp {} for Double<N>;
+    impl zfn TFn { A = TNat::AsType, B = TNat::AsType } for Double<X>;
 
     /// Named partial application: fix the first argument of `TNat::Add` to `1`.
-    impl<N: TNat::AsTrait> AddOne = TNat::Add<TNat::lit!(1), N> as NatOp(N);
+    impl zfn NatOp {} <N> for AddOne = Add<TNat::lit!(1), N>;
 }
 
 /// Apply `Double` across a type-level list using `TList::Map`:
-type Doubled = TList::Map::Call<
+type Doubled = TList::Map<
     TNat::AsType,
-    TNat::AsType,
-    TFn::Lambda<TNat::AsType, TNat::AsType, Double::AsTerm>,
     TList::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2), TNat::lit!(3)],
+    TNat::AsType,
+    TFn::Lambda<TNat::AsType, TNat::AsType, Double__Lambda>,
 >;
 ```
 
@@ -155,15 +158,15 @@ use du_t3::std::TNat;
 du_t3::program! {
     zenum Phase { Handshake, Open, Closed }
 
-    zenum State: <P: Phase::AsTrait, Credits: TNat::AsTrait> -> Type {
-        Init => State::AsTrait<P = Phase::Handshake, Credits = TNat::Zero>,
-        Ready<C: TNat::AsTrait> => State::AsTrait<P = Phase::Open, Credits = C>,
-        Done => State::AsTrait<P = Phase::Closed, Credits = TNat::Zero>,
+    zenum State: <P: Phase::Value, Credits: TNat::Value> -> Type {
+        Init => State::Value<P = Phase::Handshake, Credits = TNat::Zero>,
+        Ready<C: TNat::Value> => State::Value<P = Phase::Open, Credits = C>,
+        Done => State::Value<P = Phase::Closed, Credits = TNat::Zero>,
     }
 
     /// Borrowed stateful transport record — automatically emits
     /// `Transport::Data<'a, S, I>` and object-safe `Transport::AsDynTrait<'a, S>`.
-    zstruct Transport<'a, S: State::AsTrait> {
+    zstruct Transport<'a, S: State::Value> {
         fn peer(&self) -> &'a str;
         fn send_bytes(&mut self, frame: &str);
     }
@@ -179,10 +182,12 @@ Drop named holes (`?base`, `?step`, `?lhs`, …) anywhere in a `zfn` body, match
 
 ```rust
 du_t3::program! {
-    zfn Step<A: TNat::AsTrait, B: TNat::AsTrait>: TNat::AsTrait {
+    use zfn TNat::Add;
+
+    zfn Step<A: TNat::Value, B: TNat::Value>: TNat::Value {
         match A {
             TNat::Zero => ?base,
-            TNat::Succ<P: TNat::AsTrait> => TNat::Add::Call<?lhs, B>,
+            TNat::Succ<P: TNat::Value> => TNat::Add<?lhs, B>,
         }
     }
 }
@@ -207,10 +212,10 @@ Every showcase crate depends solely on `du-t3`, compiles warning-free with zero 
 
 | Showcase | What It Proves at Compile Time | Key Constructs |
 |---|---|---|
-| [`examples/tensor`](examples/tensor/src/lib.rs) | Shape-checked `DenseTensor` (`matmul`, `transpose`, zero-copy `reshape` via `Numel`) | `TList<TNat>`, `IsDefEq`, stateful `TensorBuf` + `AsDynTrait` |
+| [`examples/tensor`](examples/tensor/src/lib.rs) | Pointer-sized strided tensors (`matmul`, `transpose`, spans) with zero runtime bounds checks | `Size`/`DimIdx`/`Coord` indexed GADTs, `Size::Le<Cosize, BufLen>: IsDefEq<TBool::True>` kernels, `BufferStorage::AsDynTrait` |
 | [`examples/protocol`](examples/protocol/src/lib.rs) | Phase- and credit-indexed borrowed `Conn<'a, S>` preventing sends without credits or after close | Two-index GADT `State`, `'a` lifetimes, `Transport::AsDynTrait<'a, S>` |
-| [`examples/bytecode`](examples/bytecode/src/lib.rs) | Stack-depth-verified bytecode `Chunk<Code>` preventing stack underflow and unbalanced `eval_closed` | Dependent `Seq<A, B: Instr::AsTrait<In = A::Out>>`, `OpCount`, `IsBalanced` |
-| [`examples/registry`](examples/registry/src/lib.rs) | Schema-indexed `TableRegistry<S>` with `TFin`-checked column access and `RowWidth` computation | `TVec<ColSpec, N>`, `TFin`, `Vec<Box<dyn ColSpec::AsDynTrait>>` |
+| [`examples/bytecode`](examples/bytecode/src/lib.rs) | Stack-depth-verified bytecode `Executable<Code>` preventing stack underflow and unbalanced runs | Dependent `Instr: <In: TNat::Value, Out: TNat::Value> -> Type`, `OpCount`, `IsBalanced` |
+| [`examples/registry`](examples/registry/src/lib.rs) | Schema-indexed `TableRegistry<S>` with `TFin`-checked column access and `RowWidth` computation | `TVec<ColSpec::AsType, N>`, `TFin`, stateful `ColSpec`/`ColumnView` with `&dyn ColumnView::AsDynTrait` heterogeneous views |
 
 ---
 
@@ -241,8 +246,8 @@ cargo du-t3 check                          # full rustc + Phase 2A/2B/3 verifica
 cargo du-t3 test                           # tests + compile_fail doctests under driver
 cargo du-t3 holes --json                   # inspect named ?name typed holes
 cargo du-t3 fill-hole Fn::hole "Expr" --apply
-cargo du-t3 eval "{ let A: TNat::AsTrait = TNat::lit!(2); TNat::Add::Call<A, A> }"
-cargo du-t3 check-eq "TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>" "TNat::lit!(5)"
+cargo du-t3 eval "{ let A: TNat::Value = TNat::lit!(2); TNat::Add<A, A> }"
+cargo du-t3 check-eq "TNat::Add<TNat::lit!(2), TNat::lit!(3)>" "TNat::lit!(5)"
 cargo du-t3 show-definition MyZfn
 cargo du-t3 lsp                            # stdio Language Server (hover, inlay hints, hole quick-fixes)
 cargo du-t3 mcp --project-dir .            # stdio 10-tool MCP server for AI agents
@@ -256,11 +261,11 @@ Full documentation lives in [`docs/`](docs/README.md) (also buildable as a searc
 
 | Section | Audience | Topics Covered |
 |---|---|---|
-| **[Part I — Getting Started](docs/01-getting-started/installation.md)** | New users | Installation, `cargo-du-t3` setup, first `du_t3::program!`, userspace mental model (`AsType` vs `AsTrait`, `App` vs `Call`, `TypeCheck<T>`) |
+| **[Part I — Getting Started](docs/01-getting-started/installation.md)** | New users | Installation, `cargo-du-t3` setup, first `du_t3::program!`, userspace mental model (`AsType` vs `Value`, direct `Fn<...>` calls, `OfType<T>`) |
 | **[Part II — The `du_t3::program!` Language](docs/02-language/zenum.md)** | Application & library authors | `zenum` (GADTs & stateful constructors), `zstruct` (GATs, defaults, inline literals), `zfn` & compute blocks, `decl zfn` Pi signatures & attachments, runtime `'a` / `AsDynTrait`, `du_t3::std` & domain macros |
 | **[Part III — Practical Patterns & Showcases](docs/03-patterns-and-examples/patterns.md)** | Rust engineers | Six reusable DTT design patterns + full multi-file walkthroughs of `examples/tensor` and `examples/registry` |
 | **[Part IV — Tooling & Interactive Workflows](docs/04-tooling/cli.md)** | Humans & AI agents | `cargo-du-t3` CLI wrapper & queries, `?name` typed-hole refinement (`holes` / `fill-hole`), LSP server, 10-tool MCP server, troubleshooting |
-| **[Part V — Internals & Architecture](docs/05-internals/foundations.md)** | Type theorists & contributors | Five consolidated reference chapters: Kernel & Foundations, Zero-`syn` Macro Compiler, `du-t3-driver` DX Stack, Lean/Agda Rosetta Stone & Error Maps (58 UI fixtures), and System Architecture & Testing |
+| **[Part V — Internals & Architecture](docs/05-internals/foundations.md)** | Type theorists & contributors | Five consolidated reference chapters: Kernel & Foundations, Zero-`syn` Macro Compiler, `du-t3-driver` DX Stack, Lean/Agda Rosetta Stone & Error Maps (72 UI fixtures), and System Architecture & Testing |
 
 ---
 

@@ -15,7 +15,7 @@ du_t3::program! {
     /// Peano natural numbers.
     zenum Nat {
         Zero,
-        Succ<N: Nat::AsTrait>,
+        Succ<N: Nat::Value>,
     }
 
     /// Operations and a custom literal macro attached directly to `Nat`.
@@ -28,27 +28,27 @@ du_t3::program! {
         }
 
         /// Add `Self` and `M` by structural recursion on `Self`.
-        zfn Add<Self, M: Nat::AsTrait>: Nat::AsTrait {
+        zfn Add<Self, M: Nat::Value>: Nat::Value {
             use Nat::intro::*;
             match Self {
                 Zero => M,
-                Succ<K: Nat::AsTrait> => Succ<Add::Call<K, M>>,
+                Succ<K: Nat::Value> => Succ<Add<K, M>>,
             }
         }
 
         /// Multiply `Self` and `M` by repeated addition.
-        zfn Mul<Self, M: Nat::AsTrait>: Nat::AsTrait {
+        zfn Mul<Self, M: Nat::Value>: Nat::Value {
             use Nat::intro::*;
             match Self {
                 Zero => Zero,
-                Succ<K: Nat::AsTrait> => Add::Call<M, Mul::Call<K, M>>,
+                Succ<K: Nat::Value> => Nat::Add<M, Mul<K, M>>,
             }
         }
     }
 }
 
 /// Compile-time definitional equality check (erases to 0 instructions at runtime).
-fn assert_defeq<L: IsDefEq<R>, R: Eval>() {}
+pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 #[test]
 fn peano_arithmetic_holds_at_compile_time() {
@@ -57,16 +57,16 @@ fn peano_arithmetic_holds_at_compile_time() {
     type Five = Nat::lit!(5);
     type Six = Nat::lit!(6);
 
-    assert_defeq::<Nat::Add::Call<Two, Three>, Five>();
-    assert_defeq::<Nat::Mul::Call<Two, Three>, Six>();
+    assert_defeq::<Nat::Add<Two, Three>, Five>();
+    assert_defeq::<Nat::Mul<Two, Three>, Six>();
 }
 ```
 
 ### What Just Happened?
 
-1. **`zenum Nat`** emitted `pub mod Nat` containing the reflected type `Nat::AsType`, the sealed judgement trait `Nat::AsTrait`, the constructors `Nat::Zero` and `Nat::Succ<N>`, and the structural eliminator lowered by `match`.
-2. **`impl Nat { ... }`** attached `Nat::lit!`, `Nat::Add`, and `Nat::Mul` directly inside `pub mod Nat`. Inside `Add` and `Mul`, `Self` is sugar for the receiver parameter `__Self: Nat::AsTrait`.
-3. **`assert_defeq`** asked `rustc`'s trait solver to normalize both sides via `Eval` and verify they reduce to the exact same Rust type.
+1. **`zenum Nat`** emitted `pub mod Nat` containing the reflected type former `Nat::AsType`, the three colour judgements `Nat::Term` / `Nat::Value` / `Nat::Canonical`, the constructors `Nat::Zero` and `Nat::Succ<N>`, and the structural eliminator lowered by `match`.
+2. **`impl Nat { ... }`** attached `Nat::lit!`, `Nat::Add`, and `Nat::Mul` directly inside `pub mod Nat`. Inside `Add` and `Mul`, `Self` is sugar for the receiver parameter `__Self: Nat::Value`; sibling clause-functions are called through their domain path (`Nat::Add<...>`).
+3. **`Nat::Add<Two, Three>`** is the direct call: an unevaluated expression that `HasEval` normalizes on demand. **`assert_defeq`** asked `rustc`'s trait solver to normalize both sides via `Eval` and verify they reduce to the exact same Rust type.
 
 ---
 
@@ -83,33 +83,35 @@ du_t3::program! {
     /// Calling `SafeHead` on `VNil` is a compile-time error!
     zfn SafeHead<
         T: Type,
-        K: TNat::AsTrait,
-        V: TVec::AsTrait<T, N = TNat::Succ<K>>,
-    >: TypeCheck<T> {
+        K: TNat::Value,
+        V: TVec::Value<T, N = TNat::Succ<K>>,
+    >: OfType<T> {
         use du_t3::std::TVec::intro::*;
-        match V as TVec::AsTrait<T, N: TNat::AsTrait = TNat::Succ<K>> {
+        match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
             VNil<T> => !,
-            VCons<T, M: TNat::AsTrait, Head: TypeCheck<T>, Tail: TVec::AsTrait<T, N = M>> => Head,
+            VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> => Head,
         }
     }
 
     /// Build a length-`N` vector repeating element `X` `N` times.
-    zfn Repeat<T: Type, N: TNat::AsTrait, X: TypeCheck<T>>: TVec::AsTrait<T, N = N> {
+    zfn Repeat<T: Type, N: TNat::Value, X: OfType<T>>: TVec::Value<T, N = N> {
         match N {
             TNat::Zero => TVec::VNil<T>,
-            TNat::Succ<K: TNat::AsTrait> =>
-                TVec::VCons<T, X, Repeat::Call<T, K, X>>,
+            TNat::Succ<K: TNat::Value> =>
+                TVec::VCons<T, X, Repeat<T, K, X>>,
         }
     }
 }
 
+pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
+
 #[test]
 fn indexed_vectors_check_length_at_compile_time() {
-    type ThreeOnes = Repeat::Call<TNat::AsType, TNat::lit!(3), TNat::lit!(1)>;
+    type ThreeOnes = Repeat<TNat::AsType, TNat::lit!(3), TNat::lit!(1)>;
     type Expected = TVec::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(1), TNat::lit!(1)];
     assert_defeq::<ThreeOnes, Expected>();
 
-    type First = SafeHead::Call<TNat::AsType, TNat::lit!(2), ThreeOnes>;
+    type First = SafeHead<TNat::AsType, TNat::lit!(2), ThreeOnes>;
     assert_defeq::<First, TNat::lit!(1)>();
 }
 ```
@@ -117,7 +119,7 @@ fn indexed_vectors_check_length_at_compile_time() {
 Watch what happens if you try to call `SafeHead` on an empty vector `TVec::VNil<TNat::AsType>`:
 
 ```rust,does_not_compile
-type Impossible = SafeHead::Call<TNat::AsType, TNat::Zero, TVec::VNil<TNat::AsType>>;
+type Impossible = SafeHead<TNat::AsType, TNat::Zero, TVec::VNil<TNat::AsType>>;
 ```
 
 `rustc` rejects it immediately with **`E0271`**: `VNil` fixes `N = TNat::Zero`, which cannot unify with `TNat::Succ<TNat::Zero>`. The `VNil<T> => !` arm never needs a dummy value or runtime panic!
@@ -134,32 +136,34 @@ use du_t3::std::{TList, TNat};
 use core::marker::PhantomData;
 
 du_t3::program! {
+    use zfn TNat::Mul;
+
     /// Product of every dimension in a type-level shape list.
-    zfn Numel<S: TList::AsTrait<TNat::AsType>>: TNat::AsTrait {
+    zfn Numel<S: TList::Value<TNat::AsType>>: TNat::Value {
         use du_t3::std::TList::intro::*;
-        match S as TList::AsTrait<TNat::AsType> {
+        match S {
             Nil<TNat::AsType> => TNat::lit!(1),
-            Cons<TNat::AsType, Head: TNat::AsTrait, Tail: TList::AsTrait<TNat::AsType>> =>
-                TNat::Mul::Call<Head, Numel::Call<Tail>>,
+            Cons<TNat::AsType, Head: TNat::Value, Tail: TList::Value<TNat::AsType>> =>
+                TNat::Mul<Head, Numel<Tail>>,
         }
     }
 }
 
 /// Runtime buffer carrying its shape `S` solely in the type system.
-pub struct ShapedBuf<S: TList::AsTrait<TNat::AsType>> {
+pub struct ShapedBuf<S: TList::Value<TNat::AsType>> {
     data: Vec<f32>,
     _shape: PhantomData<S>,
 }
 
-impl<S: TList::AsTrait<TNat::AsType>> ShapedBuf<S> {
+impl<S: TList::Value<TNat::AsType>> ShapedBuf<S> {
     /// Allocate a zero-filled buffer of exact length `Numel<S>`.
     pub fn zeros() -> Self
     where
-        (): Numel::CanCall<S>,
-        Numel::Call<S>: TNat::Reify,
+        Dtt::Evaluator: Numel__CanCall<Eval<S>>,
+        Eval<Numel<S>>: TNat::Reify,
     {
         Self {
-            data: vec![0.0; TNat::to_usize::<Numel::Call<S>>()],
+            data: vec![0.0; TNat::to_usize::<Numel<S>>()],
             _shape: PhantomData,
         }
     }
@@ -167,8 +171,9 @@ impl<S: TList::AsTrait<TNat::AsType>> ShapedBuf<S> {
     /// Zero-copy reshape: compiles ONLY when `Numel<S> == Numel<S2>` definitionally!
     pub fn reshape<S2>(self) -> ShapedBuf<S2>
     where
-        S2: TList::AsTrait<TNat::AsType>,
-        Numel::App<S>: IsDefEq<Numel::App<S2>>,
+        S2: TList::Value<TNat::AsType>,
+        Dtt::Evaluator: Numel__CanCall<Eval<S>> + Numel__CanCall<Eval<S2>>,
+        Numel<S>: IsDefEq<Numel<S2>>,
     {
         ShapedBuf {
             data: self.data,
@@ -206,6 +211,8 @@ type S2x4 = TList::lit![TNat::AsType; Two, Four];
 let bad = ShapedBuf::<S2x3>::zeros().reshape::<S2x4>(); // E0271: 6 != 8!
 ```
 
+Plain Rust generic functions reach clause-functions through the sealed computation singleton: `Dtt::Evaluator: Numel__CanCall<Eval<S>>` is the callability precondition, and `Eval<Numel<S>>` is the evaluated normal form.
+
 ---
 
 ## 4. Iterating with `cargo du-t3`
@@ -215,14 +222,14 @@ Run verification, tests, and ad-hoc expression evaluation from your terminal:
 ```bash
 $ cargo du-t3 check
 $ cargo du-t3 test
-$ cargo du-t3 eval "Numel::Call<TList::lit![TNat::AsType; TNat::lit!(2), TNat::lit!(3)]>"
+$ cargo du-t3 eval "Numel<TList::lit![TNat::AsType; TNat::lit!(2), TNat::lit!(3)]>"
 du_t3::std::TNat::lit!(6) : du_t3::std::TNat::AsType
 ```
 
 You can even evaluate full `{ let ...; ... }` surface blocks on the fly:
 
 ```bash
-$ cargo du-t3 eval "{ let A: TNat::AsTrait = TNat::lit!(2); TNat::Add::Call<A, TNat::lit!(3)> }"
+$ cargo du-t3 eval "{ let A: TNat::Value = TNat::lit!(2); TNat::Add<A, TNat::lit!(3)> }"
 du_t3::std::TNat::lit!(5) : du_t3::std::TNat::AsType
 ```
 
@@ -231,19 +238,20 @@ du_t3::std::TNat::lit!(5) : du_t3::std::TNat::AsType
 Assert a false definitional equality (`2 + 3 == 4`):
 
 ```rust,does_not_compile
-assert_defeq::<TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>, TNat::lit!(4)>();
+pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
+assert_defeq::<TNat::Add<TNat::lit!(2), TNat::lit!(3)>, TNat::lit!(4)>();
 ```
 
 Under `cargo du-t3 check`, Phase 2B normalizes both sides and folds `TNat` chains into readable literals:
 
 ```text
-error: [dtt] definitional equality failed: expected `TNat::lit!(4)`, found `TNat::lit!(5)`
+error: [dtt] definitional equality failed: expected `du_t3::std::TNat::lit!(4)`, found `du_t3::std::TNat::lit!(5)`
   --> src/lib.rs:42:5
    |
-42 |     assert_defeq::<TNat::Add::Call<TNat::lit!(2), TNat::lit!(3)>, TNat::lit!(4)>();
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+42 |     assert_defeq::<TNat::Add<TNat::lit!(2), TNat::lit!(3)>, TNat::lit!(4)>();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = note: the normalized LHS and RHS under `Eval::__DttEvalOut` are not equal
+   = note: the normalized LHS and RHS under `HasEval::__NF` are not equal
 
 error: aborting due to 1 previous error
 ```

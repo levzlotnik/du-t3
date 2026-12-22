@@ -21,8 +21,8 @@ mod telescope;
 
 pub use bounds::{
     BoundMode, Oblig, ValuePath, bound_implies_has_eval, canonical_field_bound,
-    canonical_from_bound, dedup_obligs, dtt_bound_path, has_typecheck_conjunct, has_value_conjunct,
-    index_uses_def_eq, index_wf_pred, parse_typecheck, parse_value_bound, strip_value_atbs,
+    canonical_from_bound, dedup_obligs, dtt_bound_path, has_of_type_conjunct, has_value_conjunct,
+    index_uses_def_eq, index_wf_pred, parse_of_type, parse_value_bound, strip_value_atbs,
     translate_bound, translate_bound_with_retidx, translate_where_pred,
 };
 pub use capture::{

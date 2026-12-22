@@ -6,8 +6,8 @@ This chapter documents the workspace crate dependency graph, traces one user sou
 
 ## 1. Guiding Architectural Principles
 
-1. **One kernel, zero parallel type checker**: `rustc`'s trait solver verifies every DTT term. `du-t3-core` stays minimal and zero-dependency; `du-t3-macros` stays untrusted; `du-t3-driver` adds proactive checks, totality (SCT), typed holes, and DX without ever bypassing `rustc`.
-2. **One user dependency (`du-t3`)**: Downstream crates depend solely on `du-t3 = "0.1"` and open files with `du_t3::setup!();`.
+1. **One kernel, zero parallel type checker**: `rustc`'s trait solver verifies every DTT term. `du-t3-core` stays minimal and zero-dependency (7 judgement traits, sealed `Dtt::Evaluator`, 27 `Dtt::*` markers, 31 `Dtt::ExprKind`s); `du-t3-macros` stays untrusted; `du-t3-driver` adds proactive checks, totality (recursor-first + SCT), typed holes, and DX without ever bypassing `rustc`.
+2. **One user dependency (`du-t3`)**: Downstream crates depend solely on `du-t3` and open files with `du_t3::setup!();`.
 3. **One companion binary (`cargo-du-t3`)**: A single self-dispatching executable serves as `RUSTC_WORKSPACE_WRAPPER`, Cargo subcommand wrapper, `--json` query engine, LSP server, and 10-tool MCP server — all in-process over `WorkspaceService`.
 4. **Strict code hygiene**: Zero `syn` in proc-macros, docstrings (`///`, `//!`) only across all `.rs` files, every `.rs` file (`src/` and `tests/`) under 1000 LoC, and zero crate-level `#![allow(...)]` required in user code.
 
@@ -23,7 +23,7 @@ flowchart TD
     macros["<code>du-t3-macros</code><br/>(<code>proc-macro2</code> + <code>quote</code>, no <code>syn</code>)"]
     builtins["<code>du-t3-builtins</code><br/>(<code>proc-macro2</code> + <code>quote</code>, no <code>syn</code>)"]
     facade["<code>du-t3</code><br/>(single user-facing facade + <code>pub mod std</code>)"]
-    corpus["<code>du-t3-corpus</code><br/>(pass + 58 UI fail fixtures, <code>publish=false</code>)"]
+    corpus["<code>du-t3-corpus</code><br/>(pass + 72 UI fail fixtures, <code>publish=false</code>)"]
     examples["<code>examples/*</code><br/>(<code>tensor</code>, <code>registry</code>, <code>protocol</code>, <code>bytecode</code>)"]
     driver["<code>du-t3-driver</code><br/>(pure lib: verifier, holes, <code>WorkspaceService</code>)"]
     lsp["<code>du-t3-lsp</code><br/>(lib: LSP server over <code>WorkspaceService</code>)"]
@@ -45,15 +45,15 @@ flowchart TD
 
 | Crate | Path | Published? | Stability | Role |
 |---|---|---|---|---|
-| `du-t3-core` | `crates/du-t3-core` | Yes | 100% stable (`no_std`-compatible) | 6 judgement traits, 10 global `Dtt::*` markers, `Unit`, `Void`, 17-ctor `Dtt::ExprKind`, `prelude`, `#[cfg(test)]` `teeth.rs` |
-| `du-t3-macros` | `crates/du-t3-macros` | Yes | 100% stable (zero `syn`) | Modular `program!` proc-macro compiler |
-| `du-t3-builtins` | `crates/du-t3-builtins` | Yes | 100% stable (zero `syn`) | `builtin_nat_lit!`, `builtin_fin_lit!` proc-macros |
-| `du-t3` | `crates/du-t3` | Yes | 100% stable (`#![no_std]`) | User-facing facade re-exporting core, macros, builtins; defines `pub mod std` (`TBool`, `TNat`, `TOrdering`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn` + `lit!` + `Reify`, default `std` feature), `setup!()`, and opt-in `require-driver` |
+| `du-t3-core` | `crates/du-t3-core` | Yes | 100% stable (`no_std`-compatible) | 7 judgement traits (`Expr`, `HasEval`/`Eval`, `IsDefEq`, `Type`, `InferType`, `NormalForm`, `OfType`), sealed `Dtt::Evaluator`/`CanCompute`/`ComputeBlockLayer`/`PiApplyWhere`, 27 global `Dtt::*` markers, 31-ctor `Dtt::ExprKind` + 4 sealed predicates, `Below*` primitives, `Unit`, `Void`, `prelude`, `#[cfg(test)]` `teeth.rs` |
+| `du-t3-macros` | `crates/du-t3-macros` | Yes | 100% stable (zero `syn`) | Modular `program!` compiler: `tokens` → `parse` (10) → `syntax` (7, kind-tagged `use`) → `analyze` (11, incl. `recursion` + `bounds`) → `lower` (9, incl. `holes`, `pi_motive`, `carrier`) → `ir` (6) → `emit` (domain + cascade) |
+| `du-t3-builtins` | `crates/du-t3-builtins` | Yes | 100% stable (zero `syn`) | 10 literal proc-macros: 2 Peano (`builtin_nat_lit!`, `builtin_fin_lit!`) + 8 arbitrary-precision radix (`builtin_{nn_,}{bin,oct,dec,hex}_lit!`) |
+| `du-t3` | `crates/du-t3` | Yes | 100% stable (`#![no_std]`) | User-facing facade re-exporting core, macros, builtins; defines `pub mod std` (`TBool`, `TNat`, `TOrdering`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn` + `Map` combinators `TList::Map`/`TVec::Map`/`TOption::Map`/`TResult::Map`/`TResult::MapErr` + `lit!` + `Reify`, default `std` feature), `setup!()`, and opt-in `require-driver` |
 | `du-t3-driver` | `crates/du-t3-driver` | Yes | Library stable (`diag`); analysis requires `--features driver` (`rustc_private`, Unix) | Pure library (`serde` + `serde_json` only): 3-layer `Program<'tcx>`, `holes/`, Phase 2A/2B, `DttEmitter`, `WorkspaceService` |
 | `du-t3-lsp` | `crates/du-t3-lsp` | Yes | Empty lib on stable; `--features driver` enables LSP | `lsp-server` + `lsp-types` Language Server over `WorkspaceService` |
 | `du-t3-mcp` | `crates/du-t3-mcp` | Yes | Empty lib on stable; `--features driver` enables MCP | 10-tool `rmcp` MCP server over `WorkspaceService` |
 | `cargo-du-t3` | `crates/cargo-du-t3` | Yes | Empty lib on stable; bin requires `--features driver` (`rustc_private`, Unix) | Single `cargo-du-t3` binary: `RUSTC_WORKSPACE_WRAPPER`, CLI queries, `init` (`assets/SKILL.md`), `doctor`, dispatching `lsp` / `mcp` |
-| `du-t3-corpus` | `crates/du-t3-corpus` | `false` | 100% stable | End-to-end passing corpus + 58-fixture failing UI test harness |
+| `du-t3-corpus` | `crates/du-t3-corpus` | `false` | 100% stable | End-to-end passing corpus (14 `tests/pass/*.rs` files) + 72-fixture failing UI test harness (`tests/fail.rs` + `tests/ui/*.rs`) |
 | `du-t3-example-*` | `examples/{tensor,registry,protocol,bytecode}` | `false` | 100% stable | Flagship showcase crates depending solely on `du-t3` |
 
 ---
@@ -67,7 +67,7 @@ flowchart TD
     svc["<code>WorkspaceService</code> (in-process)<br/>CLI queries · LSP · 10-tool MCP"]
     probe{"Links <code>du_t3</code> /<br/><code>du_t3_core</code>?"}
     plain["<code>exec</code> real <code>rustc</code><br/>(zero overhead)"]
-    macro["<code>du-t3-macros</code> + <code>du-t3-builtins</code><br/><code>program!{}</code> → <code>{formation,intro,elim,conv}</code> + <code>holes</code> + <code>adapters</code>"]
+    macro["<code>du-t3-macros</code> + <code>du-t3-builtins</code><br/><code>program!{}</code> → <code>{formation,intro,elim,conv}</code> +<br/><code>{Canonical,Term,Value}</code> + <code>__du_t3_compute_&lt;Fn&gt;</code> +<br/><code>_match_k</code>/<code>_block_k</code>/<code>_struct_k</code>/<code>_pi_motive</code>/<code>below</code> + <code>holes</code>"]
     driver["<code>du_t3_driver::run</code> (<code>after_expansion</code>)<br/>Phase 1 <code>Program&lt;'tcx&gt;</code> + <code>holes/</code> → Phase 2A → Phase 2B"]
     rustc["<code>rustc</code> Trait Solver + Borrow Checker + Codegen<br/>+ Phase 3 <code>DttEmitter</code> (pretty <code>[dtt]</code> diagnostics)"]
     out(["Verified binary (0B DTT runtime) or JSON / LSP / MCP result"])
@@ -84,9 +84,9 @@ flowchart TD
 ```
 
 1. **Cargo wrapper dispatch**: `cargo-du-t3` invokes `cargo` with `RUSTC_WORKSPACE_WRAPPER = self` (and injects `--cfg du_t3_driver` into `RUSTDOCFLAGS` for `test`/`doc`). Non-`du-t3` crates, probes, build scripts, and proc-macros immediately `exec` plain `rustc`; `du-t3` crates run `du_t3_driver::run` in-process with `--cfg du_t3_driver`.
-2. **Macro expansion**: `du_t3::setup!();` expands to `use ::du_t3::prelude::*;` (plus the `require-driver` guard if enabled); `du_t3::program! { ... }` runs `parse → analyze → lower → ir → emit`, stamping `Dtt::Expr` tags and global `Dtt::*` marker supertraits onto every emitted item.
-3. **Driver verification (`after_expansion`)**: Phase 1 builds `Program<'tcx>` + `StdDefs` + `holes/`; Phase 2A runs structural & SCT checks; if clean, Phase 2B runs targeted `InfCx` + `IsDefEq` checks. Any Phase 2 error aborts cleanly before raw `rustc` cascades.
-4. **`rustc` kernel & Phase 3 (`after_analysis`)**: `rustc` runs its full trait solver, borrow checker, coherence checker, and LLVM codegen (erasing all DTT witnesses to 0 runtime overhead). Under `WorkspaceService`, `QueryCallbacks` continues into `after_analysis` whenever Phase 2A/2B is clean and captures full Fluent-rendered `rustc` errors via `make_capturing_snippet_emitter`.
+2. **Macro expansion**: `du_t3::setup!();` expands to `use ::du_t3::prelude::*;` (plus the `require-driver` guard if enabled); `du_t3::program! { ... }` runs `parse → analyze/lower → ir → emit`, stamping `Dtt::Expr` tags (31 `ExprKind`s), the 27 `Dtt::*` marker supertraits, and `#[diagnostic::on_unimplemented]` messages onto every emitted item.
+3. **Driver verification (`after_expansion`)**: Phase 1 builds `Program<'tcx>` + `KernelDefs`/`StdDefs` + `holes/`; Phase 2A runs structural, closed-world, SCT, and hole checks; if clean, Phase 2B runs targeted `InfCx` + `IsDefEq` checks. Any Phase 2 error aborts cleanly before raw `rustc` cascades.
+4. **`rustc` kernel & Phase 3 (`after_analysis`)**: `rustc` runs its full trait solver (default solver or `-Znext-solver`), borrow checker, coherence checker, and LLVM codegen (erasing all DTT witnesses to 0 runtime overhead). Under `WorkspaceService`, `QueryCallbacks` continues into `after_analysis` whenever Phase 2A/2B is clean and captures full Fluent-rendered `rustc` errors via `make_capturing_snippet_emitter`.
 
 ---
 
@@ -100,12 +100,12 @@ channel = "1.99.1"
 components = ["rustc-dev", "rust-src", "rust-analyzer"]
 ```
 
-- **Library crates** compile on 100% stable Rust across all platforms.
+- **Library crates** compile on 100% stable Rust across all platforms; the whole kernel + macro ABI is verified under **both** the default `rustc 1.99.1` solver and `RUSTFLAGS="-Znext-solver"` at default `recursion_limit = 128`.
 - **`du-t3-driver --features driver`** (`cargo-du-t3`) links `rustc_private` (`RUSTC_BOOTSTRAP=1`) on Linux and macOS (Unix).
 - **`crates/du-t3-driver/src/compat.rs`** quarantines every version-sensitive `rustc_*` API behind a uniform internal facade:
-  - *Type & predicate queries*: `type_of`, `impl_trait_ref`, `predicates_of`, `explicit_predicates_of`, `explicit_supertrait_def_ids`, `instantiate_clause`, `item_bounds`, `param_env`, `explicit_param_env`, `elaborate_clauses`, `elaborated_param_env`.
+  - *Type & predicate queries*: `type_of`, `impl_trait_ref`, `predicates_of`, `explicit_predicates_of`, `explicit_supertrait_def_ids` (HIR-direct supertraits so mutual `__CanCall` cycles never trigger `E0391` before SCT), `instantiate_clause`, `item_bounds`, `param_env`, `explicit_param_env`, `elaborate_clauses`, `elaborated_param_env`, `new_projection`, `as_projection`.
   - *Solver & normalization*: `check_predicate`, `predicate_must_hold`, `normalize_ty`, `eval_normalize`, `unique_impl_obligations`, `unify_inherent_impl_args`.
-  - *Crate, trait, module & HIR helpers*: `find_crate`, `all_traits_in_crate_graph`, `module_children`, `find_child`, `find_child_mod`, `local_impls_in_mod`, `assoc_items`, `assoc_item_has_default`, `impl_assoc_type`, `impl_assoc_type_by_def`, `lower_hir_ty`, `append_hir_args`.
+  - *Crate, trait, module & HIR helpers*: `find_crate`, `all_traits_in_crate_graph`, `module_children`, `find_child`, `find_child_mod`, `local_impls_in_mod`, `impl_is_of_trait`, `assoc_items`, `assoc_item_has_default`, `impl_assoc_type`, `impl_assoc_type_by_def`, `lower_hir_ty`, `append_hir_args`.
   - *Diagnostics*: `make_snippet_emitter`, `make_silent_snippet_emitter`, `make_capturing_snippet_emitter`, `diag_plain_text`.
 
 All other driver modules program strictly against `compat.rs`, so upgrading `rustc` is localized to one file.
@@ -116,9 +116,9 @@ All other driver modules program strictly against `compat.rs`, so upgrading `rus
 
 | Layer | Crates / Suites | What It Verifies |
 |---|---|---|
-| **Layer 1** (stable) | `du-t3-core/src/teeth.rs`, `du-t3-macros` & `du-t3-builtins` doctests, `du-t3` doctests (with & without `std`) | Non-vacuity teeth, empty `program! {}`, parser/literal `compile_error!`s, facade re-exports |
-| **Layer 2** (stable) | `du-t3-corpus` (`tests/pass/*.rs` + **58** `tests/ui/*.rs` fixtures), `du-t3/tests/std_*.rs` integration tests, `examples/{tensor,registry,protocol,bytecode}` | Cross-crate GADTs/ATBs/Pi attachments, exact `EXPECT_ERROR`/`EXPECT_SUBSTRING`/`EXPECT_ABSENT` rustc codes, stdlib + `Reify`, flagship runtime & `compile_fail` tests |
-| **Layer 3** (`--features driver`) | `du-t3-driver/tests/driver/*.rs`, `cargo-du-t3/tests/driver/*.rs` + 5 blessed `cargo-du-t3/tests/snapshots/*.stderr` | In-process `run_collecting` & `run_with_program`, `after_analysis` error capture, 13-hole stress suite, single-binary wrapper/CLI/`init`/`doctor`/queries, Phase 2A/2B checks, showcase driver checks, exact CLI snapshots |
+| **Layer 1** (stable) | `du-t3-core/src/teeth.rs`, `du-t3-macros` & `du-t3-builtins` doctests, `du-t3` doctests (with & without `std`) | Non-vacuity teeth (7 judgements, `Unit`/`Void` contracts, 31-ctor `ExprKind` + 4 predicates), empty `program! {}`, parser/literal `compile_error!`s, 10 builtin macros, facade re-exports |
+| **Layer 2** (stable) | `du-t3-corpus` (14 `tests/pass/*.rs` files + **72** `tests/ui/*.rs` fixtures), `du-t3/tests/std_*.rs` integration tests, `examples/{tensor,registry,protocol,bytecode}` | Cross-crate GADTs/ATBs/Pi attachments, kind-tagged `use`, `below`/`BRecOn` course-of-values recursion, `index_shenanigans` + `mul_add_bits` + `pi_types` + `attachments` + `recursion` lowering, exact `EXPECT_ERROR`/`EXPECT_SUBSTRING`/`EXPECT_ABSENT` rustc codes, stdlib + `Reify` + `Map` combinators, flagship runtime & `compile_fail` tests |
+| **Layer 3** (`--features driver`) | `du-t3-driver/tests/driver/*.rs` (`in_process`, `holes`, `holes_stress` 13-hole suite, `mltt_nbe`), `cargo-du-t3/tests/driver/*.rs` (`phase2`, `cli`, `features`, `showcases`, `snapshots`) + 5 blessed `cargo-du-t3/tests/snapshots/*.stderr` | In-process `run_collecting` & `run_with_program`, `after_analysis` error capture, typed-hole exact + stress suites, MLTT + NbE ABI driver checks, single-binary wrapper/CLI/`init`/`doctor`/queries, Phase 2A/2B checks, showcase driver checks, exact CLI snapshots |
 | **Layer 4** (`--features driver`) | `du-t3-lsp/tests/lsp.rs`, `du-t3-mcp/tests/mcp.rs`, `cargo-du-t3/tests/{lsp,mcp}_stdio.rs` | All 10 MCP tools (`tokio::io::duplex` + `TokioChildProcess`) and full LSP lifecycle (`Connection::memory()` + black-box `Content-Length:` stdio) |
 
 ### Standard Five-Check Verification Sequence

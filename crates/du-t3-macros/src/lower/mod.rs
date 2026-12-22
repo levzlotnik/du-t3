@@ -112,7 +112,7 @@ pub fn build_domain_index_table(items: &[Item]) -> DomainIndexTable {
                         if generic_args.is_empty()
                             && where_clause.is_empty()
                             && (crate::analyze::has_value_conjunct(bound)
-                                || crate::analyze::has_typecheck_conjunct(bound))
+                                || crate::analyze::has_of_type_conjunct(bound))
                         {
                             table.register_projection(format!("{}::{}", s.name, name));
                         }

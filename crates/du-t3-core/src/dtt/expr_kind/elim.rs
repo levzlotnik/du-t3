@@ -1,4 +1,4 @@
-//! Elimination position for `Dtt::ExprKind` (exhaustive 28-arm matcher and eliminator).
+//! Elimination position for `Dtt::ExprKind` (exhaustive 31-arm matcher and eliminator).
 
 use super::intro;
 use super::*;
@@ -9,7 +9,7 @@ pub trait Motive: Dtt::Motive {
     type At<P: Elim>: Type;
 }
 
-/// The exhaustive match-arms record for all 28 `ExprKind` constructors.
+/// The exhaustive match-arms record for all 31 `ExprKind` constructors.
 pub trait Matcher: Dtt::Matcher {
     /// The matcher's motive.
     type ElimMotive: Motive;

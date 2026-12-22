@@ -1,4 +1,4 @@
-//! `Dtt::ExprKind` — the 28-constructor relational syntactic kinds of every `Expr`.
+//! `Dtt::ExprKind` — the 31-constructor relational syntactic kinds of every `Expr`.
 
 use crate::{Dtt, Expr, HasEval, InferType, IsDefEq, Type};
 
@@ -9,6 +9,11 @@ pub mod formation {
     /// The domain seal — canonical values are exactly the constructors.
     pub(super) mod seal {
         /// The seal trait: implemented only by `ExprKind`'s constructors.
+        #[diagnostic::on_unimplemented(
+            message = "`{Self}` cannot implement the `Sealed` trait of the `Dtt::ExprKind` meta-domain: it is closed to external implementors",
+            label = "`Sealed` is closed outside the `Dtt::ExprKind` meta-domain",
+            note = "only `ExprKind`'s own constructors are `Sealed`, preserving the DTT closed-world invariant"
+        )]
         pub trait Sealed {}
     }
 
@@ -37,7 +42,7 @@ pub mod formation {
 
 pub use formation::AsType;
 
-/// The introduction position: the `Intro` judgement and the 28 relational
+/// The introduction position: the `Intro` judgement and the 31 relational
 /// syntactic expression kinds.
 pub mod intro;
 
@@ -48,7 +53,7 @@ pub use intro::{
     SortWrap, StructCarrier, Zenum, ZenumCtor, Zfn, ZfnApp, Zstruct, ZstructData,
 };
 
-/// The elimination position: the motive, the exhaustive 28-arm matcher, and
+/// The elimination position: the motive, the exhaustive 31-arm matcher, and
 /// the eliminator.
 pub mod elim;
 
@@ -116,9 +121,9 @@ impl<
 {
 }
 
-/// Sealed marker trait for the six expression kinds that can directly enclose
-/// a named typed hole: `ZfnApp`, `MatchArm`, `Matcher`, `BRecStepImpl`,
-/// `Block`, and `StructCarrier`.
+/// Sealed marker trait for the eight expression kinds that can directly
+/// enclose a named typed hole: `ZfnApp`, `MatchArm`, `Matcher`,
+/// `BRecStepImpl`, `Block`, `Match`, `PiMotiveStep`, and `StructCarrier`.
 pub trait IsHoleEnclosingKind: formation::seal::Sealed + Canonical {}
 
 impl<Fn: Expr<__DttExprKind = intro::Zfn>> IsHoleEnclosingKind for intro::ZfnApp<Fn> {}
@@ -152,7 +157,7 @@ impl<
 }
 impl<Of: Expr<__DttExprKind = intro::Zstruct>> IsHoleEnclosingKind for intro::StructCarrier<Of> {}
 
-/// The conversion position: the eliminator on each of the 28 constructors.
+/// The conversion position: the eliminator on each of the 31 constructors.
 pub mod conv {
     use super::elim::Matcher as ElimMatcher;
     use super::intro;

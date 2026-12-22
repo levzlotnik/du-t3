@@ -41,7 +41,7 @@ pub struct KernelDefs {
     /// `du_t3_core::InferType::Type`.
     pub infer_type_assoc: DefId,
     /// `du_t3_core::OfType`.
-    pub type_check: DefId,
+    pub of_type: DefId,
     /// `du_t3_core::Dtt::Evaluator`.
     pub dtt_evaluator: DefId,
     /// `du_t3_core::Dtt::CanCompute`.

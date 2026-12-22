@@ -268,7 +268,7 @@ pub(crate) fn emit_pi_motive_match(spec: &PiMotiveSpec, table: &DomainIndexTable
                     #intro_impl
                 }
             }
-            RetKind::TypeCheck(t) => quote! {
+            RetKind::OfType(t) => quote! {
                 #step_weak_head InferType for #step_app #step_infer_where {
                     type Type = #t;
                 }
@@ -302,7 +302,7 @@ pub(crate) fn emit_pi_motive_match(spec: &PiMotiveSpec, table: &DomainIndexTable
         };
 
         let mut canon_body = arm.body_canon_expr.clone();
-        if matches!(arm.arm_ret_spec.kind, RetKind::Value(_) | RetKind::TypeCheck(_))
+        if matches!(arm.arm_ret_spec.kind, RetKind::Value(_) | RetKind::OfType(_))
             && crate::tokens::single_ident(&canon_body).is_none()
             && !canon_body.to_string().contains(names::LOCAL_EVAL_SUFFIX)
             && !canon_body.to_string().starts_with("Eval <")

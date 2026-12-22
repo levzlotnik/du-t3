@@ -6,7 +6,7 @@ use quote::quote;
 
 use crate::analyze::cancall::lower_cancall_expr;
 use crate::analyze::{
-    BoundMode, Oblig, dedup_obligs, index_uses_def_eq, parse_typecheck, parse_value_bound,
+    BoundMode, Oblig, dedup_obligs, index_uses_def_eq, parse_of_type, parse_value_bound,
     qual_trait_of_bound, subst_param_with_indices, translate_bound,
 };
 use crate::convention::names as abi;
@@ -130,9 +130,9 @@ pub fn parse_ret_spec(ret: &TokenStream, table: &DomainIndexTable) -> RetSpec {
         };
     }
     for c in split_top_level(ret, '+') {
-        if let Some(tc) = parse_typecheck(&c) {
+        if let Some(tc) = parse_of_type(&c) {
             return RetSpec {
-                kind: RetKind::TypeCheck(tc),
+                kind: RetKind::OfType(tc),
                 is_has_eval: false,
             };
         }
@@ -260,7 +260,7 @@ pub fn ret_canon_bound_for_cancall(
             }
             app(path_ts(&segs), &args)
         }
-        RetKind::TypeCheck(t) => {
+        RetKind::OfType(t) => {
             let _ = lower_cancall_expr(
                 t,
                 &self_subj,

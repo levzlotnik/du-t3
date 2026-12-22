@@ -20,7 +20,7 @@ pub use crate::diag::{
 pub struct CtorSummary {
     /// Constructor name.
     pub name: String,
-    /// Paste-ready match-arm skeleton, for example `Succ<N: Nat::AsTrait> => ...`.
+    /// Paste-ready match-arm skeleton, for example `Succ<N: Nat::Value> => ...`.
     pub arm_skeleton: String,
 }
 

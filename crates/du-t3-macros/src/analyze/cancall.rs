@@ -5,7 +5,7 @@ use proc_macro2::{Ident, TokenStream, TokenTree};
 use quote::{format_ident, quote};
 
 use crate::analyze::{
-    dtt_bound_path, has_typecheck_conjunct, has_value_conjunct, index_uses_def_eq,
+    dtt_bound_path, has_of_type_conjunct, has_value_conjunct, index_uses_def_eq,
 };
 use crate::convention::names as abi;
 use crate::ir::DomainIndexTable;
@@ -19,7 +19,7 @@ pub fn needs_eval_bridge(bound: &TokenStream) -> bool {
     if dtt_bound_path(bound).is_some_and(|vp| vp.last == abi::CANONICAL) {
         return false;
     }
-    has_value_conjunct(bound) || has_typecheck_conjunct(bound)
+    has_value_conjunct(bound) || has_of_type_conjunct(bound)
 }
 
 /// Bridge one parameter identifier `name` (with surface bound `bound`) from

@@ -383,8 +383,10 @@ pub struct InternalTypeExpr<'tcx> {
     pub def_id: DefId,
 }
 
-/// Closed union of the expression kinds that can directly enclose a named
-/// typed hole, mirroring `du_t3_core::Dtt::ExprKind::IsHoleEnclosingKind`.
+/// Closed union of the eight expression kinds that can directly enclose a
+/// named typed hole, mirroring `du_t3_core::Dtt::ExprKind::IsHoleEnclosingKind`
+/// (`ZfnApp`, `MatchArm`, `Matcher`, `BRecStepImpl`, `Block`, `Match`,
+/// `PiMotiveStep`, and `StructCarrier`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HoleEnclosingExpr<'tcx> {
     /// Direct body of a `zfn` (`__fn::App<...>`).
@@ -399,6 +401,8 @@ pub enum HoleEnclosingExpr<'tcx> {
     BRecStepImpl(BRecStepImplExpr<'tcx>),
     /// Compute block (`_block_k::Block<...>`).
     Block(BlockExpr<'tcx>),
+    /// Nested match carrier (`_match_k::Match<...>`).
+    Match(MatchExpr<'tcx>),
     /// Inline struct-literal carrier (`_struct_k::Carrier<...>`).
     StructCarrier(StructCarrierExpr<'tcx>),
 }
@@ -413,6 +417,7 @@ impl<'tcx> HoleEnclosingExpr<'tcx> {
             HoleEnclosingExpr::Matcher(e) => e.ty,
             HoleEnclosingExpr::BRecStepImpl(e) => e.ty,
             HoleEnclosingExpr::Block(e) => e.ty,
+            HoleEnclosingExpr::Match(e) => e.ty,
             HoleEnclosingExpr::StructCarrier(e) => e.ty,
         }
     }
@@ -426,6 +431,7 @@ impl<'tcx> HoleEnclosingExpr<'tcx> {
             HoleEnclosingExpr::Matcher(e) => e.def_id,
             HoleEnclosingExpr::BRecStepImpl(e) => e.def_id,
             HoleEnclosingExpr::Block(e) => e.def_id,
+            HoleEnclosingExpr::Match(e) => e.def_id,
             HoleEnclosingExpr::StructCarrier(e) => e.def_id,
         }
     }
@@ -781,6 +787,7 @@ impl<'tcx> ExprKind<'tcx> {
             ExprKind::Matcher(e) => Some(HoleEnclosingExpr::Matcher(e)),
             ExprKind::BRecStepImpl(e) => Some(HoleEnclosingExpr::BRecStepImpl(e)),
             ExprKind::Block(e) => Some(HoleEnclosingExpr::Block(e)),
+            ExprKind::Match(e) => Some(HoleEnclosingExpr::Match(e)),
             ExprKind::StructCarrier(e) => Some(HoleEnclosingExpr::StructCarrier(e)),
             _ => None,
         }

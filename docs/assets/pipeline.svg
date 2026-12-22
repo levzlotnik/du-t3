@@ -23,7 +23,7 @@
   <rect x="314" y="14" width="252" height="30" rx="12" fill="#E4572E"/>
   <rect x="314" y="32" width="252" height="12" fill="#E4572E"/>
   <text x="440" y="35" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#FAF3E0">rustc Trait Solver (Kernel)</text>
-  <text x="440" y="68" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#1B263B">Expr · Eval · IsDefEq · TypeCheck</text>
+  <text x="440" y="68" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#1B263B">Expr · HasEval · IsDefEq · OfType</text>
   <text x="440" y="88" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#415A77">100% stable · zero runtime baggage</text>
   <text x="440" y="104" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#E4572E">du-t3-core</text>
 
@@ -36,7 +36,7 @@
   <rect x="626" y="14" width="246" height="30" rx="12" fill="#1B998B"/>
   <rect x="626" y="32" width="246" height="12" fill="#1B998B"/>
   <text x="749" y="35" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#FAF3E0">cargo-du-t3 (DX Stack)</text>
-  <text x="749" y="68" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#1B263B">CLI · LSP · 9-Tool MCP · Holes</text>
+  <text x="749" y="68" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#1B263B">CLI · LSP · 10-Tool MCP · Holes</text>
   <text x="749" y="88" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#415A77">[dtt] errors · SCT · fill-hole · eval</text>
   <text x="749" y="104" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#1B998B">du-t3-driver</text>
 </svg>

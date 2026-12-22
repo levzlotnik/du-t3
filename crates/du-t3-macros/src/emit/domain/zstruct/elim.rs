@@ -11,6 +11,8 @@ use crate::tokens::app;
 
 /// The token inputs of a `zstruct` elimination module.
 pub struct ElimConfig<'a> {
+    /// Domain name (for diagnostic messages).
+    pub dom_str: &'a str,
     /// Lifetimes declared on the `zstruct`.
     pub lifetimes: &'a [LifetimeParam],
     /// Translated parameter `(name, bound)` pairs.
@@ -38,6 +40,7 @@ pub struct ElimConfig<'a> {
 /// Emit the `elim` submodule of a `zstruct` (`elim::{small, large}`).
 pub fn emit_elim_mod(c: &ElimConfig<'_>) -> TokenStream {
     let ElimConfig {
+        dom_str,
         lifetimes,
         params,
         generics,
@@ -52,6 +55,13 @@ pub fn emit_elim_mod(c: &ElimConfig<'_>) -> TokenStream {
     } = c;
     let i_ident = Ident::new("I", Span::call_site());
     let elim_m_ident = Ident::new("__M", Span::call_site());
+
+    let seal_diag_msg = format!(
+        "`{{Self}}` cannot implement the `Sealed` trait of the `{dom_str}` domain: DTT domains are closed to external implementors"
+    );
+    let seal_diag_label = format!("`Sealed` is closed to types outside the `{dom_str}` domain");
+    let seal_diag_note =
+        "only the domain's own data carriers and lifts are `Sealed`, preserving the DTT closed-world invariant";
 
     let mut names: Vec<TokenStream> = life_names(lifetimes);
     names.extend(params.iter().map(|(n, _)| quote! { #n }));
@@ -185,6 +195,11 @@ pub fn emit_elim_mod(c: &ElimConfig<'_>) -> TokenStream {
 
                 pub(super) mod seal {
                     #[doc = "Sealed witness for `SortBump`."]
+                    #[diagnostic::on_unimplemented(
+                        message = #seal_diag_msg,
+                        label = #seal_diag_label,
+                        note = #seal_diag_note
+                    )]
                     pub trait Sealed {}
                 }
 

@@ -832,7 +832,7 @@ pub(crate) fn rewrite_structural_self_calls(
                     pred: quote! { #head_expr: HasEval<__NF: #canon> },
                 });
             }
-            RetKind::TypeCheck(t) => {
+            RetKind::OfType(t) => {
                 let t_sub = subst_call_args(t, &sc.params, &type_args);
                 obligs.push(Oblig {
                     pred: quote! { #head_expr: HasEval<__NF: OfType<#t_sub>> },

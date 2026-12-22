@@ -129,7 +129,7 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
             let dp = &info.dom_path;
             app(quote! { #dp::AsType }, &info.as_type_args)
         }
-        RetKind::TypeCheck(t) => quote! { #t },
+        RetKind::OfType(t) => quote! { #t },
         RetKind::Type => quote! { TypeSort },
         RetKind::Other if is_has_eval_ret => TokenStream::new(),
         RetKind::Other => {
@@ -358,7 +358,7 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
                     push_unique_ts(&mut supertraits, cc);
                 }
             }
-            let canon_body = if matches!(spec.ret.kind, RetKind::Value(_) | RetKind::TypeCheck(_))
+            let canon_body = if matches!(spec.ret.kind, RetKind::Value(_) | RetKind::OfType(_))
                 && crate::tokens::single_ident(&canon_body).is_none()
                 && !canon_body.to_string().contains(names::LOCAL_EVAL_SUFFIX)
                 && !canon_body.to_string().starts_with("Eval <")
@@ -425,7 +425,7 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
                     let rec = quote! {
                         <#scrut_expr as #dom_elim>::Rec<#dom_path::below::BRecMatcher<#step_app>>
                     };
-                    if let RetKind::TypeCheck(t) = &spec.ret.kind {
+                    if let RetKind::OfType(t) = &spec.ret.kind {
                         extra.push(Oblig {
                             pred: quote! { #rec: HasEval },
                         });
@@ -448,7 +448,7 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
                     let rec = quote! {
                         <#scrut_expr as #dom_elim>::Rec<#matcher_app>
                     };
-                    if let RetKind::TypeCheck(t) = &spec.ret.kind {
+                    if let RetKind::OfType(t) = &spec.ret.kind {
                         extra.push(Oblig {
                             pred: quote! { #rec: HasEval },
                         });
@@ -501,7 +501,7 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
             extra.push(Oblig {
                 pred: quote! { #rec: HasEval<__NF: #pi_canon_bound> },
             });
-            if let RetKind::TypeCheck(t) = &spec.ret.kind {
+            if let RetKind::OfType(t) = &spec.ret.kind {
                 extra.push(Oblig {
                     pred: quote! { #pi_app: HasEval },
                 });
@@ -589,6 +589,8 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
         let placeholders: Vec<String> = raw_pairs.iter().map(|(n, _)| format!("{{{n}}}")).collect();
         format!("cannot evaluate `{name}<{}>`", placeholders.join(", "))
     };
+    let diag_label = format!("`{{Self}}` does not satisfy `{name}__CanCall`");
+    let diag_note = "this failure can also be a return-type/domain mismatch: the body's normal form does not inhabit the declared return bound";
 
     let out_decl = if ret_canon_bound.is_empty() {
         quote! { type #out_id; }
@@ -597,7 +599,11 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
     };
     let cc_and_eval_items = quote_spanned! { body_span =>
         #[doc = "Call judgement for this clause-function (`Dtt::Evaluator: Fn__CanCall<...>`)."]
-        #[diagnostic::on_unimplemented(message = #diag_msg)]
+        #[diagnostic::on_unimplemented(
+            message = #diag_msg,
+            label = #diag_label,
+            note = #diag_note
+        )]
         pub trait #cc_id #canon_generics : #super_chain #cc_trait_where {
             #[doc = "Evaluated canonical output of this clause-function."]
             #out_decl
@@ -627,6 +633,11 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
     };
 
     let strong_generics = angle(&strong_decl);
+    let ret_check_diag_msg =
+        "the body of this function does not satisfy the declared return bound (`_ReturnCheck`)";
+    let ret_check_diag_label = "`{Self}` does not satisfy `_ReturnCheck`";
+    let ret_check_diag_note =
+        "check that the body's normal form inhabits the declared return domain";
     let return_check_items = if !is_match_body && !spec.is_block_body {
         if let Some(eval_expr) = direct_expr_opt {
             let ret_check_ref = app(quote! { _ReturnCheck }, &arg_names);
@@ -635,6 +646,11 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
                     let raw_ret = raw_bound_for_ret(info);
                     quote_spanned! { body_span =>
                         #[doc(hidden)]
+                        #[diagnostic::on_unimplemented(
+                            message = #ret_check_diag_msg,
+                            label = #ret_check_diag_label,
+                            note = #ret_check_diag_note
+                        )]
                         pub trait _ReturnCheck #strong_generics : Dtt::ReturnCheck #has_eval_where {
                             type _Ret: #raw_ret;
                         }
@@ -645,8 +661,13 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
                         }
                     }
                 }
-                RetKind::TypeCheck(t) => quote_spanned! { body_span =>
+                RetKind::OfType(t) => quote_spanned! { body_span =>
                     #[doc(hidden)]
+                    #[diagnostic::on_unimplemented(
+                        message = #ret_check_diag_msg,
+                        label = #ret_check_diag_label,
+                        note = #ret_check_diag_note
+                    )]
                     pub trait _ReturnCheck #strong_generics : Dtt::ReturnCheck #has_eval_where {
                         type _Ret: OfType<#t>;
                     }
@@ -658,6 +679,11 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
                 },
                 RetKind::Type => quote_spanned! { body_span =>
                     #[doc(hidden)]
+                    #[diagnostic::on_unimplemented(
+                        message = #ret_check_diag_msg,
+                        label = #ret_check_diag_label,
+                        note = #ret_check_diag_note
+                    )]
                     pub trait _ReturnCheck #strong_generics : Dtt::ReturnCheck {
                         type _Ret: Type;
                     }

@@ -125,14 +125,15 @@ impl<T: ?Sized> BelowMotiveFamily for T {}
 pub trait BRecStep {}
 impl<T: ?Sized> BRecStep for T {}
 
-/// The 28-constructor relational syntactic kind of every `Expr` (`Zenum`,
+/// The 31-constructor relational syntactic kind of every `Expr` (`Zenum`,
 /// `ZenumCtor`, `Zstruct`, `ZstructData`, `Pi`, `PiLambda`, `Zfn`, `ZfnApp`,
 /// `PiApp`, `PiAdapter`, `Motive`, `Matcher`, `MatchArm`, `StructCarrier`,
-/// `Block`, `InternalType`, `Hole`, `SortBump`, `SortWrap`, `DefaultMotive`,
-/// `BelowLargeMatcher`, `BRecMotive`, `BRecMatcher`, `BelowMotiveFamily`,
-/// `BRecStepImpl`, `BelowPairType`, `BelowPair`, `BelowEntry`), bootstrapped
-/// with the uniform `{formation, intro, elim, conv}` `zenum` MLTT ABI so any
-/// expression can be classified before querying evaluation.
+/// `Block`, `Match`, `PiMotiveStep`, `PiMotiveLam`, `InternalType`, `Hole`,
+/// `SortBump`, `SortWrap`, `DefaultMotive`, `BelowLargeMatcher`, `BRecMotive`,
+/// `BRecMatcher`, `BelowMotiveFamily`, `BRecStepImpl`, `BelowPairType`,
+/// `BelowPair`, `BelowEntry`), bootstrapped with the uniform
+/// `{formation, intro, elim, conv}` `zenum` MLTT ABI so any expression can be
+/// classified before querying evaluation.
 #[path = "expr_kind/mod.rs"]
 pub mod ExprKind;
 
@@ -202,7 +203,8 @@ impl<SubTerm, Ans> Expr for BelowEntry<SubTerm, Ans> {
 /// `Succ<K>`, or `Succ<Succ<K>>` inside a `Succ<K>` arm).
 #[diagnostic::on_unimplemented(
     message = "`{Target}` is not a structurally smaller sub-term available in `{Self}`",
-    label = "non-structural / potentially non-terminating recursive call rejected by `below`"
+    label = "non-structural / potentially non-terminating recursive call rejected by `below`",
+    note = "course-of-values `below` recursion stores answers only for structurally smaller sub-terms: make the recursive call target a strict sub-term of the scrutinee (e.g. a pattern-bound field rather than `Succ<...>` of the whole argument)"
 )]
 pub trait BelowLookup<Target> {
     /// The recursive answer stored for `Target`.

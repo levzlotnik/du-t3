@@ -513,7 +513,7 @@ fn assume_zfn_call_return<'tcx>(
     assumed.push(compat::mk_clause(
         tcx,
         ty::ClauseKind::Trait(ty::TraitPredicate {
-            trait_ref: ty::TraitRef::new(tcx, prog.kernel.type_check, [call_ty, inst_ret_ty]),
+            trait_ref: ty::TraitRef::new(tcx, prog.kernel.of_type, [call_ty, inst_ret_ty]),
             polarity: ty::PredicatePolarity::Positive,
         }),
     ));

@@ -494,7 +494,7 @@ pub(crate) fn emit_match_capture(
         .map(|c| (c.name.clone(), TokenStream::new()))
         .collect();
     let cap_impl_decl = decls_with_lifetimes(lifetimes, &cap_pairs);
-    let cap_impl_head = impl_head(&cap_impl_decl);
+    let cap_impl_head = impl_head_spanned(&cap_impl_decl, span);
     let cap_struct_decl = decls_with_lifetimes(lifetimes, &cap_unbounded);
     let cap_struct_head = impl_head(&cap_struct_decl);
     let mut cap_names: Vec<TokenStream> = life_args.clone();
@@ -646,7 +646,7 @@ pub(crate) fn emit_match_capture(
             quote! { pub struct StepImpl<#cap_struct_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
         };
         let dom_step = app(quote! { #dom_path::below::BRecStep }, &spec.dom_params);
-        quote! {
+        quote_spanned! { span =>
             #match_as_type_def
 
             #[doc = "The match motive."]
@@ -684,7 +684,7 @@ pub(crate) fn emit_match_capture(
             }
         }
     } else {
-        quote! {
+        quote_spanned! { span =>
             #match_as_type_def
 
             #[doc = "The match motive."]

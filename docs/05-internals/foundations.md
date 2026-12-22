@@ -1,6 +1,6 @@
 # Kernel & Trait-Solver Foundations
 
-The core architectural bet of **`du-t3`** is simple: **do not write a type checker — make `rustc`'s own trait solver the sole soundness kernel.**
+The core architectural bet of **`du-t3`** is simple: **do not write a type checker — make `rustc`'s own trait solver the sole soundness kernel.** Every DTT judgement in this chapter bottoms out in a plain Rust trait that `rustc` proves, normalizes, and rejects directly.
 
 ---
 
@@ -9,145 +9,260 @@ The core architectural bet of **`du-t3`** is simple: **do not write a type check
 Traditional dependent-type systems embedded in host languages either run an external checker (splitting the build and trusting two different type worlds) or encode everything with fragile ad-hoc traits that leak implementation details across crates.
 
 In `du-t3`:
-- **`crates/du-t3-core`** is a tiny, zero-dependency, hand-written kernel defining only **6 judgement traits** (`Expr`, `Eval`, `IsDefEq`, `Type`, `InferType`, `TypeCheck`), **10 empty global `Dtt::*` marker supertraits** (`AsTrait`, `Motive`, `Matcher`, `HasElim`, `Interface`, `CanCall`, `ComputeBlock`, `MatchInput`, `ArmCheck`, `ReturnCheck`), **`Unit`**, **`Void`** (`Void::Absurd`), and the self-hosted **`Dtt::ExprKind`** meta-domain. It is never macro-emitted.
-- **`crates/du-t3-macros`** is an untrusted syntax translator: even if the proc-macro emitted malformed code, `rustc` itself rejects every ill-typed term, non-exhaustive match, duplicate arm, rogue constructor, or broken equality witness.
+
+- **`crates/du-t3-core`** is a tiny, zero-dependency, hand-written kernel defining:
+  - the **7 judgement traits** — `Expr`, `HasEval`, `IsDefEq`, `Type`, `InferType`, `NormalForm`, `OfType` — plus the evaluation alias `Eval<X> = <X as HasEval>::__NF`,
+  - the **sealed computation singleton** `Dtt::Evaluator` with its marker supertrait `Dtt::CanCompute` (and the sealed layer markers `Dtt::ComputeBlockLayer`, `Dtt::PiApplyWhere`),
+  - **27 global `Dtt::*` marker supertraits** classifying every emitted ABI trait,
+  - the self-hosted **`Dtt::ExprKind`** meta-domain: **31 relational constructors** + **4 sealed well-formedness predicates**,
+  - the purely-syntactic **`Dtt::Below*`** course-of-values primitives (`BelowPairType`, `BelowPair`, `BelowPairProj`, `BelowEntry`, `BelowLookup`),
+  - the uniform **`Unit`** domain, the empty **`Void`** domain (`Void::Absurd`), and the `prelude`.
+  It is never macro-emitted.
+- **`crates/du-t3-macros`** is an untrusted syntax translator: even if the proc-macro emitted malformed code, `rustc` itself rejects every ill-typed term, non-exhaustive match, duplicate arm, rogue constructor, broken equality witness, and non-structural recursive call.
 - **`crates/du-t3-driver`** (`cargo-du-t3`) is a proactive reflection, termination, typed-hole, and UX pass that sits *above* the kernel: it gives crisp `[dtt]` errors and IDE/MCP interactivity without ever weakening `rustc`'s soundness guarantees.
 
 ### Plain Stable `rustc` vs. `cargo-du-t3`
 
 | Guarantee | Plain Stable `rustc` (`du-t3-core` + `du-t3-macros`) | Added by `cargo-du-t3` (`du-t3-driver`) |
 |---|---|---|
-| Type checking & conversion (`TypeCheck` / `IsDefEq`) | **Enforced** (`E0277`, `E0271`) | Preempted with pretty `[dtt]` diffs + `eval` / `check-eq` |
+| Type checking & conversion (`OfType` / `IsDefEq`) | **Enforced** (`E0277`, `E0271`) | Preempted with pretty `[dtt]` diffs + `eval` / `check-eq` |
 | Match exhaustiveness & determinism | **Enforced** (`E0046`, `E0119`) | Paste-ready arm synthesis (`suggest-arms`, LSP quick-fixes) |
 | Constructor & `zstruct` closure / sealing | **Enforced** (`E0277`, `E0603` on private `seal::Sealed`) | Closed-world audit across rogue `InferType` / `Gate` impls |
 | GADT index refinement (ATB bounds) | **Enforced** (`E0271`) | Explicit `missing_atb` check before solver overflow |
-| Named typed holes (`?name`) | **Rejected** (`E0277` — uninhabited `Hole` cannot evaluate) | Full backwards obligation inference, suggestions, `fill-hole` |
+| Non-structural recursion in `below`/`BRecOn` | **Rejected at definition time** (`E0277` via `Dtt::BelowLookup`) | Proactive **Size-Change Termination (SCT)** at definition time |
+| Named typed holes (`?name`) | **Rejected** (`E0277` — uninhabited `Hole` has no `HasEval`) | Full backwards obligation inference, suggestions, `fill-hole` |
 | Totality / termination | Solver recursion limit (`E0275`) at call sites | Proactive **Size-Change Termination (SCT)** at definition time |
 
 ---
 
-## 2. The Six Core Judgement Traits (`crates/du-t3-core/src/lib.rs`)
+## 2. The Seven Core Judgement Traits (`crates/du-t3-core/src/lib.rs`)
 
-Every DTT concept in `du-t3` bottoms out in six traits re-exported through `du_t3::prelude::*` (`du_t3::setup!();`):
+Every DTT concept in `du-t3` bottoms out in seven traits (plus one alias) re-exported through `du_t3::prelude::*` (`du_t3::setup!();`):
 
-```rust,compiles
-/// 1. Syntax: every canonical value, type former, unevaluated application,
-///    match arm, attachment, and hole carries its syntactic `Dtt::ExprKind`.
+```rust,ignore
+/// Syntax: every canonical value, type former, unevaluated application,
+/// match arm, attachment, and hole is an `Expr` carrying its syntactic kind.
 pub trait Expr {
-    type __DttExprKind: Dtt::ExprKind::AsTrait;
+    type __DttExprKind: Dtt::ExprKind::Value;
 }
 
-/// 2. Evaluation: reduces an `Expr` to its weak-head normal form `__DttEvalOut`.
-///    Deliberately acyclic (no `: Expr` bound on `__DttEvalOut`, so functions
-///    returning ordinary Rust types like `u32` or `T: Clone` normalize too).
-pub trait Eval: Expr {
-    type __DttEvalOut;
+/// Tier-0 evaluation: reduces an `Expr` to its output `__NF` (unbounded, so
+/// bare Rust types like `u32` or `T: Clone` normalize cleanly too).
+pub trait HasEval: Expr {
+    type __NF;
 }
 
-/// 3. Definitional equality (arity-1): holds iff both sides normalize under
-///    `Eval` to the exact same Rust type.
-pub trait IsDefEq<Rhs: Eval>: Eval<__DttEvalOut = <Rhs as Eval>::__DttEvalOut> {}
-impl<L: Eval, R: Eval<__DttEvalOut = L::__DttEvalOut>> IsDefEq<R> for L {}
+/// The evaluation projection alias.
+pub type Eval<X: HasEval> = <X as HasEval>::__NF;
 
-/// 4. Sort of types: every DTT type is normalizable under `Eval`. Open.
-pub trait Type: Eval {}
+/// Definitional equality: holds iff both sides reduce under `HasEval` to the
+/// same type; exposes `<Self as HasEval>::__NF == Eval<Rhs>` as a supertrait.
+pub trait IsDefEq<Rhs: HasEval>: HasEval<__NF = Eval<Rhs>> {}
+impl<L: HasEval, R: HasEval<__NF = Eval<L>>> IsDefEq<R> for L {}
 
-/// 5. Type inference: every typed expression carries its `Type` syntactically
-///    (without forcing evaluation of `Self`).
+/// The sort of types: every type evaluates under `HasEval` (open).
+pub trait Type: HasEval {}
+
+/// `Expr`-color typing: synthesizes `Self::Type` without evaluating `Self`.
 pub trait InferType: Expr {
     type Type: Type;
 }
 
-/// 6. Conversion-based type checking: `Self` checks against `T` iff its
-///    inferred type is definitionally equal to `T`.
-pub trait TypeCheck<T: Type>: InferType<Type: IsDefEq<T>> {}
-impl<Term: InferType, T: Type> TypeCheck<T> for Term where Term::Type: IsDefEq<T> {}
+/// Tier-1 typed normal form: infers a `Type`, evaluates to an idempotent
+/// normal form, and preserves its inferred type under evaluation. Blanket.
+pub trait NormalForm:
+    InferType
+    + HasEval<
+        __NF: InferType<Type: IsDefEq<<Self as InferType>::Type>> + HasEval<__NF = Eval<Self>>,
+    >
+{}
+
+/// The polymorphic `Value`-color checking judgement: `Self` is a normalizing
+/// term whose inferred type is definitionally equal to `T`. Blanket.
+pub trait OfType<T: Type>: NormalForm<Type: IsDefEq<T>> {}
 ```
 
-### Design Invariants of the Six Judgements
+### Design Invariants of the Seven Judgements
 
-1. **Separation of `Expr` and `Eval`**: Classifying syntax (`<T as Expr>::__DttExprKind`) never triggers evaluation (`<T as Eval>::__DttEvalOut`). That lets `du-t3-driver` discover and classify every domain, constructor, application, match, block, struct literal, attachment, and `?name` hole in **one pass** over `tcx.all_impls(Expr)` — even when a crate contains unfinished holes or ill-typed `Eval` obligations.
-2. **Acyclic `Eval`**: Leaving `__DttEvalOut` unbounded allows `zfn`s and `decl zfn`s to return ordinary Rust types (`u32`, `&'a str`, `Option<T>`) alongside DTT terms without fake wrappers or cyclic solver recursion.
-3. **Arity-1 `IsDefEq<Rhs>`**: Elaborating `Eval<__DttEvalOut = <Rhs as Eval>::__DttEvalOut>` directly as a supertrait hands `rustc`'s solver normalized equality in any `where` clause.
-4. **Conversion inside `TypeCheck<T>`**: Requiring `InferType<Type: IsDefEq<T>>` (instead of rigid `InferType<Type = T>`) makes large elimination (`PickType::App<TBool::True, TNat::AsType, TBool::AsType>`) work seamlessly.
+1. **Separation of `Expr` and `HasEval`**: Classifying syntax (`<T as Expr>::__DttExprKind`) never triggers evaluation (`<T as HasEval>::__NF`). That lets `du-t3-driver` discover and classify every domain, constructor, application, match, block, struct literal, attachment, and `?name` hole in **one pass** over `tcx.all_impls(Expr)` — even when a crate contains unfinished holes or ill-typed evaluation obligations.
+2. **Acyclic Tier-0 `HasEval`**: Leaving `__NF` unbounded allows `zfn`s and `decl zfn`s to return ordinary Rust types (`u32`, `&'a str`, `Option<T>`) alongside DTT terms without fake wrappers or cyclic solver recursion.
+3. **Arity-1 `IsDefEq<Rhs>`**: Elaborating `HasEval<__NF = Eval<Rhs>>` directly as a supertrait hands `rustc`'s solver normalized equality in any `where` clause; the blanket `impl` discharges it whenever both sides agree.
+4. **Tier-1 `NormalForm` is blanket**: Any expression that infers a type, evaluates idempotently (`Eval<Eval<X>> == Eval<X>`), and preserves its type (subject reduction) *automatically* is a normal form — no per-domain bookkeeping.
+5. **`OfType<T>` replaces the old closed/open checking split**: users write only `X: OfType<T>`; the blanket `impl` reduces it to `NormalForm<Type: IsDefEq<T>>`.
+6. **Every judgement carries `#[diagnostic::on_unimplemented]`** with a surface-framed message, label, and a note pointing unfinished `?name` holes at `cargo du-t3 holes` / `cargo du-t3 fill-hole` — pure `rustc`, no driver required.
 
-### The `AsTrait` Supertrait Axiom
+### The Sealed Computation Singleton (`Dtt::Evaluator` / `Dtt::CanCompute`)
 
-Every domain `Dom` (`zenum`, `zstruct`, or `decl zfn`) defines a sealed point judgement trait `Dom::AsTrait<'a..., Params...>` obeying:
+```rust,ignore
+mod compute_seal {
+    pub trait Sealed {}
+}
 
-```rust,compiles
-pub trait AsTrait<'a..., Params...>:
-    Dtt::AsTrait
-    + formation::Gate<'a..., Params...>
-    + TypeCheck<AsType<'a..., Params...>>
-    + HasElim<'a..., Params...>
-    + Eval
-{
-    /* optional zstruct items / ATB indices */
+/// Sealed kernel singleton evaluating every `{Expr}__CanCall` judgement.
+pub struct Evaluator;
+impl compute_seal::Sealed for Evaluator {}
+
+/// Sealed marker supertrait for every `{Expr}__CanCall` computation trait.
+pub trait CanCompute: compute_seal::Sealed {}
+impl CanCompute for Evaluator {}
+
+/// Sealed marker for `_block_k::_Let_d` topological-frontier layer traits.
+pub trait ComputeBlockLayer: CanCompute {}
+impl ComputeBlockLayer for Evaluator {}
+
+/// Sealed marker for `decl zfn` `intro::__ApplyWhere` precondition carriers.
+pub trait PiApplyWhere: CanCompute {}
+impl PiApplyWhere for Evaluator {}
+```
+
+Every computation judgement (`Fn__CanCall`, `Arm*__CanCall`, `Block__CanCall`, `_Let_d`, `Match__CanCall`, `App__CanCall`, `__Arg_k`/`__ApplyWhere` carriers, no-op `Ctor__CanCall` markers) is a subtrait of `Dtt::CanCompute`, and **only `Dtt::Evaluator` implements it**. Evaluation therefore never escapes the kernel: a user crate cannot forge an evaluator, and `du-t3-driver` can identify every computation trait by one `DefId`.
+
+---
+
+## 3. The Two-Color System (`Expr` | `Value` / `Canonical`) & `flip_value_eq`
+
+Users write **only `Value` color**: `Dom::Value`, `OfType<T>`, `Type`, `IsDefEq<R>`, `Eval<X>`. The macro translates items, bounds, `where` clauses, and projections across three colors:
+
+- **`Expr` color** — syntactic formation, zero evaluation (`Dom::Term`, `InferType`),
+- **`Value` color** — normalizing evaluation (`Dom::Value`, `HasEval<__NF: Canonical>`),
+- **`Canonical` color** — sealed normal forms used inside constructors, matchers, and `__CanCall` parameters (`Dom::Canonical`, `HasEval<__NF = Self> + Gate`).
+
+Every domain mints the three blanket colour judgements:
+
+```rust,ignore
+pub trait Term: Dtt::Term + Intro + InferType<Type: IsDefEq<AsType>> {}
+pub trait Value: Dtt::Value + Term + HasEval<__NF: Canonical> {}
+pub trait Canonical: Dtt::Canonical + Elim + HasEval<__NF = Self> + formation::Gate {}
+```
+
+### `flip_value_eq` — Directional Index Normalization
+
+For indexed domains, the equality between the *surface* index expression `E` and the *evaluated* index `Eval<Self>::Idx` must never place two `HasEval::__NF` bounds on the same type (`E0284`). The fix — **`flip_value_eq`** — puts the directional normalization on `Term`, and the user-facing ATB on the normal-form projection:
+
+```rust,ignore
+// On `Dom::Term` (Expr color): syntactic index equality, no evaluation of Self.
+N: IsDefEq<<Eval<Self> as Intro<...>>::N>
+
+// Surface bound `V: Dom::Value<T, N = E>` translates to (Value color):
+V: Dom::Value<T, __NF: Dom::Canonical<T, N: IsDefEq<E>>>
+```
+
+`IsDefEq` normalizes `Eval<L] ↦ Eval<R>`, so `Eval<V::Idx> ↦ Eval<Eval<V>::Idx> ↦ Eval<E>` resolves with exactly one `HasEval::__NF` bound on each type — zero `E0284`, on both solvers.
+
+### The 4-Mode Bound Translator (`analyze/bounds.rs`)
+
+| Surface bound | `Weak` (Expr color) | `Verbatim` (Value color, `flip_value_eq`) | `Canonical` (ctor/arm/`__CanCall`) |
+|---|---|---|---|
+| `Dom::Value<P...>` | `Dom::Term<P...>` | `Dom::Value<P...>` | `Dom::Canonical<P...>` |
+| `Dom::Value<P, I = E>` | `Dom::Term<P, I: IsDefEq<E>>` | `Dom::Value<P, __NF: Dom::Canonical<P, I: IsDefEq<E>>>` | `Dom::Canonical<P, I: IsDefEq<E>>` |
+| `OfType<T>` | `InferType<Type: IsDefEq<T>>` | `OfType<T>` | `OfType<T> + HasEval<__NF = Field>` |
+| `Type` / plain Rust | verbatim (Rule 3 strips Rust conjuncts paired with `OfType<...::AsType>`) | verbatim | verbatim (Rule 3 + sibling `IsDefEq` on `Canonical`) |
+
+A fourth mode, `RawValue`, keeps `Dom::Value` verbatim for `_Ret` / `ArmCheck::Result` positions.
+
+### Three Load-Bearing Color Rules
+
+- **Rule A — Color-crossing on `impl InferType`**: parameters only used in the value body weaken to `Term`; parameters appearing in a *type* (return `AsType<..., P>`, sibling `IsDefEq<...P...>`, or `where IsDefEq`) stay `Value`.
+- **Rule B — Non-vacuity on `ArmCheck` / `_ReturnCheck`**: never assume `#expr: OfType<T>` on `_ReturnCheck`; `type _Ret: OfType<T>` / `Arm*__CanCall::__Dtt_Arm_Out` forces `rustc` to prove the declared domain and index bounds at definition time.
+- **Rule C — `flip_value_eq` directional normalization**: never place two `HasEval::__NF` bounds on the same type (`E0284`).
+
+---
+
+## 4. The `#15` Evaluation ABI (`Can` / `DirElim` / `ArmCC` / `LocAll`)
+
+Every clause function evaluates through four locked axes:
+
+1. **Axis A (`Canonical`-headed `__CanCall`)**: every `zfn` emits `pub trait Fn__CanCall<CanonArgs...>: Dtt::CanCompute { type __Dtt_Out: OutCanon; }` taking **canonical** arguments. `impl HasEval for Fn<ValArgs...>` is the single `Value → Canonical` bridge (`Dtt::Evaluator: Fn__CanCall<Eval<ValArgs>...>`).
+2. **Axis B (`DirectElim`)**: `impl Fn__CanCall for Dtt::Evaluator` on a top-level `match` evaluates `<Scrut as Dom::Elim>::Rec<Matcher<...>>: HasEval<__NF: OutCanon>` directly. Because `Scrut` is a rigid generic parameter, the eliminator projection stays rigid in `ParamEnv` and clears default `recursion_limit = 128` on both solvers.
+3. **Axis C (`ArmCanCall`)**: every computing arm emits `Arm<Ctor>__CanCall<Caps..., Fields..., [IHs...]>: Dtt::CanCompute + BodyCanCalls { type __Dtt_Arm_Out: OutCanon; }` (with `#[diagnostic::on_unimplemented]`), bundling all arm-body computations into supertraits. Named `?name` holes inside an arm include the `IH_*` hypotheses in `Arm*__CanCall`.
+4. **Axis D (`LocalAll`)**: every direct `zfn`, `Arm*__CanCall`, `_Let_d`, `Block__CanCall`, and `Match__CanCall` lifts callee `Sub__CanCall<...>` bounds onto `Self` (supertraits, `impl` `where`, and `Sub__LocalEval<Self, ...>` in the `impl` RHS). Because `Self` is rigid inside traits and `ParamEnv` matches `Self`, goals never fall back to global impls or hit shadowing.
+
+### Emitted `zfn` Shape (`TNat::Add<Self, M>`)
+
+```rust,ignore
+pub struct Add<__Self, M>(PhantomData<fn() -> (__Self, M)>);
+pub use __du_t3_compute_Add::AsTerm as Add__Lambda;
+pub use __du_t3_compute_Add::__CanCall as Add__CanCall;
+pub use __du_t3_compute_Add::__LocalEval as Add__LocalEval;
+
+pub mod __du_t3_compute_Add {
+    // 1. Expr color: syntactic type formation
+    impl<__Self: TNat::Term, M: TNat::Term> InferType for Add<__Self, M> {
+        type Type = TNat::AsType;
+    }
+
+    // 2. Canonical-headed call judgement
+    #[diagnostic::on_unimplemented(message = "cannot evaluate `Add<{__Self}, {M}>`")]
+    pub trait __CanCall<__Self: TNat::Canonical, M: TNat::Canonical>: Dtt::CanCompute {
+        type __Dtt_Out: TNat::Canonical;
+    }
+
+    pub type __LocalEval<
+        __E: __CanCall<__Self, M>,
+        __Self: TNat::Canonical,
+        M: TNat::Canonical,
+    > = <__E as __CanCall<__Self, M>>::__Dtt_Out;
+
+    // 3. DirectElim dispatch on rigid `__Self`
+    impl<__Self: TNat::Canonical, M: TNat::Canonical> __CanCall<__Self, M> for Dtt::Evaluator
+    where
+        <__Self as TNat::Elim>::Rec<_match_0::Matcher<M>>: HasEval<__NF: TNat::Canonical>,
+    {
+        type __Dtt_Out = Eval<<__Self as TNat::Elim>::Rec<_match_0::Matcher<M>>>;
+    }
+
+    // 4. Value -> Canonical bridge
+    impl<__Self: TNat::Value, M: TNat::Value> HasEval for Add<__Self, M>
+    where
+        Dtt::Evaluator: __CanCall<Eval<__Self>, Eval<M>>,
+    {
+        type __NF = <Dtt::Evaluator as __CanCall<Eval<__Self>, Eval<M>>>::__Dtt_Out;
+    }
 }
 ```
 
-Because `TypeCheck<Dom::AsType<...>>` is always a supertrait of `Dom::AsTrait<...>`, any `X: Dom::AsTrait<...>` upcasts automatically to `TypeCheck<Dom::AsType<...>>`, while constructor closure (`Gate`) and elimination (`HasElim`) stay strictly sealed.
+External computational items are imported with **kind-tagged `use`** (`use zfn ...;`, `use ctor ...;`, `use decl zfn ...;`, `use zenum ...;`, `use zstruct ...;` — full grammar in [macro-compiler.md](macro-compiler.md)); constructors keep unconditional deep-NbE `impl HasEval` plus no-op `Ctor__CanCall: Dtt::CanCompute` markers, because wrapping an external constructor in `<Self as Ctor__CanCall>::__Dtt_Out` would create an unnormalized `ParamEnv` projection that fails matching (`E0271`/`E0277`).
 
 ---
 
-## 3. Trait-Solver Evaluation & Normalization
+## 5. Uniform Module Convention, Domain ABI & Sealing
 
-1. **Canonical values are self-evaluating**: Every constructor (`Nat::Zero`, `Nat::Succ<N>`), type former (`Nat::AsType`), record carrier (`Config::Data<I>`), and lambda (`Sig::Lambda<..., F>`) implements `Eval<__DttEvalOut = Self>`.
-2. **Function applications (`App`, `Eval`, `CanCall`, `Call`)**:
-   - `Fn::App<Args...>` (`Dtt::ExprKind::ZfnApp<Fn::AsTerm>`) carries the unevaluated call and implements `Eval<__DttEvalOut = ...>`.
-   - A sealed definition-time return check (`_ReturnCheck: Dtt::ReturnCheck`) guarantees the body satisfies `RetBound` universally in `Fn`'s own generic environment.
-   - `Fn::CanCall<Args...>: Dtt::CanCall` exposes `type Out: RetBound;` implemented for `()`, and `Fn::Call<Args...>` projects `<() as CanCall<Args...>>::Out`.
-3. **Two-step lazy elimination (`HasElim::Elim` + `Eval`)**:
-   - Every `match` lowers into a child module `_match_k` containing `MatchAsType`, `Motive`, `Matcher<Caps...>`, and one nominal `Arm{Ctor}<Caps..., Fields...>` per constructor.
-   - `<Scrut as Dom::HasElim>::Elim<_match_k::Matcher<Caps...>>` reduces via `Dom::conv` to the nominal struct `Arm{Ctor}<...>` **without evaluating any arm**.
-   - Only the selected `Arm{Ctor}` is then reduced by `Eval`. Unselected branches (including recursive branches on `Zero` and impossible `=> !` branches, which deliberately omit `Eval` and `ArmCheck`) are never evaluated!
-4. **0-generic `decl zfn::{Input, ReturnCheck}`**:
-   - A `decl zfn` keeps `Input<'a...>` and `ReturnCheck<'a...>` free of type generics (carrying all type and term parameters as associated types on `Input`), letting `adapters::pi_<hash>::Adapter` unify cleanly with `Sig::Apply` without higher-ranked projection ambiguity.
-
----
-
-## 4. Uniform Module Convention, Domain ABI & Sealing
-
-The **"U"** in **`du-t3`** (**Dependent *Uniform* Type Theory in Traits**) means **Rust's module system itself participates in sealing, lexical scoping, computation, and cross-crate reflection.** Every DTT domain and every computational step mints a Rust `pub mod` obeying one of nine uniform conventions pinned in `du-t3-macros/src/convention.rs`:
+The **"U"** in **`du-t3`** (**Dependent *Uniform* Type Theory in Traits**) means **Rust's module system itself participates in sealing, lexical scoping, computation, and cross-crate reflection.** Every DTT domain and every computational step mints a Rust `pub mod` obeying one of the uniform conventions pinned in `du-t3-macros/src/convention.rs`:
 
 | Module Kind | Minted Module Path | Role | Key Items |
 |---|---|---|---|
-| **`zenum`** | `pub mod Dom` | Closed inductive type / GADT | `{formation, intro, elim, conv}`, `AsType`, `AsTrait`, `Ctor`s, attached `impl Dom` items |
-| **`zstruct`** | `pub mod Dom` | Dependent record + runtime carrier | `{formation, intro, elim, conv}`, `Interface`, `Data<..., I>`, `AsTrait`, `AsDynTrait`, field aliases |
-| **`decl zfn`** | `pub mod Sig` | First-class dependent Pi type | `{formation, intro, elim, conv}`, 0-generic `Input` & `ReturnCheck`, `Interface`, `Lambda`, `App`/`CanCall`/`Call` |
-| **`zfn`** | `pub mod Fn` (or `Dom::Fn`) | Clause function & lexical root | `AsTerm`, `App`, `CanCall`, `Call`, plus child `_match_k` / `_block_k` / `_struct_k` / `holes` modules |
-| **Match cascade** | `pub mod _match_k` | Lazy branch elimination & capture scope | `MatchAsType`, `Motive`, `Matcher<Caps...>`, `Arm{Ctor}<Caps..., Fields...>`, `ArmCheck`, `__scope`/`__fn` |
-| **Compute block** | `pub mod _block_k` | Sequential `let` bindings & lexical scope | `LocalCapture<Caps...>`, `ComputeBlock` (`type X: Bound = ...;`, `type __Return = ...;`) |
+| **`zenum`** | `pub mod Dom` | Closed inductive type / GADT | `{formation, intro, elim::{small, large}, conv}`, `Canonical`/`Term`/`Value`, `Intro`, `Ctor`s + `Ctor__CanCall`/`Ctor__Lambda`, attached `impl Dom` items, `below` (recursive domains) |
+| **`zstruct`** | `pub mod Dom` | Dependent record + runtime carrier | `{formation, intro, elim::{small, large}, conv}`, `Interface`, `Data<..., I>`, `Canonical`/`Term`/`Value`, `AsDynTrait`, field projections |
+| **`decl zfn`** | `pub mod Sig` | First-class dependent Pi type | `formation::{AsType, Gate}`, `intro::{__Arg_k, __ApplyWhere, Interface, Intro, Lambda}`, `Canonical::__PiInterface`, `App`, `App__CanCall`, `App__LocalEval`, `ReturnCheck` |
+| **`zfn`** | bare `pub struct Fn<...>` + hidden `pub mod __du_t3_compute_Fn` | Clause function & lexical root | `AsTerm`, `__CanCall`, `__LocalEval` (re-exported as `Fn__Lambda`/`Fn__CanCall`/`Fn__LocalEval`), `_ReturnCheck`, plus child `_match_k` / `_block_k` / `_struct_k` / `holes` modules |
+| **Match cascade** | `pub mod _match_k` | Lazy branch elimination & capture scope | `Input`, `MatchAsType`, `Motive`, `Matcher<Caps...>`, `Arm{Ctor}<Caps..., Fields...>`, `Arm*__CanCall`, `ArmCheck`, nested `Match` + `Match__CanCall` + `Match__LocalEval` carriers |
+| **Compute block** | `pub mod _block_k` | Sequential `let` bindings & lexical scope | `Block<Caps...>`, topological-frontier `_Let_0.._Let_d: Dtt::ComputeBlockLayer`, `Block__CanCall` (`type __Dtt_Block_Out`), `Block__LocalEval` |
 | **Struct literal** | `pub mod _struct_k` | Anonymous inline `zstruct` witness | `Carrier<Caps...>` implementing `Dom::Interface<Args...>` |
-| **Named typed hole** | `pub mod holes { pub mod <name> }` | Uninhabited hole carrier scoped to owner `zfn` | `Hole<Caps...>` tagged with `Dtt::ExprKind::Hole<Owner::AsTerm, Enclosing>` |
-| **Pi attachment** | `pub mod adapters { pub mod pi_<hash> }` | Collision-free cross-crate `impl Fn as Sig;` bridge | `Adapter<...>` implementing `Sig::Input`, `Eval`, `Sig::ReturnCheck` + `impl Sig::Interface for Handle::AsTerm` |
+| **Pi motive** | `pub mod _pi_motive` | `RecStrategy::PiMotive` synthesized signature | Full `decl zfn` ABI reusing `emit::domain::emit_decl_zfn`; `_match_0` gets `OuterMotive`, `Step_<Ctor>` + `Step_<Ctor>__CanCall` + `Lam_<Ctor>`, `OuterMatcher` |
+| **Course-of-values** | `pub mod below` (inside recursive `zenum`s) | Lean-exact `below` / `brecOn.go` / `brecOn` | `MotiveFamily: Dtt::BelowMotiveFamily`, `BelowLargeMatcher<M>`, `Below<M, P>`, `BRecMotive<M>`, `BRecStep: Dtt::BRecStep`, `BRecMatcher<F>`, `BRecOnGo`, `BRecOn` |
+| **Named typed hole** | `pub mod holes { pub mod <name> }` | Uninhabited hole carrier scoped to owner `zfn` | `Hole<Caps...>` tagged with `Dtt::ExprKind::Hole<super::super::AsTerm, Enclosing>` |
 
 ### Recursive Module Nesting Inside `zfn`
 
-`zfn` emission never flattens nested expressions into one module — it **recursively nests Rust `pub mod`s** (`emit_child_mod`) 1-to-1 with the lexical tree of the `zfn` body, forwarding scope depth-invariantly via `use super::__fn::*; use super::__scope; use super::__fn;`:
+`zfn` emission never flattens nested expressions into one module — it **recursively nests Rust `pub mod`s** 1-to-1 with the lexical tree of the `zfn` body, forwarding scope depth-invariantly via `use super::__fn::*; use super::__scope; use super::__fn;`:
 
 ```mermaid
 flowchart TD
-    fn["<code>pub mod Process</code><br/><code>AsTerm</code> · <code>App&lt;N, M&gt;</code> · <code>CanCall</code> · <code>Call</code>"]
+    fn["<code>pub struct Add</code><br/><code>__du_t3_compute_Add</code> · <code>__CanCall</code> · <code>__LocalEval</code>"]
     m0["<code>pub mod _match_0</code> (outer <code>match N</code>)<br/><code>Matcher</code> · <code>ArmZero</code> · <code>ArmSucc</code>"]
     s_zero["<code>pub mod _struct_0</code> (literal in <code>Zero</code> arm)<br/><code>Carrier</code> (<code>impl Config::Interface</code>)"]
-    b0["<code>pub mod _block_0</code> (<code>{ let Twice = ...; ... }</code> in <code>Succ</code> arm)<br/><code>LocalCapture&lt;K, M&gt;</code> · <code>ComputeBlock</code>"]
-    m1["<code>pub mod _match_0</code> (inner <code>match M</code> in block tail)<br/><code>Matcher</code> · <code>ArmFast</code> · <code>ArmSafe</code>"]
-    s_fast["<code>pub mod _struct_0</code> (<code>Fast</code> literal)"]
-    s_safe["<code>pub mod _struct_1</code> (<code>Safe</code> literal)"]
+    b0["<code>pub mod _block_0</code> (<code>{ let Twice = ...; ... }</code> in <code>Succ</code> arm)<br/><code>Block</code> · <code>_Let_0.._Let_d</code> · <code>Block__CanCall</code>"]
+    m1["<code>pub mod _match_1</code> (inner <code>match M</code> in block tail)<br/><code>Match</code> · <code>Match__CanCall</code> · <code>Matcher</code> · <code>Arm*</code>"]
 
     fn --> m0
     m0 --> s_zero
     m0 --> b0
     b0 --> m1
-    m1 --> s_fast
-    m1 --> s_safe
 ```
 
-*(Named typed holes stay flat per function under `Process::holes::<name>` so `?name` paths are unique within `Process`, while their `Dtt::ExprKind::Hole<__fn::AsTerm, Enclosing>` tag points directly at the exact nested `MatchArm`, `Matcher`, `Block`, `StructCarrier`, or `ZfnApp` carrier.)*
+*(Named typed holes stay flat per function under `Fn::holes::<name>` so `?name` paths are unique within `Fn`, while their `Dtt::ExprKind::Hole<super::super::AsTerm, Enclosing>` tag points directly at the exact nested `MatchArm`, `Matcher`, `PiMotiveStep`, `BRecStepImpl`, `Block`, `Match`, `ZfnApp`, or `StructCarrier` carrier.)*
 
-### The Four Domain Positions (`{formation, intro, elim, conv}`)
+### The Uniform Domain Positions (`{formation, intro, elim, conv}`)
 
 Every domain — hand-written in `du-t3-core` (`Unit`, `Void`, `Dtt::ExprKind`) or emitted by `du_t3::program!` — obeys the exact same layout:
 
@@ -156,50 +271,49 @@ flowchart TD
     subgraph formation ["formation"]
         sealed["<code>seal::Sealed</code> (<code>pub(super)</code>)"]
         gate["<code>Gate&lt;...&gt;: Sealed</code>"]
-        astype["<code>AsType&lt;...&gt;: Expr + Eval + Type</code>"]
+        astype["<code>AsType&lt;...&gt;: Expr + HasEval + Type</code>"]
         sealed --> gate
     end
 
     subgraph intro ["intro"]
-        ctor["<code>Ctor</code> / <code>Data&lt;..., I&gt;</code> / <code>Lambda&lt;..., F&gt;</code><br/><code>impl Sealed + Gate + Expr + Eval + InferType</code>"]
+        ctor["<code>Ctor</code> / <code>Data&lt;..., I&gt;</code> / <code>Lambda&lt;..., I&gt;</code><br/><code>impl Sealed + Gate + Expr + InferType + Intro</code>"]
     end
 
-    subgraph elim ["elim"]
-        motive["<code>Motive: Dtt::Motive { type At&lt;P&gt;: Type }</code>"]
-        matcher["<code>Matcher: Dtt::Matcher { type Motive; arms... }</code>"]
-        haselim["<code>HasElim: Dtt::HasElim { indices...; type Elim&lt;M&gt; }</code>"]
+    subgraph elim ["elim::{small, large}"]
+        motive["<code>Motive: Dtt::{Small,Large}Motive { type At&lt;P&gt;: Type | LargerType }</code>"]
+        matcher["<code>Matcher: Dtt::{Small,Large}Matcher { type Motive; arms... }</code>"]
+        elimt["<code>Elim: Dtt::{Small,Large}Eliminator { type Rec&lt;M&gt; }</code>"]
         motive --> matcher
-        matcher --> haselim
+        matcher --> elimt
     end
 
     subgraph conv ["conv"]
-        beta["<code>impl HasElim for Ctor/Data/Lambda</code><br/><code>type Elim&lt;M&gt; = M::Arm&lt;...&gt;</code>"]
+        beta["<code>impl elim::small::Elim / elim::large::Elim for Ctor/Data/Lambda</code><br/><code>type Rec&lt;M&gt; = M::{Ctor}</code>"]
     end
 
-    astrait["<code>AsTrait&lt;...&gt;: Dtt::AsTrait</code><br/><code>Gate + TypeCheck&lt;AsType&gt; + HasElim + Eval</code><br/>(blanket impl)"]
+    colors["<code>Canonical</code> / <code>Term</code> / <code>Value</code><br/>(blanket color judgements)"]
 
     ctor -. "implements" .-> sealed
     ctor -. "infers" .-> astype
     ctor --> beta
-    beta -. "implements" .-> haselim
-    gate --> astrait
-    astype --> astrait
-    haselim --> astrait
+    beta -. "implements" .-> elimt
+    gate --> colors
+    astype --> colors
 ```
 
 ### Cross-Crate Sealing, Kernel Domains & Non-Vacuity Teeth
 
 - **Sealing**: `formation::seal` is `pub(super)` — visible inside `pub mod Dom`, completely private everywhere else. Forging `impl Dom::formation::Gate for Rogue {}` fails with **`E0277`** (`Rogue: seal::Sealed` unsatisfied); attempting to name `Dom::formation::seal::Sealed` fails with **`E0603`** (private module).
-- **Kernel domains**: `Unit` (`crates/du-t3-core/src/unit.rs`, full expanded `zenum Unit { Tt }`) and `Void` (`crates/du-t3-core/src/void.rs`, empty `zenum Void {}` + `pub type Absurd<T: Type, V: AsTrait> = <V as elim::HasElim>::Elim<AbsurdMatcher<T>>`, proving *ex falso quodlibet* with zero `unsafe`).
-- **Non-vacuity teeth (`crates/du-t3-core/src/teeth.rs`)**: `#[cfg(test)]` positive witnesses plus corpus UI fixtures (`nonvacuity_wrong_assert_eq.rs`, `rogue_gate_cross_crate.rs`, `seal_path_private.rs`) guard against accidentally vacuous trait bounds.
+- **Kernel domains**: `Unit` (`crates/du-t3-core/src/unit.rs`, full expanded `zenum Unit { Tt }` MLTT ABI with `elim::{small, large}`) and `Void` (`crates/du-t3-core/src/void.rs`, empty `zenum Void {}` + `pub type Absurd<T: Type, V: Value> = <Eval<V> as elim::small::Elim>::Rec<AbsurdMatcher<T>>`, proving *ex falso quodlibet* — `Absurd<T, V>: OfType<T>` — with zero `unsafe`).
+- **Non-vacuity teeth (`crates/du-t3-core/src/teeth.rs`)**: `#[cfg(test)]` compile-time assertions pinning the seven judgements, the `Unit`/`Void` domain contracts, the 31-constructor `Dtt::ExprKind` with all four sealed predicates, and zero-collision projection of `Out`/`Kind` associated types; plus corpus UI fixtures (`nonvacuity_wrong_assert_eq.rs`, `rogue_gate_cross_crate.rs`, `seal_path_private.rs`, `pi_rogue_canonical_gate.rs`) guard against accidentally vacuous trait bounds.
 
 ---
 
-## 5. Self-Hosted Reflection (`Dtt::ExprKind` & 10 Global `Dtt::*` Markers)
+## 6. Self-Hosted Reflection: 31 `ExprKind`s, 4 Sealed Predicates, 27 Markers
 
 `du-t3-driver` discovers every DTT struct and trait across an entire Cargo dependency graph **strictly through `rustc`'s trait system — never by string-matching item, trait, or module names**.
 
-### The 17 Relational Constructors of `Dtt::ExprKind` (`crates/du-t3-core/src/dtt/expr_kind.rs`)
+### The 31 Relational Constructors of `Dtt::ExprKind` (`crates/du-t3-core/src/dtt/expr_kind/intro.rs`)
 
 | # | `Dtt::ExprKind` Constructor | Tagged Struct (`Self`) | Relational Type Arguments |
 |---|---|---|---|
@@ -208,45 +322,186 @@ flowchart TD
 | 3 | `Zstruct` | `{Dom}::AsType<...>` | — |
 | 4 | `ZstructData<Of>` | `{Dom}::Data<..., I>` | `Of`: `Expr<__DttExprKind = Zstruct>` |
 | 5 | `Pi` | `{Sig}::AsType<...>` | — |
-| 6 | `PiLambda<Of>` | `{Sig}::Lambda<..., F>` | `Of`: `Expr<__DttExprKind = Pi>` |
-| 7 | `Zfn` | `{Fn}::AsTerm` | — |
-| 8 | `ZfnApp<Fn>` | `{Fn}::App<...>` | `Fn`: `Expr<__DttExprKind = Zfn>` |
+| 6 | `PiLambda<Of>` | `{Sig}::Lambda<..., I>` | `Of`: `Expr<__DttExprKind = Pi>` |
+| 7 | `Zfn` | `__du_t3_compute_<Fn>::AsTerm` | — |
+| 8 | `ZfnApp<Fn>` | `{Fn}<Args...>` | `Fn`: `Expr<__DttExprKind = Zfn>` |
 | 9 | `PiApp<Sig>` | `{Sig}::App<...>` | `Sig`: `Expr<__DttExprKind = Pi>` |
-| 10 | `PiAdapter<Sig, Fn>` | `adapters::pi_<hash>::Adapter<...>` | `Sig`: `Pi`, `Fn`: `Zfn` |
-| 11 | `Motive<Dom>` | `_match_k::Motive` / `ApplyMotive` / `AbsurdMotive` | `Dom`: `IsDomainKind` |
-| 12 | `Matcher<Dom, Of>` | `_match_k::Matcher<...>` / `ApplyMatcher` / `AbsurdMatcher` | `Dom`: `IsDomainKind`, `Of`: `Motive<Dom>` |
-| 13 | `MatchArm<Dom, M, Of>` | `_match_k::Arm{Ctor}<...>` | `Dom`, `M`: `Motive<Dom>`, `Of`: `Matcher<Dom, M>` |
+| 10 | `PiAdapter<Sig, Fn>` | named attachment adapter struct | `Sig`: `Pi`, `Fn`: `Zfn` |
+| 11 | `Motive<Dom>` | `_match_k::Motive` / `Void::AbsurdMotive` | `Dom`: `IsDomainKind` |
+| 12 | `Matcher<Dom, Of>` | `_match_k::Matcher` / `Void::AbsurdMatcher` | `Dom`: `IsDomainKind`, `Of`: `IsMotiveKind<Dom>` |
+| 13 | `MatchArm<Dom, M, Of>` | `_match_k::Arm{Ctor}<...>` | `Dom`: `IsDomainKind`, `M`: `IsMotiveKind<Dom>`, `Of`: `IsMatcherKind<Dom, M>` |
 | 14 | `StructCarrier<Of>` | `_struct_k::Carrier<...>` | `Of`: `Expr<__DttExprKind = Zstruct>` |
-| 15 | `Block<In>` | `_block_k::LocalCapture<...>` | `In`: `Expr<__DttExprKind = Zfn>` |
-| 16 | `InternalType` | `MatchAsType`, `ApplyAsType` | — |
-| 17 | `Hole<In, Enclosing>` | `<zfn>::holes::<name>::Hole<Caps...>` | `In`: `Zfn`, `Enclosing`: `IsHoleEnclosingKind` |
+| 15 | `Block<In>` | `_block_k::Block<...>` | `In`: `Expr<__DttExprKind = Zfn>` |
+| 16 | `Match<In>` | `_match_k::Match<...>` (nested match carrier) | `In`: `Expr<__DttExprKind = Zfn>` |
+| 17 | `PiMotiveStep<Dom, M, Of>` | `_match_0::Step_<Ctor><...>` | `Dom`: `IsDomainKind`, `M`: `IsMotiveKind<Dom>`, `Of`: `IsMatcherKind<Dom, M>` |
+| 18 | `PiMotiveLam<Sig, Fn>` | `_match_0::Lam_<Ctor><...>` | `Sig`: `Pi`, `Fn`: `Zfn` |
+| 19 | `InternalType` | `MatchAsType`, `TypeSort` (synthetic `Type`-sort formers only) | — |
+| 20 | `Hole<In, Enclosing>` | `<zfn>::holes::<name>::Hole<Caps...>` | `In`: `Zfn`, `Enclosing`: `IsHoleEnclosingKind` |
+| 21 | `SortBump<Dom>` | `elim::large::SortBump<...>` | `Dom`: `IsDomainKind` |
+| 22 | `SortWrap<Dom>` | `elim::large::SortWrap<..., OutTy>` | `Dom`: `IsDomainKind` |
+| 23 | `DefaultMotive<Dom>` | `elim::large::DefaultMotive<...>` | `Dom`: `IsDomainKind` |
+| 24 | `BelowLargeMatcher<Dom>` | `below::BelowLargeMatcher<M>` | `Dom`: `Expr<__DttExprKind = Zenum>` |
+| 25 | `BRecMotive<Dom>` | `below::BRecMotive<...>` | `Dom`: `Zenum` |
+| 26 | `BRecMatcher<Dom>` | `below::BRecMatcher<F>` | `Dom`: `Zenum` |
+| 27 | `BelowMotiveFamily<Dom, M>` | `_match_k::MotiveFam<...>` | `Dom`: `Zenum`, `M`: `Motive<Dom>` |
+| 28 | `BRecStepImpl<Dom, M>` | `_match_k::StepImpl<...>` | `Dom`: `Zenum`, `M`: `Motive<Dom>` |
+| 29 | `BelowPairType` | kernel `Dtt::BelowPairType<A, B>` | — |
+| 30 | `BelowPair` | kernel `Dtt::BelowPair<Fst, Snd>` | — |
+| 31 | `BelowEntry` | kernel `Dtt::BelowEntry<SubTerm, Ans>` | — |
 
-Two sealed sub-kind markers enforce relational well-formedness inside `rustc`:
-- **`IsDomainKind`**: implemented only for `Zenum`, `Zstruct`, and `Pi`.
-- **`IsHoleEnclosingKind`**: implemented only for `ZfnApp`, `MatchArm`, `Matcher`, `Block`, and `StructCarrier`.
+### The Four Sealed Well-Formedness Predicates
 
-### The 10 Global `Dtt::*` Marker Supertraits (`crates/du-t3-core/src/dtt/mod.rs`)
+- **`IsDomainKind`**: implemented only for `Zenum`, `Zstruct`, and `Pi` (the three domain type formers).
+- **`IsMotiveKind<Dom>`**: implemented only for `Motive<Dom>`, `DefaultMotive<Dom>`, and `BRecMotive<Dom>`.
+- **`IsMatcherKind<Dom, M>`**: implemented only for `Matcher<Dom, M>` and `BRecStepImpl<Dom, M>`.
+- **`IsHoleEnclosingKind`** — the **8** expression kinds that can directly enclose a named typed hole: `ZfnApp<Fn>`, `MatchArm<Dom, M, Of>`, `Matcher<Dom, Of>`, `BRecStepImpl<Dom, M>`, `Block<In>`, `Match<In>`, `PiMotiveStep<Dom, M, Of>`, and `StructCarrier<Of>`.
 
-Each marker has a blanket `impl<T: ?Sized> Dtt::* for T {}`, adding zero burden to user code while letting `du-t3-driver` classify every DTT trait via `explicit_super_clauses_of`:
+### The 27 Global `Dtt::*` Marker Supertraits (`crates/du-t3-core/src/dtt/mod.rs`)
 
-| # | Kernel Marker Trait | Subtraits Carrying This Supertrait | Owning Module |
+**3 sealed** (implemented only for `Dtt::Evaluator`, via the private `compute_seal`): `CanCompute`, `ComputeBlockLayer`, `PiApplyWhere`.
+
+**24 blanket** (`impl<T: ?Sized> Dtt::* for T {}` — zero burden on user code, while letting `du-t3-driver` classify every DTT trait via `explicit_supertrait_def_ids`):
+
+| # | Marker | Subtraits Carrying This Supertrait | Owning Module |
 |---|---|---|---|
-| 1 | `Dtt::AsTrait` | `{Dom}::AsTrait` (`zenum`, `zstruct`, `decl zfn`, `Unit`, `Void`, `ExprKind`) | `{Dom}` |
-| 2 | `Dtt::Motive` | `{Dom}::elim::Motive` | `{Dom}` |
-| 3 | `Dtt::Matcher` | `{Dom}::elim::Matcher` | `{Dom}` |
-| 4 | `Dtt::HasElim` | `{Dom}::elim::HasElim` | `{Dom}` |
-| 5 | `Dtt::Interface` | `{Dom}::intro::Interface` (`zstruct`, `decl zfn`) | `{Dom}` |
-| 6 | `Dtt::CanCall` | `{Fn}::CanCall`, `{Sig}::CanCall` | `{Fn}` / `{Sig}` |
-| 7 | `Dtt::ComputeBlock` | `_block_k::ComputeBlock` | `_block_k` |
-| 8 | `Dtt::MatchInput` | `_match_k::Input` | `_match_k` |
-| 9 | `Dtt::ArmCheck` | `_match_k::ArmCheck` | `_match_k` |
-| 10 | `Dtt::ReturnCheck` | `{Fn}::_ReturnCheck`, `{Sig}::ReturnCheck` | `{Fn}` / `{Sig}` |
+| 1 | `Intro` | `{Dom}::intro::Intro` (all domains + `ExprKind`) | `{Dom}` |
+| 2 | `Elim` | `{Dom}::elim` eliminators | `{Dom}` |
+| 3 | `SmallEliminator` | `{Dom}::elim::small::Elim` | `{Dom}` |
+| 4 | `LargeEliminator` | `{Dom}::elim::large::Elim` | `{Dom}` |
+| 5 | `Canonical` | `{Dom}::Canonical` | `{Dom}` |
+| 6 | `Term` | `{Dom}::Term` | `{Dom}` |
+| 7 | `Value` | `{Dom}::Value` | `{Dom}` |
+| 8 | `Motive` | `elim::{small,large}::Motive` | `{Dom}` |
+| 9 | `SmallMotive` | `elim::small::Motive` | `{Dom}` |
+| 10 | `LargeMotive` | `elim::large::Motive` | `{Dom}` |
+| 11 | `Matcher` | `elim::{small,large}::Matcher` | `{Dom}` |
+| 12 | `SmallMatcher` | `elim::small::Matcher` | `{Dom}` |
+| 13 | `LargeMatcher` | `elim::large::Matcher` | `{Dom}` |
+| 14 | `LargerType` | `elim::large::LargerType` | `{Dom}` |
+| 15 | `LargeInfer` | `elim::large::LargeInfer` | `{Dom}` |
+| 16 | `Interface` | `zstruct` `intro::Interface` | `{Dom}` |
+| 17 | `PiInterface` | `decl zfn` `intro::Interface` | `{Sig}` |
+| 18 | `PiArg` | `decl zfn` `intro::__Arg_k` | `{Sig}` |
+| 19 | `ComputeBlock` | `_block_k::Block__CanCall` | `_block_k` |
+| 20 | `MatchInput` | `_match_k::Input` | `_match_k` |
+| 21 | `ArmCheck` | `_match_k::ArmCheck` | `_match_k` |
+| 22 | `ReturnCheck` | `zfn::_ReturnCheck`, `decl zfn::ReturnCheck` | `{Fn}` / `{Sig}` |
+| 23 | `BelowMotiveFamily` | recursive domain's `below::MotiveFamily` | `below` |
+| 24 | `BRecStep` | recursive domain's `below::BRecStep` | `below` |
+
+(Plus the 3 sealed markers above: `CanCompute` — every `{Expr}__CanCall` computation trait; `ComputeBlockLayer` — every `_block_k::_Let_d` layer; `PiApplyWhere` — every `decl zfn` `intro::__ApplyWhere` precondition carrier. Total: **27**.)
 
 ---
 
-## 6. Solver Mechanics & `-Znext-solver`
+## 7. Course-of-Values Primitives (`Dtt::Below*`)
 
-1. **`ParamEnv` elaboration**: `X: Dom::AsTrait<...>` elaborates to `Gate + TypeCheck<AsType> + HasElim + Eval`; `L: IsDefEq<R>` elaborates to `Eval<__DttEvalOut = <R as Eval>::__DttEvalOut>`; GADT ATB equalities (`V: TVec::AsTrait<T, N = TNat::Succ<K>>`) enter `ParamEnv` directly for normalization.
-2. **Preventing `E0284` / `E0271` shadowing**: Nominal carriers (`Arm{Ctor}`, `LocalCapture`, `Carrier`, `App`), explicit ATB bindings on indexed `match`es, and 0-generic `decl zfn::{Input, ReturnCheck}` keep inference and projection work bounded.
-3. **Preempting `E0275` recursive overflow**: Direct `let`-bound checking on `_block_k::ComputeBlock` and omitting `Eval`/`ArmCheck` on `=> !` arms prevent recursive `CanCall` unfolding from masking real type errors (`bad_let_bound_recursive_preemption.rs` asserts `EXPECT_ABSENT: E0275`).
-4. **Dual-solver verification**: The entire workspace (including all 58 failing UI fixtures and all 4 showcases) is tested continuously under **both** the default stable solver and `RUSTC_BOOTSTRAP=1 RUSTFLAGS="-Znext-solver" cargo test --workspace`.
+Lean 4's `Nat.below` / `brecOn.go` / `brecOn` recursion scheme is reproduced 1-to-1 on purely-syntactic kernel primitives (`crates/du-t3-core/src/dtt/mod.rs`):
+
+| Primitive | Role |
+|---|---|
+| `BelowPairType<A, B>` (`ExprKind::BelowPairType`) | Lean-style `PProd A B` pair *type*; `HasEval` normalizes componentwise; `Type` for `A, B: Type`. |
+| `BelowPair<Fst, Snd>` (`ExprKind::BelowPair`) | Purely-syntactic `PProd.mk fst snd` inferring `BelowPairType<Fst::Type, Snd::Type>` with **zero `NormalForm` bounds** on either component; **lazy head evaluation**: `impl HasEval { type __NF = Eval<Fst>; }` leaves the unused course-of-values thunks completely unevaluated. |
+| `BelowPairProj` | Syntactic projections `.1` (`Fst`) / `.2` (`Snd`) carrying exact inferred types (`FstTy`, `SndTy`) with zero type parameters. |
+| `BelowEntry<SubTerm, Ans>` (`ExprKind::BelowEntry`) | Tags one `Below` table entry with the exact strict sub-term it represents. |
+| `BelowLookup<Target>` | The **trap sink**: `impl BelowLookup<Target> for BelowPair<BelowEntry<Target, Ans>, Rest>` only. Unsatisfied (`E0277` at definition time, with a dedicated `#[diagnostic::on_unimplemented]` message) whenever a recursive call targets a non-smaller term (`Zero`, `Succ<K>`, or `Succ<Succ<K>>` inside a `Succ<K>` arm). |
+
+Every recursive `zenum` emits `pub mod below` (`emit/domain/zenum/below.rs`) — `MotiveFamily: Dtt::BelowMotiveFamily`, `BelowLargeMatcher<M>`, `Below<M, P>`, `BRecMotive<M>`, `BRecStep: Dtt::BRecStep`, `BRecMatcher<F>`, `BRecOnGo`, `BRecOn` — built 100% on `elim::large::Elim` + `elim::small::Elim` + `Unit::AsType`/`Unit::Tt` + the `Dtt::Below*` primitives: zero `NormalForm` bounds, zero fake `BelowAsType`, zero per-ctor helper traits. It supports linear (`HalfCeil`, `VecPairSum`), branching (`TreeGrandchildSum`), and 2-step large elimination (`FibType<N>: Type` via `LargeBelow`).
+
+---
+
+## 8. Topological-Frontier Compute Blocks (`_Let_d: Dtt::ComputeBlockLayer`)
+
+Neither a flat `Block__CanCall` nor a concrete `ComputeBlock::Return: HasEval` bound works:
+
+1. **Flat `Block__CanCall`**: a trait's supertrait list cannot project its own associated types (`E0391`), and inlining earlier `let` RHSes into downstream supertraits causes `2^N` blowup on diamond DAGs.
+2. **Concrete `<Block<Caps> as ComputeBlock<Caps>>::Return: HasEval`**: unlike a rigid generic scrutinee, `Block<Caps>` is concrete, so `rustc` normalizes `Block<Caps>::Return` in goals — missing unnormalized `ParamEnv` (`E0277`) and eagerly substituting every `Self::X_i` back into a `2^N` type tree.
+
+The emitted shape (`lower/carrier.rs` + `emit/cascade/carrier.rs`) groups **rigid** `let` bindings (those with at least one `__CanCall` supertrait) by **topological frontier** — DAG critical-path depth `level(X) = 1 + max_{Y ∈ deps(X)} level(Y)`, scanning RHS, type bound, and cancalls, propagating transitive rigid deps through inlined non-rigid `let`s, and bumping on shadowed names:
+
+```rust,ignore
+/// Frontier 0: all rigid `let`s depending only on captures.
+pub trait _Let_0<Caps: CanonBounds>:
+    Dtt::ComputeBlockLayer + CalleeA__CanCall<...> + CalleeB__CanCall<...>
+{
+    type S0: Dom0::Canonical;
+    type S1: Dom1::Canonical;
+}
+impl<Caps: CanonBounds> _Let_0<Caps> for Dtt::Evaluator
+where
+    Self: CalleeA__CanCall<...> + CalleeB__CanCall<...>,
+{
+    type S0 = CalleeA__LocalEval<Self, ...>;
+    type S1 = CalleeB__LocalEval<Self, ...>;
+}
+
+/// Frontier d: all rigid `let`s with max dependency depth `d - 1`.
+pub trait _Let_1<Caps: CanonBounds>:
+    Dtt::ComputeBlockLayer
+    + _Let_0<Caps>
+    + CalleeC__CanCall<<Self as _Let_0<Caps>>::S0, <Self as _Let_0<Caps>>::S1>
+{ /* ... */ }
+
+pub trait Block__CanCall<Caps: CanonBounds>:
+    _Let_last<Caps> + Dtt::ComputeBlock + Tail__CanCall<...>
+{
+    /* non-rigid `let` assoc types (constructors/projections) */
+    type __Dtt_Block_Out: RetCanonBound;
+}
+```
+
+- **Complexity**: O(N) diamond sharing (rigid `<Self as _Let_k>::X` stops eager normalization) and **O(DAG critical-path depth)** supertrait chain (`MulAddBits`'s 37 `let`s collapse to 10 frontier traits `_Let_0`..`_Let_9`, compiling in <1s under default `recursion_limit = 128` on both solvers).
+- **Dependent intermediate `let` indices**: earlier `let`s referenced inside a downstream **`let` index bound** are substituted transparently in index bounds (`subst_let_bound` + `ret_canon_bound_for_cancall`), while keeping `type K: TNat::Canonical;` on `_Let_0` (non-vacuous bound check) and rigid `<Self as _Let_d>::X` in value positions.
+
+---
+
+## 9. The `#10` Pi ABI (`decl zfn`, `impl zfn`)
+
+`decl zfn` mirrors the `zenum`/`zstruct` parameter-vs-index split (required because GAT impl bodies are checked under the trait's `ParamEnv`, where `Self::T` inside a trait generic argument like `TVec::Canonical<Self::T>` is not normalized):
+
+- **Parameters `{ TArgs... }`** (uniform) are generic parameters on `Interface<TArgs...>`, `Intro<TArgs...>`, `Lambda<TArgs..., I>`, `Canonical<TArgs...>`, `Term<TArgs...>`, `Value<TArgs...>`, `App<TArgs..., F, IArgs...>`, `App__CanCall`, and `App__LocalEval`.
+- **Indices `: <Indices...>`** (applied) are associated types on `Interface` / `Intro` (with `flip_value_eq` on `Value`), appearing only inside `IsDefEq<Self::Idx>`.
+
+Cross-crate attachment carriers (`emit/domain/pi.rs`): every non-indexed `decl zfn` emits blanket argument-bound carriers **`__Arg_k: Dtt::PiArg`** and a precondition carrier **`__ApplyWhere: Dtt::PiApplyWhere`** so `impl zfn` works across crates with zero repeated bounds, zero leaked `Dtt::Evaluator: ...__CanCall`, and zero `macro_rules!`:
+
+```rust,ignore
+pub mod intro {
+    pub trait __Arg_0<T: Type>: Dtt::PiArg + TVec::Canonical<T> {}
+    impl<T: Type, __X: TVec::Canonical<T>> __Arg_0<T> for __X {}
+
+    pub trait __ApplyWhere<T: Type, V1: __Arg_0<T>, V2: __Arg_1<T, V1>>:
+        Dtt::PiApplyWhere + TNat::Add__CanCall<Eval<V1::N>, Eval<V2::N>>
+    {}
+    impl<T: Type, V1: __Arg_0<T>, V2: __Arg_1<T, V1>> __ApplyWhere<T, V1, V2> for Dtt::Evaluator
+    where
+        Self: TNat::Add__CanCall<Eval<V1::N>, Eval<V2::N>>,
+    {}
+
+    pub trait Interface<T: Type>: Dtt::PiInterface + Dtt::Expr {
+        type Apply<V1: __Arg_0<T>, V2: __Arg_1<T, V1>>:
+            TVec::Term<T, N: IsDefEq<TNat::Add<V1::N, V2::N>>>
+        where
+            Dtt::Evaluator: __ApplyWhere<T, V1, V2>;
+    }
+    pub struct Lambda<T, I>(PhantomData<fn() -> (T, I)>); // ExprKind::PiLambda, sealed
+}
+
+pub trait Canonical<T: Type>: Dtt::Canonical + Intro<T> + HasEval<__NF = Self> + Gate {
+    type __PiInterface: Interface<T>;
+}
+```
+
+Application reuses the `#15` mechanism (rigid `F`, same as `DirectElim`): `App__CanCall<T, F, V1, V2>: Dtt::CanCompute` with `__Dtt_Out` bounded by the codomain, `impl ... for Dtt::Evaluator` requiring `<<F as Canonical<T>>::__PiInterface as Interface<T>>::Apply<V1, V2>: HasEval<__NF: ...>`, and the `App__LocalEval<...>` projection alias. Named attachments (`for Adapter = Expr`) emit a `Dtt::ExprKind::PiAdapter<Sig::AsType<...>, Target__Lambda>` adapter struct implementing `Sig::Interface<...>`; the standard library ships `TFn`, `TList::Map`, `TVec::Map`, `TOption::Map`, `TResult::Map`, and `TResult::MapErr`.
+
+**Pi-valued motives**: every 1-step changing-argument recursive `zfn` (`TNat::{Sub, Cmp, Min, Max}`, `TVec::{Zip, Index}`) lowers through `RecStrategy::PiMotive` into a synthesized `_pi_motive` signature whose `App` replaces every recursive self-call (`OuterMotive` → `Step_<Ctor>` + `Lam_<Ctor>` → `OuterMatcher`) — **zero self-calls** by construction.
+
+---
+
+## 10. Solver Mechanics, `rustc 1.99.1` & `-Znext-solver`
+
+The repository pins **`rustc 1.99.1`** (edition 2024) via `rust-toolchain.toml`, and the entire kernel + macro ABI is verified under **both** the default stable solver and `RUSTC_BOOTSTRAP=1 RUSTFLAGS="-Znext-solver"`, at default `recursion_limit = 128`:
+
+1. **`ParamEnv` elaboration**: `X: Dom::Value<...>` elaborates to `Term + HasEval<__NF: Canonical<...>>`; `L: IsDefEq<R>` elaborates to `HasEval<__NF = Eval<R>>`; GADT ATB equalities (`V: TVec::Value<T, N = E>`) enter `ParamEnv` through the `flip_value_eq` shape for normalization.
+2. **Rigid dispatch keeps inference bounded**: `Dtt::Evaluator`-headed `__CanCall` impls, rigid `Self` inside traits (`LocAll`), and rigid generic scrutinees (`DirectElim`) keep `ParamEnv` matching linear; nominal carriers (`Arm{Ctor}`, `Block`, `Match`, `Carrier`, `Fn<...>`) prevent `E0284` / `E0271` shadowing.
+3. **Preempting `E0275` recursive overflow**: direct `let`-bound checking on `_Let_d` / `Block__CanCall` associated types and omitting evaluation on `=> !` arms prevent recursive `__CanCall` unfolding from masking real type errors (`bad_let_bound_recursive_preemption.rs` asserts `EXPECT_ABSENT: E0275` and expects the pretty `Mode::Canonical` diff instead).
+4. **Definition-time totality**: `Dtt::BelowLookup` rejects non-structural recursive calls with `E0277` *at definition time* (`mltt_below_nonterm_grow.rs`, `mltt_below_nonterm_same_size.rs`, `mltt_below_unjustified_descent.rs`); mutual `__CanCall` supertrait cycles (`Ping <-> Pong`) never trigger rustc's fatal `E0391` before the driver's SCT pass runs, because `compat::explicit_supertrait_def_ids` reads HIR `GenericBound::Trait` paths directly.
+5. **Dual-solver verification**: the entire workspace (including all **72** failing UI fixtures and all 4 showcases) is tested continuously under **both** the default stable solver and `-Znext-solver`.

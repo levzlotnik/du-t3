@@ -1,10 +1,11 @@
 # Driver & Interactive DX Stack (`du-t3-driver`)
 
-Plain stable `rustc` is already a sound kernel — **but** raw trait-solver errors can expose lowered `_match_k` / `Arm*` / `Eval` machinery, and plain `rustc` has no built-in termination checker or interactive typed-hole assistant.
+Plain stable `rustc` is already a sound kernel — **but** raw trait-solver errors can expose lowered `_match_k` / `Arm*__CanCall` / `__NF` machinery, and plain `rustc` has no built-in termination checker or interactive typed-hole assistant.
 
 **`crates/du-t3-driver`** (core verifier library) together with **`crates/du-t3-lsp`**, **`crates/du-t3-mcp`**, and **`crates/cargo-du-t3`** (shipping as the single unified **`cargo-du-t3`** binary behind `--features driver`, targeting Linux and macOS) sits cleanly above `rustc`:
+
 1. Preempts raw `rustc` noise via proactive Phase 1 / 2A / 2B checks inside `rustc_driver::Callbacks::after_expansion`.
-2. Enforces totality (Lee–Jones–Ben-Amram SCT) and closed-world invariants.
+2. Enforces totality (recursor-first by construction + Lee–Jones–Ben-Amram SCT for kept self-calls and mutual cycles) and closed-world invariants.
 3. Powers CLI queries, named `?name` typed holes (`holes` / `fill-hole`), LSP, and the 10-tool MCP server **entirely in-process** with zero subprocess IPC and zero temp files.
 
 ---
@@ -14,11 +15,11 @@ Plain stable `rustc` is already a sound kernel — **but** raw trait-solver erro
 ```mermaid
 flowchart TD
     hook["<code>rustc_driver::Callbacks::after_expansion</code>"]
-    p1["Phase 1: <code>program/</code><br/>10 global <code>Dtt::*</code> markers + <code>tcx.all_impls(Dtt::Expr)</code> → <code>Program&lt;'tcx&gt;</code> + <code>StdDefs</code>"]
+    p1["Phase 1: <code>program/</code><br/>KernelDefs (7 judgements + <code>Dtt::Evaluator</code> + 27 markers<br/>+ <code>BelowPairProj</code>/<code>BelowLookup</code> + 31 <code>ExprKind</code> tags)<br/>→ <code>Program&lt;'tcx&gt;</code> + <code>StdDefs</code>"]
     holes["<code>holes/</code> (7 modules)<br/>Deep-embedded <code>HoleInfo&lt;'tcx&gt;</code> on <code>Program&lt;'tcx&gt;.holes</code>"]
-    p2a["Phase 2A: Structural &amp; Totality Checks<br/><code>abi_errors</code> · <code>exhaustiveness</code> · <code>arm_bounds</code> · <code>struct_lits</code> · <code>closed_world</code> · SCT · <code>holes</code>"]
+    p2a["Phase 2A: Structural &amp; Totality Checks<br/><code>exhaustiveness</code> · <code>arm_bounds</code> · <code>struct_lits</code> · <code>closed_world</code> · <code>termination</code> (SCT) · <code>holes</code>"]
     gate{"Phase 2A<br/>error-free?"}
-    p2b["Phase 2B: Targeted Solver Checks<br/><code>solver.rs</code> (<code>InfCx</code>) + <code>def_eq.rs</code> (<code>tcx</code>-level <code>IsDefEq</code>)"]
+    p2b["Phase 2B: Targeted Solver Checks<br/><code>solver.rs</code> (Checks 6–9) + <code>def_eq.rs</code> (<code>tcx</code>-level <code>IsDefEq</code>)"]
     p3["<code>rustc</code> Trait Solver + Phase 3: <code>DttEmitter</code><br/>suppresses incidental cascades &amp; appends clean <code>[dtt]</code> notes"]
     abort(["Abort early with clean <code>[dtt]</code> errors"])
 
@@ -33,17 +34,17 @@ flowchart TD
 
 ---
 
-## 2. Deep-Embedded `Program<'tcx>` IR (`program/`)
+## 2. Phase 1: Deep-Embedded `Program<'tcx>` IR (`program/`)
 
-Phase 1 transforms `TyCtxt<'tcx>` into an eagerly collected, cross-linked, **zero-`String`** compiler IR (`Program<'tcx>`). Every entity is represented strictly by `DefId`s, `Symbol`s, `Ty<'tcx>`, `Clause<'tcx>`, and strongly typed IDs — obtained exclusively from `rustc`'s trait system (`Dtt::ExprKind` + the 10 global `Dtt::*` markers), **never** by string-matching item, trait, or module names.
+Phase 1 transforms `TyCtxt<'tcx>` into an eagerly collected, cross-linked, **zero-`String`** compiler IR (`Program<'tcx>`) in a single pass over `tcx.all_impls(du_t3_core::Expr)`. Every entity is represented strictly by `DefId`s, `Symbol`s, `Ty<'tcx>`, and strongly typed IDs — obtained exclusively from `rustc`'s trait system (`Dtt::ExprKind` + the 27 global `Dtt::*` markers), **never** by string-matching item, trait, or module names.
 
 ```mermaid
 flowchart LR
     k["<code>collect/kernel.rs</code><br/><code>KernelDefs</code> (strictly <code>du_t3_core</code>)<br/>+ <code>StdDefs</code> (<code>du_t3::std</code>)"]
-    t["Trait Layer: <code>collect/traits.rs</code><br/><code>GlobalTraitCollect</code> → 10 typed fields on <code>GlobalTraits</code>"]
-    e["Expr Layer: <code>expr_kind.rs</code> + <code>expr_decode.rs</code><br/><code>ExprDecode</code> / <code>ExprView</code> → <code>ctx.exprs_of::&lt;E&gt;()</code>"]
-    d["Entity Layer: <code>collect/{mod,domains,funcs}.rs</code><br/><code>DriverCollect&lt;'tcx&gt;</code> → 9 typed maps + <code>abi_errors</code>"]
-    p["<code>Program&lt;'tcx&gt;</code><br/>Typed IDs + reverse <code>DefId</code> tables + <code>holes/</code>"]
+    t["Trait Layer: <code>collect/traits.rs</code><br/><code>GlobalTraitCollect</code> → 20 typed maps +<br/><code>can_computes_by_mod</code> on <code>GlobalTraits</code>"]
+    e["Expr Layer: <code>expr_kind.rs</code> + <code>expr_decode.rs</code><br/>31 typed <code>*Expr</code> structs + 8-variant<br/><code>HoleEnclosingExpr</code> → deep-embedded <code>ExprKind&lt;'tcx&gt;</code>"]
+    d["Entity Layer: <code>collect/{mod,domains,funcs,match_detect}.rs</code><br/><code>DriverCollect&lt;'tcx&gt;</code> → 9 typed maps + <code>abi_errors</code>"]
+    p["<code>Program&lt;'tcx&gt;</code><br/>Typed IDs + 27 reverse <code>DefId</code> tables + <code>holes/</code>"]
 
     k --> t
     k --> e
@@ -52,11 +53,12 @@ flowchart LR
     d --> p
 ```
 
-1. **Kernel & Std bootstrap (`collect/kernel.rs`)**: `discover_kernel(tcx)` locates **`du_t3_core` strictly** (no fallback to `du_t3`) and resolves the 6 judgements, 10 global `Dtt::*` markers, and 17 `Dtt::ExprKind` tags. `discover_std_defs` resolves canonical `du_t3::std` `DefId`s for `TNat`, `TFin`, `TList`, and `TVec` so literal folding in `pretty.rs` never mis-folds unrelated user domains.
-2. **Trait layer (`collect/traits.rs`)**: scans `compat::all_traits_in_crate_graph(tcx)` once and classifies subtraits via `explicit_supertrait_def_ids` into 10 statically typed fields on `GlobalTraits` (`AsTraitDef`, `MotiveDef`, `MatcherDef`, `HasElimDef`, `InterfaceDef`, `CanCallDef`, `ComputeBlockDef`, `MatchInputDef`, `ArmCheckDef`, `ReturnCheckDef`). Missing mandatory items (`Elim<M>` GAT or `__Return`) produce `Err(AbiError)`.
-3. **Expr layer (`expr_kind.rs` + `expr_decode.rs`)**: all 17 `*Expr<'tcx>` structs implement `ExprDecode<'tcx>` and `ExprView<'tcx>`, decoding every `impl Dtt::Expr` entry directly from `raw_exprs` with zero trait-solver fallback.
-4. **Entity layer (`collect/{mod,domains,funcs}.rs`)**: 9 pure `DriverCollect<'tcx>` tables index `ZenumId`, `ZstructId`, `DeclZfnId`, `ZfnId`, `MatchId`, `BlockId`, `StructLitId`, `AttachmentId`, and `HoleId`. Every domain requires non-`Option` `as_trait`, `motive_trait`, `matcher_trait`, `has_elim`, and `elim_assoc` — omitting any emits `DiagKind::MalformedDomain`.
-5. **Kernel meta-domain filtering**: `Dtt::ExprKind` stays in `prog.zenums` and `prog.gate_to_domain` so sealing/eliminator checks cover it too, while `Program::is_kernel_meta_domain` hides it from user-facing `list_program` / `suggest_arms` / hole suggestions.
+1. **Kernel & Std bootstrap (`collect/kernel.rs`)**: `discover_kernel` locates **`du_t3_core` strictly** (no fallback to `du_t3`; linking `du_t3` without the kernel is a hard `[dtt]` error) and resolves `KernelDefs`: the 7 judgement traits (`Expr`/`__DttExprKind`, `HasEval`/`__NF`, `NormalForm`, `IsDefEq`, `Type`, `InferType`/`Type`, `OfType`), `Dtt::Evaluator`, `Dtt::CanCompute`, all **27 global `Dtt::*` markers**, `Dtt::BelowPairProj` (+ its `Fst` assoc), `Dtt::BelowLookup`, and all **31 `Dtt::ExprKind` tags**. `discover_std_defs` resolves canonical `du_t3::std` `DefId`s for `TNat`, `TFin`, `TList`, and `TVec` so literal folding in `pretty.rs` never mis-folds unrelated user domains.
+2. **Trait layer (`collect/traits.rs`)**: scans `compat::all_traits_in_crate_graph(tcx)` once and classifies subtraits of all 27 markers via `compat::explicit_supertrait_def_ids` into 20 statically typed maps on `GlobalTraits` (`intros`, `canonicals`, `terms`, `values`, `small_motives`, `large_motives`, `small_matchers`, `large_matchers`, `small_elims`, `large_elims`, `larger_types`, `large_infers`, `interfaces`, `pi_interfaces`, `compute_blocks`, `match_inputs`, `arm_checks`, `return_checks`, `below_motive_families`, `brec_steps`) plus `can_computes_by_mod` (enclosing module → every `Dtt::CanCompute`/`ComputeBlockLayer`/`PiApplyWhere` computation trait defined inside it). Missing mandatory items (`Elim::Rec` GAT, `Block__CanCall::__Dtt_Block_Out`, …) produce `Err(AbiError)`.
+3. **Expr layer (`expr_kind.rs` + `expr_decode.rs`)**: all 31 relational constructors carry typed child structs mirroring the exact kernel bounds (`IsDomainKind`, `IsMotiveKind<Dom>`, `IsMatcherKind<Dom, M>`, `MatchArm<Dom, M, Matcher<Dom, M>>`, `Block<Fn>`, `Match<Fn>`, `PiMotiveStep<Dom, M, Of>`, `PiMotiveLam<Sig, Fn>`, `Hole<Fn>` — no untyped `Ty<'tcx>` child fields), decoded into the deep-embedded `ExprKind<'tcx>` enum with zero trait-solver fallback. The closed union `HoleEnclosingExpr<'tcx>` mirrors the kernel's `IsHoleEnclosingKind` with exactly **8 variants**: `ZfnApp`, `MatchArm`, `PiMotiveStep`, `Matcher`, `BRecStepImpl`, `Block`, `Match`, `StructCarrier`.
+4. **Entity layer (`collect/{mod,domains,funcs}.rs`)**: 9 pure `DriverCollect<'tcx>` tables index `ZenumId`, `ZstructId`, `DeclZfnId`, `ZfnId`, `MatchId`, `BlockId`, `StructLitId`, `AttachmentId`, and `HoleId`. `collect/domains.rs` runs **`require_pi_domain_traits`** for every `decl zfn` (mandatory `intro::Interface`, `Canonical::__PiInterface`, `App`, `App__CanCall` ABI) and records each recursive `zenum`'s `below::BRecMatcher` / `below::BRecStep` `DefId`s into the **`brec_matcher_to_zenum` / `brec_step_to_zenum` reverse indexes** on `Program`.
+5. **`MatchKind` structural recovery (`collect/match_detect.rs`)**: `detect_top_match` inspects a standalone `zfn`'s `eval_impl` `type __NF` **and** its `Dtt::Evaluator` `__CanCall` impls (`can_computes_by_mod`), then peels eliminator-projection wrappers via `unwrap_elim_projection` — `Eval<X>` / `HasEval::__NF` projections, `__du_t3_compute_<Fn>::__LocalEval` step aliases, `LargeInfer::__DttUnwrap` projections, and `Dtt::BelowPairProj::Fst` projections (bounded 8-deep loop) — to recover the top-level `_match_0` module and its `MatchKind` (`Small`, `SmallBelow`, `Large`, `LargeBelow`, or `PiMotive`) structurally, across all four elimination strategies.
+6. **Kernel meta-domain filtering**: `Dtt::ExprKind` stays in `prog.zenums` and `prog.gate_to_domain` so sealing/eliminator checks cover it too, while `Program::is_kernel_meta_domain` hides it from user-facing `list_program` / `suggest_arms` / hole suggestions.
 
 ---
 
@@ -66,14 +68,22 @@ flowchart LR
 
 | Pass | Phase | Responsibility |
 |---|---|---|
-| `exhaustiveness.rs` | 2A | Missing arms (`MissingMatchArm` + paste-ready `ctor_skeleton`), duplicate arms (`DuplicateMatchArm`), wrong domain ctor (`WrongArmConstructor`), missing GADT ATB index bindings (`MissingAtb`) |
-| `arm_bounds.rs` | 2A | Compares arm pattern-variable bounds against constructor parameter bounds (`ArmBoundMismatch`) |
-| `struct_lits.rs` | 2A | Verifies every required (non-defaulted) `type`/`const`/`fn` on `Dom::Interface` is present in `_struct_k::Carrier` (`IncompleteStructLiteral`) |
-| `closed_world.rs` | 2A | Audits `infer_type_impls` and `local_gate_impls` against unauthorized `InferType`/`Gate`/`Sealed` impls (`ClosedWorldViolation`) |
-| `termination.rs` | 2A | Inter-procedural Lee–Jones–Ben-Amram Size-Change Termination over constructor structural descent (`NonTermination` + cycle trace); skips edges through unfinished `?name` holes |
+| `exhaustiveness.rs` | 2A (Check 1) | Iterates `Program::local_matches` directly so every `_match_k` (top-level, body-level expression match, or nested match) is checked exactly once: missing arms (`MissingMatchArm` + paste-ready `ctor_skeleton`), duplicate arms (`DuplicateMatchArm`), wrong domain ctor (`WrongArmConstructor`), missing GADT ATB index bindings (`MissingAtb`) |
+| `arm_bounds.rs` | 2A (Check 2) | Constructor validity, arity, and strict match-arm field bounds (`ArmBoundMismatch`); permits only exact declared constructor bounds (instantiated at the pattern args) and the principled `OfType<Dom::AsType<...>>` narrowing; closes the partial-arm gap and preempts `E0271`/`E0284` |
+| `struct_lits.rs` | 2A (Check 3) | Verifies every required (non-defaulted) `type`/`const`/`fn` on `Dom::Interface` is present in `_struct_k::Carrier` (`IncompleteStructLiteral`) |
+| `closed_world.rs` | 2A (Check 4) | Closed-world audit over all 31 expression kinds: rejects any `impl InferType` (local or upstream) targeting a domain `AsType<...>` whose `Self` is neither a canonical introduction (`Ctor`, `Data`, `Lambda`) nor a compiler-emitted carrier (`ZfnApp`, `PiApp`, `PiAdapter`, `Block`, `Match`, `MatchArm`, `PiMotiveStep`, `PiMotiveLam`, or field projection); rejects any local impl of `formation::Gate` / `seal::Sealed` on a non-canonical type (`ClosedWorldViolation`) |
+| `termination.rs` | 2A (Check 5) | Structural termination over the unified call graph of local `zfn`, `_match_k`, `_block_k`, and `_struct_k` modules (details below) |
 | `holes.rs` | 2A | Emits `DiagKind::TypedHole` at each `?name` span with full `HoleInfoView` (`site`, `context`, `goal`, `suggestions`) |
-| `solver.rs` | 2B | Targeted `InfCx` (`TypingMode::non_body_analysis()`) checks on `let` bounds (`LetBoundMismatch`), expression scrutinees (`ScrutineeTypeMismatch`), struct fields (`StructFieldTypeMismatch`), and return bounds (`ReturnTypeMismatch`, `CallMismatch`, `SolverOverflow`) |
-| `def_eq.rs` | 2B | Walks HIR call sites (free functions, inherent methods via `unify_inherent_impl_args`, trait assoc fns) with `IsDefEq` bounds, lowers concrete args via `lower_hir_ty` without body `typeck` (zero `.long-type-*.txt` side effects), normalizes both sides, and emits `AssertEqMismatch` with pretty `expected` vs `found` terms |
+| `solver.rs` | 2B (Checks 6–9) | Targeted `InfCx` / `check_predicate` queries, inner-before-outer: `ComputeBlock` `let` bindings on `_Let_d` / `Block__CanCall` associated types (`LetBoundMismatch`, preempts `E0275` on recursive callees), expression scrutinees (`ScrutineeTypeMismatch`), `zstruct` literal field RHSs (`StructFieldTypeMismatch`), and `zfn` arm / direct-body return RHSs on `_ReturnCheck` / `ArmCheck` (`ReturnTypeMismatch`). Each RHS is inferred by normalizing `<rhs as InferType>::Type` and then folding through `HasEval::__NF` — the same normal-form output `__CanCall` impls produce — so reducible `ZfnApp` / field-projection nodes are compared after full DTT normalization (`SolverOverflow` guards the residual path) |
+| `def_eq.rs` | 2B | Real `tcx`-level `IsDefEq`: inspects local `fn` / `const` bodies (via HIR + `compat::lower_hir_ty`, without body `typeck` diagnostics or `.long-type-*.txt` dumps) for concrete `L: IsDefEq<R>` obligations on free functions, trait assoc fns, and inherent assoc fns; normalizes both sides through `du_t3_core::HasEval::__NF` in `tcx`, compares the resulting `Ty<'tcx>` values, and emits `AssertEqMismatch` with pretty `expected` vs `found` terms |
+
+### `termination.rs` — Recursor-First + SCT
+
+Recursor-first functions emit **zero self-calls** and terminate trivially by construction: `PureIh` under `MatchKind::Large` (rewritten to `IH::__DttUnwrap`), `PiMotive` (rewritten to `_pi_motive::App`), and destructured `BelowBRec` under `MatchKind::LargeBelow` / `SmallBelow` (rewritten to `BelowPairProj` / `BelowLookup` projections). Kept self-calls — `PureIh` under `MatchKind::Small`, undestructured `SmallBelow` `BelowBRec`, direct bodies, and mutual-recursion cycles — are verified via full Lee–Jones–Ben-Amram Size-Change Termination closure over both RHS type trees:
+
+- **Carrier following**: the analysis expands `__LocalEval` projections and follows nested `_match_k::Match` (`ExprKind::Match`), `_block_k::Block`, and `_struct_k::Carrier` carrier ADTs plus eliminator projections (`brec_matcher_to_zenum` marks `BRecMatcher` nodes), so size relations propagate through the whole lowered call graph.
+- **HIR direct supertraits for mutual `__CanCall` cycles**: mutually recursive computation traits (`Ping <-> Pong` arm-bundle cycles) would make rustc's supertrait queries diverge with a fatal `E0391` before SCT ever runs. `compat::explicit_supertrait_def_ids` therefore reads resolved `GenericBound::Trait` paths **directly from HIR** for local traits (falling back to `explicit_super_clauses_of` upstream), so cycle detection never touches the live query stack.
+- Edges through unfinished `?name` holes are skipped (the hole is the obligation); cycles without a strictly decreasing structural parameter emit `NonTermination` with a `cycle: Ping -> Pong -> Ping` trace.
 
 ---
 
@@ -83,11 +93,11 @@ The 7-file `holes/` engine runs in Phase 1 and stores pure `'tcx` `HoleInfo<'tcx
 
 ```mermaid
 flowchart LR
-    expr["<code>Dtt::ExprKind::Hole</code><br/><code>&lt;Owner::AsTerm, Enclosing&gt;</code>"]
-    site["<code>site.rs</code><br/>7 structural <code>HoleSite</code> kinds"]
+    expr["<code>Dtt::ExprKind::Hole</code><br/><code>&lt;super::super::AsTerm, Enclosing&gt;</code>"]
+    site["<code>site.rs</code><br/>O(1) resolution from the 8-variant<br/><code>HoleEnclosingExpr</code> → 7 <code>HoleSite</code> kinds"]
     ctx["<code>context.rs</code><br/>in-scope bindings &amp; bounds"]
-    infer["<code>infer.rs</code><br/>backwards obligation walk"]
-    lat["<code>lattice.rs</code><br/><code>rustc</code>-solver meet-semilattice"]
+    infer["<code>infer.rs</code><br/>backwards obligation walk<br/>(<code>Eval&lt;Hole&gt;</code> unwrapping)"]
+    lat["<code>lattice.rs</code><br/><code>rustc</code>-solver meet-semilattice<br/>+ <code>Dtt::CanCompute</code> cascade suppression"]
     sug["<code>suggest.rs</code><br/><code>in_scope</code> · GADT ctors · <code>zfns</code>"]
     view["<code>view.rs</code> + <code>pretty.rs</code><br/>serializable <code>HoleInfoView</code>"]
 
@@ -99,41 +109,42 @@ flowchart LR
     ctx --> view
 ```
 
-1. **`site.rs`**: maps `Enclosing`'s `IsHoleEnclosingKind` directly to `zfn_body`, `match_arm`, `match_scrutinee`, `let_rhs` / `block_tail`, or `struct_field` / `struct_type_arg`.
-2. **`context.rs`**: collects ambient lifetimes and type parameters in declaration order from `Enclosing`'s generics and `explicit_predicates_of`, reducing each binding's bounds via `lattice.rs`.
-3. **`infer.rs`**: walks obligations backwards from the enclosing return/field/`let` bound through constructors (`unique_impl_obligations`) and `zfn`/Pi calls into **direct** obligations on `?name` plus **indirect** super-expression obligations (`CanCall`, `IsDefEq`).
-4. **`lattice.rs`**: uses `rustc`'s own trait solver (`compat::predicate_must_hold` in `elaborated_param_env`) to reduce redundant supertraits to maximal elements only.
+1. **`site.rs`**: resolves the `HoleSite` in O(1) directly from `HoleExpr::enclosing`'s 8-variant `HoleEnclosingExpr` (`ZfnApp`, `MatchArm`, `PiMotiveStep`, `Matcher`, `BRecStepImpl`, `Block`, `Match`, `StructCarrier`) into the 7 structural `HoleSite` kinds: `zfn_body` (`_ReturnCheck` / `HasEval` impl), `match_arm` (`ArmCheck` / `Arm*__CanCall` impl), `match_scrutinee`, `let_rhs` (`_Let_d` / `Block__CanCall` assoc), `block_tail` (`__Dtt_Block_Out`), `struct_field` (`Interface` impl), and `struct_type_arg` (`Dom::Data<..., Carrier>` slot).
+2. **`context.rs`**: collects ambient lifetimes and type parameters in declaration order from the enclosing impl (`_ReturnCheck`, `ArmCheck`, `Step_*__CanCall`, `Block__CanCall` / `_Let_d`, or `Interface`) and `explicit_predicates_of`, remapping clauses into the hole's capture scope and reducing each binding's bounds via `lattice.rs`.
+3. **`infer.rs`**: walks obligations backwards from the enclosing return/field/`let` bound through constructors (`unique_impl_obligations`) and `zfn`/Pi calls into **direct** obligations on `?name` plus **indirect** super-expression obligations. **`Eval<Hole>` unwrapping**: obligations phrased as `HasEval`/`__NF` projections around the hole (e.g. `Eval<Hole>: ...` produced by the Value→Canonical bridge) are peeled via `kernel.nf_assoc` projections back to the bare `Hole` type, so the goal reports the hole itself rather than an opaque projection.
+4. **`lattice.rs`**: uses `rustc`'s own trait solver (`compat::predicate_must_hold` in `elaborated_param_env`) to reduce redundant supertraits to maximal elements only (≤64 bindings, quadratic entailment matrix). **`Dtt::CanCompute` cascade suppression**: `is_internal_supertrait` filters every elaborated kernel/ABI supertrait — `Sized`/`MetaSized`/`PointeeSized`, `Expr`, `HasEval`, `NormalForm`, `InferType`, all 27 global `Dtt::*` markers (including `Dtt::CanCompute`, `ComputeBlockLayer`, `PiApplyWhere`), and domain `Gate`/`Intro`/`Elim`/`Motive`/`Matcher`/`LargerType`/`LargeInfer` traits — out of surface hole bounds, so `__CanCall` computation cascades never pollute the reported goal.
 5. **`suggest.rs`**: queries `rustc`'s solver for `in_scope` matches, **GADT-filtered** constructors (plus `zstruct` inline skeletons and compatible attached `decl zfn` lambdas), and matching `zfn` templates.
 6. **`view.rs`**: projects `HoleInfo<'tcx>` through `pretty.rs` into the `rustc_private`-free `HoleInfoView`.
 
 ---
 
-## 5. `DefId`-Driven Pretty Printer (`pretty.rs`) & Phase 3 `DttEmitter` (`emitter.rs`)
+## 5. `DefId`-Driven Pretty Printer (`pretty.rs`), `diag.rs` & Phase 3 `DttEmitter` (`emitter.rs`)
 
 ### `pretty.rs`
 
-Translates `Ty<'tcx>` and `TraitRef<'tcx>` back into surface `du_t3::program!` syntax strictly via `Program<'tcx>` `DefId` tables, `ExprKind`, and `StdDefs` (never string-guessing user domain names):
-- Canonical `du_t3::std` `TNat`, `TFin`, `TList`, `TVec` chains fold into `TNat::lit!(n)`, `TFin::lit!(i below n)`, `TList::lit![...]`, `TVec::lit![...]`.
-- `<() as Callee::CanCall<...>>::Out` and `<Callee::App<...> as Eval>::__DttEvalOut` fold into `Callee::Call<...>`.
-- `<V as HasElim>::Idx`, `<LocalCapture as ComputeBlock>::X`, `<Arm as Input>::P`, and `Hole<Caps...>` fold into `V::Idx`, `X`, `P` (`__Self` → `Self`), and `?name`.
-- `clean_def_path` strips `{formation, intro, elim, conv}` so paths print as `Dom::AsType` and `Dom::Ctor`.
+Translates `Ty<'tcx>` and `TraitRef<'tcx>` back into surface `du_t3::program!` syntax strictly via `Program<'tcx>` `DefId` tables, `ExprKind`, and `StdDefs` (zero string-based analysis, zero fallbacks):
+
+- Canonical `du_t3::std` `TNat`, `TFin`, `TList`, `TVec` chains fold into `TNat::lit!(n)`, `TFin::lit!(i below n)`, `TList::lit![T; ...]`, `TVec::lit![T; ...]`.
+- `<Fn<...> as HasEval>::__NF` projections (matched by `KernelDefs::nf_assoc` + `ExprKind::ZfnApp` / `PiApp`) — the normal-form output of every `__CanCall` impl — fold back into `Fn<...>`.
+- `<V as Dom::intro::Intro<...>>::Idx` projections fold into `V::Idx`; `ComputeBlock` / `_Let_d` `let`-binding projections fold into their local binding name; `_match_k::Input` projections fold into their surface parameter name (`__Self` → `Self`); `ExprKind::Hole` renders as `?name`.
+- `clean_def_path` strips `{formation, intro, elim::small, elim::large, elim, conv}` so paths print as `Dom::AsType` and `Dom::Ctor`.
 
 ### `diag.rs` & `DttEmitter`
 
-- `diag.rs` defines the `rustc_private`-free wire model (19 `DiagKind` variants + in-memory `DiagSink`).
-- `DttEmitter` wraps `AnnotateSnippetEmitter` (or `make_capturing_snippet_emitter` during `WorkspaceService` queries): suppresses incidental cascades during Phase 2 probes, classifies residual `analysis` errors (`E0603` seal privacy, `E0275` solver overflow, external call mismatches), and appends concise `[dtt]` notes.
+- `diag.rs` defines the `rustc_private`-free wire model (**19 `DiagKind` variants** + in-memory `DiagSink`), serialized directly by MCP/LSP.
+- `DttEmitter` wraps `AnnotateSnippetEmitter` (or `make_capturing_snippet_emitter` during `WorkspaceService` queries): `with_incidental_suppressed` mutes incidental non-`[dtt]` diagnostics while Phase 2 probes malformed definitions; residual `analysis` errors are classified by `compat::diag_plain_text` — `E0271`/`E0277` + `IsDefEq` → `AssertEqMismatch`, `E0277` + `Sealed`/`Gate` → `ClosedWorldViolation`, `E0603` + `seal` → `SealPrivacy`, `E0046` + `Matcher`/`BRecStep` → `MissingMatchArm`, **`E0277` + `BelowLookup` → `NonTermination`** (the course-of-values trap), `E0277`/`E0271`/`E0275` mentioning `Value`/`Canonical`/`Term`/`ReturnCheck`/`ArmCheck`/`LargeInfer`/`__NF`/`HasEval`/`__CanCall`/`NormalForm`/`ComputeBlock`/`Elim` → `CallMismatch` / `InferTypeMismatch` / `SolverOverflow` — and appends concise `[dtt]` notes.
 - Five blessed `.stderr` snapshots under `crates/cargo-du-t3/tests/snapshots/` lock down exact CLI rendering:
-  1. `missing_arm_vec.stderr` (missing arm + suggestion)
-  2. `nonvacuity_wrong_assert_eq.stderr` (pretty `IsDefEq` diff)
-  3. `sct_mutual_cycle.stderr` (mutual SCT cycle trace)
-  4. `missing_atb_vec.stderr` (missing GADT ATB binding)
-  5. `bad_let_bound_recursive_preemption.stderr` (recursive `let`-bound `E0275` preemption)
+  1. `bad_let_bound_recursive_preemption.stderr` — ``[dtt] let binding `S` in `BadLetRecursive` expects `Mode::Canonical`, but `Double<N>` has type `Nat::AsType` `` (recursive `let`-bound caught with the pretty canonical-domain diff; raw `E0275` overflow **absent**).
+  2. `missing_arm_vec.stderr` — ``[dtt] non-exhaustive match on `Vec` in `BadVec`: missing `VNil` `` + paste-ready `VNil<T> => ...` help arm.
+  3. `missing_atb_vec.stderr` — paired `E0107` arity error + ``[dtt] match on indexed domain `Vec` ... must explicitly bind index `N` via `N = ...` `` with the `Vec::Value<T, N>` fix-it.
+  4. `nonvacuity_wrong_assert_eq.stderr` — ``[dtt] definitional equality failed: expected `List::Cons<...>`, found `List::Cons<...>` `` with the full normalized Peano/List chains and the `HasEval::__NF` note.
+  5. `sct_mutual_cycle.stderr` — two `[dtt] potential non-termination` errors (`Ping`, `Pong`) with `cycle: Ping -> Pong -> Ping` / `cycle: Pong -> Ping -> Pong` traces and the strictly-smaller-subterm help.
 
 ---
 
 ## 6. Single-Binary `cargo-du-t3`, `WorkspaceService`, LSP & MCP
 
-- **Self-dispatching `cargo-du-t3` (`crates/cargo-du-t3/src/cli/`)**: acts as both user CLI (`check|test|build|clippy|doc|run`, 9 direct `--json` query commands, `init`, `doctor`, `lsp`, `mcp`) and `RUSTC_WORKSPACE_WRAPPER` (`exec`ing real `rustc` on probes/proc-macros/non-`du-t3` crates and calling `du_t3_driver::run` in-process with `--cfg du_t3_driver` on `du-t3` crates).
+- **Self-dispatching `cargo-du-t3` (`crates/cargo-du-t3/src/cli/`)**: acts as both user CLI (`check|test|build|clippy|doc|run` wrappers, `check --json` + 8 direct `--json` query commands — `holes`, `fill-hole`, `show-definition`, `list`, `eval`, `check-eq`, `suggest-arms`, `inspect-goal` — plus `init`, `doctor`, `lsp`, `mcp`) and `RUSTC_WORKSPACE_WRAPPER` (`exec`ing real `rustc` on probes/proc-macros/non-`du-t3` crates and calling `du_t3_driver::run` in-process with `--cfg du_t3_driver` on `du-t3` crates).
 - **In-process `WorkspaceService` (`crates/du-t3-driver/src/service/`)**:
   - `context.rs`: resolves Cargo metadata, builds dependencies into an isolated `<target>/du-t3-service` target dir, and tracks `manifest_stamp`, `lock_stamp`, workspace dep dirs, and `dep_stamps` for automatic cache invalidation. The dependency build (`deps.rs`) streams `cargo check --message-format=json` and stops the nested Cargo the moment every direct dependency artifact — plus the target's `build-script-executed` when it has a `build.rs` — has been observed, forwarding the build script's `cfg` values into `rustc_args`.
   - `process.rs`: every nested Cargo invocation runs in its own Unix process group under a wall-clock deadline (`DU_T3_CARGO_TIMEOUT_SECS`), with concurrent stdout/stderr drains (64 KiB UTF-8-safe tails), a SIGTERM/SIGKILL group-kill watchdog, and guaranteed reaping — a wedged Cargo can never hang the service.
@@ -141,4 +152,4 @@ Translates `Ty<'tcx>` and `TraitRef<'tcx>` back into surface `du_t3::program!` s
   - `query.rs` (`QueryCallbacks`): when Phase 2A/2B reports zero DTT errors, returns `Compilation::Continue` from `after_expansion` and finalizes `ok`/`has_rustc_errors` in **`after_analysis`**, capturing full Fluent-rendered `rustc` errors via `compat::make_capturing_snippet_emitter` into `CheckCrateResult::rustc_errors` (so `check_crate` and `fill_hole` catch plain Rust `E0308`/`E0311` errors too). `eval` and `check_eq` query probes emit `use crate as <crate_name>;` so both `crate::...` and `<crate_name>::...` imports work cleanly.
   - `source.rs`: exact doc-comment + balanced-body extraction (`show_definition`) and exact span byte-splicing (`fill_hole`, writing to disk only when `apply == true && typechecks == true`).
 - **LSP (`crates/du-t3-lsp`)**: built on `lsp-server` + `lsp-types` over stdio with UTF-16 ↔ char column conversion (`publishDiagnostics`, `hover`, `inlayHint`, `codeAction`).
-- **MCP (`crates/du-t3-mcp`)**: built on `rmcp` v3 over stdio (`tokio::task::spawn_blocking` → `WorkspaceService`) exposing all 10 DTT tools under the server name `du_t3_mcp`, every tool wrapped in a wall-clock deadline (`DU_T3_MCP_TIMEOUT_SECS` for the fast in-process tools, `DU_T3_CARGO_CHECK_TIMEOUT_SECS` + 5s margin for `cargo_check_full`).
+- **MCP (`crates/du-t3-mcp`)**: built on `rmcp` over stdio (`tokio::task::spawn_blocking` → `WorkspaceService`) exposing all 10 DTT tools (`list_program`, `check_fast`, `cargo_check_full`, `get_holes`, `eval`, `check_eq`, `suggest_arms`, `inspect_goal`, `show_definition`, `fill_hole`) under the server name `du_t3_mcp`, every tool wrapped in a wall-clock deadline (`DU_T3_MCP_TIMEOUT_SECS` for the fast in-process tools, `DU_T3_CARGO_CHECK_TIMEOUT_SECS` + 5s margin for `cargo_check_full`).
