@@ -480,7 +480,7 @@ fn normalized_term<'tcx>(
     param_env: ParamEnv<'tcx>,
     ty: Ty<'tcx>,
 ) -> Option<String> {
-    let normalized = compat::normalize_ty(tcx, param_env, ty);
+    let normalized = compat::normalize_ty_for_display(tcx, param_env, ty)?;
     if normalized.references_error() {
         None
     } else {

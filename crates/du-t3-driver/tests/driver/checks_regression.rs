@@ -198,3 +198,204 @@ du_t3::program! {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A generic `zstruct` field projection inside a compute-block `let` must
+/// neither panic nor produce a false `let_bound_mismatch`, a genuinely
+/// ill-typed `let` must still be rejected, and domain-discovery queries must
+/// keep working while Phase 2A/2B reports errors.
+#[test]
+fn generic_zstruct_projection_let_is_sound_and_errors_keep_domain_queries() {
+    const SOURCE: &str = r#"
+du_t3::setup!();
+use du_t3::std::TBool;
+
+du_t3::program! {
+    zenum Small {
+        S0,
+        S1,
+    }
+
+    zstruct Wrap {
+        type Lo: Small::Value;
+    }
+
+    zfn ProjMid<A: Wrap::Value>: Small::Value {
+        let L: Small::Value = Wrap::Lo<A>;
+        L
+    }
+
+    zfn WrongLet<A: Wrap::Value>: Wrap::Value {
+        let L: Small::Value = TBool::True;
+        let W: Wrap::Value = Wrap::Value { type Lo = Small::S0; };
+        W
+    }
+}
+"#;
+    let root = fixture("checks-proj-let", SOURCE);
+    let service = WorkspaceService::new(root.clone());
+
+    let checked = service.check(None, false, 0, None).expect("check succeeds");
+    assert!(!checked.ok, "WrongLet must keep the crate failing: {checked:#?}");
+    assert!(
+        checked
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagKind::LetBoundMismatch && d.message.contains("WrongLet")),
+        "expected WrongLet let_bound_mismatch: {checked:#?}"
+    );
+    assert!(
+        !checked
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("ProjMid")),
+        "generic zstruct projection let must not produce a false diagnostic: {checked:#?}"
+    );
+
+    let domain = service
+        .list_domain("Wrap", None)
+        .expect("list_domain works despite Phase 2B errors");
+    assert_eq!(domain.kind, "zstruct");
+
+    let arms = service
+        .suggest_arms("Small", None)
+        .expect("suggest_arms works despite Phase 2B errors");
+    assert!(!arms.arms.is_empty(), "Small arms missing: {arms:#?}");
+
+    let program = service
+        .list_program(None, None, Some("zstruct"), None)
+        .expect("list_program works despite Phase 2B errors");
+    assert!(
+        program.items.iter().any(|item| item.name.ends_with("Wrap")),
+        "Wrap missing from list_program: {program:#?}"
+    );
+
+    let found = service
+        .find_by_type(Some("Wrap"), None, None, 50, None)
+        .expect("find_by_type works despite Phase 2B errors");
+    assert!(found.total > 0, "expected entries mentioning Wrap: {found:#?}");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// A raw nested `zfn` call in a `zstruct`-literal field RHS is diagnosed in
+/// clean userspace syntax with a `let`-binding hint, while direct shallow
+/// nested calls and `let`-bound nested calls produce no false positives.
+#[test]
+fn nested_call_in_struct_literal_field_is_clean_and_precise() {
+    const SOURCE: &str = r#"
+du_t3::setup!();
+use du_t3::std::TBool;
+
+du_t3::program! {
+    zstruct Wrap {
+        type Bit: TBool::Value;
+    }
+
+    zstruct Sum {
+        type Out: TBool::Value;
+    }
+
+    zfn Flip<X: TBool::Value>: TBool::Value {
+        match X {
+            TBool::True => TBool::False,
+            TBool::False => TBool::True,
+        }
+    }
+
+    zfn GoodSimple<B: TBool::Value>: Sum::Value {
+        Sum::Value {
+            type Out = Flip<B>;
+        }
+    }
+
+    zfn GoodLet<A: Wrap::Value>: Sum::Value {
+        let B: TBool::Value = Flip<Wrap::Bit<A>>;
+        Sum::Value {
+            type Out = B;
+        }
+    }
+
+    zfn Bad<A: Wrap::Value>: Sum::Value {
+        Sum::Value {
+            type Out = Flip<Wrap::Bit<A>>;
+        }
+    }
+}
+"#;
+    let root = fixture("checks-nested-call-field", SOURCE);
+    let service = WorkspaceService::new(root.clone());
+    let checked = service.check(None, false, 0, None).expect("check succeeds");
+
+    assert!(!checked.ok, "Bad must fail the check: {checked:#?}");
+    let errors: Vec<_> = checked
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    let bad = errors
+        .iter()
+        .find(|d| {
+            d.kind == DiagKind::StructFieldTypeMismatch
+                && d.message.contains("field `Out` of `Sum` in `Bad`")
+        })
+        .unwrap_or_else(|| panic!("missing clean nested-call diagnostic: {checked:#?}"));
+    assert!(
+        bad.message.contains("nested call `Flip<Wrap::Bit<A>>`")
+            && bad.message.contains("`du_t3::std::TBool::Value`")
+            && bad.message.contains("bind it in a `let` binding first"),
+        "unexpected diagnostic message: {bad:#?}"
+    );
+    assert!(
+        bad.help
+            .as_deref()
+            .is_some_and(|help| help.contains("let` binding")),
+        "expected a `let`-binding help: {bad:#?}"
+    );
+    assert_eq!(
+        errors.len(),
+        1,
+        "GoodSimple and GoodLet must not false-positive: {checked:#?}"
+    );
+    assert!(
+        !errors
+            .iter()
+            .any(|d| d.message.contains("GoodSimple") || d.message.contains("GoodLet")),
+        "valid nested/let-bound calls must stay clean: {checked:#?}"
+    );
+
+    const FORBIDDEN: [&str; 12] = [
+        "Canonical",
+        "HasEval",
+        "__NF",
+        "Elim::Rec",
+        "Evaluator",
+        "__CanCall",
+        "__LocalEval",
+        "__du_t3",
+        "_struct_",
+        "_match_",
+        "_block_",
+        "Dtt::",
+    ];
+    for text in checked
+        .diagnostics
+        .iter()
+        .map(|d| d.message.clone())
+        .chain(checked.rustc_errors.iter().cloned())
+    {
+        for needle in FORBIDDEN {
+            assert!(
+                !text.contains(needle),
+                "diagnostic leaked internal ABI token `{needle}`: {text}"
+            );
+        }
+        assert!(
+            !text
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|token| token == "_"),
+            "diagnostic leaked placeholder `_`: {text}"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}

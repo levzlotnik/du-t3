@@ -108,12 +108,12 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
         }
         "E0271" if text.contains("__NF") || text.contains("HasEval") || text.contains("NormalForm") => Some(Classified {
             kind: DiagKind::CallMismatch,
-            note: "[dtt] DTT normalization mismatch: the `HasEval::__NF` result does not match the expected type"
+            note: "[dtt] DTT normalization mismatch: the normalized result does not match the expected type"
                 .to_string(),
         }),
         "E0271" if text.contains("InferType") => Some(Classified {
             kind: DiagKind::InferTypeMismatch,
-            note: "[dtt] DTT type mismatch: inferred `InferType::Type` did not match the expected domain `AsType`"
+            note: "[dtt] DTT type mismatch: the inferred type did not match the expected domain type"
                 .to_string(),
         }),
         "E0275"

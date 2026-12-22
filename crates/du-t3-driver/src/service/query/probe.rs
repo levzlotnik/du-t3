@@ -273,8 +273,14 @@ pub(crate) fn inferred_type_in<'tcx>(
     param_env: ParamEnv<'tcx>,
     term: Ty<'tcx>,
 ) -> Option<String> {
+    if let Some(syntactic) = crate::checks::syntactic_infer_type(tcx, prog, term) {
+        if syntactic.references_error() {
+            return None;
+        }
+        return Some(pretty::pretty_normal_ty(tcx, prog, param_env, syntactic));
+    }
     let projection = compat::new_projection(tcx, prog.kernel.infer_type_assoc, term);
-    let normalized = compat::normalize_ty(tcx, param_env, projection);
+    let normalized = compat::normalize_ty_for_display(tcx, param_env, projection)?;
     if normalized.references_error() {
         return None;
     }
@@ -282,12 +288,13 @@ pub(crate) fn inferred_type_in<'tcx>(
         return Some(pretty::pretty_normal_ty(tcx, prog, param_env, normalized));
     }
     let eval_proj = compat::new_projection(tcx, prog.kernel.nf_assoc, normalized);
-    let eval_norm = compat::normalize_ty(tcx, param_env, eval_proj);
-    if !eval_norm.references_error()
-        && eval_norm != eval_proj
-        && compat::as_projection(eval_norm).is_none()
-    {
-        return Some(pretty::pretty_normal_ty(tcx, prog, param_env, eval_norm));
+    if let Some(eval_norm) = compat::normalize_ty_for_display(tcx, param_env, eval_proj) {
+        if !eval_norm.references_error()
+            && eval_norm != eval_proj
+            && compat::as_projection(eval_norm).is_none()
+        {
+            return Some(pretty::pretty_normal_ty(tcx, prog, param_env, eval_norm));
+        }
     }
     Some(pretty::pretty_normal_ty(tcx, prog, param_env, normalized))
 }

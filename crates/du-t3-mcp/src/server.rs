@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -122,8 +122,9 @@ pub struct FillSpec {
 }
 
 /// Accepted shapes for `fill_holes`'s `fills` argument: a list of
-/// `{ hole, expr }` entries, a map from hole key to replacement expression, or
-/// a single `{ hole, expr }` object.
+/// `{ hole, expr }` entries, a map from hole key to replacement expression, a
+/// single `{ hole, expr }` object, or a JSON-encoded string of one of those
+/// shapes.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum FillsInput {
@@ -133,18 +134,33 @@ pub enum FillsInput {
     Map(BTreeMap<String, String>),
     /// A single fill entry.
     Single(FillSpec),
+    /// A JSON-encoded list, map, or single-entry object.
+    Text(String),
 }
 
 impl FillsInput {
     /// Flatten the accepted input shapes into ordered `(hole, expr)` pairs.
-    fn into_pairs(self) -> Vec<(String, String)> {
+    fn into_pairs(self) -> Result<Vec<(String, String)>, String> {
         match self {
-            FillsInput::List(items) => items
+            FillsInput::List(items) => Ok(items
                 .into_iter()
                 .map(|item| (item.hole, item.expr))
-                .collect(),
-            FillsInput::Map(map) => map.into_iter().collect(),
-            FillsInput::Single(item) => vec![(item.hole, item.expr)],
+                .collect()),
+            FillsInput::Map(map) => Ok(map.into_iter().collect()),
+            FillsInput::Single(item) => Ok(vec![(item.hole, item.expr)]),
+            FillsInput::Text(text) => {
+                let value: serde_json::Value = serde_json::from_str(text.trim())
+                    .map_err(|err| format!("`fills` string must be valid JSON: {err}"))?;
+                let parsed: FillsInput = serde_json::from_value(value)
+                    .map_err(|err| format!("cannot parse `fills` JSON: {err}"))?;
+                match parsed {
+                    FillsInput::Text(_) => Err(
+                        "`fills` string must decode to a list, map, or single fill object"
+                            .to_string(),
+                    ),
+                    other => other.into_pairs(),
+                }
+            }
         }
     }
 }
@@ -334,6 +350,29 @@ fn env_timeout_secs(var: &str, default: u64) -> u64 {
 /// deadline always fires before the MCP wrapper gives up.
 const CARGO_VERIFY_MARGIN_SECS: u64 = 5;
 
+/// Attach the wall-clock `elapsed_ms` measured for one tool call to its
+/// successful JSON object payload. Error results and non-object payloads are
+/// returned unchanged.
+fn attach_elapsed(mut result: CallToolResult, elapsed: Duration) -> CallToolResult {
+    if result.is_error == Some(true) {
+        return result;
+    }
+    let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+    for block in &mut result.content {
+        if let ContentBlock::Text(text) = block {
+            if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text.text) {
+                if let Some(object) = value.as_object_mut() {
+                    object.insert("elapsed_ms".to_string(), serde_json::json!(elapsed_ms));
+                    if let Ok(rendered) = serde_json::to_string_pretty(&value) {
+                        text.text = rendered;
+                    }
+                }
+            }
+        }
+    }
+    result
+}
+
 /// Run a fast tool's future under the `DU_T3_MCP_TIMEOUT_SECS` wall-clock
 /// budget (default 120s), turning a deadline expiry into a clean tool-level
 /// error instead of hanging the MCP client behind a wedged pass.
@@ -341,9 +380,10 @@ async fn with_fast_timeout<F>(name: &str, fut: F) -> Result<CallToolResult, Stri
 where
     F: std::future::Future<Output = Result<CallToolResult, String>>,
 {
+    let started = Instant::now();
     let secs = env_timeout_secs("DU_T3_MCP_TIMEOUT_SECS", 120);
     match tokio::time::timeout(Duration::from_secs(secs), fut).await {
-        Ok(result) => result,
+        Ok(result) => result.map(|result| attach_elapsed(result, started.elapsed())),
         Err(_) => Ok(error_result(format!(
             "tool `{name}` timed out after {secs}s"
         ))),
@@ -422,7 +462,10 @@ impl DttMcpServer {
         with_fast_timeout("fill_holes", async {
             let service = self.service.clone();
             let p = params.0;
-            let pairs = p.fills.into_pairs();
+            let pairs = match p.fills.into_pairs() {
+                Ok(pairs) => pairs,
+                Err(message) => return Ok(error_result(message)),
+            };
             let joined = tokio::task::spawn_blocking(move || {
                 service.fill_holes(&pairs, p.apply, p.package.as_deref())
             })
@@ -604,6 +647,7 @@ impl DttMcpServer {
             }
         };
         let service = self.service.clone();
+        let started = Instant::now();
         let joined = tokio::task::spawn_blocking(move || {
             service.cargo_verify(
                 mode,
@@ -618,7 +662,9 @@ impl DttMcpServer {
         )
         .await
         {
-            Ok(joined) => join_result(joined),
+            Ok(joined) => {
+                join_result(joined).map(|result| attach_elapsed(result, started.elapsed()))
+            }
             Err(_) => Ok(error_result(format!(
                 "tool `cargo_verify` timed out after {base_secs}s"
             ))),

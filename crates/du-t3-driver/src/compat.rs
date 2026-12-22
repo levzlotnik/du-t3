@@ -15,8 +15,8 @@ use rustc_hir::def_id::{CrateNum, DefId, LocalDefId, LocalModId, LOCAL_CRATE};
 use rustc_hir::ItemKind;
 use rustc_infer::infer::TyCtxtInferExt;
 use rustc_middle::ty::{
-    self, EarlyBinder, GenericArg, GenericArgsRef, IsRigid, Ty, TyCtxt, TyKind, TypingMode,
-    Unnormalized,
+    self, EarlyBinder, GenericArg, GenericArgKind, GenericArgsRef, IsRigid, Ty, TyCtxt, TyKind,
+    TypeVisitableExt, TypingMode, Unnormalized,
 };
 use rustc_span::source_map::SourceMap;
 use rustc_span::{Span, Symbol};
@@ -112,20 +112,15 @@ pub fn as_projection<'tcx>(ty: Ty<'tcx>) -> Option<(DefId, Ty<'tcx>)> {
     }
 }
 
-/// Return the `ParamEnv` of `def_id` suitable for non-body analysis queries.
+/// Return the `ParamEnv` of `def_id` built from its elaborated explicit
+/// `where`-clauses, never invoking the raw `param_env` query so inspecting
+/// ill-formed generated items never raises incidental rustc diagnostics.
 pub fn param_env<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId) -> ty::ParamEnv<'tcx> {
-    tcx.param_env(def_id)
-}
-
-/// Build a `ParamEnv` from `def_id`'s explicit `where`-clauses without running
-/// the full `param_env` query, so inspecting an ill-formed helper impl never
-/// raises incidental compiler diagnostics.
-pub fn explicit_param_env<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId) -> ty::ParamEnv<'tcx> {
     let clauses: Vec<ty::Clause<'tcx>> = explicit_predicates_of(tcx, def_id)
         .into_iter()
         .map(|(clause, _)| clause)
         .collect();
-    ty::ParamEnv::new(tcx.mk_clauses_from_iter(clauses.into_iter()))
+    elaborated_param_env(tcx, clauses)
 }
 
 /// Find the `CrateNum` of a crate by name (local crate or linked dependency).
@@ -442,6 +437,9 @@ pub fn unify_inherent_impl_args<'tcx>(
     impl_did: DefId,
     recv_ty: Ty<'tcx>,
 ) -> Option<Vec<GenericArg<'tcx>>> {
+    if recv_ty.has_infer() {
+        return None;
+    }
     let raw_self = type_of(tcx, impl_did);
     let infcx = tcx.infer_ctxt().build(TypingMode::non_body_analysis());
     let fresh = infcx.fresh_args_for_item(rustc_span::DUMMY_SP, impl_did);
@@ -462,6 +460,8 @@ pub fn unify_inherent_impl_args<'tcx>(
             ty::GenericArgKind::Type(t) => {
                 if matches!(t.kind(), TyKind::Infer(_)) {
                     out.push(GenericArg::from(Ty::new_param(tcx, param.index, param.name)));
+                } else if t.has_infer() {
+                    return None;
                 } else {
                     out.push(GenericArg::from(t));
                 }
@@ -472,6 +472,8 @@ pub fn unify_inherent_impl_args<'tcx>(
                         tcx,
                         ty::ParamConst::new(param.index, param.name),
                     )));
+                } else if c.has_infer() {
+                    return None;
                 } else {
                     out.push(GenericArg::from(c));
                 }
@@ -489,9 +491,11 @@ pub fn eval_normalize<'tcx>(
     param_env: ty::ParamEnv<'tcx>,
     ty: Ty<'tcx>,
 ) -> Option<Ty<'tcx>> {
-    use rustc_middle::ty::TypeVisitableExt;
+    if ty.has_infer() {
+        return None;
+    }
     let proj = new_projection(tcx, eval_out_assoc, ty);
-    let norm = normalize_ty(tcx, param_env, proj);
+    let norm = normalize_ty(tcx, param_env, proj)?;
     if norm == proj || norm.references_error() || as_projection(norm).is_some() {
         None
     } else {
@@ -630,6 +634,9 @@ pub fn check_predicate<'tcx>(
     param_env: ty::ParamEnv<'tcx>,
     predicate: ty::Predicate<'tcx>,
 ) -> CheckVerdict {
+    if predicate.has_infer() {
+        return CheckVerdict::OkOrAmbig;
+    }
     let infcx = tcx.infer_ctxt().build(TypingMode::non_body_analysis());
     let obligation = Obligation::new(tcx, ObligationCause::dummy(), param_env, predicate);
     match infcx.evaluate_obligation(&obligation) {
@@ -669,6 +676,9 @@ pub fn predicate_must_hold<'tcx>(
     param_env: ty::ParamEnv<'tcx>,
     predicate: ty::Predicate<'tcx>,
 ) -> bool {
+    if predicate.has_infer() {
+        return false;
+    }
     let infcx = tcx.infer_ctxt().build(TypingMode::non_body_analysis());
     let obligation = Obligation::new(tcx, ObligationCause::dummy(), param_env, predicate);
     matches!(
@@ -704,7 +714,9 @@ pub fn unique_impl_obligations<'tcx>(
     param_env: ty::ParamEnv<'tcx>,
     trait_ref: ty::TraitRef<'tcx>,
 ) -> Option<Vec<ty::Clause<'tcx>>> {
-    use rustc_middle::ty::TypeVisitableExt;
+    if trait_ref.has_infer() {
+        return None;
+    }
 
     let mut matched: Option<Vec<ty::Clause<'tcx>>> = None;
     for impl_did in tcx.all_impls(trait_ref.def_id) {
@@ -746,22 +758,59 @@ pub fn unique_impl_obligations<'tcx>(
     matched
 }
 
-/// Normalize `ty` as far as possible in `param_env` using `ObligationCtxt`
-/// (returning the original `ty` if normalization fails or overflows).
+/// Normalize `ty` as far as possible in `param_env` using `ObligationCtxt`.
+///
+/// Returns `None` when `ty` already contains an inference variable or when
+/// normalization fails, overflows, or would leak an unresolved inference
+/// variable out of this fresh `InfCx`.
 pub fn normalize_ty<'tcx>(
     tcx: TyCtxt<'tcx>,
     param_env: ty::ParamEnv<'tcx>,
     ty: Ty<'tcx>,
-) -> Ty<'tcx> {
+) -> Option<Ty<'tcx>> {
+    if ty.has_infer() {
+        return None;
+    }
     let infcx = tcx.infer_ctxt().build(TypingMode::non_body_analysis());
     let ocx = ObligationCtxt::new(&infcx);
     let normalized = ocx.normalize(&ObligationCause::dummy(), param_env, Unnormalized::new(ty));
     let errs = ocx.try_evaluate_obligations();
-    if errs.no_errors() {
-        infcx.resolve_vars_if_possible(normalized)
-    } else {
-        ty
+    if !errs.no_errors() {
+        return None;
     }
+    let resolved = infcx.resolve_vars_if_possible(normalized);
+    if resolved.has_infer() {
+        None
+    } else {
+        Some(resolved)
+    }
+}
+
+/// Normalize `ty` for display-only hover/inlay output, skipping nested
+/// projection graphs whose solver normalization can expand exponentially.
+pub fn normalize_ty_for_display<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    param_env: ty::ParamEnv<'tcx>,
+    ty: Ty<'tcx>,
+) -> Option<Ty<'tcx>> {
+    if ty.has_infer() || ty.references_error() {
+        return None;
+    }
+    if !ty.has_aliases() {
+        return Some(ty);
+    }
+    let mut aliases = 0usize;
+    for sub in ty.walk() {
+        if let GenericArgKind::Type(sub_ty) = sub.kind() {
+            if matches!(sub_ty.kind(), TyKind::Alias(..)) {
+                aliases += 1;
+                if aliases > 1 {
+                    return None;
+                }
+            }
+        }
+    }
+    normalize_ty(tcx, param_env, ty)
 }
 
 /// Construct rustc's standard `AnnotateSnippetEmitter` for wrapping inside

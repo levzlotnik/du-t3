@@ -81,7 +81,7 @@ pub(crate) fn normalize_match_input_proj<'tcx>(
     if !mentions_match_input_proj(tcx, prog, ty) {
         return ty;
     }
-    let norm = compat::normalize_ty(tcx, env, ty);
+    let norm = compat::normalize_ty(tcx, env, ty).unwrap_or(ty);
     if norm.references_error() { ty } else { norm }
 }
 

@@ -4,7 +4,7 @@ error: [dtt] definitional equality failed: expected `du_t3_corpus::List::Cons<du
 21 |     assert_defeq::<DoubleAll<List012>, List012>();
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = note: the normalized LHS and RHS under `HasEval::__NF` are not equal
+   = note: the normalized LHS and RHS are not equal
 
 error: aborting due to 1 previous error
 

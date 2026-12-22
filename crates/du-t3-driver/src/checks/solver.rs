@@ -8,12 +8,61 @@
 //! - Check 9: `zfn` arm / direct-body return RHSs (`type _Ret = Rhs;`)
 
 use rustc_hir::def_id::{DefId, LocalDefId};
-use rustc_middle::ty::{self, GenericArgsRef, Ty, TyCtxt, TyKind};
+use rustc_middle::ty::{self, EarlyBinder, GenericArgsRef, Ty, TyCtxt, TyKind, TypeVisitableExt};
 
 use crate::compat::{self, CheckVerdict};
 use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
 use crate::pretty;
 use crate::program::{MatchScrut, Program, ZfnBody, ZfnId};
+
+use super::solver_crawl::{self, NestedIssue};
+
+/// Syntactically read the `InferType::Type` of a concrete carrier application
+/// by instantiating its own `impl InferType` from `Program::infer_type_impls`,
+/// stripping a leading `Eval<...>` (`HasEval::__NF`) projection first.
+pub(crate) fn syntactic_infer_type<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    ty: Ty<'tcx>,
+) -> Option<Ty<'tcx>> {
+    let mut current = ty;
+    loop {
+        if let Some((did, inner)) = compat::as_projection(current) {
+            if did == prog.kernel.nf_assoc {
+                current = inner;
+                continue;
+            }
+            let TyKind::Alias(_, alias) = current.kind() else {
+                return None;
+            };
+            for bound in assoc_type_bounds(tcx, prog, did, alias.args) {
+                if let Some(as_type) = expected_as_type(tcx, prog, bound) {
+                    if !as_type.has_infer() {
+                        return Some(as_type);
+                    }
+                }
+            }
+            return None;
+        }
+        break;
+    }
+    let TyKind::Adt(adt, args) = current.kind() else {
+        return None;
+    };
+    let adt_did = adt.did();
+    let imp = prog.infer_type_impls.iter().find(|imp| {
+        matches!(imp.self_ty.kind(), TyKind::Adt(self_adt, _) if self_adt.did() == adt_did)
+    })?;
+    let target = imp.target_ty?;
+    let gens = tcx.generics_of(imp.impl_def_id);
+    if gens.parent.is_some() || gens.own_params.len() != args.len() {
+        return None;
+    }
+    let inst = EarlyBinder::bind(tcx, target)
+        .instantiate(tcx, *args)
+        .skip_normalization();
+    if inst.has_infer() { None } else { Some(inst) }
+}
 
 /// Infer the DTT `AsType` of `rhs` in `param_env` by normalizing
 /// `<rhs as du_t3::InferType>::Type`, and normalizing through
@@ -24,13 +73,16 @@ fn infer_dtt_type<'tcx>(
     param_env: ty::ParamEnv<'tcx>,
     rhs: Ty<'tcx>,
 ) -> Option<Ty<'tcx>> {
+    if let Some(syntactic) = syntactic_infer_type(tcx, prog, rhs) {
+        return Some(syntactic);
+    }
     let proj = compat::new_projection(tcx, prog.kernel.infer_type_assoc, rhs);
-    let norm = compat::normalize_ty(tcx, param_env, proj);
+    let norm = compat::normalize_ty(tcx, param_env, proj)?;
     if norm != proj && compat::as_projection(norm).is_none() {
         return Some(norm);
     }
     let eval_proj = compat::new_projection(tcx, prog.kernel.nf_assoc, norm);
-    let eval_norm = compat::normalize_ty(tcx, param_env, eval_proj);
+    let eval_norm = compat::normalize_ty(tcx, param_env, eval_proj)?;
     if eval_norm == eval_proj || compat::as_projection(eval_norm).is_some() {
         None
     } else {
@@ -105,6 +157,30 @@ fn ty_is_reducible<'tcx>(prog: &Program<'tcx>, ty: Ty<'tcx>) -> bool {
     }
 }
 
+/// Render the clean tail of a nested-expression diagnostic.
+fn nested_issue_tail(issue: &NestedIssue) -> String {
+    match &issue.expected {
+        Some(expected) if issue.needs_let => format!(
+            "does not satisfy `{expected}` in place; bind it in a `let` binding first"
+        ),
+        Some(expected) => format!("does not satisfy `{expected}`"),
+        None => "cannot be normalized in place; bind it in a `let` binding first".to_string(),
+    }
+}
+
+/// Attach the shared nested-expression metadata to a structured diagnostic.
+fn with_nested_issue(diag: DttDiagnostic, issue: &NestedIssue) -> DttDiagnostic {
+    let diag = match &issue.expected {
+        Some(expected) => diag.with_expected(expected.clone()),
+        None => diag,
+    };
+    let help = format!(
+        "bind `{}` in a `let` binding before this expression and use the binding",
+        issue.expr
+    );
+    diag.with_found(issue.expr.clone()).with_help(help)
+}
+
 /// Normalize a DTT type expression in `param_env` via Rust projection
 /// normalization and `HasEval::__NF` when it still contains reducible
 /// `ZfnApp` / field-projection nodes.
@@ -113,12 +189,12 @@ fn normalize_dtt_type<'tcx>(
     prog: &Program<'tcx>,
     param_env: ty::ParamEnv<'tcx>,
     ty: Ty<'tcx>,
-) -> Ty<'tcx> {
-    let norm = compat::normalize_ty(tcx, param_env, ty);
+) -> Option<Ty<'tcx>> {
+    let norm = compat::normalize_ty(tcx, param_env, ty)?;
     if !ty_is_reducible(prog, norm) {
-        return norm;
+        return Some(norm);
     }
-    compat::eval_normalize(tcx, prog.kernel.nf_assoc, param_env, norm).unwrap_or(norm)
+    Some(compat::eval_normalize(tcx, prog.kernel.nf_assoc, param_env, norm).unwrap_or(norm))
 }
 
 /// Check whether `rhs` satisfies trait bound `bound_tr` in `param_env`.
@@ -130,12 +206,16 @@ fn check_rhs_against_bound<'tcx>(
     bound_tr: ty::TraitRef<'tcx>,
 ) -> BoundCheck {
     if let Some(exp_ty) = expected_as_type(tcx, prog, bound_tr) {
-        let exp_norm = normalize_dtt_type(tcx, prog, param_env, exp_ty);
+        let Some(exp_norm) = normalize_dtt_type(tcx, prog, param_env, exp_ty) else {
+            return BoundCheck::Ok;
+        };
         if ty_is_reducible(prog, exp_norm) {
             return BoundCheck::Ok;
         }
         if let Some(raw_found) = infer_dtt_type(tcx, prog, param_env, rhs) {
-            let found_ty = normalize_dtt_type(tcx, prog, param_env, raw_found);
+            let Some(found_ty) = normalize_dtt_type(tcx, prog, param_env, raw_found) else {
+                return BoundCheck::Ok;
+            };
             if found_ty == exp_norm {
                 return BoundCheck::Ok;
             }
@@ -304,22 +384,15 @@ fn check_compute_blocks<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
                 continue;
             }
 
-            let env = compat::explicit_param_env(tcx, impl_did);
+            let env = compat::param_env(tcx, impl_did);
             let impl_tr = compat::impl_trait_ref(tcx, impl_did);
-            let full_env = || compat::param_env(tcx, impl_did);
             let bounds = assoc_type_bounds(tcx, prog, trait_assoc_did, impl_tr.args);
+            let mut reported = false;
             for b in bounds {
                 if expected_as_type(tcx, prog, b).is_none() {
                     continue;
                 }
-                let first = check_rhs_against_bound(tcx, prog, env, rhs_ty, b);
-                let result = match first {
-                    BoundCheck::TraitUnsatisfied { .. } => {
-                        check_rhs_against_bound(tcx, prog, full_env(), rhs_ty, b)
-                    }
-                    other => other,
-                };
-                match result {
+                match check_rhs_against_bound(tcx, prog, env, rhs_ty, b) {
                     BoundCheck::Ok => {}
                     BoundCheck::DttTypeMismatch {
                         expected_bound,
@@ -336,6 +409,7 @@ fn check_compute_blocks<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
                                 .with_expected(expected_bound)
                                 .with_found(found_type),
                         );
+                        reported = true;
                         break;
                     }
                     BoundCheck::TraitUnsatisfied { expected_bound } => {
@@ -350,8 +424,42 @@ fn check_compute_blocks<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
                                 .with_expected(expected_bound)
                                 .with_found(rhs_str),
                         );
+                        reported = true;
                         break;
                     }
+                }
+            }
+            if !reported {
+                if let Some(issue) = solver_crawl::diagnose_nested(tcx, prog, env, rhs_ty) {
+                    let message = format!(
+                        "[dtt] let binding `{let_name}` in `{fn_name}` has {} `{}` that {}",
+                        issue.noun,
+                        issue.expr,
+                        nested_issue_tail(&issue),
+                    );
+                    tcx.dcx().struct_span_err(rhs_span, message.clone()).emit();
+                    let diag = DttDiagnostic::error(DiagKind::LetBoundMismatch, message)
+                        .with_span(diag::span_info(tcx.sess.source_map(), rhs_span));
+                    sink.push(with_nested_issue(diag, &issue));
+                }
+            }
+        }
+        if let Some((_, tail_ty, tail_span)) =
+            compat::impl_assoc_type_by_def(tcx, blk.impl_def_id.to_def_id(), blk.return_assoc)
+        {
+            if !prog.is_child_helper_proj(tcx, tail_ty) && !prog.ty_contains_hole(tail_ty) {
+                let tail_env = compat::param_env(tcx, blk.impl_def_id.to_def_id());
+                if let Some(issue) = solver_crawl::diagnose_nested(tcx, prog, tail_env, tail_ty) {
+                    let message = format!(
+                        "[dtt] return expression in `{fn_name}` has {} `{}` that {}",
+                        issue.noun,
+                        issue.expr,
+                        nested_issue_tail(&issue),
+                    );
+                    tcx.dcx().struct_span_err(tail_span, message.clone()).emit();
+                    let diag = DttDiagnostic::error(DiagKind::ReturnTypeMismatch, message)
+                        .with_span(diag::span_info(tcx.sess.source_map(), tail_span));
+                    sink.push(with_nested_issue(diag, &issue));
                 }
             }
         }
@@ -485,30 +593,55 @@ fn check_expr_scrutinees<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &D
                     let dom_args = tcx
                         .mk_args_from_iter(elim_args.iter().skip(1).take(end.saturating_sub(1)));
                     let as_type = Ty::new_adt(tcx, tcx.adt_def(dom.as_type()), dom_args);
-                    (scrut_ty, Some(compat::normalize_ty(tcx, env, as_type)))
+                    let Some(as_type_norm) = compat::normalize_ty(tcx, env, as_type) else {
+                        continue;
+                    };
+                    (scrut_ty, Some(as_type_norm))
                 };
                 if prog.ty_contains_hole(scrut_ty) {
                     continue;
                 }
                 let Some(found_ty) = infer_dtt_type(tcx, prog, env, scrut_ty) else {
+                    if let Some(issue) = solver_crawl::diagnose_nested(tcx, prog, env, scrut_ty) {
+                        let message = format!(
+                            "[dtt] match scrutinee in `{fn_name}` has {} `{}` that {}",
+                            issue.noun,
+                            issue.expr,
+                            nested_issue_tail(&issue),
+                        );
+                        tcx.dcx().struct_span_err(m.span, message.clone()).emit();
+                        let diag = DttDiagnostic::error(DiagKind::ScrutineeTypeMismatch, message)
+                            .with_span(diag::span_info(tcx.sess.source_map(), m.span));
+                        sink.push(with_nested_issue(diag, &issue));
+                        break 'impls;
+                    }
                     continue;
                 };
-                if let Some(exp_norm) = expected_as_type {
-                    if found_ty == exp_norm {
-                        continue;
-                    }
-                    if !matches!(exp_norm.kind(), TyKind::Adt(..) | TyKind::Param(_))
+                let outer_matches = if let Some(exp_norm) = expected_as_type {
+                    found_ty == exp_norm
+                        || !matches!(exp_norm.kind(), TyKind::Adt(..) | TyKind::Param(_))
                         || !matches!(found_ty.kind(), TyKind::Adt(..) | TyKind::Param(_))
-                    {
-                        continue;
-                    }
                 } else {
-                    let TyKind::Adt(found_adt, _) = found_ty.kind() else {
-                        continue;
-                    };
-                    if found_adt.did() == dom.as_type() {
-                        continue;
+                    match found_ty.kind() {
+                        TyKind::Adt(found_adt, _) => found_adt.did() == dom.as_type(),
+                        _ => true,
                     }
+                };
+                if outer_matches {
+                    if let Some(issue) = solver_crawl::diagnose_nested(tcx, prog, env, scrut_ty) {
+                        let message = format!(
+                            "[dtt] match scrutinee in `{fn_name}` has {} `{}` that {}",
+                            issue.noun,
+                            issue.expr,
+                            nested_issue_tail(&issue),
+                        );
+                        tcx.dcx().struct_span_err(m.span, message.clone()).emit();
+                        let diag = DttDiagnostic::error(DiagKind::ScrutineeTypeMismatch, message)
+                            .with_span(diag::span_info(tcx.sess.source_map(), m.span));
+                        sink.push(with_nested_issue(diag, &issue));
+                        break 'impls;
+                    }
+                    continue;
                 }
                 let dom_name = compat::clean_def_path(tcx, m.scrut_dom.def_id());
                 let label = compat::format_dtt_ty(tcx, prog, scrut_ty);
@@ -556,6 +689,20 @@ fn check_struct_lits<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagS
                 continue;
             };
             if prog.ty_contains_hole(rhs_ty) {
+                continue;
+            }
+            if let Some(issue) = solver_crawl::diagnose_nested(tcx, prog, env, rhs_ty) {
+                let message = format!(
+                    "[dtt] field `{}` of `{dom_name}` in `{fn_name}` has {} `{}` that {}",
+                    item.name,
+                    issue.noun,
+                    issue.expr,
+                    nested_issue_tail(&issue),
+                );
+                tcx.dcx().struct_span_err(rhs_span, message.clone()).emit();
+                let diag = DttDiagnostic::error(DiagKind::StructFieldTypeMismatch, message)
+                    .with_span(diag::span_info(tcx.sess.source_map(), rhs_span));
+                sink.push(with_nested_issue(diag, &issue));
                 continue;
             }
             let bounds = assoc_type_bounds(tcx, prog, item.def_id, sl.iface_trait_ref.args);
@@ -688,6 +835,96 @@ fn check_clause_returns<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
                     );
                     break;
                 }
+            }
+        }
+    }
+
+    if tcx.dcx().has_errors().is_none() {
+        check_can_call_return_nested(tcx, prog, sink);
+    }
+}
+
+/// Crawl nested expressions inside direct-body `impl __CanCall for Dtt::Evaluator`
+/// and match-arm `impl Arm*__CanCall for Dtt::Evaluator` return RHSs, where the
+/// real `__CanCall` supertrait `ParamEnv` is in scope.
+fn check_can_call_return_nested<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
+    let mut mods: Vec<(ZfnId, LocalDefId)> = Vec::new();
+    for &zid in &prog.local_zfns {
+        if let Some(zfn) = prog.zfns.get(&zid) {
+            if matches!(zfn.body, ZfnBody::Direct { .. }) {
+                if let Some(local_mod) = zid.0.as_local() {
+                    mods.push((zid, local_mod));
+                }
+            }
+        }
+    }
+    for &mid in &prog.local_matches {
+        if let Some(m) = prog.matches.get(&mid) {
+            if let Some(local_mod) = mid.0.as_local() {
+                mods.push((m.root_fn, local_mod));
+            }
+        }
+    }
+
+    for (root_zfn, local_mod) in mods {
+        let mod_did = local_mod.to_def_id();
+        let fn_name = compat::clean_def_path(tcx, prog.zfn_display_def_id(root_zfn));
+        for impl_local in compat::local_impls_in_mod(tcx, local_mod) {
+            if !tcx.impl_is_of_trait(impl_local) {
+                continue;
+            }
+            let impl_did = impl_local.to_def_id();
+            let tr = compat::impl_trait_ref(tcx, impl_did);
+            if tcx.opt_parent(tr.def_id) != Some(mod_did) {
+                continue;
+            }
+            if !matches!(
+                tr.self_ty().kind(),
+                TyKind::Adt(adt, _) if adt.did() == prog.kernel.dtt_evaluator
+            ) {
+                continue;
+            }
+            let Some(out_assoc) = compat::assoc_items(tcx, tr.def_id)
+                .into_iter()
+                .filter(|(_, _, kind)| matches!(kind, ty::AssocKind::Type { .. }))
+                .last()
+                .map(|(_, d, _)| d)
+            else {
+                continue;
+            };
+            let Some((_, out_ty, out_span)) =
+                compat::impl_assoc_type_by_def(tcx, impl_did, out_assoc)
+            else {
+                continue;
+            };
+            if prog.is_child_helper_proj(tcx, out_ty) || prog.ty_contains_hole(out_ty) {
+                continue;
+            }
+            let inner_out = match compat::as_projection(out_ty) {
+                Some((did, inner)) if did == prog.kernel.nf_assoc => inner,
+                _ => out_ty,
+            };
+            if let TyKind::Adt(adt, _) = inner_out.kind() {
+                if let Some(entry) = prog.exprs.get(&adt.did()) {
+                    if let crate::program::ExprKind::PiApp(app) = &entry.kind {
+                        if tcx.opt_parent(app.sig.mod_id.0) == Some(mod_did) {
+                            continue;
+                        }
+                    }
+                }
+            }
+            let env = compat::param_env(tcx, impl_did);
+            if let Some(issue) = solver_crawl::diagnose_nested(tcx, prog, env, out_ty) {
+                let message = format!(
+                    "[dtt] return expression in `{fn_name}` has {} `{}` that {}",
+                    issue.noun,
+                    issue.expr,
+                    nested_issue_tail(&issue),
+                );
+                tcx.dcx().struct_span_err(out_span, message.clone()).emit();
+                let diag = DttDiagnostic::error(DiagKind::ReturnTypeMismatch, message)
+                    .with_span(diag::span_info(tcx.sess.source_map(), out_span));
+                sink.push(with_nested_issue(diag, &issue));
             }
         }
     }

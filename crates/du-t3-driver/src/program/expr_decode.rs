@@ -755,7 +755,7 @@ fn classify_via_solver<'tcx>(
     visited: &[Ty<'tcx>],
 ) -> Option<ExprKind<'tcx>> {
     let ty = if compat::as_projection(raw_ty).is_some() {
-        compat::normalize_ty(tcx, param_env, raw_ty)
+        compat::normalize_ty(tcx, param_env, raw_ty).unwrap_or(raw_ty)
     } else {
         raw_ty
     };
@@ -764,7 +764,7 @@ fn classify_via_solver<'tcx>(
     }
     let next_visited = push_visited(visited, ty);
     let proj = compat::new_projection(tcx, kernel.expr_kind_assoc, ty);
-    let norm_kind = compat::normalize_ty(tcx, param_env, proj);
+    let norm_kind = compat::normalize_ty(tcx, param_env, proj)?;
     decode_tree(tcx, kernel, ty, norm_kind, &|child_ty| {
         classify_via_solver(tcx, kernel, param_env, child_ty, &next_visited)
     })

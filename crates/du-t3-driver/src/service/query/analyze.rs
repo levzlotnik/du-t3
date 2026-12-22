@@ -131,7 +131,9 @@ pub(crate) fn analyze_fill_crate(
         }
         Some(_) => Err("unexpected query output".to_string()),
         None => {
-            if !outcome.captured.is_empty() {
+            if let Some(msg) = outcome.panic {
+                Err(format!("du-t3 query panicked inside the compiler pass: {msg}"))
+            } else if !outcome.captured.is_empty() {
                 let diagnostics = failure_diagnostics(sink_keep.snapshot(), &outcome.captured);
                 Ok(FillAnalysis {
                     diagnostics,
@@ -140,8 +142,6 @@ pub(crate) fn analyze_fill_crate(
                     crate_ok: false,
                     holes: BTreeMap::new(),
                 })
-            } else if let Some(msg) = outcome.panic {
-                Err(format!("du-t3 query panicked inside the compiler pass: {msg}"))
             } else if outcome.fatal {
                 Err("compiler aborted with a fatal error before fill validation ran".to_string())
             } else {
@@ -352,7 +352,9 @@ pub(crate) fn analyze_crate(
         }
         Some(_) => Err("unexpected query output".to_string()),
         None => {
-            if !outcome.captured.is_empty() {
+            if let Some(msg) = outcome.panic {
+                Err(format!("du-t3 query panicked inside the compiler pass: {msg}"))
+            } else if !outcome.captured.is_empty() {
                 let diagnostics = failure_diagnostics(sink_keep.snapshot(), &outcome.captured);
                 Ok(AnalysisOutput {
                     summary: ProgramSummary {
@@ -371,8 +373,6 @@ pub(crate) fn analyze_crate(
                     inlay_hints: Vec::new(),
                     crate_name: ctx.crate_name.clone(),
                 })
-            } else if let Some(msg) = outcome.panic {
-                Err(format!("du-t3 query panicked inside the compiler pass: {msg}"))
             } else if outcome.fatal {
                 Err("compiler aborted with a fatal error before the DTT analysis pass ran".to_string())
             } else {
@@ -418,7 +418,9 @@ pub(crate) fn analyze_check_crate(
         }
         Some(_) => Err("unexpected query output".to_string()),
         None => {
-            if !outcome.captured.is_empty() {
+            if let Some(msg) = outcome.panic {
+                Err(format!("du-t3 query panicked inside the compiler pass: {msg}"))
+            } else if !outcome.captured.is_empty() {
                 let diagnostics = failure_diagnostics(sink_keep.snapshot(), &outcome.captured);
                 Ok(CheckAnalysis {
                     diagnostics,
@@ -429,8 +431,6 @@ pub(crate) fn analyze_check_crate(
                     hole_spans: Vec::new(),
                     hole_count: 0,
                 })
-            } else if let Some(msg) = outcome.panic {
-                Err(format!("du-t3 query panicked inside the compiler pass: {msg}"))
             } else if outcome.fatal {
                 Err("compiler aborted with a fatal error before the DTT check pass ran".to_string())
             } else {
@@ -472,13 +472,13 @@ pub(crate) fn hole_spans(
             "unexpected query output",
         )]),
         None => {
-            if !outcome.captured.is_empty() {
-                Err(failure_diagnostics(sink_keep.snapshot(), &outcome.captured))
-            } else if let Some(msg) = outcome.panic {
+            if let Some(msg) = outcome.panic {
                 Err(vec![DttDiagnostic::error(
                     crate::diag::DiagKind::InferTypeMismatch,
                     format!("du-t3 query panicked inside the compiler pass: {msg}"),
                 )])
+            } else if !outcome.captured.is_empty() {
+                Err(failure_diagnostics(sink_keep.snapshot(), &outcome.captured))
             } else if outcome.fatal {
                 Err(vec![DttDiagnostic::error(
                     crate::diag::DiagKind::InferTypeMismatch,

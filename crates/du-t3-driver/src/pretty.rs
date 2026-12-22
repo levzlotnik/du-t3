@@ -487,7 +487,7 @@ fn pretty_normal_ty_at<'tcx>(
     ty: Ty<'tcx>,
     depth: usize,
 ) -> String {
-    let normalized = compat::normalize_ty(tcx, param_env, ty);
+    let normalized = compat::normalize_ty_for_display(tcx, param_env, ty).unwrap_or(ty);
     if depth < MAX_ZSTRUCT_UNFOLD_DEPTH {
         if let Some(unfolded) =
             unfold_zstruct_data(tcx, prog, param_env, normalized, depth)
@@ -545,7 +545,8 @@ fn unfold_zstruct_data<'tcx>(
             item.def_id,
             iface_args,
         );
-        let mut field_ty = compat::normalize_ty(tcx, param_env, projection);
+        let mut field_ty =
+            compat::normalize_ty_for_display(tcx, param_env, projection).unwrap_or(projection);
         if field_ty == projection
             || field_ty.references_error()
             || compat::as_projection(field_ty).is_some()

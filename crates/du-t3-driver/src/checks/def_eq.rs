@@ -38,7 +38,7 @@ fn check_body_calls<'tcx>(
     sink: &DiagSink,
 ) {
     let body = tcx.hir_body_owned_by(body_owner);
-    let env = compat::explicit_param_env(tcx, body_owner.to_def_id());
+    let env = compat::param_env(tcx, body_owner.to_def_id());
     let mut visitor = DefEqCallVisitor {
         tcx,
         prog,
@@ -295,7 +295,7 @@ fn check_def_eq_pair<'tcx>(
     let message = format!(
         "[dtt] definitional equality failed: expected `{expected}`, found `{found}`"
     );
-    let note = "the normalized LHS and RHS under `HasEval::__NF` are not equal";
+    let note = "the normalized LHS and RHS are not equal";
 
     let mut err = tcx.dcx().struct_span_err(span, message.clone());
     err.note(note);

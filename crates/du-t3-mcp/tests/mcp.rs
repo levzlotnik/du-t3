@@ -193,8 +193,13 @@ async fn call_json(
         .and_then(|content| content.as_text())
         .map(|text| text.text.clone())
         .unwrap_or_else(|| panic!("tool `{name}` returned no text content: {result:?}"));
-    serde_json::from_str(&text)
-        .unwrap_or_else(|err| panic!("tool `{name}` returned invalid JSON ({err}): {text}"))
+    let value: Value = serde_json::from_str(&text)
+        .unwrap_or_else(|err| panic!("tool `{name}` returned invalid JSON ({err}): {text}"));
+    assert!(
+        value.get("elapsed_ms").and_then(Value::as_u64).is_some(),
+        "tool `{name}` response missing numeric `elapsed_ms`: {text}"
+    );
+    value
 }
 
 /// Call one tool and return the raw result (allowing error results).
@@ -760,6 +765,18 @@ du_t3::program! {
     .await;
     assert_eq!(batch["typechecks"], Value::Bool(true), "batch fill failed: {batch:#?}");
     assert_eq!(batch["fills"].as_array().map(Vec::len), Some(3));
+
+    let stringified = call_json(
+        &client,
+        "fill_holes",
+        json!({ "fills": "[{\"hole\": \"Step::lhs\", \"expr\": \"P\"}]" }),
+    )
+    .await;
+    assert_eq!(
+        stringified["typechecks"],
+        Value::Bool(true),
+        "stringified fills must decode: {stringified:#?}"
+    );
 
     let rejected = call_json(
         &client,
