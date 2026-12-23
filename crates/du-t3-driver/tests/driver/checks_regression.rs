@@ -399,3 +399,136 @@ du_t3::program! {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+/// `inspect_hole` matchable arms must specialize domain coordinate bounds
+/// (so `TVec::Value<TNat::AsType>` renders `Head: TNat::Value`), qualify
+/// constructor paths, keep non-indexed scrutinee hints arity-correct, and
+/// suggest generic `OfType<T>` value-returning std zfns such as `TVec::Index`.
+#[test]
+fn hole_guidance_specializes_coords_and_suggests_of_type_helpers() {
+    const SOURCE: &str = r#"
+du_t3::setup!();
+use du_t3::std::{TBool, TFin, TNat, TVec};
+
+du_t3::program! {
+    use zenum TNat;
+    use zenum TFin;
+    use zenum TVec;
+
+    zfn PairSum<V: TVec::Value<TNat::AsType>>: TNat::Value {
+        ?vec_pair_sum
+    }
+
+    zfn VecIndex<T: Type, V: TVec::Value<T>, I: TFin::Value<N = V::N>>: OfType<T> {
+        ?vec_index
+    }
+
+    zfn NonIndexed<A: TBool::Value>: TBool::Value {
+        ?non_indexed
+    }
+}
+"#;
+    let root = fixture("hole-guidance-coords", SOURCE);
+    let service = WorkspaceService::new(root.clone());
+
+    let pair_sum = service
+        .inspect_hole("PairSum::vec_pair_sum", 20, None)
+        .expect("inspect PairSum hole");
+    let binding = pair_sum
+        .matchable_bindings
+        .iter()
+        .find(|binding| binding.name == "V")
+        .expect("PairSum V matchable binding");
+    assert!(
+        binding
+            .arms
+            .iter()
+            .any(|arm| arm.contains("du_t3::std::TVec::VCons")
+                && arm.contains("Head: du_t3::std::TNat::Value")),
+        "specialized VCons arm missing: {binding:#?}"
+    );
+    assert!(
+        !binding
+            .arms
+            .iter()
+            .any(|arm| arm.contains("OfType<du_t3::std::TNat::AsType>")),
+        "raw generic OfType field bound leaked into specialized arm: {binding:#?}"
+    );
+    assert!(
+        binding.snippet.starts_with("match V as du_t3::std::TVec::Value<..., N = ...> {"),
+        "indexed scrutinee hint changed: {binding:#?}"
+    );
+
+    let vec_index = service
+        .inspect_hole("VecIndex::vec_index", 20, None)
+        .expect("inspect VecIndex hole");
+    assert!(
+        vec_index
+            .suggestions
+            .functions
+            .iter()
+            .any(|template| template.contains("TVec::Index")),
+        "OfType<T> hole must suggest TVec::Index: {vec_index:#?}"
+    );
+
+    let non_indexed = service
+        .inspect_hole("NonIndexed::non_indexed", 20, None)
+        .expect("inspect NonIndexed hole");
+    let binding = non_indexed
+        .matchable_bindings
+        .iter()
+        .find(|binding| binding.name == "A")
+        .expect("NonIndexed A matchable binding");
+    assert_eq!(
+        binding.scrutinee_hint.as_deref(),
+        Some("du_t3::std::TBool::Value"),
+        "non-indexed zenum hint must not carry `<...>`: {binding:#?}"
+    );
+    assert!(
+        binding
+            .arms
+            .iter()
+            .any(|arm| arm.starts_with("du_t3::std::TBool::True")),
+        "constructor arms must be path-qualified: {binding:#?}"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Applying a multiline hole fill must indent continuation lines to match the
+/// surrounding source indentation so the applied file stays clean.
+#[test]
+fn multiline_hole_fill_preserves_surrounding_indentation() {
+    const SOURCE: &str = r#"
+du_t3::setup!();
+use du_t3::std::TNat;
+
+du_t3::program! {
+    zfn Multi<N: TNat::Value>: TNat::Value {
+        ?body
+    }
+}
+"#;
+    let root = fixture("hole-indent-fill", SOURCE);
+    let service = WorkspaceService::new(root.clone());
+    let replacement = "match N {\n    TNat::Zero => TNat::Zero,\n    TNat::Succ<K: TNat::Value> => TNat::Succ<K>,\n}";
+    let result = service
+        .fill_holes(
+            &[("Multi::body".to_string(), replacement.to_string())],
+            true,
+            None,
+        )
+        .expect("fill_holes runs");
+    assert!(
+        result.typechecks && result.applied,
+        "multiline fill must typecheck and apply: {result:#?}"
+    );
+    let content = fs::read_to_string(root.join("src/lib.rs")).expect("read filled lib.rs");
+    assert!(
+        content.contains(
+            "        match N {\n            TNat::Zero => TNat::Zero,\n            TNat::Succ<K: TNat::Value> => TNat::Succ<K>,\n        }"
+        ),
+        "continuation lines were not indented to match the hole:\n{content}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

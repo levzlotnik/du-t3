@@ -1,12 +1,12 @@
 //! Pure projection from deep-embedded `'tcx` [`HoleInfo`] into serializable
 //! surface [`HoleInfoView`] for diagnostics, `WorkspaceService`, MCP, and LSP.
 
-use rustc_middle::ty::{self, GenericArgKind, TyCtxt};
+use rustc_middle::ty::{self, GenericArgKind, Ty, TyCtxt};
 
 use crate::compat;
 use crate::diag::{self, GoalView, HoleContextEntry, HoleInfoView, HoleSiteView, SuggestionsView};
 use crate::pretty;
-use crate::program::Program;
+use crate::program::{CtorDef, Program};
 
 use super::{
     DirectObligation, HoleBinding, HoleGoal, HoleInfo, HoleSite, HoleSuggestions,
@@ -83,11 +83,7 @@ fn render_binding<'tcx>(
             }
         }
         HoleBinding::Type { name, bounds, .. } => {
-            let display = if name.as_str() == "__Self" {
-                "Self".to_string()
-            } else {
-                name.as_str().to_string()
-            };
+            let display = type_binding_display(*name);
             let zenum_domain = bounds.iter().find_map(|ob| match ob {
                 DirectObligation::Trait {
                     domain: Some(crate::program::DomainId::Zenum(zid)),
@@ -111,6 +107,84 @@ fn render_binding<'tcx>(
             zenum_domain: None,
         },
     }
+}
+
+/// Surface display name for a type binding (`Self` for `__Self`).
+pub(crate) fn type_binding_display(name: rustc_span::Symbol) -> String {
+    if name.as_str() == "__Self" {
+        "Self".to_string()
+    } else {
+        name.as_str().to_string()
+    }
+}
+
+/// Render paste-ready arm skeletons for a `zenum` context binding, with the
+/// domain's coordinate parameters instantiated from the binding's maximal
+/// `Value` / `Term` / `Canonical` trait reference.
+pub(crate) fn specialized_zenum_arms<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    binding: &HoleBinding<'tcx>,
+) -> Option<Vec<String>> {
+    let HoleBinding::Type { bounds, .. } = binding else {
+        return None;
+    };
+    for ob in bounds {
+        let DirectObligation::Trait {
+            trait_ref,
+            domain: Some(crate::program::DomainId::Zenum(zid)),
+            ..
+        } = ob
+        else {
+            continue;
+        };
+        if prog.is_kernel_meta_domain(zid.0) {
+            continue;
+        }
+        let z = prog.zenums.get(zid)?;
+        let arms = z
+            .ctors
+            .iter()
+            .map(|ctor| {
+                let substs = ctor_coord_substs(tcx, ctor, *trait_ref);
+                crate::checks::ctor_skeleton_with_subst(tcx, prog, ctor, &substs)
+            })
+            .collect();
+        return Some(arms);
+    }
+    None
+}
+
+/// Map a constructor's leading domain coordinate parameters from the binding's
+/// instantiated `zenum::Value` trait reference.
+fn ctor_coord_substs<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    ctor: &CtorDef,
+    trait_ref: ty::TraitRef<'tcx>,
+) -> Vec<(u32, Ty<'tcx>)> {
+    let owner = ctor
+        .normal_form_impl
+        .or(ctor.infer_impl)
+        .unwrap_or(ctor.def_id);
+    let gens = tcx.generics_of(owner);
+    let mut substs = Vec::new();
+    for (i, param) in gens
+        .own_params
+        .iter()
+        .enumerate()
+        .take(ctor.coord_count)
+    {
+        if matches!(param.kind, ty::GenericParamDefKind::Lifetime) {
+            continue;
+        }
+        let Some(arg) = trait_ref.args.as_slice().get(i + 1) else {
+            break;
+        };
+        if let Some(ty) = arg.as_type() {
+            substs.push((param.index, ty));
+        }
+    }
+    substs
 }
 
 /// Render a [`DirectObligation`] in clean DTT syntax (e.g. `TNat::Value` or

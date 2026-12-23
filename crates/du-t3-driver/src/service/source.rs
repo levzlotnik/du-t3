@@ -41,6 +41,40 @@ pub(crate) fn line_col_to_byte(source: &str, line_1: usize, col_1: usize) -> Opt
     None
 }
 
+/// Indent every line after the first in a multiline replacement to match the
+/// leading whitespace of the source line containing byte offset `offset`.
+pub(crate) fn indent_multiline_replacement(
+    source: &str,
+    offset: usize,
+    replacement: &str,
+) -> String {
+    if !replacement.contains('\n') {
+        return replacement.to_string();
+    }
+    let line_start = source[..offset]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let indent: String = source[line_start..offset]
+        .chars()
+        .take_while(|ch| *ch == ' ' || *ch == '\t')
+        .collect();
+    if indent.is_empty() {
+        return replacement.to_string();
+    }
+    let mut out = String::with_capacity(replacement.len() + indent.len() * 4);
+    for (index, line) in replacement.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+            if !line.is_empty() {
+                out.push_str(&indent);
+            }
+        }
+        out.push_str(line);
+    }
+    out
+}
+
 /// Replace `span` inside `source` with `replacement`.
 #[cfg(test)]
 pub(crate) fn splice_span(

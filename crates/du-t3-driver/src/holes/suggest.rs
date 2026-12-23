@@ -91,8 +91,15 @@ pub(crate) fn compute_suggestions<'tcx>(
     let mut zstructs = Vec::new();
     let mut attachments = Vec::new();
     let mut target_domains: Vec<DomainId> = Vec::new();
+    let mut wants_of_type = false;
 
     for ob in &goal.direct {
+        let DirectObligation::Trait { trait_ref, .. } = ob else {
+            continue;
+        };
+        if trait_ref.def_id == prog.kernel.of_type {
+            wants_of_type = true;
+        }
         let DirectObligation::Trait {
             domain: Some(dom_id),
             assoc_eqs,
@@ -133,7 +140,18 @@ pub(crate) fn compute_suggestions<'tcx>(
         }
     }
 
-    let functions = matching_functions(tcx, prog, &target_domains);
+    let mut functions = matching_functions(tcx, prog, &target_domains);
+    if wants_of_type {
+        functions.extend(matching_of_type_functions(tcx, prog));
+        functions.sort_by_key(|&id| {
+            let local = prog.zfns.get(&id).is_some_and(|z| z.is_local);
+            (
+                !local,
+                compat::clean_def_path(tcx, prog.zfn_display_def_id(id)),
+            )
+        });
+        functions.dedup();
+    }
 
     HoleSuggestions {
         in_scope,
@@ -259,6 +277,43 @@ fn matching_functions<'tcx>(
             matches.extend(ids.iter().copied());
         }
     }
+    matches.sort_by_key(|&id| {
+        let local = prog.zfns.get(&id).is_some_and(|z| z.is_local);
+        (
+            !local,
+            compat::clean_def_path(tcx, prog.zfn_display_def_id(id)),
+        )
+    });
+    matches.dedup();
+    matches
+}
+
+/// Find callable `zfn`s returning `OfType<...>` for a generic type parameter
+/// (such as `TVec::Head`, `TVec::Tail`, and `TVec::Index`), ordered local-first
+/// then by clean path.
+fn matching_of_type_functions<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+) -> Vec<ZfnId> {
+    let mut matches: Vec<ZfnId> = prog
+        .zfns
+        .values()
+        .filter(|zfn| zfn.type_impl.is_none())
+        .filter(|zfn| {
+            let Some(infer_impl) = zfn.infer_impl else {
+                return false;
+            };
+            let Some((_, ret_ty, _)) = compat::impl_assoc_type_by_def(
+                tcx,
+                infer_impl,
+                prog.kernel.infer_type_assoc,
+            ) else {
+                return false;
+            };
+            matches!(ret_ty.kind(), TyKind::Param(_))
+        })
+        .map(|zfn| zfn.id)
+        .collect();
     matches.sort_by_key(|&id| {
         let local = prog.zfns.get(&id).is_some_and(|z| z.is_local);
         (

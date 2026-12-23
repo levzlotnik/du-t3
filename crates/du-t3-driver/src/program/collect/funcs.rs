@@ -94,7 +94,7 @@ impl<'tcx> DriverCollect<'tcx> for ZfnDef {
 
             let mut step_alias = None;
             for (_, did, kind) in compat::module_children(tcx, mod_id) {
-                if tcx.parent(did) != mod_id {
+                if tcx.opt_parent(did) != Some(mod_id) {
                     continue;
                 }
                 if kind == DefKind::TyAlias && step_alias.is_none() {

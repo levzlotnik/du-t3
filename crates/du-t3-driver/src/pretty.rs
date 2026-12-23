@@ -25,7 +25,7 @@ use rustc_middle::ty::{
 };
 
 use crate::compat;
-use crate::program::{ExprKind, Program, StdDefs};
+use crate::program::{DomainRef, ExprKind, Program, StdDefs};
 
 const ABI_SEGMENTS: [&str; 5] = [
     "::elim::small::",
@@ -593,4 +593,36 @@ pub fn pretty_trait_ref<'tcx>(
     } else {
         format!("{path}<{}>", args.join(", "))
     }
+}
+
+/// Render a domain's `AsType` former as the surface `<Domain>::Value<...>`
+/// judgement, using `Program` `DefId` tables to identify the domain and its
+/// leading parameter arguments. Returns `None` when `ty` is not a domain
+/// `AsType` ADT.
+pub fn pretty_domain_value_of_as_type<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    ty: Ty<'tcx>,
+) -> Option<String> {
+    let TyKind::Adt(adt, args) = ty.kind() else {
+        return None;
+    };
+    let dom_id = *prog.as_type_to_domain.get(&adt.did())?;
+    let value_trait = match prog.domain(dom_id)? {
+        DomainRef::Zenum(z) => z.value_trait,
+        DomainRef::Zstruct(s) => s.value_trait,
+        DomainRef::DeclZfn(d) => d.value_trait,
+    };
+    let arity = tcx
+        .generics_of(value_trait)
+        .own_params
+        .len()
+        .saturating_sub(1);
+    let prefix = args.as_slice().get(..arity.min(args.len()))?;
+    Some(generic_path(
+        tcx,
+        prog,
+        &clean_def_path(tcx, value_trait),
+        prefix,
+    ))
 }

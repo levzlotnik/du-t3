@@ -249,7 +249,9 @@ fn require_pi_interface<'a>(
 fn find_gate_and_sealed(tcx: TyCtxt<'_>, formation_mod: DefId) -> (Option<DefId>, Option<DefId>) {
     let gate = compat::module_children(tcx, formation_mod)
         .into_iter()
-        .find(|(_, _, kind)| *kind == DefKind::Trait)
+        .find(|(_, did, kind)| {
+            *kind == DefKind::Trait && tcx.opt_parent(*did) == Some(formation_mod)
+        })
         .map(|(_, did, _)| did);
     let sealed = gate.and_then(|g| {
         compat::explicit_supertrait_def_ids(tcx, g)
@@ -438,7 +440,7 @@ impl<'tcx> DriverCollect<'tcx> for ZstructDef {
                         && *did != dt.canonical.def_id
                         && *did != dt.term.def_id
                         && *did != dt.value.def_id
-                        && tcx.parent(*did) == mod_id
+                        && tcx.opt_parent(*did) == Some(mod_id)
                 })
                 .map(|(_, did, _)| did);
 

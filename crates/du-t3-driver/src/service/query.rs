@@ -141,6 +141,8 @@ pub(crate) struct AnalysisOutput {
     pub(crate) captured_errors: Vec<String>,
     /// Domain arm suggestions.
     pub(crate) domains: Vec<DomainArms>,
+    /// Per-hole, per-binding specialized `zenum` arm skeletons.
+    pub(crate) hole_binding_arms: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     /// Detailed local + upstream domains for `list_domain`.
     pub(crate) domain_details: Vec<super::types::DomainDetail>,
     /// Searchable local + upstream functions/constructors/signatures.

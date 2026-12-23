@@ -8,12 +8,52 @@
 
 use std::collections::HashSet;
 
-use rustc_middle::ty::{TyCtxt, TyKind};
+use rustc_middle::ty::{
+    Ty, TyCtxt, TyKind, TypeFoldable, TypeFolder, TypeSuperFoldable,
+};
 use rustc_span::Symbol;
 
 use crate::compat;
 use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic};
+use crate::pretty;
 use crate::program::{CtorDef, DomainRef, Program};
+
+/// Substitute the constructor coordinate parameters recorded in `substs`.
+struct ParamSubstFolder<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    substs: &'a [(u32, Ty<'tcx>)],
+}
+
+impl<'tcx> TypeFolder<TyCtxt<'tcx>> for ParamSubstFolder<'_, 'tcx> {
+    fn cx(&self) -> TyCtxt<'tcx> {
+        self.tcx
+    }
+
+    fn fold_ty(&mut self, ty: Ty<'tcx>) -> Ty<'tcx> {
+        if let TyKind::Param(param) = ty.kind() {
+            if let Some((_, replacement)) = self
+                .substs
+                .iter()
+                .find(|(index, _)| *index == param.index)
+            {
+                return *replacement;
+            }
+        }
+        ty.super_fold_with(self)
+    }
+}
+
+/// Apply coordinate parameter substitutions to a constructor predicate type.
+fn apply_coord_substs<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    ty: Ty<'tcx>,
+    substs: &[(u32, Ty<'tcx>)],
+) -> Ty<'tcx> {
+    if substs.is_empty() {
+        return ty;
+    }
+    ty.fold_with(&mut ParamSubstFolder { tcx, substs })
+}
 
 /// Format a paste-ready arm skeleton for a missing `zenum` constructor.
 pub(crate) fn ctor_skeleton<'tcx>(
@@ -21,14 +61,26 @@ pub(crate) fn ctor_skeleton<'tcx>(
     prog: &Program<'tcx>,
     ctor: &CtorDef,
 ) -> String {
+    ctor_skeleton_with_subst(tcx, prog, ctor, &[])
+}
+
+/// Format a paste-ready arm skeleton with the domain's leading coordinate
+/// parameters instantiated according to `substs` (`param index -> Ty`).
+pub(crate) fn ctor_skeleton_with_subst<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    ctor: &CtorDef,
+    substs: &[(u32, Ty<'tcx>)],
+) -> String {
     let sized_did = tcx.lang_items().sized_trait();
     let bounds_owner = ctor
         .normal_form_impl
         .or(ctor.infer_impl)
         .unwrap_or(ctor.def_id);
     let gens = tcx.generics_of(bounds_owner);
+    let ctor_path = compat::clean_def_path(tcx, ctor.def_id);
     if gens.own_params.is_empty() {
-        return format!("{} => ...", ctor.name);
+        return format!("{ctor_path} => ...");
     }
     let preds = compat::predicates_of(tcx, bounds_owner);
     let mut parts = Vec::new();
@@ -47,17 +99,31 @@ pub(crate) fn ctor_skeleton<'tcx>(
                                 continue;
                             }
                             let tr_name = compat::clean_def_path(tcx, tp.def_id());
-                            let args: Vec<String> = tp
+                            let arg_tys: Vec<Ty<'tcx>> = tp
                                 .trait_ref
                                 .args
                                 .types()
                                 .skip(1)
-                                .map(|t| compat::format_dtt_ty(tcx, prog, t))
+                                .map(|t| apply_coord_substs(tcx, t, substs))
                                 .collect();
-                            if args.is_empty() {
-                                bounds.push(tr_name);
+                            let value_bound = (Some(tp.def_id()) == Some(prog.kernel.of_type))
+                                .then(|| arg_tys.first().copied())
+                                .flatten()
+                                .and_then(|arg| {
+                                    pretty::pretty_domain_value_of_as_type(tcx, prog, arg)
+                                });
+                            if let Some(rendered) = value_bound {
+                                bounds.push(rendered);
                             } else {
-                                bounds.push(format!("{tr_name}<{}>", args.join(", ")));
+                                let args: Vec<String> = arg_tys
+                                    .iter()
+                                    .map(|t| compat::format_dtt_ty(tcx, prog, *t))
+                                    .collect();
+                                if args.is_empty() {
+                                    bounds.push(tr_name);
+                                } else {
+                                    bounds.push(format!("{tr_name}<{}>", args.join(", ")));
+                                }
                             }
                         }
                     }
@@ -70,7 +136,7 @@ pub(crate) fn ctor_skeleton<'tcx>(
             }
         }
     }
-    format!("{}<{}> => ...", ctor.name, parts.join(", "))
+    format!("{ctor_path}<{}> => ...", parts.join(", "))
 }
 
 /// Check exhaustiveness and duplicate arms across all local `_match_k` modules.

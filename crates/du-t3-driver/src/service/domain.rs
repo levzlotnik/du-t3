@@ -592,11 +592,14 @@ impl WorkspaceService {
     }
 
     /// Build `matchable_bindings` for a hole's in-scope `zenum` bindings using
-    /// the `DefId`-derived `zenum_domain` recorded on each context entry.
+    /// the `DefId`-derived `zenum_domain` recorded on each context entry and
+    /// any per-hole coordinate-specialized arm skeletons.
     pub(crate) fn matchable_bindings(
         analysis: &AnalysisOutput,
+        hole_key: &str,
         context: &[crate::diag::HoleContextEntry],
     ) -> Vec<super::types::MatchableBinding> {
+        let specialized = analysis.hole_binding_arms.get(hole_key);
         let mut out = Vec::new();
         for entry in context {
             let Some(domain) = entry.zenum_domain.as_deref() else {
@@ -609,13 +612,29 @@ impl WorkspaceService {
             else {
                 continue;
             };
-            let snippet = arms.snippet.replace("<scrutinee>", &entry.name);
+            let arm_list = specialized
+                .and_then(|bindings| bindings.get(&entry.name))
+                .cloned()
+                .unwrap_or_else(|| arms.arms.clone());
+            let snippet = match &arms.scrutinee_hint {
+                Some(hint) => format!(
+                    "match {} as {} {{\n    {},\n}}",
+                    entry.name,
+                    hint,
+                    arm_list.join(",\n    ")
+                ),
+                None => format!(
+                    "match {} {{\n    {},\n}}",
+                    entry.name,
+                    arm_list.join(",\n    ")
+                ),
+            };
             out.push(super::types::MatchableBinding {
                 name: entry.name.clone(),
                 domain: arms.domain.clone(),
                 indices: arms.indices.clone(),
                 scrutinee_hint: arms.scrutinee_hint.clone(),
-                arms: arms.arms.clone(),
+                arms: arm_list,
                 snippet,
             });
         }

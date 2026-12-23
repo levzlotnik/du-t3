@@ -5,7 +5,7 @@ error: [dtt] non-exhaustive match on `du_t3_corpus::Vec` in `BadVec`: missing `V
    |         ^^^^^^
    |
    = help: add the missing arm(s):
-               VNil<T> => ...
+               du_t3_corpus::Vec::VNil<T> => ...
 
 error: aborting due to 1 previous error
 

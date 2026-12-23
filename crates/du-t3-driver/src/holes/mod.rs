@@ -28,6 +28,8 @@ mod site;
 mod suggest;
 mod view;
 
+pub(crate) use view::{specialized_zenum_arms, type_binding_display};
+
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_middle::ty::{self, Ty, TyCtxt};
 use rustc_span::{Span, Symbol};

@@ -12,7 +12,8 @@ use crate::program::Program;
 use crate::service::context::CrateContext;
 use crate::service::domain::{build_domain_details, build_search_entries};
 use crate::service::extract::{
-    build_definition_hovers, build_domains, build_goals, build_inlay_hints, build_summary,
+    build_definition_hovers, build_domains, build_goals, build_hole_binding_arms,
+    build_inlay_hints, build_summary,
 };
 use crate::service::types::ProgramSummary;
 
@@ -183,6 +184,7 @@ pub(super) fn analyze<'tcx>(tcx: TyCtxt<'tcx>, sink: &DiagSink) -> AnalysisOutpu
             has_rustc_errors: rustc_err_count > dtt_error_count,
             captured_errors: Vec::new(),
             domains: Vec::new(),
+            hole_binding_arms: BTreeMap::new(),
             domain_details: Vec::new(),
             search_entries: Vec::new(),
             goals: Vec::new(),
@@ -197,6 +199,7 @@ pub(super) fn analyze<'tcx>(tcx: TyCtxt<'tcx>, sink: &DiagSink) -> AnalysisOutpu
     });
     let summary = build_summary(tcx, &prog, &hole_views, &crate_name);
     let domains = build_domains(tcx, &prog);
+    let hole_binding_arms = build_hole_binding_arms(tcx, &prog);
     let domain_details = build_domain_details(tcx, &prog);
     let search_entries = build_search_entries(tcx, &prog);
     let goals = build_goals(tcx, &prog, &hole_views);
@@ -217,6 +220,7 @@ pub(super) fn analyze<'tcx>(tcx: TyCtxt<'tcx>, sink: &DiagSink) -> AnalysisOutpu
         has_rustc_errors,
         captured_errors: Vec::new(),
         domains,
+        hole_binding_arms,
         domain_details,
         search_entries,
         goals,
@@ -366,6 +370,7 @@ pub(crate) fn analyze_crate(
                     has_rustc_errors: true,
                     captured_errors: outcome.captured,
                     domains: Vec::new(),
+                    hole_binding_arms: BTreeMap::new(),
                     domain_details: Vec::new(),
                     search_entries: Vec::new(),
                     goals: Vec::new(),

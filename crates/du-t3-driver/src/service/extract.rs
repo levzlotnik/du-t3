@@ -131,6 +131,35 @@ pub(crate) fn zfn_return_bound<'tcx>(
     Some(format!("OfType<{}>", pretty::pretty_ty(tcx, prog, ret_ty)))
 }
 
+/// Build per-hole specialized `zenum` arm skeletons keyed by hole key then
+/// surface binding name, instantiating coordinate parameters from each
+/// binding's maximal domain obligation.
+pub(crate) fn build_hole_binding_arms<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
+    let mut out = BTreeMap::new();
+    for &hid in &prog.local_holes {
+        let Some(hole) = prog.holes.get(&hid) else {
+            continue;
+        };
+        let fn_name = compat::clean_def_path(tcx, prog.zfn_display_def_id(hole.owner_fn));
+        let mut per_binding = BTreeMap::new();
+        for binding in &hole.context {
+            let crate::holes::HoleBinding::Type { name, .. } = binding else {
+                continue;
+            };
+            if let Some(arms) = crate::holes::specialized_zenum_arms(tcx, prog, binding) {
+                per_binding.insert(crate::holes::type_binding_display(*name), arms);
+            }
+        }
+        if !per_binding.is_empty() {
+            out.insert(format!("{fn_name}::{}", hole.name.as_str()), per_binding);
+        }
+    }
+    out
+}
+
 /// Build the full `ProgramSummary` (including `ZfnSummary::holes` and
 /// `ProgramSummary::holes`).
 pub(crate) fn build_summary<'tcx>(
@@ -671,19 +700,16 @@ pub(crate) fn build_domains<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>) -> Ve
                     .iter()
                     .map(|ctor| checks::ctor_skeleton(tcx, prog, ctor))
                     .collect();
-                let atb = if indices.is_empty() {
-                    String::new()
+                let hint = if indices.is_empty() {
+                    format!("{name}::Value")
                 } else {
-                    format!(
-                        ", {}",
-                        indices
-                            .iter()
-                            .map(|index| format!("{index} = ..."))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
+                    let atb = indices
+                        .iter()
+                        .map(|index| format!("{index} = ..."))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("{name}::Value<..., {atb}>")
                 };
-                let hint = format!("{name}::Value<...{atb}>");
                 let snippet = format!(
                     "match <scrutinee> as {hint} {{\n    {},\n}}",
                     arms.join(",\n    ")

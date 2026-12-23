@@ -819,3 +819,81 @@ du_t3::program! {
         String::from_utf8_lossy(&final_check.stdout)
     );
 }
+
+/// Compiling an integration-test target that links a library crate defining
+/// `du_t3::program!` zfns must not panic while walking the external crate's
+/// `module_children` (regression for the `__scope` crate-root import ICE).
+#[test]
+fn cargo_du_t3_integration_test_target_with_external_zfn_no_ice() {
+    let root = crate::common::unique_temp_dir("integration-zfn");
+    fs::create_dir_all(root.join("src")).expect("create src");
+    fs::create_dir_all(root.join("tests")).expect("create tests");
+    let du_t3_dir = workspace_root().join("crates/du-t3");
+    fs::write(
+        root.join("Cargo.toml"),
+        format!(
+            "[package]\n\
+             name = \"wrapper_it\"\n\
+             version = \"0.1.0\"\n\
+             edition = \"2024\"\n\
+             \n\
+             [workspace]\n\
+             \n\
+             [dependencies]\n\
+             du-t3 = {{ path = \"{}\" }}\n",
+            du_t3_dir.display()
+        ),
+    )
+    .expect("write Cargo.toml");
+    fs::write(
+        root.join("src/lib.rs"),
+        "du_t3::setup!();\n\
+         use du_t3::std::TNat;\n\
+         \n\
+         du_t3::program! {\n\
+             use zenum TNat;\n\
+         \n\
+             zfn AddOne<N: TNat::Value>: TNat::Value {\n\
+                 TNat::Succ<N>\n\
+             }\n\
+         }\n",
+    )
+    .expect("write src/lib.rs");
+    fs::write(
+        root.join("tests/it.rs"),
+        "use du_t3::{IsDefEq, OfType, Type};\n\
+         use du_t3::std::TNat;\n\
+         use wrapper_it::AddOne;\n\
+         \n\
+         fn assert_defeq<T: Type, L: OfType<T> + IsDefEq<R>, R: OfType<T>>() {}\n\
+         \n\
+         #[test]\n\
+         fn integration_test_sees_external_zfn() {\n\
+             assert_defeq::<TNat::AsType, AddOne<TNat::lit!(2)>, TNat::lit!(3)>();\n\
+         }\n",
+    )
+    .expect("write tests/it.rs");
+    let lock = workspace_root().join("Cargo.lock");
+    if lock.is_file() {
+        fs::copy(lock, root.join("Cargo.lock")).expect("copy Cargo.lock");
+    }
+    let toolchain = workspace_root().join("rust-toolchain.toml");
+    if toolchain.is_file() {
+        fs::copy(toolchain, root.join("rust-toolchain.toml")).expect("copy rust-toolchain.toml");
+    }
+    let cargo_du_t3 = env!("CARGO_BIN_EXE_cargo-du-t3");
+    let out = Command::new(cargo_du_t3)
+        .args(["du-t3", "test", "--offline"])
+        .current_dir(&root)
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .env_remove("RUSTC_WORKSPACE_WRAPPER")
+        .output()
+        .expect("spawn cargo-du-t3 test for integration target");
+    assert!(
+        out.status.success(),
+        "integration test target with external zfn must pass without ICE:\n--- stdout ---\n{}\n--- stderr ---\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = fs::remove_dir_all(&root);
+}

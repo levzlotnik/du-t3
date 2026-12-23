@@ -182,7 +182,7 @@ impl WorkspaceService {
             suggestions.functions.truncate(max_functions);
         }
         let matchable_bindings =
-            WorkspaceService::matchable_bindings(&analysis, &info.context);
+            WorkspaceService::matchable_bindings(&analysis, &key, &info.context);
         let (file, line) = info
             .span
             .as_ref()
@@ -311,7 +311,12 @@ impl WorkspaceService {
             let mut cursor = 0usize;
             for item in items {
                 out.push_str(&base[cursor..item.start]);
-                out.push_str(&item.entry.replacement);
+                let replacement = source::indent_multiline_replacement(
+                    &base,
+                    item.start,
+                    &item.entry.replacement,
+                );
+                out.push_str(&replacement);
                 cursor = item.end;
             }
             out.push_str(&base[cursor..]);

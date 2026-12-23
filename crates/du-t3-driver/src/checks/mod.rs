@@ -13,7 +13,7 @@ mod solver_crawl;
 mod struct_lits;
 mod termination;
 
-pub(crate) use exhaustiveness::ctor_skeleton;
+pub(crate) use exhaustiveness::{ctor_skeleton, ctor_skeleton_with_subst};
 pub(crate) use solver::syntactic_infer_type;
 
 use std::collections::BTreeMap;
