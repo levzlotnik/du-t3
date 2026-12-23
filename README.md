@@ -56,7 +56,8 @@ pub fn reshape<S, S2>(buf: Vec<f32>) -> Vec<f32>
 where
     S: TList::Value<TNat::AsType>,
     S2: TList::Value<TNat::AsType>,
-    Dtt::Evaluator: Numel__CanCall<Eval<S>> + Numel__CanCall<Eval<S2>>,
+    Numel<S>: TNat::Value,
+    Numel<S2>: TNat::Value,
     Numel<S>: IsDefEq<Numel<S2>>,
 {
     buf

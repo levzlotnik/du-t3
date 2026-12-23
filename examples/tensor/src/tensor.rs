@@ -19,7 +19,7 @@ use core::ops::{Index, IndexMut};
 
 use du_t3::std::{TBool, TNat, TVec};
 
-use crate::buffer::BufferStorage::Canonical as _;
+use crate::buffer::BufferStorage::AsDynTrait as _;
 use crate::buffer::{Buffer, BufferRef, BufferStorage};
 use crate::index::{Coord, DimIdx};
 use crate::layout::{
@@ -437,7 +437,7 @@ where
         self,
     ) -> Tensor<NewNDims, Contiguous<NewShape>, BufLen, Buffer<BufLen, f32>>
     where
-        NewNDims: TNat::Canonical,
+        NewNDims: TNat::Value,
         NewShape: TVec::Value<
             Size::AsType,
             __NF: TVec::Canonical<Size::AsType, N: IsDefEq<NewNDims>>,

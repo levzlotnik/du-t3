@@ -8,7 +8,6 @@
 du_t3::setup!();
 
 use du_t3::std::{TBool, TFn, TList, TNat, TOption, TResult, TVec};
-use crate::common::assert_defeq;
 
 du_t3::program! {
     use decl zfn TFn;

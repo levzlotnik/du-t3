@@ -151,9 +151,8 @@ zstruct ColumnView {
   so the compiler threads `{Fn}__CanCall` automatically through `Dtt::Evaluator`.
 - **Calling from DTT or Rust**:
   - Result expression is a bare application: **`MyFn<Args...>`** (or `Dom::Method<Receiver, Args...>`).
-  - Project the normalized value with **`Eval<MyFn<Args...>>`** (using `HasEval`).
-  - In generic Rust `where` clauses, add **`Dtt::Evaluator: MyFn__CanCall<Args...>`**
-    (or `MyFn<Args...>: HasEval`) whenever `MyFn<Args...>` is evaluated under generic parameters.
+  - Project the normalized value with **`Eval<MyFn<Args...>>`**.
+  - In generic Rust `where` clauses, add **`MyFn<Args...>: RetDom::Value`** whenever `MyFn<Args...>` is evaluated under generic parameters.
 
 ### 4. Pattern Matching (`match`), ATB Index Refinement & `=> !`
 
@@ -174,7 +173,7 @@ zstruct ColumnView {
   match S as TVec::Value<ColSpec::AsType, N: TNat::Value = S::N> {
       VNil<ColSpec::AsType> => TNat::Zero,
       VCons<ColSpec::AsType, Head: ColSpec::Value, Tail: TVec::Value<ColSpec::AsType>> =>
-          TNat::Add<ColKind::ByteWidth<<Head::Repr as ColRepr::Canonical>::Kind>, RowWidth<Tail>>,
+          TNat::Add<ColKind::ByteWidth<<Head::Repr as ColRepr::Value>::Kind>, RowWidth<Tail>>,
   }
   ```
 - **Arm pattern rules**:
@@ -213,9 +212,9 @@ zstruct ColumnView {
           type Nullable = Nullable;
           type CellTy = NullableType::Ty<NullTy>;
           const KIND_TAG: &'static str = "Int";
-          const IS_NULLABLE: bool = <NullTy as NullableType::Canonical>::IS_NULLABLE;
+          const IS_NULLABLE: bool = <NullTy as NullableType::Value>::IS_NULLABLE;
           fn format_value(cell: &Self::CellTy) -> String {
-              <NullTy as NullableType::Canonical>::format_value(cell)
+              <NullTy as NullableType::Value>::format_value(cell)
           }
       }
   },
@@ -258,9 +257,9 @@ zstruct ColumnView {
 
 ### 7. Definitional Equality & Standard Library (`du_t3::std::*`)
 
-- Assert definitional equality in tests:
+- Assert definitional equality in tests with `assert_defeq::<L, R>()` (exported by `du_t3::setup!()` / `du_t3::assert_defeq`):
   ```rust
-  fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
+  assert_defeq::<TNat::Add<TNat::lit!(2), TNat::lit!(3)>, TNat::lit!(5)>();
   ```
 - **`du_t3::std` quick reference**:
   - `TBool`: `True`, `False`, `Not`, `And`, `Or`, `Reify` / `TBool::to_bool::<B>()`

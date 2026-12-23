@@ -9,9 +9,6 @@ du_t3::setup!();
 use du_t3::std::*;
 use du_t3_example_registry::*;
 
-/// Definitional equality assertion helper.
-fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
-
 /// A concrete index witness for the `TFin` point `I` below `Len`.
 pub struct FinIx<I>(core::marker::PhantomData<I>);
 

@@ -91,6 +91,10 @@ pub trait IsDefEq<Rhs: HasEval>: HasEval<__NF = Eval<Rhs>> {}
 /// definitionally equal.
 impl<L: HasEval, R: HasEval<__NF = Eval<L>>> IsDefEq<R> for L {}
 
+/// Compile-time definitional equality assertion: compiles iff `L` and `R`
+/// normalize to the same normal form under `HasEval`.
+pub const fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
+
 /// The sort of types: every type evaluates under `HasEval`. Open: any crate
 /// may form types.
 #[diagnostic::on_unimplemented(
@@ -175,5 +179,6 @@ pub mod Dtt;
 pub mod prelude {
     pub use crate::{
         Dtt, Eval, Expr, HasEval, InferType, IsDefEq, NormalForm, OfType, Type, Unit, Void,
+        assert_defeq,
     };
 }

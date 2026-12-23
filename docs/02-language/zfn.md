@@ -35,8 +35,6 @@ du_t3::program! {
     }
 }
 
-pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
-
 #[test]
 fn standalone_zfns_evaluate() {
     assert_defeq::<Double<TNat::lit!(4)>, TNat::lit!(8)>();
@@ -71,7 +69,7 @@ du_t3::program! {
 Every `zfn Name<Args...>: RetBound` exports four handles:
 - **`Name<Args...>`** — the **direct call**: an unevaluated `Expr` that `HasEval` normalizes on demand. Use it in expression positions, return types, and `type` aliases (`assert_defeq::<Double<TNat::lit!(4)>, TNat::lit!(8)>()`).
 - **`Eval<Name<Args...>>`** — the **evaluated normal form** (`<Name<...> as HasEval>::__NF`). Use it inside bounds over the result, e.g. `Eval<Numel<S>>: TNat::Reify`.
-- **`Dtt::Evaluator: Name__CanCall<CanonArgs...>`** — the **callability precondition** for calling `Name<...>` over abstract arguments from plain Rust generic code (`Name__LocalEval<E, ...>` projects the output). Constructors keep unconditional deep-NbE `impl HasEval`, so only clause-functions need this bound.
+- **`Name<Args...>: RetDom::Value`** — the **userspace calling bound** for calling `Name<...>` over abstract arguments from plain Rust generic code (backed under the hood by the emitted `Dtt::Evaluator: Name__CanCall<...>` precondition). Constructors keep unconditional deep-NbE `impl HasEval`, so only clause-functions need this bound.
 - **`Name__Lambda`** — the zero-generic **function handle** passed to higher-order `decl zfn` lambdas: `Sig::Lambda<..., Name__Lambda>` (see [Pi Signatures & Attachments](pi-and-attachments.md)).
 
 ---

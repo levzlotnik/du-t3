@@ -47,9 +47,6 @@ du_t3::program! {
     }
 }
 
-/// Compile-time definitional equality check (erases to 0 instructions at runtime).
-pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
-
 #[test]
 fn peano_arithmetic_holds_at_compile_time() {
     type Two = Nat::lit!(2);
@@ -102,8 +99,6 @@ du_t3::program! {
         }
     }
 }
-
-pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 #[test]
 fn indexed_vectors_check_length_at_compile_time() {
@@ -159,7 +154,7 @@ impl<S: TList::Value<TNat::AsType>> ShapedBuf<S> {
     /// Allocate a zero-filled buffer of exact length `Numel<S>`.
     pub fn zeros() -> Self
     where
-        Dtt::Evaluator: Numel__CanCall<Eval<S>>,
+        Numel<S>: TNat::Value,
         Eval<Numel<S>>: TNat::Reify,
     {
         Self {
@@ -172,7 +167,8 @@ impl<S: TList::Value<TNat::AsType>> ShapedBuf<S> {
     pub fn reshape<S2>(self) -> ShapedBuf<S2>
     where
         S2: TList::Value<TNat::AsType>,
-        Dtt::Evaluator: Numel__CanCall<Eval<S>> + Numel__CanCall<Eval<S2>>,
+        Numel<S>: TNat::Value,
+        Numel<S2>: TNat::Value,
         Numel<S>: IsDefEq<Numel<S2>>,
     {
         ShapedBuf {
@@ -211,7 +207,7 @@ type S2x4 = TList::lit![TNat::AsType; Two, Four];
 let bad = ShapedBuf::<S2x3>::zeros().reshape::<S2x4>(); // E0271: 6 != 8!
 ```
 
-Plain Rust generic functions reach clause-functions through the sealed computation singleton: `Dtt::Evaluator: Numel__CanCall<Eval<S>>` is the callability precondition, and `Eval<Numel<S>>` is the evaluated normal form.
+Plain Rust generic functions reach clause-functions through their return bound: `Numel<S>: TNat::Value` makes the application a first-class `TNat` value, and `Eval<Numel<S>>` is the evaluated normal form.
 
 ---
 
@@ -238,7 +234,7 @@ du_t3::std::TNat::lit!(5) : du_t3::std::TNat::AsType
 Assert a false definitional equality (`2 + 3 == 4`):
 
 ```rust,does_not_compile
-pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
+du_t3::setup!();
 assert_defeq::<TNat::Add<TNat::lit!(2), TNat::lit!(3)>, TNat::lit!(4)>();
 ```
 

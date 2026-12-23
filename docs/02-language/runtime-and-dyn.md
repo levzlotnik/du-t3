@@ -49,7 +49,7 @@ impl<'a, N: TNat::Value> SliceView::Interface<'a, N> for BorrowedPacket<'a> {
 pub fn inspect_packet<'a, N: TNat::Value>(
     pkt: &SliceView::Data<'a, N, BorrowedPacket<'a>>,
 ) -> (&'a str, usize) {
-    use SliceView::Canonical as _; // record methods resolve through Canonical
+    use SliceView::AsDynTrait as _; // dyn-compatible record methods resolve through AsDynTrait
     (pkt.tag(), pkt.as_slice().len())
 }
 
@@ -59,7 +59,7 @@ fn data_derefs_to_inner_and_traits_resolve() {
     let view: SliceView::Data<'_, TNat::Zero, BorrowedPacket<'_>> =
         SliceView::Data::new(pkt);
     assert_eq!(inspect_packet(&view), ("hdr", 3));
-    use SliceView::Canonical as _;
+    use SliceView::AsDynTrait as _;
     assert_eq!(view.describe(), "hdr:3");
     let inner: &BorrowedPacket = view.as_inner();
     assert_eq!(inner.tag, "hdr");
@@ -68,7 +68,7 @@ fn data_derefs_to_inner_and_traits_resolve() {
 
 Three rules to remember:
 
-1. **`&self` / `&mut self` / `self` methods on `Data`**: bring `Dom::Canonical` into scope (`use Dom::Canonical as _;`) — method resolution then forwards through `Data`'s `Deref`/`Canonical` impls, including generic and by-value methods (`h.bump(3)`, `h.consume()`, `h.tagged::<u8>()`).
+1. **`&self` / `&mut self` methods on `Data`**: bring `Dom::AsDynTrait` into scope (`use Dom::AsDynTrait as _;`) — method resolution then resolves every dyn-compatible method (including default methods) through `Data`'s blanket `AsDynTrait` impl. For non-dyn-compatible generic or by-value `self` methods (`h.consume()`, `h.tagged::<u8>()`), bring `Dom::Canonical` into scope (`use Dom::Canonical as _;`).
 2. **Receiverless methods**: call through the judgement — `<H as Handler::Value>::kind()`.
 3. **Plain field access** works through `Deref` (`h.hits += 1`) because `Data` derefs to `I`.
 
@@ -243,7 +243,7 @@ fn reify_carrier_projects_to_usize() {
 }
 ```
 
-The bound `NatToUSize<N>: USize::Value` is all a *bound-position* projection needs; inside generic function **bodies** that must evaluate the call, add the callability precondition `Dtt::Evaluator: NatToUSize__CanCall<Eval<N>>` (see [Functions & Compute Blocks](zfn.md#calling-a-zfn-the-four-handles)).
+The bound `NatToUSize<N>: USize::Value` is all plain Rust generic functions need to call `NatToUSize<N>` and project `<NatToUSize<N> as USize::Value>::SIZE` (see [Functions & Compute Blocks](zfn.md#calling-a-zfn-the-four-handles)).
 
 ---
 
@@ -296,7 +296,7 @@ fn inspect(pkt: &SliceView::Data<'_, TNat::Zero, BorrowedPacket<'_>>) -> usize {
 }
 ```
 
-**Fix**: add `use SliceView::Canonical as _;` (see section 1).
+**Fix**: add `use SliceView::AsDynTrait as _;` (see section 1).
 
 ### Mistake 3 — Escaping a Short-Lived Borrow Into `'static`
 

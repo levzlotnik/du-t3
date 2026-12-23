@@ -88,9 +88,9 @@ The same rule applies to `TBool::If`: if your function returns `TNat::Value` (no
 
 ---
 
-## 3. The Four Handles of a `zfn`: `Name<...>`, `Eval<...>`, `__CanCall`, `__Lambda`
+## 3. Calling a `zfn`: `Name<...>`, `Eval<...>`, `RetDom::Value`, and `__Lambda`
 
-Every `zfn Name<Args...>: RetBound` exports four distinct handles. Here is how all four show up in real code:
+Every `zfn Name<Args...>: RetBound` shows up in user code in four ways:
 
 ```rust,compiles
 du_t3::setup!();
@@ -111,12 +111,12 @@ du_t3::program! {
 ///    `HasEval` normalizes on demand in `type` aliases and `IsDefEq` bounds:
 type Six = Double<TNat::lit!(3)>;
 
-/// 2. `Dtt::Evaluator: Double__CanCall<...>` — the callability precondition
-///    when calling `Double` generically from plain Rust; `Eval<Double<N>>`
-///    is the evaluated normal form it produces:
+/// 2. `Double<N>: TNat::Value` — the userspace calling bound when calling
+///    `Double` generically from plain Rust; `Eval<Double<N>>` is the
+///    evaluated normal form it produces:
 pub fn double_runtime<N: TNat::Value>() -> usize
 where
-    Dtt::Evaluator: Double__CanCall<Eval<N>>,
+    Double<N>: TNat::Value,
     Eval<Double<N>>: TNat::Reify,
 {
     TNat::to_usize::<Double<N>>()
@@ -136,7 +136,7 @@ type Mapped = TList::Map<
 |---|---|---|
 | **`Name<...>`** | The clause-function application: unevaluated in `Expr` position, normalized by `HasEval` on demand | Use everywhere you want the computed result (`assert_defeq::<Name<...>, Expected>()`) |
 | **`Eval<Name<...>>`** | The evaluated normal form (`<Name<...> as HasEval>::__NF`) | Use inside bounds over the *result* (`Eval<Name<N>>: TNat::Reify`) |
-| **`Dtt::Evaluator: Name__CanCall<...>`** | Call-site precondition (`Name__LocalEval<E, ...>` projects the output) | Add to plain Rust generic `fn`/`impl` blocks calling `Name<...>` over abstract arguments |
+| **`Name<...>: RetDom::Value`** | Userspace calling bound (backed under the hood by the emitted `Name__CanCall` precondition) | Add to plain Rust generic `fn`/`impl` blocks calling `Name<...>` over abstract arguments |
 | **`Name__Lambda`** | First-class handle for `Name` itself | Pass into `Sig::Lambda<..., Name__Lambda>` |
 
 Kind-tagged imports bring the handles into scope: `use zfn TNat::Add;` binds `Add`, `Add__CanCall`, `Add__LocalEval`, and `Add__Lambda` at once (see [Functions & Compute Blocks](../02-language/zfn.md)).

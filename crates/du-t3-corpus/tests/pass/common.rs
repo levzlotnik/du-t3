@@ -164,6 +164,3 @@ pub type PairList = List::Cons<
     NatPair,
     List::Nil<Pair::AsType<Nat::AsType, Nat::AsType>>,
 >;
-
-/// Definitional equality assertion helper.
-pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}

@@ -21,8 +21,6 @@
 //! du_t3::setup!();
 //! use du_t3::std::{TBool, TList, TNat, TOption, TVec};
 //!
-//! fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
-//!
 //! fn literals_need_no_imports() {
 //!     assert_defeq::<du_t3::std::TNat::lit!(2), TNat::Succ<TNat::Succ<TNat::Zero>>>();
 //!     fn check_fin<I: du_t3::std::TFin::Value<N = TNat::lit!(5)>>() {}

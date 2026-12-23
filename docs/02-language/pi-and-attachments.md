@@ -122,8 +122,6 @@ du_t3::program! {
     impl zfn NatOp {} for Double<X>;
 }
 
-pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
-
 #[test]
 fn apply_twice_doubles_twice() {
     type Res = ApplyTwice<NatOp::Lambda<Double__Lambda>, TNat::lit!(3)>;

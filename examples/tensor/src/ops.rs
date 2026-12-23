@@ -140,9 +140,9 @@ pub fn matmul<R, K, C, LA, LB, BufA, BufB, BA, BB>(
     b: &Tensor<TNat::lit!(2), LB, BufB, BB>,
 ) -> ContiguousTensor<Shape2<R, C>>
 where
-    R: Size::Canonical,
-    K: Size::Canonical,
-    C: Size::Canonical,
+    R: Size::Value,
+    K: Size::Value,
+    C: Size::Value,
     LA: TensorLayout::Value<TNat::lit!(2)>,
     LB: TensorLayout::Value<TNat::lit!(2)>,
     TensorLayout::Shape<TNat::lit!(2), LA>: HasEval<__NF = Shape2<R, K>>,

@@ -2,7 +2,6 @@
 
 du_t3::setup!();
 use du_t3_corpus::*;
-use crate::common::*;
 
 /// A borrowed record witness storing a `&'a str`.
 struct StrRef<'a>(&'a str);

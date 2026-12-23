@@ -98,8 +98,6 @@ du_t3::program! {
 mod tests {
     use super::*;
 
-    fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
-
     #[test]
     fn double_two_equals_four() {
         assert_defeq::<Double<TNat::lit!(2)>, TNat::lit!(4)>();

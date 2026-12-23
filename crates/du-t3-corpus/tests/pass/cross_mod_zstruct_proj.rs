@@ -5,7 +5,6 @@
 
 du_t3::setup!();
 
-use crate::common::assert_defeq;
 use du_t3::std::{TBool, TFn, TNat, TPair};
 
 /// Inner module declaring `zstruct` domains in a separate `du_t3::program!` block.

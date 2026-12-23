@@ -298,7 +298,7 @@ impl<Code: Instr::Value> Chunk<Code> {
 
     /// The program name followed by its ops.
     pub fn disassembly(&self) -> String {
-        <Executable::Data<Code, OpBuf> as Executable::Canonical<Code>>::disassembly(&self.0)
+        <Executable::Data<Code, OpBuf> as Executable::AsDynTrait<Code>>::disassembly(&self.0)
     }
 
     /// A trait-object view over this chunk.

@@ -33,8 +33,6 @@ All stdlib `lit!` macros are `$crate`-relative: `du_t3::std::TNat::lit!(4)`, `du
 du_t3::setup!();
 use du_t3::std::*;
 
-pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
-
 #[test]
 fn nat_and_bool_operations() {
     type Three = TNat::lit!(3);
@@ -65,8 +63,6 @@ Note the **direct call syntax**: `TNat::Add<Three, Five>` — an unevaluated `Ex
 ```rust,compiles
 du_t3::setup!();
 use du_t3::std::*;
-
-pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 #[test]
 fn tvec_and_tfin_operations() {
@@ -119,8 +115,6 @@ du_t3::program! {
     }
     impl zfn TFn { A = TBool::AsType, B = TBool::AsType } for FlipBool<B>;
 }
-
-pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 /// A plain-Rust witness for the pair `(1, True)`:
 pub struct PairWitness;
@@ -340,8 +334,6 @@ pub mod exprdemo {
             Add<TNat::Zero, TNat::Succ<TNat::Zero>>
         }
     }
-
-    pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
     #[test]
     fn macros_work_inside_and_outside_program() {

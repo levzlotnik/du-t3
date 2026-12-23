@@ -300,7 +300,7 @@ impl<'a, C: TNat::Value> Conn<'a, State::Ready<C>> {
         self,
     ) -> Conn<'a, State::Ready<Eval<TNat::Add<C, Delta>>>>
     where
-        Dtt::Evaluator: TNat::Add__CanCall<Eval<C>, Eval<Delta>>,
+        TNat::Add<C, Delta>: TNat::Value,
     {
         Conn(Transport::Data::new(self.0.into_inner()))
     }

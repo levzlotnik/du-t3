@@ -4,7 +4,6 @@
 
 du_t3::setup!();
 use du_t3::std::TBool;
-use crate::common::assert_defeq;
 
 /// Single-bit literal helper (`1` = `True`, `0` = `False`).
 macro_rules! tbit {

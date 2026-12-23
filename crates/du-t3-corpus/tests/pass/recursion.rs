@@ -10,7 +10,6 @@
 du_t3::setup!();
 
 use du_t3::std::{TList, TNat, TPair, TVec};
-use crate::common::assert_defeq;
 
 du_t3::program! {
     use zfn TNat::Add;

@@ -141,9 +141,6 @@ du_t3::program! {
     }
 }
 
-/// Ordinary Rust functions can live in the exact same file!
-pub fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
-
 #[test]
 fn traffic_light_cycles() {
     assert_defeq::<TrafficLight::Next<TrafficLight::Red>, TrafficLight::Green>();
@@ -154,7 +151,7 @@ fn traffic_light_cycles() {
 
 ### Three Ergonomic Guarantees
 
-1. **`du_t3::setup!();` never clashes with `use du_t3;`**: It expands strictly to `use ::du_t3::prelude::*;` (bringing `Expr`, `HasEval`, `Eval`, `IsDefEq`, `Type`, `InferType`, `NormalForm`, `OfType`, `Unit`, `Void`, and `Dtt` into scope) and never re-binds the `du_t3` crate identifier.
+1. **`du_t3::setup!();` never clashes with `use du_t3;`**: It expands strictly to `use ::du_t3::prelude::*;` (bringing `Expr`, `HasEval`, `Eval`, `IsDefEq`, `assert_defeq`, `Type`, `InferType`, `NormalForm`, `OfType`, `Unit`, `Void`, and `Dtt` into scope) and never re-binds the `du_t3` crate identifier.
 2. **`use du_t3::std::*;` never shadows Rust's prelude**: Every standard domain uses a `T*` prefix (`TVec`, `TOption`, `TResult`, `TOrdering`, `TNat`, `TBool`, `TFin`, `TList`, `TPair`, `TFn`), so Rust's `Vec`, `Option`, `Result`, and `Ordering` stay completely untouched.
 3. **Zero crate-level `#![allow(...)]` boilerplate**: Every module emitted by `du_t3::program!` stamps its own `#[allow(non_snake_case, non_camel_case_types, type_alias_bounds)]` so your crate compiles warning-free even under `#![deny(warnings)]`.
 

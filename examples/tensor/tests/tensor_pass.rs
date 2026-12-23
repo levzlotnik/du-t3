@@ -11,9 +11,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use du_t3::std::{TBool, TNat, TOrdering, TVec};
 use du_t3_example_tensor::*;
 
-/// Definitional equality assertion helper.
-fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
-
 /// Bound assertion helper: `I` is a bounded index of the dimension `B`.
 fn assert_bound<I: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<B>>>, B: Size::Value>() {}
 

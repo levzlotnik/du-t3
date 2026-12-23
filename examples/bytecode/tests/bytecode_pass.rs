@@ -6,9 +6,6 @@ du_t3::setup!();
 use du_t3::std::{TBool, TNat};
 use du_t3_example_bytecode::*;
 
-/// Definitional equality assertion helper.
-fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
-
 type Zero = TNat::Zero;
 type One = TNat::lit!(1);
 type Two = TNat::lit!(2);

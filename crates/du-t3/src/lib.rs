@@ -29,8 +29,6 @@
 //!     }
 //! }
 //!
-//! fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
-//!
 //! fn main() {
 //!     assert_defeq::<Nat::Succ<Nat::Zero>, Nat::Succ<Nat::Zero>>();
 //! }
@@ -70,8 +68,6 @@
 //!     }
 //! }
 //!
-//! fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
-//!
 //! fn main() {
 //!     type Two = Nat::lit!(2);
 //!     type Three = Nat::lit!(3);
@@ -97,8 +93,8 @@ pub use du_t3_macros::program;
 /// Import the `du_t3` prelude with one line.
 ///
 /// Expands to `use $crate::prelude::*;`, bringing `Expr`, `NormalForm`, `Eval`,
-/// `IsDefEq`, `Type`, `InferType`, `OfType`, `Unit`, `Void`, and `Dtt` into
-/// scope.
+/// `IsDefEq`, `assert_defeq`, `Type`, `InferType`, `OfType`, `Unit`, `Void`,
+/// and `Dtt` into scope.
 ///
 /// # Examples
 ///
@@ -121,8 +117,6 @@ pub use du_t3_macros::program;
 ///         Succ<N: Nat::Value>,
 ///     }
 /// }
-///
-/// fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 ///
 /// fn main() {
 ///     assert_defeq::<Nat::Zero, Nat::Zero>();
