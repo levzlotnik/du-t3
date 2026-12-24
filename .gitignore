@@ -3,3 +3,5 @@
 /semantics_probes
 /evals/*/target
 /evals/*/Cargo.lock
+/evals_staged/*/target
+/evals_staged/*/Cargo.lock

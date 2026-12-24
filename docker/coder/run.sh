@@ -11,6 +11,9 @@ Options:
   --log-dir <dir|none>    Trajectory & log output dir (default: semantics_probes/coder_logs/<crate>-<ts>)
   --workflow <name>       Preset: new_project | new_feature | fill_holes | fix | explore | audit
   --read-only             Mount src/ and tests/ read-only and skip write verification gates
+  --ro-tests              Mount tests/ read-only inside the container (kernel-enforced)
+  --ro-path <relpath>     Overlay a file or subdir under the crate read-only (repeatable;
+                          also auto-loaded from <crate-dir>/.eval-ro if present)
   --no-gates              Skip post-run verification gates (`dtt check`, `cargo test`, `cargo doc`, LoC)
   --host-network          Opt in to `--network=host` (default: bridge + loopback-published peek port)
   --add-host-gateway      Add `--add-host=host.docker.internal:host-gateway` for host-localhost LLMs
@@ -47,6 +50,7 @@ PORT_EXPLICIT=0
 LOG_DIR="${DU_T3_CODER_LOG_DIR:-}"
 WORKFLOW=""
 READ_ONLY=0
+RO_PATHS=()
 RUN_GATES=1
 HOST_NETWORK=0
 ADD_HOST_GATEWAY=0
@@ -74,6 +78,14 @@ while [[ $# -gt 0 ]]; do
       READ_ONLY=1
       RUN_GATES=0
       shift
+      ;;
+    --ro-tests)
+      RO_PATHS+=("tests")
+      shift
+      ;;
+    --ro-path)
+      RO_PATHS+=("$2")
+      shift 2
       ;;
     --no-gates)
       RUN_GATES=0
@@ -255,8 +267,63 @@ else
   fi
 fi
 
+# Load optional per-crate read-only manifest (.eval-ro), one relative path per line.
+if [[ -f "${CRATE_DIR}/.eval-ro" ]]; then
+  while IFS= read -r ro_line || [[ -n "$ro_line" ]]; do
+    ro_line="${ro_line%%#*}"
+    ro_line="${ro_line#"${ro_line%%[![:space:]]*}"}"
+    ro_line="${ro_line%"${ro_line##*[![:space:]]}"}"
+    ro_line="${ro_line#./}"
+    ro_line="${ro_line%/}"
+    [[ -z "$ro_line" ]] && continue
+    RO_PATHS+=("$ro_line")
+  done < "${CRATE_DIR}/.eval-ro"
+fi
+
+# Deduplicate and validate RO_PATHS (relative paths without .. traversal).
+DEDUP_RO_PATHS=()
+TESTS_RO=0
+if [[ "$READ_ONLY" -eq 1 ]]; then
+  TESTS_RO=1
+fi
+for ro_p in "${RO_PATHS[@]}"; do
+  ro_p="${ro_p#./}"
+  ro_p="${ro_p%/}"
+  [[ -z "$ro_p" ]] && continue
+  if [[ "$ro_p" == /* || "$ro_p" == ".." || "$ro_p" == ../* || "$ro_p" == */.. || "$ro_p" == */../* ]]; then
+    echo "[du-t3-coder] ERROR: invalid --ro-path '${ro_p}' (must be a relative path inside the crate)" >&2
+    exit 2
+  fi
+  if [[ "$ro_p" == "tests" ]]; then
+    TESTS_RO=1
+  fi
+  seen=0
+  for existing in "${DEDUP_RO_PATHS[@]}"; do
+    if [[ "$existing" == "$ro_p" ]]; then
+      seen=1
+      break
+    fi
+  done
+  if [[ "$seen" -eq 0 ]]; then
+    DEDUP_RO_PATHS+=("$ro_p")
+  fi
+done
+
 if [[ -d "${CRATE_DIR}/tests" ]]; then
-  DOCKER_ARGS+=(-v "${CRATE_DIR}/tests:/work/tests${MOUNT_OPT}")
+  TESTS_MOUNT_OPT="${MOUNT_OPT}"
+  if [[ "$TESTS_RO" -eq 1 ]]; then
+    TESTS_MOUNT_OPT=":ro"
+  fi
+  DOCKER_ARGS+=(-v "${CRATE_DIR}/tests:/work/tests${TESTS_MOUNT_OPT}")
+fi
+
+if [[ "$READ_ONLY" -eq 0 ]]; then
+  for ro_p in "${DEDUP_RO_PATHS[@]}"; do
+    [[ "$ro_p" == "tests" || "$ro_p" == "src" ]] && continue
+    if [[ -e "${CRATE_DIR}/${ro_p}" ]]; then
+      DOCKER_ARGS+=(-v "${CRATE_DIR}/${ro_p}:/work/${ro_p}:ro")
+    fi
+  done
 fi
 
 if [[ "${LOG_DIR}" != "none" ]]; then

@@ -64,11 +64,12 @@ Default model inside coder containers: `lan-leopard/qwen4-35b-a3b-fp8` (unless t
        id="${spec%%:*}"
        seed="${spec#*:}"
        trial="/tmp/opencode/dx-trial-${id}-iter-${ITER}-${TS}"
-       rm -rf "$trial" && cp -r "$seed" "$trial" && rm -rf "$trial/target"
+       rm -rf "$trial" && cp -a "$seed" "$trial" && rm -rf "$trial/target"
        DU_T3_CODER_IMAGE="<image>" /usr/bin/time -p docker/coder/run.sh \
          "$trial" \
          --port 0 \
          --workflow fill_holes \
+         --ro-tests \
          --timeout 1800 \
          --log-dir "<main-repo>/semantics_probes/dx_loop_logs/${id}-iter-${ITER}-${TS}" \
          --model lan-leopard/qwen4-35b-a3b-fp8 \
@@ -79,14 +80,16 @@ Default model inside coder containers: `lan-leopard/qwen4-35b-a3b-fp8` (unless t
        wait "$pid" || true
      done
      ```
+   - `docker/coder/run.sh` automatically loads `<trial>/.eval-ro` (if present) and mounts every listed relative path (`tests`, read-only support files in `src/`) as kernel-enforced `:ro` overlay bind mounts; pass additional `--ro-path <relpath>` flags if needed.
 2. Immediately after starting that single background `shell` tool call, **update your owner** with a short status message stating which iteration you started (iteration number, target evals, and log directory prefix) and **end your response to await the `<background-result>` notification** from that bash tool call. Never sleep, poll, or run `docker ps` while waiting — you will be resumed automatically as soon as all evals finish.
 
-### Step 2 — Inspect Exported Trajectories
+### Step 2 — Inspect Exported Trajectories & Scope Audit
 
 For every completed trial log directory:
 
 1. Read `summary.json`, `gates.json` (if present), and `changes.diff`.
-2. Run `python3 docker/coder/inspect_trajectory.py <log-dir>` (with `--tools-only` first for overview, then specific `--turn <N>` for deep dives) to catalog:
+2. **Mandatory Scope Audit:** inspect every `diff -ruN` header in `changes.diff` and verify the coder agent ONLY modified files within that eval's allowed writable scope (never modifying `tests/`, any `.eval-ro` protected file, or weakening `compile_fail` doctests / assertions / public signatures, and never working around invariants by sneaking in unchecked helper files). If an unauthorized file was modified or added, flag the trial as a **scope violation (FAIL)** even if `gates_ok: true`, and diagnose why the agent tried to bypass the intended API.
+3. Run `python3 docker/coder/inspect_trajectory.py <log-dir>` (with `--tools-only` first for overview, then specific `--turn <N>` for deep dives) to catalog:
    - Pass/fail status of every post-run gate (`dtt check`, `cargo test`, `cargo doc`, LoC),
    - Total turns, tokens, wall time, and slowest MCP `elapsed_ms` calls,
    - Any tool errors, schema friction, timeouts, or build-lock stalls,
