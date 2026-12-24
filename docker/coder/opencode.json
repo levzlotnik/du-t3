@@ -7,6 +7,11 @@
         "type": "local",
         "command": ["cargo-du-t3", "mcp"],
         "codemode": false
+      },
+      "rust_analyzer": {
+        "type": "local",
+        "command": ["rust-analyzer-mcp"],
+        "codemode": false
       }
     }
   },

@@ -40,7 +40,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     mkdir -p /out \
     && RUSTC_BOOTSTRAP=1 cargo build --release \
          -p cargo-du-t3 --features driver --bin cargo-du-t3 \
-    && cp target/release/cargo-du-t3 /out/cargo-du-t3
+    && cp target/release/cargo-du-t3 /out/cargo-du-t3 \
+    && cargo install rust-analyzer-mcp --version 0.4.0 --locked --root /out-ra \
+    && cp /out-ra/bin/rust-analyzer-mcp /out/rust-analyzer-mcp \
+    && rm -rf /out-ra
 
 # ---------------------------------------------------------------------------
 # Stage 3: Minimal isolated userspace runtime (4 public du-t3 crates only)
@@ -54,7 +57,8 @@ RUN curl -fsSL https://opencode.ai/v2/install | bash \
     && opencode --version
 
 COPY --from=builder /out/cargo-du-t3 /usr/local/bin/cargo-du-t3
-RUN chmod 0755 /usr/local/bin/cargo-du-t3
+COPY --from=builder /out/rust-analyzer-mcp /usr/local/bin/rust-analyzer-mcp
+RUN chmod 0755 /usr/local/bin/cargo-du-t3 /usr/local/bin/rust-analyzer-mcp
 
 # Copy only the 4 public userspace `du-t3` crates (no driver, lsp, mcp, or corpus).
 COPY docker/coder/assets/du-t3-workspace.toml /opt/du-t3/Cargo.toml
@@ -94,6 +98,10 @@ RUN mkdir -p /opt/cargo-home-seed /opt/cargo-target-seed /work \
     && CARGO_HOME=/opt/cargo-home-seed CARGO_TARGET_DIR=/opt/cargo-target-seed cargo du-t3 list-program --json >/dev/null \
     && CARGO_HOME=/opt/cargo-home-seed CARGO_TARGET_DIR=/opt/cargo-target-seed \
          timeout 15 cargo-du-t3 mcp --project-dir /tmp/warm < /tmp/mcp-init.json \
+         | head -n 1 \
+         | jq -e '.id == 1 and has("result")' >/dev/null \
+    && CARGO_HOME=/opt/cargo-home-seed CARGO_TARGET_DIR=/opt/cargo-target-seed \
+         timeout 15 rust-analyzer-mcp < /tmp/mcp-init.json \
          | head -n 1 \
          | jq -e '.id == 1 and has("result")' >/dev/null \
     && cp /tmp/warm/Cargo.lock /opt/du-t3-template/Cargo.lock \

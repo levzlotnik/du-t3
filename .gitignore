@@ -5,3 +5,5 @@
 /evals/*/Cargo.lock
 /evals_staged/*/target
 /evals_staged/*/Cargo.lock
+/evals_dataset/*/*/target
+/evals_dataset/*/*/Cargo.lock

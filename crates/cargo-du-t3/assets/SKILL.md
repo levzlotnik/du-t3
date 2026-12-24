@@ -329,6 +329,15 @@ deadline (the authoritative check).
 | `du_t3_mcp_check_eq` | `cargo du-t3 check-eq "<lhs>" "<rhs>" --json` | Decide `IsDefEq` |
 | `du_t3_mcp_cargo_verify` | `cargo du-t3 cargo-verify --mode check\|test\|doc` | Full Cargo pipeline (manifest, targets, build scripts) |
 
+### Using `rust-analyzer` Alongside `du_t3_mcp`
+
+When a `rust-analyzer` MCP server is available alongside `du_t3_mcp`:
+
+1. **Solve `du_t3::program!` first — get `du_t3_mcp_check` green before querying `rust-analyzer`.**
+   Unfinished holes or errors inside `du_t3::program!` leave proc-macro expansion incomplete, making `rust-analyzer`'s symbol table and type inference noisy. Finish and verify the DTT layer with `du_t3_mcp_*` first so every emitted `Dom::{AsType, Value, Data, AsDynTrait, ...}` module expands cleanly.
+2. **Use `rust-analyzer` for ordinary Rust userspace code** (hover types, go-to-definition, references, document symbols, completions, and ordinary-Rust diagnostics outside `du_t3::program!`).
+3. **Treat `du_t3_mcp_check` and `du_t3_mcp_cargo_verify` as the sole authority** for `du_t3::program!` trait bounds, DTT diagnostics, and final verification (`rust-analyzer`'s internal trait solver can disagree with `rustc` on deep DTT bounds — trust `cargo_verify`).
+
 ---
 
 ## Stable `rustc` Error-Code Quick Map

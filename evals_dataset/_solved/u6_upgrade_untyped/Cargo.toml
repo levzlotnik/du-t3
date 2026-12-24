@@ -1,0 +1,10 @@
+[package]
+name = "du-t3-ds-u6-upgrade-untyped"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+du-t3 = { path = "../../../crates/du-t3" }
+
+[workspace]

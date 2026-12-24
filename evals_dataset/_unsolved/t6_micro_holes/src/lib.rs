@@ -1,0 +1,60 @@
+//! Micro-task: five focused completions spanning `zfn`, compute blocks,
+//! dependent records, Pi attachments, and runtime reification.
+
+du_t3::setup!();
+use du_t3::std::{TFn, TNat};
+
+du_t3::program! {
+    use decl zfn TFn;
+    use zfn TNat::Add;
+
+    /// A dependent pair of natural numbers.
+    zstruct NatPair {
+        type Fst: TNat::Value;
+        type Snd: TNat::Value;
+    }
+
+    /// Unary natural-number function signature.
+    decl zfn NatFn {} <N: TNat::Value> -> TNat::Value;
+
+    /// Successor.
+    zfn Inc<N: TNat::Value>: TNat::Value {
+        ?inc_body
+    }
+
+    /// Add two naturals, then increment the sum.
+    zfn SumSucc<A: TNat::Value, B: TNat::Value>: TNat::Value {
+        let Sum: TNat::Value = ?sum_let;
+        TNat::Succ<Sum>
+    }
+
+    /// Build a [`NatPair`] from two values.
+    zfn MakePair<A: TNat::Value, B: TNat::Value>: NatPair::Value {
+        NatPair::Value {
+            type Fst = ?pair_fst;
+            type Snd = B;
+        }
+    }
+
+    /// Double a natural number.
+    zfn Double<N: TNat::Value>: TNat::Value {
+        ?double_body
+    }
+
+    impl zfn NatFn {} for Double<N>;
+    impl zfn TFn { A = TNat::AsType, B = TNat::AsType } for Double<N>;
+
+    /// Add two naturals as a named `zfn`.
+    zfn AddZ<A: TNat::Value, B: TNat::Value>: TNat::Value {
+        ?runtime_sum
+    }
+
+    /// Reify `A + B` at runtime.
+    pub fn add_usize<A: TNat::Value, B: TNat::Value>() -> usize
+    where
+        AddZ<A, B>: TNat::Value,
+        Eval<AddZ<A, B>>: TNat::Reify,
+    {
+        TNat::to_usize::<AddZ<A, B>>()
+    }
+}
