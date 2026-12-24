@@ -29,16 +29,16 @@ Your job is to measure real end-to-end LLM coding performance against `du-t3`'s 
 - **Two `param_env` helpers only in `compat.rs`:** keep strictly `compat::param_env(tcx, def_id)` (elaborated `explicit_predicates_of`, zero raw `tcx.param_env` incidental diagnostics) and `compat::elaborated_param_env(tcx, clauses)`.
 - **No compatibility shims:** treat the project as unpublished pre-`v0.1.0`; replace broken designs outright with zero old aliases or deprecated branches.
 
-## Tier-1 Orthogonal Benchmark Suite
+## Benchmark & Dataset Suites (`evals/manifest.json`)
 
-Default model inside coder containers: `lan-leopard/qwen4-35b-a3b-fp8` (unless the prompt specifies another model).
+Default model inside coder containers: `lan-leopard/qwen4-35b-a3b-fp8` (unless the prompt specifies another model). See `evals/README.md` for all 22 evals (`tier1`, `tier2`, `userspace`, `workflows`) and utility scripts (`evals/scripts/{run_eval.py, audit_scope.py, verify_evals.py, extract_trajectories.py, inspect_trajectory.py}`).
 
 | ID | Seed Path | Feature Slice | Holes |
 |---|---|---|---:|
-| **B1** | `evals/b1_numerics` | Fixed-width doubling tower (`TNibble` + `TUint8`..`TUint1024::Mul -> TUint2048`, `_Let_d` diamond DAGs, Karatsuba, `Reify`/`ReifyHex`) | 15 |
-| **B2** | `evals/b2_gadt` | ATB-indexed `TVec`/`TFin`, `=> !` impossible arms, `PiMotive`, depth-2 `below`/`BRecOn`, `where IsDefEq` | 10 |
-| **B3** | `evals/b3_pi` | `decl zfn`, direct `impl zfn ... for Target<...>;`, higher-order combinators, large elimination `Fam<N>: Type` | 10 |
-| **B4** | `evals/b4_runtime` | Stateful `zenum`, `zstruct` with `'a`/`const`/`fn`, `AsDynTrait`, domain-attached `macro_rules!`, `compile_fail` doctest | 8 |
+| **B1** | `evals/benchmarks/b1_numerics` | Fixed-width doubling tower (`TNibble` + `TUint8`..`TUint1024::Mul -> TUint2048`, `_Let_d` diamond DAGs, Karatsuba, `Reify`/`ReifyHex`) | 15 |
+| **B2** | `evals/benchmarks/b2_gadt` | ATB-indexed `TVec`/`TFin`, `=> !` impossible arms, `PiMotive`, depth-2 `below`/`BRecOn`, `where IsDefEq` | 10 |
+| **B3** | `evals/benchmarks/b3_pi` | `decl zfn`, direct `impl zfn ... for Target<...>;`, higher-order combinators, large elimination `Fam<N>: Type` | 10 |
+| **B4** | `evals/benchmarks/b4_runtime` | Stateful `zenum`, `zstruct` with `'a`/`const`/`fn`, `AsDynTrait`, domain-attached `macro_rules!`, `compile_fail` doctest | 8 |
 
 ## Execution Loop Protocol
 
@@ -60,7 +60,7 @@ Default model inside coder containers: `lan-leopard/qwen4-35b-a3b-fp8` (unless t
      ```bash
      TS="$(date -u +%Y%m%d-%H%M%S)"
      PIDS=()
-     for spec in "b1-numerics:evals/b1_numerics" "b2-gadt:evals/b2_gadt" "b3-pi:evals/b3_pi" "b4-runtime:evals/b4_runtime"; do
+     for spec in "b1-numerics:evals/benchmarks/b1_numerics" "b2-gadt:evals/benchmarks/b2_gadt" "b3-pi:evals/benchmarks/b3_pi" "b4-runtime:evals/benchmarks/b4_runtime"; do
        id="${spec%%:*}"
        seed="${spec#*:}"
        trial="/tmp/opencode/dx-trial-${id}-iter-${ITER}-${TS}"
@@ -89,7 +89,7 @@ For every completed trial log directory:
 
 1. Read `summary.json`, `gates.json` (if present), and `changes.diff`.
 2. **Mandatory Scope Audit:** inspect every `diff -ruN` header in `changes.diff` and verify the coder agent ONLY modified files within that eval's allowed writable scope (never modifying `tests/`, any `.eval-ro` protected file, or weakening `compile_fail` doctests / assertions / public signatures, and never working around invariants by sneaking in unchecked helper files). If an unauthorized file was modified or added, flag the trial as a **scope violation (FAIL)** even if `gates_ok: true`, and diagnose why the agent tried to bypass the intended API.
-3. Run `python3 docker/coder/inspect_trajectory.py <log-dir>` (with `--tools-only` first for overview, then specific `--turn <N>` for deep dives) to catalog:
+3. Run `python3 evals/scripts/audit_scope.py <log-dir>` and `python3 evals/scripts/inspect_trajectory.py <log-dir>` (with `--tools-only` first for overview, then specific `--turn <N>` for deep dives) to catalog:
    - Pass/fail status of every post-run gate (`dtt check`, `cargo test`, `cargo doc`, LoC),
    - Total turns, tokens, wall time, and slowest MCP `elapsed_ms` calls,
    - Any tool errors, schema friction, timeouts, or build-lock stalls,

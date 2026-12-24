@@ -1,0 +1,9 @@
+[package]
+name = "du-t3-eval-b7-typestate"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+du-t3 = { path = "../../../crates/du-t3" }

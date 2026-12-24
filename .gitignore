@@ -1,9 +1,7 @@
 /target
 /tmp
 /semantics_probes
-/evals/*/target
-/evals/*/Cargo.lock
-/evals_staged/*/target
-/evals_staged/*/Cargo.lock
-/evals_dataset/*/*/target
-/evals_dataset/*/*/Cargo.lock
+/evals/**/target
+/evals/**/Cargo.lock
+**/__pycache__/
+*.pyc

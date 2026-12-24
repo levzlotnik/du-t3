@@ -92,12 +92,15 @@ Unless `--log-dir none` is passed, `run.sh` records a complete lossless artifact
 - `gates.json` — post-run verification gate results (`cargo du-t3 check --json`, `cargo test`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, and `<1000` LoC check; skipped for read-only runs or `--no-gates`)
 - `summary.json` — completion timestamp, agent exit code, gate status, and exported trajectory count
 
-Inspect any run directory or `session-*.json` on the host (with full reasoning, tool payloads, gates, and diff) via:
+Inspect any run directory or `session-*.json` on the host (with full reasoning, tool payloads, gates, and diff) via the scripts in `evals/scripts/` (see [`evals/README.md`](https://github.com/levzlotnik/du-t3/blob/main/evals/README.md)):
 
 ```bash
 # Full trajectory + reasoning + tool calls + gates + diff
-docker/coder/inspect_trajectory.py semantics_probes/coder_logs/<run-dir>
+evals/scripts/inspect_trajectory.py semantics_probes/coder_logs/<run-dir>
 
 # Reasoning traces only (or --tools-only / --turn N / --max-tool-output 500)
-docker/coder/inspect_trajectory.py semantics_probes/coder_logs/<run-dir> --reasoning-only
+evals/scripts/inspect_trajectory.py semantics_probes/coder_logs/<run-dir> --reasoning-only
+
+# Aggregate token, throughput, and MCP latency metrics across trials
+evals/scripts/extract_trajectories.py semantics_probes/coder_logs/<run-dir>
 ```

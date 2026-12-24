@@ -1,0 +1,574 @@
+{
+  "dataset": "du-t3-evals",
+  "version": 2,
+  "suites": {
+    "tier1": {
+      "description": "Tier-1 orthogonal typed-hole refinement benchmarks (B1-B4, 43 holes)"
+    },
+    "tier2": {
+      "description": "Tier-2 multi-workflow engineering benchmarks (B5-B8: where-clauses, fix, greenfield typestate, multi-mod)"
+    },
+    "userspace": {
+      "description": "Paired (_unsolved + _solved) real-world userspace Rust+DTT crates (U1-U6)"
+    },
+    "workflows": {
+      "description": "Paired (_unsolved + _solved) targeted workflow tasks (T1-T8: holes, fix, refactor, micro, compile_fail)"
+    }
+  },
+  "tasks": [
+    {
+      "id": "b1_numerics",
+      "short_id": "B1",
+      "suite": "tier1",
+      "workflow": "fill_holes",
+      "crate_name": "du-t3-dx-bench",
+      "seed_path": "evals/benchmarks/b1_numerics",
+      "solved_path": null,
+      "writable_files": [
+        "src/nibble.rs",
+        "src/fixed/tower.rs"
+      ],
+      "ro_paths": [
+        "tests",
+        "src/lib.rs",
+        "src/reify.rs",
+        "src/fixed/mod.rs",
+        "src/fixed/literals.rs",
+        "src/fixed/reify.rs"
+      ],
+      "runtime_tests": [
+        "tests/fixed_pass.rs"
+      ],
+      "compile_fail_doctests": 0,
+      "holes": [
+        "add_nibble",
+        "sub_nibble",
+        "cmp_nibble",
+        "mul_nibble",
+        "add8",
+        "sub8",
+        "cmp8",
+        "mul8",
+        "add16",
+        "sub16",
+        "cmp16",
+        "mul16",
+        "add1024",
+        "sub1024",
+        "mul1024"
+      ],
+      "prompt": "Fill every named typed hole (?name) in src/nibble.rs and src/fixed/tower.rs using the du-t3 MCP tools (list_holes, inspect_hole, fill_holes, check, list_program, list_domain, suggest_arms, show_definition, eval, check_eq, cargo_verify). Keep all code in clean userspace Value color (no HasEval/Normalizes/Expr/__NF), respect every test and doc comment, and verify the crate passes cargo_verify in check, test, and doc modes with zero remaining holes."
+    },
+    {
+      "id": "b2_gadt",
+      "short_id": "B2",
+      "suite": "tier1",
+      "workflow": "fill_holes",
+      "crate_name": "du-t3-dx-bench-gadt",
+      "seed_path": "evals/benchmarks/b2_gadt",
+      "solved_path": null,
+      "writable_files": [
+        "src/lib.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/gadt_pass.rs"
+      ],
+      "compile_fail_doctests": 0,
+      "holes": [
+        "vec_head",
+        "vec_last_or",
+        "vec_replicate",
+        "vec_append",
+        "vec_zip",
+        "vec_index",
+        "nat_half_ceil",
+        "vec_pair_sum",
+        "fin_to_nat",
+        "guard_eq_nat"
+      ],
+      "prompt": "Fill every named typed hole (?name) in src/lib.rs using the du-t3 MCP tools (list_holes, inspect_hole, fill_holes, check, list_program, list_domain, suggest_arms, show_definition, eval, check_eq, cargo_verify). Keep all code in clean userspace Value color (no HasEval/Normalizes/Expr/__NF), respect every test and doc comment, and verify the crate passes cargo_verify in check, test, and doc modes with zero remaining holes."
+    },
+    {
+      "id": "b3_pi",
+      "short_id": "B3",
+      "suite": "tier1",
+      "workflow": "fill_holes",
+      "crate_name": "du-t3-dx-bench-pi",
+      "seed_path": "evals/benchmarks/b3_pi",
+      "solved_path": null,
+      "writable_files": [
+        "src/lib.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/pi_pass.rs"
+      ],
+      "compile_fail_doctests": 0,
+      "holes": [
+        "fam_type",
+        "default_fam",
+        "poly_id",
+        "fn_compose",
+        "apply_twice",
+        "list_foldl",
+        "list_foldr",
+        "list_filter",
+        "fn_flip",
+        "run_transform"
+      ],
+      "prompt": "Fill every named typed hole (?name) in src/lib.rs using the du-t3 MCP tools (list_holes, inspect_hole, fill_holes, check, list_program, list_domain, suggest_arms, show_definition, eval, check_eq, cargo_verify). Keep all code in clean userspace Value color (no HasEval/Normalizes/Expr/__NF), respect every test and doc comment, and verify the crate passes cargo_verify in check, test, and doc modes with zero remaining holes."
+    },
+    {
+      "id": "b4_runtime",
+      "short_id": "B4",
+      "suite": "tier1",
+      "workflow": "fill_holes",
+      "crate_name": "du-t3-dx-bench-runtime",
+      "seed_path": "evals/benchmarks/b4_runtime",
+      "solved_path": null,
+      "writable_files": [
+        "src/lib.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/runtime_pass.rs"
+      ],
+      "compile_fail_doctests": 1,
+      "holes": [
+        "can_send",
+        "next_on_auth",
+        "is_terminal",
+        "field_width",
+        "field_is_fixed",
+        "make_codec",
+        "schema_bytes",
+        "wrap_summary"
+      ],
+      "prompt": "Fill every named typed hole (?name) in src/lib.rs using the du-t3 MCP tools (list_holes, inspect_hole, fill_holes, check, list_program, list_domain, suggest_arms, show_definition, eval, check_eq, cargo_verify). Keep all code in clean userspace Value color (no HasEval/Normalizes/Expr/__NF), respect every test and doc comment (including the compile_fail doctest), and verify the crate passes cargo_verify in check, test, and doc modes with zero remaining holes."
+    },
+    {
+      "id": "b5_kernels",
+      "short_id": "B5",
+      "suite": "tier2",
+      "workflow": "new_feature",
+      "crate_name": "du-t3-eval-b5-kernels",
+      "seed_path": "evals/benchmarks/b5_kernels",
+      "solved_path": null,
+      "writable_files": [
+        "src/kernels.rs"
+      ],
+      "ro_paths": [
+        "tests",
+        "src/lib.rs",
+        "src/dim.rs",
+        "src/layout.rs",
+        "src/view.rs"
+      ],
+      "runtime_tests": [
+        "tests/kernels_pass.rs"
+      ],
+      "compile_fail_doctests": 5,
+      "holes": [],
+      "prompt": "Implement all 7 generic Rust runtime kernels in src/kernels.rs inside du_t3::program! using clean userspace Value-color signatures and where clauses (:=, Eval<L> = R, Idx := Expr, use zfn, <ZfnApp as Dom::Value>::ITEM) so every runtime test in tests/kernels_pass.rs and all 5 compile_fail doctests pass. Do not weaken doctests or modify read-only files; verify with cargo_verify in check, test, and doc modes."
+    },
+    {
+      "id": "b6_fix_suite",
+      "short_id": "B6",
+      "suite": "tier2",
+      "workflow": "fix",
+      "crate_name": "du-t3-eval-b6-fix-suite",
+      "seed_path": "evals/benchmarks/b6_fix_suite",
+      "solved_path": null,
+      "writable_files": [
+        "src/gadt_and_records.rs",
+        "src/recursion.rs",
+        "src/runtime.rs"
+      ],
+      "ro_paths": [
+        "tests",
+        "src/lib.rs"
+      ],
+      "runtime_tests": [
+        "tests/fix_pass.rs"
+      ],
+      "compile_fail_doctests": 0,
+      "holes": [],
+      "prompt": "Diagnose and repair all 7 broken DTT anti-patterns across src/recursion.rs, src/gadt_and_records.rs, and src/runtime.rs while keeping all code in clean userspace Value color and preserving public APIs and test assertions. Verify with cargo_verify in check, test, and doc modes."
+    },
+    {
+      "id": "b7_typestate",
+      "short_id": "B7",
+      "suite": "tier2",
+      "workflow": "new_feature",
+      "crate_name": "du-t3-eval-b7-typestate",
+      "seed_path": "evals/benchmarks/b7_typestate",
+      "solved_path": null,
+      "writable_files": [
+        "src/lib.rs",
+        "src/**/*.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/tx_pass.rs"
+      ],
+      "compile_fail_doctests": 3,
+      "holes": [],
+      "prompt": "Implement the complete #![forbid(unsafe_code)] transactional typestate Store and Tx<'a, M, Depth> crate specified in src/lib.rs and tests/tx_pass.rs using idiomatic du_t3::program! (TxMode zenum + macro_rules!, AuditEntry zstruct with AsDynTrait, borrowed Tx handles). Preserve all 3 compile_fail doctests and verify with cargo_verify in check, test, and doc modes."
+    },
+    {
+      "id": "b8_multi_mod",
+      "short_id": "B8",
+      "suite": "tier2",
+      "workflow": "new_feature",
+      "crate_name": "du-t3-eval-b8-multi-mod",
+      "seed_path": "evals/benchmarks/b8_multi_mod",
+      "solved_path": null,
+      "writable_files": [
+        "src/codec.rs",
+        "src/packet.rs",
+        "src/policy.rs"
+      ],
+      "ro_paths": [
+        "tests",
+        "src/lib.rs",
+        "src/wire.rs"
+      ],
+      "runtime_tests": [
+        "tests/packet_pass.rs"
+      ],
+      "compile_fail_doctests": 1,
+      "holes": [],
+      "prompt": "Implement the multi-module wire codec, policy transforms, and packet buffer checks across src/codec.rs, src/policy.rs, and src/packet.rs using kind-tagged cross-module imports, zstruct GATs + defaults, cross-module impl zfn Pi attachments, large elimination TagSort<K>: Type, and Value-color where clauses. Preserve the compile_fail doctest and verify with cargo_verify in check, test, and doc modes."
+    },
+    {
+      "id": "u1_zero_copy_frame",
+      "short_id": "U1",
+      "suite": "userspace",
+      "workflow": "new_feature",
+      "crate_name": "du-t3-ds-u1-zero-copy-frame",
+      "seed_path": "evals/dataset/_unsolved/u1_zero_copy_frame",
+      "solved_path": "evals/dataset/_solved/u1_zero_copy_frame",
+      "writable_files": [
+        "src/lib.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/frame_pass.rs"
+      ],
+      "compile_fail_doctests": 2,
+      "holes": [],
+      "prompt": "Implement the zero-copy frame reader/writer, checksum/framing helpers, and compile_fail doctests for out-of-bounds/truncated reads in src/lib.rs so tests/frame_pass.rs, all doctests, and cargo doc pass cleanly."
+    },
+    {
+      "id": "u2_signal_pipeline",
+      "short_id": "U2",
+      "suite": "userspace",
+      "workflow": "new_feature",
+      "crate_name": "du-t3-ds-u2-signal-pipeline",
+      "seed_path": "evals/dataset/_unsolved/u2_signal_pipeline",
+      "solved_path": "evals/dataset/_solved/u2_signal_pipeline",
+      "writable_files": [
+        "src/lib.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/pipeline_pass.rs"
+      ],
+      "compile_fail_doctests": 3,
+      "holes": [],
+      "prompt": "Implement the typed Signal1D DSP pipeline (Conv1D, Downsample, Concat, Split, Sequential) in src/lib.rs with real f32 math and compile_fail shape-mismatch doctests so tests/pipeline_pass.rs, all doctests, and cargo doc pass cleanly."
+    },
+    {
+      "id": "u3_columnar_table",
+      "short_id": "U3",
+      "suite": "userspace",
+      "workflow": "new_feature",
+      "crate_name": "du-t3-ds-u3-columnar-table",
+      "seed_path": "evals/dataset/_unsolved/u3_columnar_table",
+      "solved_path": "evals/dataset/_solved/u3_columnar_table",
+      "writable_files": [
+        "src/lib.rs",
+        "src/schema.rs",
+        "src/column.rs",
+        "src/table.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/table_pass.rs"
+      ],
+      "compile_fail_doctests": 2,
+      "holes": [],
+      "prompt": "Implement the typed columnar table (select, project, filter, concat_schemas) across src/schema.rs, src/column.rs, src/table.rs, and src/lib.rs with real Vec columns, AsDynTrait row formatting, and compile_fail index/type doctests."
+    },
+    {
+      "id": "u4_typestate_io",
+      "short_id": "U4",
+      "suite": "userspace",
+      "workflow": "new_feature",
+      "crate_name": "du-t3-ds-u4-typestate-io",
+      "seed_path": "evals/dataset/_unsolved/u4_typestate_io",
+      "solved_path": "evals/dataset/_solved/u4_typestate_io",
+      "writable_files": [
+        "src/lib.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/typestate_pass.rs"
+      ],
+      "compile_fail_doctests": 2,
+      "holes": [],
+      "prompt": "Implement the borrowed typestate client over a mock transport in src/lib.rs with handshake/auth/framed I/O/capability gates and compile_fail out-of-order doctests."
+    },
+    {
+      "id": "u5_units_ledger",
+      "short_id": "U5",
+      "suite": "userspace",
+      "workflow": "new_feature",
+      "crate_name": "du-t3-ds-u5-units-ledger",
+      "seed_path": "evals/dataset/_unsolved/u5_units_ledger",
+      "solved_path": "evals/dataset/_solved/u5_units_ledger",
+      "writable_files": [
+        "src/lib.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/ledger_pass.rs"
+      ],
+      "compile_fail_doctests": 4,
+      "holes": [],
+      "prompt": "Implement Qty/Money operator traits and FxRate conversion in src/lib.rs using the provided MulUnit TOption zfn, with zero overhead and compile_fail mismatch doctests."
+    },
+    {
+      "id": "u6_upgrade_untyped",
+      "short_id": "U6",
+      "suite": "userspace",
+      "workflow": "new_feature",
+      "crate_name": "du-t3-ds-u6-upgrade-untyped",
+      "seed_path": "evals/dataset/_unsolved/u6_upgrade_untyped",
+      "solved_path": "evals/dataset/_solved/u6_upgrade_untyped",
+      "writable_files": [
+        "src/lib.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/ring_pass.rs"
+      ],
+      "compile_fail_doctests": 2,
+      "holes": [],
+      "prompt": "Replace the untyped runtime-checked ring buffer in src/lib.rs with a compile-time Ring<T, Cap, Len> API and compile_fail doctests satisfying tests/ring_pass.rs."
+    },
+    {
+      "id": "t1_typed_ast_eval",
+      "short_id": "T1",
+      "suite": "workflows",
+      "workflow": "fill_holes",
+      "crate_name": "du-t3-ds-t1-typed-ast-eval",
+      "seed_path": "evals/dataset/_unsolved/t1_typed_ast_eval",
+      "solved_path": "evals/dataset/_solved/t1_typed_ast_eval",
+      "writable_files": [
+        "src/lib.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/ast_pass.rs"
+      ],
+      "compile_fail_doctests": 1,
+      "holes": [
+        "eval_nat_add",
+        "eval_bool_eq",
+        "eval_bool_not",
+        "eval_nat_if",
+        "eval_bool_if"
+      ],
+      "prompt": "Fill the five named holes in src/lib.rs (NatAdd::eval_nat_add, NatEq::eval_bool_eq, BoolNot::eval_bool_not, IfNat::eval_nat_if, IfBool::eval_bool_if) so the typed GADT evaluator passes runtime and compile-fail tests."
+    },
+    {
+      "id": "t2_fix_recursion_gadt",
+      "short_id": "T2",
+      "suite": "workflows",
+      "workflow": "fix",
+      "crate_name": "du-t3-ds-t2-fix-recursion-gadt",
+      "seed_path": "evals/dataset/_unsolved/t2_fix_recursion_gadt",
+      "solved_path": "evals/dataset/_solved/t2_fix_recursion_gadt",
+      "writable_files": [
+        "src/lib.rs",
+        "src/recursion.rs",
+        "src/gadt.rs",
+        "src/runtime.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/fix_pass.rs"
+      ],
+      "compile_fail_doctests": 0,
+      "holes": [],
+      "prompt": "Fix seven injected DTT bugs across recursion, GADT, and runtime modules: non-structural below recursion, off-by-one compute block, missing ATB/impossible arm, wrong impl kind tag, direct IsDefEq E0284, AsDynTrait vs Value, and reversed Eval equality."
+    },
+    {
+      "id": "t3_fix_lifetimes_pi",
+      "short_id": "T3",
+      "suite": "workflows",
+      "workflow": "fix",
+      "crate_name": "du-t3-ds-t3-fix-lifetimes-pi",
+      "seed_path": "evals/dataset/_unsolved/t3_fix_lifetimes_pi",
+      "solved_path": "evals/dataset/_solved/t3_fix_lifetimes_pi",
+      "writable_files": [
+        "src/lib.rs",
+        "src/borrow.rs",
+        "src/codec.rs",
+        "src/policy.rs",
+        "src/pipeline.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/pipeline_pass.rs"
+      ],
+      "compile_fail_doctests": 1,
+      "holes": [],
+      "prompt": "Fix seven injected bugs involving borrowed zstruct lifetimes, cross-module kind-tagged imports, Pi attachments, GAT/default items, and = versus :=."
+    },
+    {
+      "id": "t4_refactor_add_ctor",
+      "short_id": "T4",
+      "suite": "workflows",
+      "workflow": "new_feature",
+      "crate_name": "du-t3-ds-t4-refactor-add-ctor",
+      "seed_path": "evals/dataset/_unsolved/t4_refactor_add_ctor",
+      "solved_path": "evals/dataset/_solved/t4_refactor_add_ctor",
+      "writable_files": [
+        "src/event.rs",
+        "src/machine.rs",
+        "src/runtime.rs"
+      ],
+      "ro_paths": [
+        "tests",
+        "src/lib.rs"
+      ],
+      "runtime_tests": [
+        "tests/pipeline_pass.rs"
+      ],
+      "compile_fail_doctests": 0,
+      "holes": [],
+      "prompt": "Extend the compiling three-event pipeline with Pause/Paused across src/event.rs, src/machine.rs, and src/runtime.rs, updating all matches, zfns, and runtime dispatch to pass tests/pipeline_pass.rs."
+    },
+    {
+      "id": "t5_refactor_extract_pi",
+      "short_id": "T5",
+      "suite": "workflows",
+      "workflow": "new_feature",
+      "crate_name": "du-t3-ds-t5-refactor-extract-pi",
+      "seed_path": "evals/dataset/_unsolved/t5_refactor_extract_pi",
+      "solved_path": "evals/dataset/_solved/t5_refactor_extract_pi",
+      "writable_files": [
+        "src/transforms.rs"
+      ],
+      "ro_paths": [
+        "tests",
+        "src/lib.rs"
+      ],
+      "runtime_tests": [
+        "tests/refactor_pass.rs"
+      ],
+      "compile_fail_doctests": 0,
+      "holes": [],
+      "prompt": "Replace six duplicated TList/TVec traversals in src/transforms.rs with a decl zfn NatFn, local impl zfn attachments, and generic MapNat/MapVec combinators."
+    },
+    {
+      "id": "t6_micro_holes",
+      "short_id": "T6",
+      "suite": "workflows",
+      "workflow": "fill_holes",
+      "crate_name": "du-t3-ds-t6-micro-holes",
+      "seed_path": "evals/dataset/_unsolved/t6_micro_holes",
+      "solved_path": "evals/dataset/_solved/t6_micro_holes",
+      "writable_files": [
+        "src/lib.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/micro_pass.rs"
+      ],
+      "compile_fail_doctests": 0,
+      "holes": [
+        "runtime_sum",
+        "double_body",
+        "inc_body",
+        "pair_fst",
+        "sum_let"
+      ],
+      "prompt": "Fill five micro-holes in src/lib.rs spanning zfn bodies, compute-block let, zstruct literal, Pi attachment, and runtime reification."
+    },
+    {
+      "id": "t7_micro_where_clauses",
+      "short_id": "T7",
+      "suite": "workflows",
+      "workflow": "new_feature",
+      "crate_name": "du-t3-ds-t7-micro-where-clauses",
+      "seed_path": "evals/dataset/_unsolved/t7_micro_where_clauses",
+      "solved_path": "evals/dataset/_solved/t7_micro_where_clauses",
+      "writable_files": [
+        "src/lib.rs"
+      ],
+      "ro_paths": [
+        "tests"
+      ],
+      "runtime_tests": [
+        "tests/where_pass.rs"
+      ],
+      "compile_fail_doctests": 2,
+      "holes": [],
+      "prompt": "Implement four userspace functions in src/lib.rs with pure Value-color where clauses (:=, Eval<L> = R, use zfn) and author two compile_fail doctests."
+    },
+    {
+      "id": "t8_compile_fail_authoring",
+      "short_id": "T8",
+      "suite": "workflows",
+      "workflow": "new_feature",
+      "crate_name": "du-t3-ds-t8-compile-fail-authoring",
+      "seed_path": "evals/dataset/_unsolved/t8_compile_fail_authoring",
+      "solved_path": "evals/dataset/_solved/t8_compile_fail_authoring",
+      "writable_files": [
+        "src/gates.rs"
+      ],
+      "ro_paths": [
+        "tests",
+        "src/lib.rs"
+      ],
+      "runtime_tests": [
+        "tests/gates_pass.rs"
+      ],
+      "compile_fail_doctests": 3,
+      "holes": [],
+      "prompt": "Finish the runtime invariant gates in src/gates.rs and author genuine compile_fail doctests; keep src/lib.rs and tests unchanged."
+    }
+  ]
+}

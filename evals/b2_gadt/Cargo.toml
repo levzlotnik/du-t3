@@ -1,9 +1,0 @@
-[package]
-name = "du-t3-dx-bench-gadt"
-version = "0.1.0"
-edition = "2024"
-
-[workspace]
-
-[dependencies]
-du-t3 = { path = "../../crates/du-t3" }
