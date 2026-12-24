@@ -29,7 +29,7 @@ impl TNat::below::BRecStep for BadStep {
     type Motive = ConstNatFam;
     type Zero<B: InferType<Type: IsDefEq<Unit::AsType>>> = BadZeroArm<B>;
     type Succ<
-        K: TNat::Canonical,
+        K: TNat::Value,
         B: InferType<Type: IsDefEq<TNat::below::Below<ConstNatFam, TNat::Succ<K>>>>,
     > = TNat::Zero;
 }

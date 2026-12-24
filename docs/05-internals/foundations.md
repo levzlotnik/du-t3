@@ -115,7 +115,7 @@ pub trait PiApplyWhere: CanCompute {}
 impl PiApplyWhere for Evaluator {}
 ```
 
-Every computation judgement (`Fn__CanCall`, `Arm*__CanCall`, `Block__CanCall`, `_Let_d`, `Match__CanCall`, `App__CanCall`, `__Arg_k`/`__ApplyWhere` carriers, no-op `Ctor__CanCall` markers) is a subtrait of `Dtt::CanCompute`, and **only `Dtt::Evaluator` implements it**. Evaluation therefore never escapes the kernel: a user crate cannot forge an evaluator, and `du-t3-driver` can identify every computation trait by one `DefId`.
+Every computation judgement (`Fn__CanCall`, `Arm*__CanCall`, `Block__CanCall`, `_Let_d`, `Match__CanCall`, `App__CanCall`, `__ApplyWhere` carriers, no-op `Ctor__CanCall` markers) is a subtrait of `Dtt::CanCompute` (while `decl zfn` argument carriers `__Arg_k` inherit the blanket `Dtt::PiArg` marker), and **only `Dtt::Evaluator` implements `Dtt::CanCompute`**. Evaluation therefore never escapes the kernel: a user crate cannot forge an evaluator, and `du-t3-driver` can identify every computation trait by one `DefId`.
 
 ---
 
@@ -234,7 +234,7 @@ The **"U"** in **`du-t3`** (**Dependent *Uniform* Type Theory in Traits**) means
 |---|---|---|---|
 | **`zenum`** | `pub mod Dom` | Closed inductive type / GADT | `{formation, intro, elim::{small, large}, conv}`, `Term`/`Expr`/`Value`, `Intro`, `Ctor`s + `Ctor__CanCall`/`Ctor__Lambda`, attached `impl zenum Dom` items, `below` (recursive domains) |
 | **`zstruct`** | `pub mod Dom` | Dependent record + runtime carrier | `{formation, intro, elim::{small, large}, conv}`, `Interface`, `Data<..., I>`, `Term`/`Expr`/`Value`, `AsDynTrait`, attached `impl zstruct Dom` items, field projections |
-| **`decl zfn`** | `pub mod Sig` | First-class dependent Pi type | `formation::{AsType, Gate}`, `intro::{__Arg_k, __ApplyWhere, Interface, Intro, Lambda}`, `Value::__PiInterface`, `App`, `App__CanCall`, `App__LocalEval`, `ReturnCheck` |
+| **`decl zfn`** | `pub mod Sig` | First-class dependent Pi type | `formation::{AsType, Gate}`, `intro::{__Arg_k, __ApplyWhere, Interface, Intro, Lambda}`, `Value::__PiInterface`, `App`, `App__CanCall`, `App__LocalEval` |
 | **`zfn`** | bare `pub struct Fn<...>` + hidden `pub mod __du_t3_compute_Fn` | Clause function & lexical root | `AsTerm`, `__CanCall`, `__LocalEval` (re-exported as `Fn__Lambda`/`Fn__CanCall`/`Fn__LocalEval`), `_ReturnCheck`, plus child `_match_k` / `_block_k` / `_struct_k` / `holes` modules |
 | **Match cascade** | `pub mod _match_k` | Lazy branch elimination & capture scope | `Input`, `MatchAsType`, `Motive`, `Matcher<Caps...>`, `Arm{Ctor}<Caps..., Fields...>`, `Arm*__CanCall`, `ArmCheck`, nested `Match` + `Match__CanCall` + `Match__LocalEval` carriers |
 | **Compute block** | `pub mod _block_k` | Sequential `let` bindings & lexical scope | `Block<Caps...>`, topological-frontier `_Let_0.._Let_d: Dtt::ComputeBlockLayer`, `Block__CanCall` (`type __Dtt_Block_Out`), `Block__LocalEval` |
@@ -305,7 +305,7 @@ flowchart TD
 ### Cross-Crate Sealing, Kernel Domains & Non-Vacuity Teeth
 
 - **Sealing**: `formation::seal` is `pub(super)` — visible inside `pub mod Dom`, completely private everywhere else. Forging `impl Dom::formation::Gate for Rogue {}` fails with **`E0277`** (`Rogue: seal::Sealed` unsatisfied); attempting to name `Dom::formation::seal::Sealed` fails with **`E0603`** (private module).
-- **Kernel domains**: `Unit` (`crates/du-t3-core/src/unit.rs`, full expanded `zenum Unit { Tt }` MLTT ABI with `elim::{small, large}`) and `Void` (`crates/du-t3-core/src/void.rs`, empty `zenum Void {}` + `pub type Absurd<T: Type, V: Value> = <Eval<V> as elim::small::Elim>::Rec<AbsurdMatcher<T>>`, proving *ex falso quodlibet* — `Absurd<T, V>: OfType<T>` — with zero `unsafe`).
+- **Kernel domains**: `Unit` (`crates/du-t3-core/src/unit.rs`, full expanded `zenum Unit { Tt }` MLTT ABI with `elim::{small, large}`) and `Void` (`crates/du-t3-core/src/void.rs`, empty `zenum Void {}` + `pub type Absurd<T: Type, V: Expr> = <Eval<V> as elim::small::Elim>::Rec<AbsurdMatcher<T>>`, proving *ex falso quodlibet* — `Absurd<T, V>: OfType<T>` — with zero `unsafe`).
 - **Non-vacuity teeth (`crates/du-t3-core/src/teeth.rs`)**: `#[cfg(test)]` compile-time assertions pinning the seven judgements, the `Unit`/`Void` domain contracts, the 30-constructor `Dtt::ExprKind` with all four sealed predicates, and zero-collision projection of `Out`/`Kind` associated types; plus corpus UI fixtures (`nonvacuity_wrong_assert_eq.rs`, `rogue_gate_cross_crate.rs`, `seal_path_private.rs`, `pi_rogue_canonical_gate.rs`) guard against accidentally vacuous trait bounds.
 
 ---
@@ -356,11 +356,11 @@ flowchart TD
 - **`IsMatcherKind<Dom, M>`**: implemented only for `Matcher<Dom, M>` and `BRecStepImpl<Dom, M>`.
 - **`IsHoleEnclosingKind`** — the **8** expression kinds that can directly enclose a named typed hole: `ZfnApp<Fn>`, `MatchArm<Dom, M, Of>`, `Matcher<Dom, Of>`, `BRecStepImpl<Dom, M>`, `Block<In>`, `Match<In>`, `PiMotiveStep<Dom, M, Of>`, and `StructCarrier<Of>`.
 
-### The 27 Global `Dtt::*` Marker Supertraits (`crates/du-t3-core/src/dtt/mod.rs`)
+### The 26 Global `Dtt::*` Marker Supertraits + Kernel `Dtt::Expr` (`crates/du-t3-core/src/dtt/mod.rs`)
 
 **3 sealed** (implemented only for `Dtt::Evaluator`, via the private `compute_seal`): `CanCompute`, `ComputeBlockLayer`, `PiApplyWhere`.
 
-**24 blanket** (`impl<T: ?Sized> Dtt::* for T {}` — zero burden on user code, while letting `du-t3-driver` classify every DTT trait via `explicit_supertrait_def_ids`):
+**23 blanket** (`impl<T: ?Sized> Dtt::* for T {}` — zero burden on user code, while letting `du-t3-driver` classify every DTT trait via `explicit_supertrait_def_ids`):
 
 | # | Marker | Subtraits Carrying This Supertrait | Owning Module |
 |---|---|---|---|
@@ -384,7 +384,7 @@ flowchart TD
 | 18 | `ComputeBlock` | `_block_k::Block__CanCall` | `_block_k` |
 | 19 | `MatchInput` | `_match_k::Input` | `_match_k` |
 | 20 | `ArmCheck` | `_match_k::ArmCheck` | `_match_k` |
-| 21 | `ReturnCheck` | `zfn::_ReturnCheck`, `decl zfn::ReturnCheck` | `{Fn}` / `{Sig}` |
+| 21 | `ReturnCheck` | `zfn::_ReturnCheck` | `{Fn}` |
 | 22 | `BelowMotiveFamily` | recursive domain's `below::MotiveFamily` | `below` |
 | 23 | `BRecStep` | recursive domain's `below::BRecStep` | `below` |
 

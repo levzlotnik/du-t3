@@ -251,7 +251,7 @@ cargo du-t3 check                          # full rustc + Phase 2A/2B/3 verifica
 cargo du-t3 test                           # tests + compile_fail doctests under driver
 cargo du-t3 list-holes --json              # paginate named ?name typed holes
 cargo du-t3 inspect-hole Fn::hole --json   # deep-dive one hole + matchable bindings
-cargo du-t3 fill-holes --fill Fn::hole=Expr --apply
+cargo du-t3 fill-holes --fill Fn::hole="<expr>" --apply
 cargo du-t3 eval "{ let A: TNat::Value = TNat::lit!(2); TNat::Add<A, A> }"
 cargo du-t3 check-eq "TNat::Add<TNat::lit!(2), TNat::lit!(3)>" "TNat::lit!(5)"
 cargo du-t3 show-definition MyZfn

@@ -24,12 +24,12 @@ The build runs three stages:
 ```bash
 # Default run with live browser peek on http://127.0.0.1:4196
 docker/coder/run.sh examples/registry \
-  --model lan-tiger/deepseek-v4.1-flash-1214-q8-dspark \
+  --model <provider>/<model> \
   "Add a typed aggregate query and tests"
 
 # Read-only audit (mounts src/ and tests/ :ro, headless by default)
 docker/coder/run.sh examples/tensor --workflow audit \
-  --model lan-leopard/qwen4-35b-a3b-fp8 \
+  --model <provider>/<model> \
   "Audit unsafe boundaries and DTT invariants"
 
 # Headless run with custom trajectory directory and 20-minute timeout
@@ -37,7 +37,7 @@ docker/coder/run.sh examples/bytecode \
   --port 0 \
   --timeout 1200 \
   --log-dir semantics_probes/coder_logs/bytecode-run \
-  --model openrouter/google/gemini-4-neon \
+  --model <provider>/<model> \
   "Fill all remaining ?name typed holes"
 ```
 

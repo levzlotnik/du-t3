@@ -21,7 +21,7 @@ cargo du-t3 init [--with-mcp] [--with-skill]
 cargo du-t3 check / test / build / clippy / doc / run
 cargo du-t3 list-holes --json
 cargo du-t3 inspect-hole Fn::hole --json
-cargo du-t3 fill-holes --fill Fn::hole=Expr --apply
+cargo du-t3 fill-holes --fill Fn::hole="<expr>" --apply
 cargo du-t3 eval "{ let A: TNat::Value = TNat::lit!(2); TNat::Add<A, A> }"
 cargo du-t3 check-eq "TNat::Add<TNat::lit!(2), TNat::lit!(3)>" "TNat::lit!(5)"
 cargo du-t3 lsp

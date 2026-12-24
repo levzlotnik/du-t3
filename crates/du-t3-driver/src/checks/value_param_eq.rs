@@ -1,4 +1,4 @@
-//! Phase 2A — reject direct `IsDefEq` bounds on `Value`-typed parameters.
+//! Phase 2B — reject direct `IsDefEq` bounds on `Value`-typed parameters.
 //!
 //! A `Dom::Value` parameter already carries the canonical normal-form equality
 //! `__NF = Self`. Adding `D: IsDefEq<Rhs>` directly on `D` requires a second,

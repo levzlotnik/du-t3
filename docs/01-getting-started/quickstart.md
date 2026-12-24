@@ -154,7 +154,7 @@ impl<S: TList::Value<TNat::AsType>> ShapedBuf<S> {
     /// Allocate a zero-filled buffer of exact length `Numel<S>`.
     pub fn zeros() -> Self
     where
-        Numel<S>: TNat::Value,
+        Numel<S>: TNat::Expr,
         Eval<Numel<S>>: TNat::Reify,
     {
         Self {
@@ -167,8 +167,8 @@ impl<S: TList::Value<TNat::AsType>> ShapedBuf<S> {
     pub fn reshape<S2>(self) -> ShapedBuf<S2>
     where
         S2: TList::Value<TNat::AsType>,
-        Numel<S>: TNat::Value,
-        Numel<S2>: TNat::Value,
+        Numel<S>: TNat::Expr,
+        Numel<S2>: TNat::Expr,
         Numel<S>: IsDefEq<Numel<S2>>,
     {
         ShapedBuf {

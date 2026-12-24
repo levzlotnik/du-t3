@@ -1,6 +1,6 @@
 # Showcase: Zero-Overhead Strided Tensors (`examples/tensor`)
 
-[`examples/tensor`](../../examples/tensor) demonstrates how `du-t3` wraps a raw, pointer-sized C-style heap allocation (`NonNull<f32>`, **8 bytes** on 64-bit targets) in compile-time layout and index algebra — giving you O(1) strided views (**transpose**, **broadcast**, **axis-0 slice**) and full numeric kernels (**`to_contiguous`**, **`add`**, **`matmul`**) with:
+[`examples/tensor`](https://github.com/levzlotnik/du-t3/tree/main/examples/tensor) demonstrates how `du-t3` wraps a raw, pointer-sized C-style heap allocation (`NonNull<f32>`, **8 bytes** on 64-bit targets) in compile-time layout and index algebra — giving you O(1) strided views (**transpose**, **broadcast**, **axis-0 slice**) and full numeric kernels (**`to_contiguous`**, **`add`**, **`matmul`**) with:
 
 - **Zero stored dimensions or strides at runtime** (`size_of::<ContiguousTensor<...>>() == size_of::<*mut f32>()`).
 - **Zero runtime bounds, length, or shape checks** (no code under `src/` performs one).

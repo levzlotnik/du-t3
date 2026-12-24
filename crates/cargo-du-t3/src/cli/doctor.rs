@@ -1,9 +1,8 @@
 //! Runtime toolchain and component preflight (`cargo du-t3 doctor`).
 //!
-//! Verifies that the active `rustc` toolchain matches the exact compiler version
-//! `cargo-du-t3` was built against (`BUILT_RUSTC_VERSION`) and that the
-//! required `rustc-dev` (`librustc_driver`) and `rust-src` components are
-//! installed in the active sysroot.
+//! Verifies that `cargo-du-t3`'s own built sysroot (`BUILT_SYSROOT`) is present
+//! with `rustc-dev` (`librustc_driver`) and `rust-src`, and reports whether
+//! the ambient project `rustc` matches or runs decoupled.
 
 use std::ffi::OsString;
 use std::path::Path;

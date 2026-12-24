@@ -1,6 +1,6 @@
 # Showcase: Statically Typed Columnar Table (`examples/registry`)
 
-[`examples/registry`](../../examples/registry) builds an in-memory, statically typed columnar database table where **`#![forbid(unsafe_code)]`** is enforced at the crate root, **zero plain Rust `trait`s** exist, and every schema property — column count, fixed row byte width, nullable column count, row cell types, and bounded column access — is proved at compile time by `du-t3`.
+[`examples/registry`](https://github.com/levzlotnik/du-t3/tree/main/examples/registry) builds an in-memory, statically typed columnar database table where **`#![forbid(unsafe_code)]`** is enforced at the crate root, **zero plain Rust `trait`s** exist, and every schema property — column count, fixed row byte width, nullable column count, row cell types, and bounded column access — is proved at compile time by `du-t3`.
 
 Two tables with different schemas have distinct Rust types, inserting a row with the wrong cell type or missing `Option<...>` wrapper fails to compile, and borrowing column `Ix` (`table.column::<TFin::lit!(1 below 4)>()`) returns an exact typed slice (`&[Option<f32>]`) in O(1) direct struct field accesses with **zero runtime loop** and **zero `Option` fallback**.
 

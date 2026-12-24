@@ -19,8 +19,8 @@ trap, `E0271` = arm field bound / projection mismatch, `E0119` = determinism,
 `E0603` = seal privacy, `E0275` = recursive bound overflow preemption). Formal
 theorem proving is an explicit non-goal; `du-t3` targets practical compile-time
 computation, indexed structures, typestates, zero-overhead runtime
-`zstruct`/`AsDynTrait` interop, and interactive IDE/agent DX. The blessed
-specification lives in `semantics_overhaul.md`.
+`zstruct`/`AsDynTrait` interop, and interactive IDE/agent DX. The current
+specification lives in `docs/05-internals/`.
 
 Design canon (read before nontrivial work; also buildable as an `mdBook` via `book.toml` + `docs/SUMMARY.md`):
 - `README.md` & `docs/README.md` — front door and master reading guide by audience.
@@ -50,12 +50,13 @@ implementing it in `crates/`.
   binary (pass `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc`
   if your default `cc` uses a different glibc than rustup's `librustc_driver.so`).
 
-**Toolchain pin: rustc 1.99.1, edition 2024** — pinned by the repo-root
-`rust-toolchain.toml` (`channel = "1.99.1"`, `components = ["rustc-dev", "rust-src", "rust-analyzer"]`).
-Plain `cargo`/`rustc` inside the repo resolve to 1.99.1 with no overrides.
-`rustc-dev`, `rust-src`, and `rust-analyzer` are included for the `rustc_private`
-driver DAG (`crates/du-t3-driver`, `crates/du-t3-lsp`, `crates/du-t3-mcp`,
-`crates/cargo-du-t3`).
+**Toolchain pin (repo dev & `cargo-du-t3` build): rustc 1.99.1, edition 2024** —
+pinned by the repo-root `rust-toolchain.toml` (`channel = "1.99.1"`,
+`components = ["rustc-dev", "rust-src", "rust-analyzer"]`). Downstream user
+projects need no `rust-toolchain.toml`: `du-t3` is 100% stable Rust (`>= 1.99.1`),
+and `cargo-du-t3` pins `RUSTC`/`RUSTDOC` to its own `BUILT_SYSROOT`
+(`du_t3_driver::pin_built_toolchain`, isolating `target/du-t3` when the ambient
+toolchain differs).
 
 ## Crate layout (dependency order)
 
@@ -68,7 +69,8 @@ driver DAG (`crates/du-t3-driver`, `crates/du-t3-lsp`, `crates/du-t3-mcp`,
   `IsHoleEnclosingKind`, `Hole<In, Enclosing>`, the sealed computation singleton
   `Dtt::Evaluator` behind `Dtt::CanCompute` / `Dtt::ComputeBlockLayer` /
   `Dtt::PiApplyWhere`, the 26 global `Dtt::*` marker supertraits, and the
-  `BelowPair` / `BelowEntry` / `BelowLookup` course-of-values primitives),
+  `BelowPairType` / `BelowPair` / `BelowPairProj` / `BelowEntry` / `BelowLookup`
+  course-of-values primitives),
   `pub mod prelude`, and regression teeth in `src/teeth.rs`; zero dependencies,
   never macro-emitted.
 - `crates/du-t3-macros` (lib `du_t3_macros`) — the `program!` proc-macro behind
@@ -113,7 +115,7 @@ driver DAG (`crates/du-t3-driver`, `crates/du-t3-lsp`, `crates/du-t3-mcp`,
   (version-locked to 1.99.1 via `src/compat.rs`):
   - **Phase 1 (`program/`)**: single pass over `tcx.all_impls(du_t3_core::Expr)`
     building deep-embedded `ExprKind<'tcx>` trees and typed-ID `Program<'tcx>`
-    (zero `String`s inside `Program<'tcx>`).
+    (zero string-based discovery).
   - **Typed-hole engine (`holes/`)**: 7-file deep-embedded `'tcx` engine
     (`context`, `site`, `infer`, `lattice`, `suggest`, `view`) projecting
     `HoleInfo<'tcx>` into `HoleInfoView` (`site`, `context`, `goal: { direct, indirect }`,
@@ -123,9 +125,10 @@ driver DAG (`crates/du-t3-driver`, `crates/du-t3-lsp`, `crates/du-t3-mcp`,
     bounds, struct lits, closed-world, structural termination (recursor-first
     `PureIh` / `PiMotive` / `BelowBRec` bodies emit zero self-calls; kept
     self-calls and mutual-recursion cycles are verified by Lee–Jones–Ben-Amram
-    Size-Change Termination, skipping hole edges), named typed holes, targeted
-    `InfCx` solver checks, and real `tcx`-level `IsDefEq` checks
-    (`checks/def_eq.rs`).
+    Size-Change Termination, skipping hole edges), targeted `InfCx` solver +
+    proof-tree crawler checks (`solver.rs`, `solver_crawl.rs`), real `tcx`-level
+    `IsDefEq` checks (`def_eq.rs`), named typed holes (`holes.rs`), and direct
+    `Value`-param `IsDefEq` detection (`value_param_eq.rs` → `ValueParamDefEq`).
   - **In-process service (`service/`) & wire diagnostics (`diag.rs`)**:
     `WorkspaceService` runs collector/checks/queries on 16 MB worker threads
     under `COMPILER_LOCK` with in-memory `FileLoader` overlays.
@@ -233,7 +236,7 @@ lookup sees the default-features `libdu_t3.rlib`):
   with an explicit `use du_t3;` and is safe to repeat.
 - **Self-contained lint allowances**: `program!` stamps
   `#[allow(non_snake_case, non_camel_case_types, type_alias_bounds)]` onto every
-  emitted module (`emit::module_allow`), so `program!` blocks compile
+  emitted module (`emit::render::module_allow`), so `program!` blocks compile
   warning-free with **no crate-level `#![allow(...)]`**. Never reintroduce one
   in `crates/du-t3-corpus` or in documentation examples.
 - **Empty `program! {}`** expands to nothing; malformed syntax expands to a

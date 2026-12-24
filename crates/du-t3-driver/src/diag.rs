@@ -1,10 +1,10 @@
 //! Structured DTT diagnostics and their in-memory collector.
 //!
-//! The data model here is deliberately independent of `rustc_private`: Phase
-//! 3.3 (MCP) and Phase 3.4 (LSP) in `cargo-du-t3` serialize exactly these
-//! types directly over their wire protocols, so no compiler-internal type ever
-//! leaks across the boundary. Only the `span_info` helper is gated behind the
-//! `driver` feature, because it converts a rustc `Span` through the compiler's
+//! The data model here is deliberately independent of `rustc_private`: the MCP
+//! and LSP frontends in `cargo-du-t3` serialize exactly these types directly
+//! over their wire protocols, so no compiler-internal type ever leaks across
+//! the boundary. Only the `span_info` helper is gated behind the `driver`
+//! feature, because it converts a rustc `Span` through the compiler's
 //! `SourceMap`.
 //!
 //! Collection is entirely in memory: the driver's `run_collecting` entry point

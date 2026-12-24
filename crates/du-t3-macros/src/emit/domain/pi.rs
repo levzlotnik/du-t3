@@ -40,7 +40,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
 
     let dom_str = name.to_string();
     let canon_diag_msg = format!(
-        "`{{Self}}` does not satisfy `{dom_str}::Canonical`: not a canonical Pi point of the `{dom_str}` signature"
+        "`{{Self}}` does not satisfy `{dom_str}::Value`: not a canonical Pi point of the `{dom_str}` signature"
     );
     let canon_diag_label = format!("`{{Self}}` is not a canonical `{dom_str}` Pi point");
     let canon_diag_note = format!(
@@ -54,7 +54,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
         "a `{dom_str}` Pi term is an `Expr`-color witness inferring the `{dom_str}` `AsType` former"
     );
     let value_diag_msg = format!(
-        "`{{Self}}` does not satisfy `{dom_str}::Value`: not a computable `{dom_str}` Pi term"
+        "`{{Self}}` does not satisfy `{dom_str}::Expr`: not a computable `{dom_str}` Pi expression"
     );
     let value_diag_label = format!("`{{Self}}` is not a computable `{dom_str}` Pi point");
     let value_diag_note = format!(
@@ -674,7 +674,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
                 use super::*;
 
                 pub(super) mod seal {
-                    #[doc = "Private seal preventing external forging of `Canonical`."]
+                    #[doc = "Private seal preventing external forging of `Value`."]
                     #[diagnostic::on_unimplemented(
                         message = #seal_diag_msg,
                         label = #seal_diag_label,
@@ -683,7 +683,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
                     pub trait Sealed {}
                 }
 
-                #[doc = "Sealed gate required by `Canonical`."]
+                #[doc = "Sealed gate required by `Value`."]
                 pub trait Gate: seal::Sealed {}
                 impl<__T: seal::Sealed> Gate for __T {}
 
@@ -709,7 +709,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
 
                 #(#arg_carrier_items)*
 
-                #[doc = "Open Pi witness trait (`Canonical` inputs, `Expr`-color output)."]
+                #[doc = "Open Pi witness trait (`Value` inputs, `Expr`-color output)."]
                 pub trait Interface #targ_generics : Dtt::PiInterface + Dtt::Expr #user_where_ts {
                     #(#idx_assoc_decls)*
 
@@ -770,7 +770,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
 
             #app_infer_and_intro
 
-            #[doc = "Canonical-headed computation trait for Pi application."]
+            #[doc = "`Value`-headed computation trait for Pi application."]
             #[diagnostic::on_unimplemented(
                 message = "cannot evaluate Pi application",
                 label = "`{Self}` does not satisfy `App__CanCall`",

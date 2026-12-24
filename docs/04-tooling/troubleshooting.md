@@ -5,7 +5,7 @@ Every error you will encounter in `du-t3` comes from one of three clear layers:
 2. **Driver `[dtt]` diagnostics** (`error: [dtt] ...`) — proactive structural, termination, typed-hole, and normalized `IsDefEq` checks from `cargo-du-t3`.
 3. **Plain `rustc` error codes** (`E0046`, `E0107`, `E0277`, `E0271`, `E0119`, `E0220`, `E0603`, `E0275`, `E0311`, `E0521`, `E0599`) — the underlying kernel obligations enforced even under plain stable `cargo check`.
 
-This chapter collects the most common userspace errors alongside **before/after examples** so you can fix them in seconds. For the exhaustive tables backed by all 72 UI test fixtures, see [Type Theory Rosetta Stone & Error Maps](../05-internals/type-theory-and-errors.md).
+This chapter collects the most common userspace errors alongside **before/after examples** so you can fix them in seconds. For the exhaustive tables backed by all 76 UI test fixtures, see [Type Theory Rosetta Stone & Error Maps](../05-internals/type-theory-and-errors.md).
 
 ---
 
@@ -173,25 +173,25 @@ The kernel and the macro emitter attach `#[diagnostic::on_unimplemented]` messag
 
 ### Pitfall 1 — Reifying a `zfn` Call Over an Abstract Generic in Plain Rust Code
 
-Outside `du_t3::program!`, projecting a computed `TNat` into a runtime `usize` needs **both** the call bound and the reification bound:
+Outside `du_t3::program!`, projecting a computed `TNat` into a runtime `usize` needs **both** the `::Expr` call bound and the reification bound (or place the `fn`/`impl` inside `du_t3::program!` with `use zfn RowWidth;` and write `RowWidth<S>: TNat::Value`, which is lowered automatically):
 
 ```rust,does_not_compile
 pub fn bad_width<S: TVec::Value<ColSpec::AsType>>() -> usize {
-    TNat::to_usize::<RowWidth<S>>() // missing `RowWidth<S>: TNat::Value` and `Reify`!
+    TNat::to_usize::<RowWidth<S>>() // missing `RowWidth<S>: TNat::Expr` and `Reify`!
 }
 ```
 
 ```rust,compiles
 pub fn row_width<S: TVec::Value<ColSpec::AsType>>() -> usize
 where
-    RowWidth<S>: TNat::Value,
+    RowWidth<S>: TNat::Expr,
     Eval<RowWidth<S>>: TNat::Reify,
 {
     TNat::to_usize::<RowWidth<S>>()
 }
 ```
 
-This is exactly the `TableRegistry::row_byte_width` idiom. When a generic function's *body* itself calls further `zfn`s over abstract `Eval<...>` projections, add the evaluator-level cascade bounds too (the `examples/tensor/src/ops.rs` style): `Dtt::Evaluator: SizeVecToRuntime__CanCall<Eval<TensorLayout::Shape<NDims, L>>>`, `Dtt::Evaluator: NatVecToRuntime__CanCall<...>`.
+Inside `du_t3::program!` (the `TableRegistry::row_byte_width` and `examples/tensor/src/ops.rs` idiom), import cross-module `zfn`s with `use zfn ...;` and write plain `::Value` + `:=` bounds — the compiler synthesizes the internal `__CanCall` cascade automatically so you never write `Dtt::Evaluator:` bounds by hand.
 
 ### Pitfall 2 — `E0311`: Associated Type May Not Live Long Enough on `&self` Methods
 

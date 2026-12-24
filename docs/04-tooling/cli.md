@@ -115,18 +115,18 @@ Before starting work on a machine or after updating `rustup`, run `cargo du-t3 d
 $ cargo du-t3 doctor
 cargo-du-t3 0.1.0
   built rustc:   rustc 1.99.1 (58cf8f9c3 2026-10-13)
-  active rustc:  rustc 1.99.1 (58cf8f9c3 2026-10-13) (ok)
+  active rustc:  rustc 1.99.1 (58cf8f9c3 2026-10-13) (matches)
   sysroot:       /home/you/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu
   rustc-dev:     ok
   rust-src:      ok
 ```
 
-`doctor` verifies that the active `rustc` matches the exact compiler build `cargo-du-t3` was linked against (`(ok)` vs `(MISMATCH)`) and that `rustc-dev` (`librustc_driver`) and `rust-src` are present in the sysroot. When something is wrong it prints an `Issues:` list with the exact remediation (e.g. `run \`rustup component add rustc-dev\``), and the Cargo wrapper's fast preflight refuses to forward commands on a provable mismatch with a `toolchain mismatch:` hint pointing at `rust-toolchain.toml`.
+`doctor` verifies that `cargo-du-t3`'s built sysroot (`BUILT_SYSROOT`) is present with `rustc-dev` (`librustc_driver`) and `rust-src`, and reports whether your active project `rustc` is `(matches)` or `(decoupled — uses built sysroot)`. Because `cargo du-t3` pins `RUSTC`/`RUSTDOC` to its own built sysroot automatically (isolating `target/du-t3` whenever the ambient toolchain differs), user projects never need a `rust-toolchain.toml`. Preflight fails only if `cargo-du-t3`'s own built sysroot is missing or incomplete.
 
 ### Configuring or Bootstrapping a Crate (`cargo du-t3 init`)
 
 ```bash
-cargo du-t3 init                         # writes rust-toolchain.toml + adds du-t3 dep
+cargo du-t3 init                         # adds du-t3 dep (or bootstraps a new crate)
 cargo du-t3 init --with-mcp              # also writes .mcp.json pointing at `cargo du-t3 mcp`
 cargo du-t3 init --with-skill            # also installs .agents/skills/du-t3/SKILL.md
 cargo du-t3 init --with-mcp --with-skill # full agent-ready setup
@@ -134,8 +134,8 @@ cargo du-t3 init my-app --name my-app --du-t3-path /path/to/du-t3 --force
 ```
 
 What `init` touches (and what it intentionally leaves alone):
-- Writes **`rust-toolchain.toml`** pinning channel `1.99.1` with `components = ["rustc-dev", "rust-src", "rust-analyzer"]` (it does **not** write or overwrite `.cargo/config.toml`).
-- When **bootstrapping** (no `Cargo.toml` yet): renders a starter `Cargo.toml` (edition 2024) with the dependency line `du-t3 = { version = "0.1.0", features = ["require-driver"] }` (or `path = "..."` with `--du-t3-path`), plus a starter `src/lib.rs` exercising `zfn Double<N>` + `IsDefEq` that compiles and tests cleanly.
+- Does **not** create `rust-toolchain.toml` or touch `.cargo/config.toml` — your project stays on any stable Rust toolchain `>= 1.99.1`.
+- When **bootstrapping** (no `Cargo.toml` yet): renders a starter `Cargo.toml` (edition 2024) with `du-t3 = "0.1.0"` (or `path = "..."` with `--du-t3-path`), plus a starter `src/lib.rs` exercising `zfn Double<N>` + `assert_defeq` that compiles and tests cleanly under both plain `cargo test` and `cargo du-t3 test`.
 - When **configuring an existing crate**: inserts the `du-t3` dependency into `[dependencies]` only if not already listed (`(added du-t3)` / `(du-t3 already present)`) and never touches existing source files.
 - Existing files are skipped unless you pass `--force`.
 - Only creates `.mcp.json` / `.agents/skills/du-t3/SKILL.md` when you pass `--with-mcp` / `--with-skill`. The generated `.mcp.json` is:

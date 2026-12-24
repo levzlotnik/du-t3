@@ -10,7 +10,7 @@
 
 Welcome to the documentation for **`du-t3`**: a practical dependent-type layer embedded directly in stable Rust where **`rustc`'s own trait solver is the sole soundness kernel**, paired with **`cargo-du-t3`** for proactive verification, Size-Change Termination, named typed holes (`?name`), LSP, and MCP tooling.
 
-> **Scope note:** Formal theorem proving (`Eq`, `Not`, `Decidable`) is an intentional non-goal (sketches are parked in [`../IDEAS.md`](../IDEAS.md)). `du-t3` is built for practical Rust engineering: compile-time layout and schema computation, length- and index-verified containers, zero-bounds-check runtime buffers, stateful records, borrowed `'a` references, dyn-compatible dispatch (`AsDynTrait`), and interactive IDE/AI-agent workflows.
+> **Scope note:** Formal theorem proving (`Eq`, `Not`, `Decidable`) is an intentional non-goal (sketches are parked in [`IDEAS.md`](https://github.com/levzlotnik/du-t3/blob/main/IDEAS.md)). `du-t3` is built for practical Rust engineering: compile-time layout and schema computation, length- and index-verified containers, zero-bounds-check runtime buffers, stateful records, borrowed `'a` references, dyn-compatible dispatch (`AsDynTrait`), and interactive IDE/AI-agent workflows.
 
 ---
 
@@ -45,7 +45,7 @@ Throughout this book, Rust snippets carry a corner status badge indicating how t
 
 ## Building This Book Locally
 
-This directory is simultaneously GitHub-browsable Markdown and a valid [`mdBook`](https://rust-lang.github.io/mdBook/) project configured by [`../book.toml`](../book.toml) and [`SUMMARY.md`](SUMMARY.md):
+This directory is simultaneously GitHub-browsable Markdown and a valid [`mdBook`](https://rust-lang.github.io/mdBook/) project configured by [`book.toml`](https://github.com/levzlotnik/du-t3/blob/main/book.toml) and [`SUMMARY.md`](SUMMARY.md):
 
 ```bash
 mdbook build        # renders searchable HTML into target/book/

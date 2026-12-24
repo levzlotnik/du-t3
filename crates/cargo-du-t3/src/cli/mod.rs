@@ -52,7 +52,7 @@ fn help_text(program: &str) -> String {
          \n\
          Project & servers:\n\
          \x20 init           Configure an existing crate or bootstrap a new one (`--with-mcp`, `--with-skill`)\n\
-         \x20 doctor         Check rustc toolchain pin, `rustc-dev`, and `rust-src`\n\
+         \x20 doctor         Check built sysroot, `rustc-dev`, `rust-src`, and active rustc\n\
          \x20 mcp            Run the stdio MCP server: mcp [--project-dir <dir>]\n\
          \x20 lsp            Run the stdio LSP server: lsp [--project-dir <dir>]\n\
          \n\

@@ -72,6 +72,35 @@ Every `zfn Name<Args...>: RetBound` exports four handles:
 - **`Name<Args...>: RetDom::Value`** (inside `du_t3::program!`) / **`Name<Args...>: RetDom::Expr`** (in plain Rust outside `du_t3::program!`) — the calling bound for calling `Name<...>` over abstract arguments from generic Rust code (inside `du_t3::program!`, regular Rust `fn`/`impl` items automatically lower `::Value` to `::Expr` and synthesize `Dtt::Evaluator: Name__CanCall<...>`). Constructors keep unconditional deep-NbE `impl HasEval`, so only clause-functions need this bound.
 - **`Name__Lambda`** — the zero-generic **function handle** passed to higher-order `decl zfn` lambdas: `Sig::Lambda<..., Name__Lambda>` (see [Pi Signatures & Attachments](pi-and-attachments.md)).
 
+### Equality Bounds Inside `du_t3::program!`: `:=` vs. `Eval<L> = R`
+
+Regular Rust `fn`/`impl` blocks placed inside `du_t3::program!` support two clean equality forms:
+
+- **`L := R` (definitional equality):** lowers to `L: IsDefEq<R>` (and auto-flips to `R: IsDefEq<L>` when `L` is a `Value`-typed parameter and `R` is concrete/an expression). Use `:=` to **check** that two expressions normalize to the same value — e.g. `GridLayout::Cols<LA> := GridLayout::Rows<LB>` or `Size::Le<Cosize, BufLen> := TBool::True`.
+- **`Eval<L> = R` (directional unification):** lowers to `L: HasEval<__NF = R>` so `rustc` **infers** generic parameters inside `R` from `L` without turbofish at call sites — e.g.:
+
+```rust,compiles
+du_t3::program! {
+    use zfn TensorLayout::Shape as _;
+
+    pub fn matmul<LA, LB, R, K, C>(a: &Grid<LA>, b: &Grid<LB>) -> Grid<Eval<MakeLayout<R, C>>>
+    where
+        LA: GridLayout::Value,
+        LB: GridLayout::Value,
+        R: Size::Value,
+        K: Size::Value,
+        C: Size::Value,
+        Eval<TensorLayout::Shape<TNat::lit!(2), LA>> = Shape2<R, K>,
+        Eval<TensorLayout::Shape<TNat::lit!(2), LB>> = Shape2<K, C>,
+        MakeLayout<R, C>: GridLayout::Value,
+    {
+        /* ... */
+    }
+}
+```
+
+Use quoting type aliases (`type Buf<N, T> = Buffer<Eval<N>, T>;`) whenever a runtime struct expects an evaluated `Dom::Value` parameter from a computed `zfn` expression.
+
 ---
 
 ## 2. Associated `zfn`s Inside `impl zenum|zstruct Dom { ... }`

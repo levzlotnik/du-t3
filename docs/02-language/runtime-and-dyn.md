@@ -232,9 +232,9 @@ du_t3::program! {
 pub fn nat_usize<N>() -> usize
 where
     N: TNat::Value,
-    NatToUSize<N>: USize::Value,
+    NatToUSize<N>: USize::Expr,
 {
-    <NatToUSize<N> as USize::Value>::SIZE
+    <NatToUSize<N> as USize::Expr>::SIZE
 }
 
 #[test]
@@ -243,7 +243,7 @@ fn reify_carrier_projects_to_usize() {
 }
 ```
 
-The bound `NatToUSize<N>: USize::Value` is all plain Rust generic functions need to call `NatToUSize<N>` and project `<NatToUSize<N> as USize::Value>::SIZE` (see [Functions & Compute Blocks](zfn.md#calling-a-zfn-the-four-handles)).
+In plain Rust outside `du_t3::program!`, the bound `NatToUSize<N>: USize::Expr` is all a generic function needs to call `NatToUSize<N>` and project `<NatToUSize<N> as USize::Expr>::SIZE` (inside `du_t3::program!`, write `NatToUSize<N>: USize::Value` and `<NatToUSize<N> as USize::Value>::SIZE` and the macro lowers both automatically — see [Functions & Compute Blocks](zfn.md#calling-a-zfn-the-four-handles)).
 
 ---
 

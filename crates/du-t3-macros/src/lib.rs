@@ -1,8 +1,10 @@
 //! `du-t3-macros` — the proc-macro crate behind `du_t3::program!`.
 //!
 //! A hand-rolled, `syn`-free 5-stage compiler lowering surface syntax (`zenum`,
-//! `zstruct`, `zfn`, and module-attached `impl Dom { ... }` blocks) into the
-//! MLTT + NbE `{formation, intro, elim, conv}` + `{Canonical, Term, Value}`
+//! `zstruct`, `decl zfn`, `zfn`, `impl zenum|zstruct Dom { ... }` blocks,
+//! `impl zfn Sig { ... } for Target;` Pi attachments, `:=` / `Eval<L> = R`,
+//! and regular Rust `fn`/`impl` items) into the MLTT + NbE
+//! `{formation, intro, elim, conv}` + `{Term, Expr, Value}`
 //! Rust trait ABI checked directly by rustc's trait solver.
 //!
 //! Pipeline: `TokenStream ──parse──▶ syntax ──analyze/lower──▶ ir ──emit──▶ TokenStream`,
@@ -13,9 +15,9 @@
 //! `#[allow(non_snake_case, non_camel_case_types, type_alias_bounds)]`, so
 //! `program!` blocks compile warning-free without any crate-level
 //! `#![allow(...)]`. Emitted code resolves the kernel judgement traits
-//! (`Expr`, `NormalForm`, `Eval`, `IsDefEq`, `Type`, `InferType`, `OfType`,
-//! `Dtt`, ...) through the enclosing scope, so callers keep `du_t3::setup!();`
-//! (or `use du_t3::prelude::*;`) in scope.
+//! (`Expr`, `HasEval`, `Eval`, `IsDefEq`, `Type`, `InferType`, `Normalizes`,
+//! `OfType`, `Dtt`, ...) through the enclosing scope, so callers keep
+//! `du_t3::setup!();` (or `use du_t3::prelude::*;`) in scope.
 //!
 //! # Empty invocation
 //!

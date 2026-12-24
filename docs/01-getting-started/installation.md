@@ -80,13 +80,13 @@ Run `doctor` to confirm the binary, active toolchain, and components match clean
 $ cargo du-t3 doctor
 cargo-du-t3 0.1.0
   built rustc:   rustc 1.99.1 (58cf8f9c3 2026-10-13)
-  active rustc:  rustc 1.99.1 (58cf8f9c3 2026-10-13) (ok)
+  active rustc:  rustc 1.99.1 (58cf8f9c3 2026-10-13) (matches)
   sysroot:       /home/you/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu
   rustc-dev:     ok
   rust-src:      ok
 ```
 
-Add `--json` for a machine-readable `DoctorReport` (used by editor integrations).
+When your project uses a different stable toolchain (e.g. `1.100+` or `nightly`), `doctor` prints `(decoupled — uses built sysroot)` and still passes — `cargo du-t3` pins `RUSTC`/`RUSTDOC` to its own built `1.99.1` sysroot automatically (and isolates `target/du-t3` so your normal `cargo build` cache is untouched). Add `--json` for a machine-readable `DoctorReport` (used by editor integrations).
 
 ---
 
@@ -107,8 +107,7 @@ cargo du-t3 init --with-mcp --with-skill
 
 | File | Behavior |
 |---|---|
-| `rust-toolchain.toml` | Written/updated to pin channel `1.99.1` with `components = ["rustc-dev", "rust-src"]`. (`init` does **not** touch `.cargo/config.toml`.) |
-| `Cargo.toml` | Adds `du-t3` under `[dependencies]` if not already present. |
+| `Cargo.toml` | Creates a starter manifest when bootstrapping an empty directory, or adds `du-t3` under `[dependencies]` if not already present. (`init` does **not** create `rust-toolchain.toml` or touch `.cargo/config.toml` — `cargo-du-t3` invokes its own built sysroot automatically.) |
 | `src/lib.rs` | Created with a minimal `du_t3::setup!();` starter **only if `src/lib.rs` does not already exist** — existing code is never overwritten. |
 | `.mcp.json` | Written **only** when `--with-mcp` is passed. |
 | `.agents/skills/du-t3/SKILL.md` | Installed **only** when `--with-skill` is passed. |

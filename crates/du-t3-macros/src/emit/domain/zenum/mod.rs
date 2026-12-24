@@ -687,7 +687,7 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream, table: &DomainIndexTable) -
     let below_mod = below::emit_below_mod(z, &views, &params, &indices, table);
 
     let zenum_doc = format!(
-        "The {dom_str} domain: formation, introduction, elimination, conversion, and the `Canonical`/`Term`/`Value` judgements."
+        "The {dom_str} domain: formation, introduction, elimination, conversion, and the `Term`/`Expr`/`Value` judgements."
     );
     let module_allow = module_allow();
     quote! {

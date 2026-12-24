@@ -354,7 +354,7 @@ pub fn emit_zstruct(
 
     let module_allow = module_allow();
     let zstruct_doc = format!(
-        "The {dom_str} record domain: formation, introduction, elimination, conversion, `Canonical`/`Term`/`Value`, `AsDynTrait`, and field projections."
+        "The {dom_str} record domain: formation, introduction, elimination, conversion, `Term`/`Expr`/`Value`, `AsDynTrait`, and field projections."
     );
     quote! {
         #[doc = #zstruct_doc]

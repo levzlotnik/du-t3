@@ -207,10 +207,12 @@ Associated `zfn` arguments follow a predictable order: **domain lifetimes → do
 | `TBool::Not<B>` · `TBool::And<A, B>` · `TBool::If<T, B, Then, Else>` · `TBool::IfType<B, Then, Else>` | |
 | `TOrdering::IsLess<O>` · `TOrdering::Reverse<O>` | |
 | `TList::Append<T, L1, L2>` · `TList::Length<T, L>` · `TList::Snoc<T, L, X>` · `TList::Reverse<T, L>` · `TList::Map<T, L, U, F>` | domain `T`, then `Self = L`, then op params |
-| `TVec::Append<T, V1, V2>` · `TVec::Head<T, K, V>` · `TVec::Tail<T, K, V>` · `TVec::Zip<T, U, V2, V>` · `TVec::Index<T, V, I>` · `TVec::Snoc<T, V, X>` · `TVec::Reverse<T, V>` · `TVec::Map<T, V, U, F>` | `Self` sits where declared (`Zip`/`Index` declare it last) |
+| `TVec::Append<T, V1, V2>` · `TVec::Head<T, K, V>` · `TVec::Tail<T, K, V>` · `TVec::Zip<T, U, V2, V>` · `TVec::Index<T, V, I>` · `TVec::Snoc<T, V, X>` · `TVec::Reverse<T, V>` · `TVec::Map<T, V, U, F>` | `Self` sits where declared (`Zip` declares it last) |
 | `TOption::IsSome<T, O>` · `TOption::UnwrapOr<T, O, D>` · `TOption::Map<T, O, U, F>` | |
 | `TResult::IsOk<T, E, R>` · `TResult::Map<T, E, R, U, F>` · `TResult::MapErr<T, E, R, E2, F>` | |
 | `TPair::Swap<A, B, P>` · `TPair::Fst<A, B, P>` · `TPair::Snd<A, B, P>` | `Data<A, B, I>` wraps a witness |
+
+> **Gating a partial trait `impl` with `TOption`:** In Rust trait `impl`s (like `impl<A, B> Mul<Qty<B>> for Qty<A>`), adding an extra `Out` generic for `Eval<MulUnit<A, B>> = TOption::Some<Measure::AsType, Out>` triggers `E0207` (unconstrained parameter). Instead, gate with `TOption::IsSome<Measure::AsType, MulUnit<A, B>> := TBool::True` and project `type Output = Qty<Eval<TOption::UnwrapOr<Measure::AsType, MulUnit<A, B>, Measure::Meter>>>;` (bounding both `TOption::UnwrapOr<...>: OfType<Measure::AsType>` and `Eval<TOption::UnwrapOr<...>>: Measure::Value`).
 
 > **Bind `lit!` macros to `type` aliases before nesting at the end of `<...>`**: writing `type Two = TNat::lit!(2);` and passing `Two` avoids Rust macro-token boundary quirks before a closing `>`.
 

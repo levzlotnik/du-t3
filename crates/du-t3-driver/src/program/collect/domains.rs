@@ -63,7 +63,7 @@ fn require_domain_traits<'a>(
     let canonical = gt.canonicals.get(&mod_id).ok_or_else(|| AbiError {
         span,
         message: format!(
-            "[dtt] malformed domain `{dom_path}`: missing `Canonical` subtrait of `Dtt::Canonical`"
+            "[dtt] malformed domain `{dom_path}`: missing `Value` subtrait of `Dtt::Value`"
         ),
     })?;
     let term = gt.terms.get(&mod_id).ok_or_else(|| AbiError {
@@ -75,7 +75,7 @@ fn require_domain_traits<'a>(
     let value = gt.values.get(&mod_id).ok_or_else(|| AbiError {
         span,
         message: format!(
-            "[dtt] malformed domain `{dom_path}`: missing `Value` subtrait of `Dtt::Value`"
+            "[dtt] malformed domain `{dom_path}`: missing `Expr` subtrait of `Dtt::Expr`"
         ),
     })?;
     let small_motive = gt.small_motives.get(&mod_id).ok_or_else(|| AbiError {
@@ -206,7 +206,7 @@ fn require_pi_domain_traits<'a>(
     let canonical = gt.canonicals.get(&mod_id).ok_or_else(|| AbiError {
         span,
         message: format!(
-            "[dtt] malformed decl zfn `{dom_path}`: missing `Canonical` subtrait of `Dtt::Canonical`"
+            "[dtt] malformed decl zfn `{dom_path}`: missing `Value` subtrait of `Dtt::Value`"
         ),
     })?;
     let term = gt.terms.get(&mod_id).ok_or_else(|| AbiError {
@@ -218,7 +218,7 @@ fn require_pi_domain_traits<'a>(
     let value = gt.values.get(&mod_id).ok_or_else(|| AbiError {
         span,
         message: format!(
-            "[dtt] malformed decl zfn `{dom_path}`: missing `Value` subtrait of `Dtt::Value`"
+            "[dtt] malformed decl zfn `{dom_path}`: missing `Expr` subtrait of `Dtt::Expr`"
         ),
     })?;
     Ok(PiDomainTraits {

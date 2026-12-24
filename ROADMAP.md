@@ -48,7 +48,7 @@ Remove day-to-day friction in `du_t3::program!` and ship batteries-included comp
 
 ### 1.2 Practical Standard Library (re-exported as `du_t3::std`) — Done
 Clean crate graph keeping `du-t3` as the single user dependency:
-- [x] `crates/du-t3-core`: minimal hand-written kernel — the 7 judgement traits (`Expr`, `HasEval` with the `Eval<X>` projection alias, `IsDefEq`, `Type`, `InferType`, `NormalForm`, `OfType`), `Unit`, `Void`, the self-hosted `Dtt` meta-domain, and `prelude` — re-exported wholesale by the facade.
+- [x] `crates/du-t3-core`: minimal hand-written kernel — the 7 judgement traits (`Expr`, `HasEval` with the `Eval<X>` projection alias, `IsDefEq`, `Type`, `InferType`, `Normalizes`, `OfType`), `Unit`, `Void`, the self-hosted `Dtt` meta-domain, and `prelude` — re-exported wholesale by the facade.
 - [x] `crates/du-t3-builtins`: builtin literal proc-macros (10, see above).
 - [x] `crates/du-t3/src/std`: the standard library written entirely in `du_t3::program!` using `impl Dom` associated operations (re-exported by `du-t3` as `du_t3::std` behind the default `std` feature; `du-t3` builds without it via `--no-default-features`). It is computation-focused only — no `Eq`, `Not`-as-logic, or `Decidable`.
 - [x] **Core primitives** (uniform `T*` prefix so `use du_t3::std::*;` never shadows Rust's prelude): `TBool` (`And`, `Or`, `Not`, `If`, `IfType`), `TNat` (`Add`, `Mul`, `Sub`, `Pred`, `EqNat`, `Lt`, `Le`, `Min`, `Max`, `Cmp`, `lit!(n)`), `TOrdering` (`IsLess`, `IsEqual`, `IsGreater`, `Reverse`), `TOption` (`IsSome`, `Map`, `UnwrapOr`), `TResult` (`IsOk`, `Map`, `MapErr`), `TPair` (`Swap`).
@@ -127,7 +127,7 @@ End-to-end example crates under `examples/*` (each depending solely on `du-t3`, 
 
 The blessed semantics overhaul specified in [`semantics_overhaul.md`](semantics_overhaul.md): replace the old `{formation, intro, elim, conv}` / `AsTrait` / `TypeCheck` / `AssertEq` ABI with a **Martin-Löf type theory + normalization-by-evaluation** kernel where `rustc`'s trait solver performs every check. Marked done per the §9 mainline promotion sequence:
 
-- [x] **Locked 2-tier kernel** in `crates/du-t3-core`: the 7 judgement traits (`Expr`, `HasEval` + `Eval<X>`, `IsDefEq`, `Type`, `InferType`, `NormalForm`, `OfType`) + sealed `Dtt::Evaluator` / `Dtt::CanCompute` / `Dtt::ComputeBlockLayer` / `Dtt::PiApplyWhere`, uniform `Unit` / `Void`, and the self-hosted `Dtt` meta-domain.
+- [x] **Locked 2-tier kernel** in `crates/du-t3-core`: the 7 judgement traits (`Expr`, `HasEval` + `Eval<X>`, `IsDefEq`, `Type`, `InferType`, `Normalizes`, `OfType`) + sealed `Dtt::Evaluator` / `Dtt::CanCompute` / `Dtt::ComputeBlockLayer` / `Dtt::PiApplyWhere`, uniform `Unit` / `Void`, and the self-hosted `Dtt` meta-domain.
 - [x] **27 `Dtt::*` marker supertraits + 30 `Dtt::ExprKind` constructors** (`Match`, `PiMotiveStep`, `PiMotiveLam`, `PiLambda`, `Hole`, ...), 8 `IsHoleEnclosingKind` impls; the two-color (`Expr` | `Value`) axiom with the 4-mode bound translator and `flip_value_eq` index equalities.
 - [x] **Recursor-first recursion**: `RecStrategy::{None, PureIh, PiMotive, BelowBRec}` classification (`Direct` deleted), Lean-exact `below` / `BRecOn` / `BRecMatcher` / `BRecStep` course-of-values modules, and the `Dtt::BelowLookup` `E0277` non-structural-recursion trap.
 - [x] **Topological-frontier `_Let_d: Dtt::ComputeBlockLayer` compute blocks** (index-transparent `let` bounds; the 37-`let` `MulAddBits` diamond collapses to 10 frontier traits).

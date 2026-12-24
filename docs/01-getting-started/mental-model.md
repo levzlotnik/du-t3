@@ -111,12 +111,13 @@ du_t3::program! {
 ///    `HasEval` normalizes on demand in `type` aliases and `IsDefEq` bounds:
 type Six = Double<TNat::lit!(3)>;
 
-/// 2. `Double<N>: TNat::Value` — the userspace calling bound when calling
-///    `Double` generically from plain Rust; `Eval<Double<N>>` is the
-///    evaluated normal form it produces:
+/// 2. `Double<N>: TNat::Expr` (in plain Rust outside `du_t3::program!`) or
+///    `Double<N>: TNat::Value` (inside `du_t3::program!`, where `fn`/`impl`
+///    rewriting lowers it automatically) — the calling bound when calling
+///    `Double` generically; `Eval<Double<N>>` is the evaluated normal form:
 pub fn double_runtime<N: TNat::Value>() -> usize
 where
-    Double<N>: TNat::Value,
+    Double<N>: TNat::Expr,
     Eval<Double<N>>: TNat::Reify,
 {
     TNat::to_usize::<Double<N>>()
@@ -135,8 +136,8 @@ type Mapped = TList::Map<
 | Handle | Role | Rule of Thumb |
 |---|---|---|
 | **`Name<...>`** | The clause-function application: unevaluated in `Expr` position, normalized by `HasEval` on demand | Use everywhere you want the computed result (`assert_defeq::<Name<...>, Expected>()`) |
-| **`Eval<Name<...>>`** | The evaluated normal form (`<Name<...> as HasEval>::__NF`) | Use inside bounds over the *result* (`Eval<Name<N>>: TNat::Reify`) |
-| **`Name<...>: RetDom::Value`** | Userspace calling bound (backed under the hood by the emitted `Name__CanCall` precondition) | Add to plain Rust generic `fn`/`impl` blocks calling `Name<...>` over abstract arguments |
+| **`Eval<Name<...>>`** | The evaluated normal form (`<Name<...> as HasEval>::__NF`) | Use inside bounds over the *result* (`Eval<Name<N>>: TNat::Reify`) and in quoting type aliases at runtime struct boundaries (`type Buf<N, T> = Buffer<Eval<N>, T>;`) |
+| **`Name<...>: RetDom::Value`** *(in `program!`)* / **`RetDom::Expr`** *(plain Rust)* | Calling bound for abstract arguments | Write `::Value` + `:=` on regular Rust `fn`/`impl` inside `du_t3::program!` (auto-lowered + `__CanCall` synthesized), or `::Expr` in plain Rust outside `program!` |
 | **`Name__Lambda`** | First-class handle for `Name` itself | Pass into `Sig::Lambda<..., Name__Lambda>` |
 
 Kind-tagged imports bring the handles into scope: `use zfn TNat::Add;` binds `Add`, `Add__CanCall`, `Add__LocalEval`, and `Add__Lambda` at once (see [Functions & Compute Blocks](../02-language/zfn.md)).

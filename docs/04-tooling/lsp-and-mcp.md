@@ -46,6 +46,11 @@ Triggering **Code Actions** on `?lhs` offers instant one-click replacements titl
 
 `cargo-du-t3 lsp` runs comfortably **alongside `rust-analyzer`**: `rust-analyzer` handles ordinary Rust completion and navigation while `du-t3` supplies DTT diagnostics, typed-hole hovers, and match-arm / hole-fill code actions.
 
+> **Recommended ordering with `rust-analyzer` (both humans and AI agents):**
+> 1. **Finish `du_t3::program!` first** and get `cargo du-t3 check` / `du_t3_mcp_check` green before relying on `rust-analyzer` — unfinished holes or errors inside `du_t3::program!` leave proc-macro expansion incomplete, making `rust-analyzer`'s symbol table noisy.
+> 2. **Use `rust-analyzer` for ordinary Rust userspace code** (hover, definitions, references, symbols, completions).
+> 3. **Treat `cargo-du-t3` / `du_t3_mcp_cargo_verify` as the sole authority** for DTT bounds and final verification.
+
 #### Neovim (`vim.lsp.start`)
 
 ```lua

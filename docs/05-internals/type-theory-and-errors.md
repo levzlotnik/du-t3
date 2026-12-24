@@ -10,7 +10,7 @@ If you come from **Lean 4**, **Agda**, **Coq / Rocq**, or **Idris 2**, this chap
 - **Typing judgement (`Γ ⊢ e : T`)**: the polymorphic value judgement **`e: OfType<T>`** (= blanket `Normalizes<Type: IsDefEq<T>>`). Domain membership is expressed by the blanket NbE judgements `Dom::Term` (lazy syntax), `Dom::Expr` (normalizable expressions), and sealed `Dom::Value` (evaluated mono-safe normal forms inside constructors, matchers, `__CanCall` parameters, and runtime structs).
 - **Single-trait userspace (`Dom::Value`)**: inside `du_t3::program!`, users write only `Dom::Value` (plus `:=` and `Eval<L> = R`); the macro lowers across `Dom::Term`, `Dom::Expr`, and `Dom::Value`. Definitional equality is decided by normalizing both sides under `HasEval::__NF` — normalization-by-evaluation performed *inside* rustc's solver via the sealed `Dtt::Evaluator`.
 - **Definitional equality (`e₁ ≡ e₂`)**: `e₁ := e₂` (desugaring to `e₁: IsDefEq<e₂>`, i.e. `HasEval<__NF = Eval<Rhs>>`), decided by `rustc`'s trait solver on both the default and next solvers.
-- **No `Prop` / theorem-proving library**: Formal theorem proving (`Eq`, `Not`, `Decidable`) is an intentional non-goal (parked in [`../../IDEAS.md`](../../IDEAS.md)). Impossible GADT branches use `=> !`.
+- **No `Prop` / theorem-proving library**: Formal theorem proving (`Eq`, `Not`, `Decidable`) is an intentional non-goal (parked in [`IDEAS.md`](https://github.com/levzlotnik/du-t3/blob/main/IDEAS.md)). Impossible GADT branches use `=> !`.
 
 ---
 
@@ -130,7 +130,7 @@ Every kernel judgement and emitted computation trait carries a stock-rustc diagn
 
 ---
 
-## 5. `[dtt]` Driver Diagnostics Map (19 `DiagKind` Variants)
+## 5. `[dtt]` Driver Diagnostics Map (20 `DiagKind` Variants)
 
 | `DiagKind` (`snake_case`) | Phase | Underlying `rustc` Error Preempted | Structured Payload / Automated Fix |
 |---|---|---|---|
@@ -149,6 +149,7 @@ Every kernel judgement and emitted computation trait carries a stock-rustc diagn
 | `scrutinee_type_mismatch` | 2B (`solver`) | `E0277` (`Elim` unsatisfied) | Pretty `expected` domain `Value` vs `found` scrutinee type |
 | `struct_field_type_mismatch` | 2B (`solver`) | `E0277` / `E0271` on `Interface` | Pretty `expected` field bound vs `found` RHS type |
 | `return_type_mismatch` | 2B (`solver`) | `E0277` / `E0271` on `HasEval` / `ArmCheck` / `_ReturnCheck` | Pretty `expected` return bound vs `found` body/arm result |
+| `value_param_def_eq` | Post-2B (`value_param_eq`) | `E0284` on `Value`-typed param `where D: IsDefEq<Rhs>` | Directs to `:=` inside `du_t3::program!`, flipped `Rhs: IsDefEq<D>`, boolean `zfn` gate (`EqNat`), or specialized `impl` |
 | `assert_eq_mismatch` | 2B (`def_eq`) & 3 (`emitter`) | `E0271` on `IsDefEq` | Pretty normalized `expected` vs `found` terms under `HasEval::__NF` |
 | `call_mismatch` | 2B (`solver`) & 3 (`emitter`) | `E0277` / `E0271` on `__CanCall` / `HasEval` / `ReturnCheck` / `ArmCheck` | Pretty-printed failing call or attachment obligation |
 | `infer_type_mismatch` | 3 (`emitter`) | `E0271` on `InferType::Type` | Pretty-printed `AsType` mismatch |

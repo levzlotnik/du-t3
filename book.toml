@@ -14,7 +14,7 @@ preferred-dark-theme = "ayu"
 additional-css = ["docs/theme/code-badges.css"]
 additional-js = ["docs/theme/mermaid-init.js", "docs/theme/code-badges.js"]
 git-repository-url = "https://github.com/levzlotnik/du-t3"
-edit-url-template = "https://github.com/levzlotnik/du-t3/edit/main/docs/{path}"
+edit-url-template = "https://github.com/levzlotnik/du-t3/edit/main/{path}"
 
 [output.html.playground]
 runnable = false

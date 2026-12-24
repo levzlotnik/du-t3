@@ -34,13 +34,14 @@
 //! }
 //! ```
 //!
-//! # Attached items: `impl Dom { ... }`
+//! # Attached items: `impl zenum|zstruct Dom { ... }`
 //!
 //! A `zenum` or `zstruct` declared in a `program!` block also collects the
-//! items of every `impl Dom { ... }` block written in that same block:
-//! `[pub] macro_rules!` macros, associated `zfn`s (where `Self` names the
-//! receiver), and ordinary Rust items that pass straight through into the
-//! domain's module.
+//! items of every `impl zenum Dom { ... }` / `impl zstruct Dom { ... }` block
+//! written in that same block: `[pub] macro_rules!` macros, associated `zfn`s
+//! (where `Self` names the receiver), and ordinary Rust items that pass
+//! straight through into the domain's module. (Untagged `impl` blocks inside
+//! `program!` are regular Rust `impl`s with pure `::Value` bound rewriting.)
 //!
 //! ```
 //! du_t3::setup!();
@@ -92,9 +93,9 @@ pub use du_t3_macros::program;
 
 /// Import the `du_t3` prelude with one line.
 ///
-/// Expands to `use $crate::prelude::*;`, bringing `Expr`, `Normalizes`, `Eval`,
-/// `IsDefEq`, `assert_defeq`, `Type`, `InferType`, `OfType`, `Unit`, `Void`,
-/// and `Dtt` into scope.
+/// Expands to `use $crate::prelude::*;`, bringing `Expr`, `HasEval`, `Eval`,
+/// `Normalizes`, `IsDefEq`, `assert_defeq`, `Type`, `InferType`, `OfType`,
+/// `Unit`, `Void`, and `Dtt` into scope.
 ///
 /// # Examples
 ///

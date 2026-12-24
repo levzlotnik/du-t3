@@ -9,28 +9,28 @@
 //!   `struct_lits`, `attachments`, `holes`, `infer_type_impls`,
 //!   `local_gate_impls`) in one unified pass over `tcx.all_impls(du_t3_core::Expr)`
 //!   producing deep-embedded `ExprKind<'tcx>` trees and typed IDs.
-//! - **Phase 2A (`checks::{exhaustiveness, arm_bounds, struct_lits, closed_world, termination, holes}`)**:
+//! - **Phase 2A (`checks::{exhaustiveness, arm_bounds, struct_lits, closed_world, termination}`)**:
 //!   structural cross-checks preempting `E0046`, `E0119`, `E0271`/`E0284`,
-//!   closing `InferType` & `Gate`, checking Size-Change Termination, and
-//!   reporting named typed holes (`?name`).
-//! - **Phase 2B (`checks::{solver, def_eq}`)**: targeted `InfCx` checks on
-//!   `ComputeBlock` `let` bindings (preempting `E0275` overflow), expression
-//!   scrutinees, `zstruct` field RHSs, `zfn` arm return RHSs, and concrete
-//!   `IsDefEq` obligations.
+//!   closing `InferType` & `Gate`, and checking Size-Change Termination.
+//! - **Phase 2B (`checks::{solver, solver_crawl, def_eq, holes, value_param_eq}`)**:
+//!   targeted `InfCx` checks on `ComputeBlock` `let` bindings (preempting
+//!   `E0275` overflow), expression scrutinees, `zstruct` field RHSs, `zfn` arm
+//!   return RHSs, concrete `IsDefEq` obligations, named typed holes (`?name`),
+//!   and direct `IsDefEq` bounds on `Value`-typed parameters (`ValueParamDefEq`).
 //! - **Phase 3 (`emitter`)**: `DttEmitter` wrapper for remaining userspace
 //!   `analysis` diagnostics (concrete `IsDefEq`, external calls, `E0603`).
-//! - **`pretty`**: the shared DTT term printer folding lowered `rustc` types
-//!   back into surface syntax (always-available string helpers plus
-//!   `driver`-gated `Ty<'tcx>` renderers).
+//! - **`pretty`**: the `driver`-gated DTT term printer folding lowered `rustc`
+//!   types back into surface syntax.
 //! - **`diag`**: the `rustc_private`-free structured `DttDiagnostic` data model
 //!   and thread-safe in-memory [`diag::DiagSink`] shared by the in-process
 //!   service layer, MCP, and LSP (no subprocess and no temporary JSON files).
 //! - **`service`**: the in-process Rust API (`service::WorkspaceService`)
-//!   that resolves a Cargo package, runs the collector/checks on fresh worker
-//!   threads, caches analyses by source fingerprint, and returns typed Rust
-//!   values (including hover and inlay-hint data).
+//!   that resolves a Cargo package against [`BUILT_SYSROOT`], runs the
+//!   collector/checks on fresh worker threads, caches analyses by source
+//!   fingerprint, and returns typed Rust values (including hover and inlay-hint
+//!   data).
 //!
-//! Three entry points exist for the `driver`-gated compiler pass:
+//! Primary entry points for the `driver`-gated compiler pass:
 //! - `run` and `run_passthrough` are single-shot CLI entry points: they run
 //!   `rustc` on the current process (the `cargo-du-t3` CLI and the
 //!   Cargo passthrough path) and must not be called concurrently with an

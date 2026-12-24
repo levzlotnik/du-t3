@@ -65,8 +65,8 @@ flowchart LR
    impl<N: Size::Value> SafeIndex<N> {
        pub fn from_dim_idx<I>() -> Self
        where
-           I: DimIdx::Value<S: IsDefEq<N>>,
-           DimIdx::ToUSize<I>: USize::Value,
+           I: DimIdx::Expr<__NF: DimIdx::Value<S: IsDefEq<N>>>,
+           DimIdx::ToUSize<I>: USize::Expr,
        {
            Self { raw: idx_of::<I>(), _cap: PhantomData }
        }
@@ -178,7 +178,7 @@ pub struct TailLens<Head, Tail, Inner>(core::marker::PhantomData<(Head, Tail, In
 ## Pattern 6 — Zero Plain Rust Traits via `zstruct` + `AsDynTrait`
 
 Across both `examples/tensor` and `examples/registry`, there is **not a single hand-written plain Rust `trait`**:
-- **Reification carriers** (`USize`) are `zstruct`s constructed inline inside `zfn`s (`USize::Value { const SIZE: usize = 1 + <Prev as USize::Value>::SIZE; }`), with the runtime value read back as `<Size::ToUSize<N> as USize::Value>::SIZE`.
+- **Reification carriers** (`USize`) are `zstruct`s constructed inline inside `zfn`s (`USize::Value { const SIZE: usize = 1 + <Prev as USize::Value>::SIZE; }`), with the runtime value read back as `<Size::ToUSize<N> as USize::Expr>::SIZE` in plain Rust (or `<Size::ToUSize<N> as USize::Value>::SIZE` inside `du_t3::program!`).
 - **Recursive runtime builders** (`SchemaOps` + `BuildSchemaOps`) are `zstruct`s whose base case is an inline `SchemaOps::Value<TVec::VNil<ColSpec::AsType>> { ... }` literal and whose recursive step returns `SchemaOps::Value<...>` for the `VCons` tail via the `SchemaOps::Interface<TVec::VCons<...>> for ConsSchemaOps<...>` witness.
 - **Object-safe runtime views** (`ColumnView`, `BufferStorage`) are `zstruct`s whose `AsDynTrait` is generated automatically by `du_t3::program!`.
 

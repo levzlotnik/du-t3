@@ -134,7 +134,7 @@ impl<T: ?Sized> BRecStep for T {}
 pub mod ExprKind;
 
 /// Type former for Lean-style course-of-values `PProd A B` pairs (purely
-/// syntactic `Expr` payloads; no `NormalForm` required on pair elements).
+/// syntactic `Expr` payloads; no `Normalizes` required on pair elements).
 pub struct BelowPairType<A, B>(::core::marker::PhantomData<fn() -> (A, B)>);
 
 impl<A, B> Expr for BelowPairType<A, B> {
@@ -148,7 +148,7 @@ impl<A: HasEval, B: HasEval> HasEval for BelowPairType<A, B> {
 impl<A: Type, B: Type> Type for BelowPairType<A, B> {}
 
 /// Purely syntactic course-of-values pair `PProd.mk fst snd : PProd A B`
-/// inferring `BelowPairType<Fst::Type, Snd::Type>` with zero `NormalForm`
+/// inferring `BelowPairType<Fst::Type, Snd::Type>` with zero `Normalizes`
 /// bounds on `Fst` or `Snd`.
 pub struct BelowPair<Fst, Snd>(::core::marker::PhantomData<fn() -> (Fst, Snd)>);
 

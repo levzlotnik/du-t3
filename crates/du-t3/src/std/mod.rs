@@ -9,11 +9,12 @@
 //! | [`TOrdering`] | `Less`, `Equal`, `Greater`; `IsLess`, `IsEqual`, `IsGreater`, `Reverse`; `Reify`, `to_ordering` |
 //! | [`TNat`] | `Zero`, `Succ`; `lit!`, `Add`, `Mul`, `Sub`, `Pred`, `Cmp`, `EqNat`, `Lt`, `Le`, `Min`, `Max`; `Reify`, `to_usize` |
 //! | [`TFin`] | `FZero`, `FSucc`; `lit!(i below n)`; `Reify`, `to_usize`, `bound` |
-//! | [`TOption`] | `None`, `Some`; `IsSome`, `UnwrapOr` |
-//! | [`TResult`] | `Ok`, `Err`; `IsOk` |
+//! | [`TOption`] | `None`, `Some`; `IsSome`, `UnwrapOr`, `Map` |
+//! | [`TResult`] | `Ok`, `Err`; `IsOk`, `Map`, `MapErr` |
 //! | [`TPair`] | `Swap` |
-//! | [`TList`] | `Nil`, `Cons`; `lit!`, `Append`, `Length`, `Snoc`, `Reverse` |
-//! | [`TVec`] | `VNil`, `VCons`; `lit!`, `Append`, `Head`, `Tail`, `Zip`, `Snoc`, `Reverse`, `Index` |
+//! | [`TList`] | `Nil`, `Cons`; `lit!`, `Append`, `Length`, `Snoc`, `Reverse`, `Map` |
+//! | [`TVec`] | `VNil`, `VCons`; `lit!`, `Append`, `Head`, `Tail`, `Zip`, `Snoc`, `Reverse`, `Index`, `Map` |
+//! | [`TFn`] | First-class unary Pi signature (`decl zfn TFn { A, B } <X: OfType<A>> -> OfType<B>`) |
 //!
 //! # Usage
 //!
