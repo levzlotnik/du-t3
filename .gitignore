@@ -1,3 +1,5 @@
 /target
 /tmp
 /semantics_probes
+/evals/*/target
+/evals/*/Cargo.lock

@@ -15,7 +15,7 @@ Your job is to measure real end-to-end LLM coding performance against `du-t3`'s 
 
 - **Worktree isolation:** operate strictly inside the assigned isolated git worktree (for example `../rust-as-theorem-prover-dx-loop-v2` on an `exp/*` branch). Never modify the main repo checkout or any older worktree.
 - **Docker image isolation:** always build and run against the assigned experimental tag (for example `DU_T3_CODER_IMAGE=du-t3-coder-exp`). Never overwrite `du-t3-coder:latest` unless explicitly directed.
-- **Golden seed immutability:** never edit benchmark seed directories under `semantics_probes/dx_bench_*`. Always copy a seed into a fresh scratch directory under `/tmp/opencode/dx-trial-<bench>-<iter>-<ts>/` before launching a container, and remove scratch copies after inspecting their results.
+- **Golden seed immutability:** never edit eval seed directories under `evals/`. Always copy a seed into a fresh scratch directory under `/tmp/opencode/dx-trial-<bench>-<iter>-<ts>/` before launching a container, and remove scratch copies after inspecting their results.
 - **Trajectory preservation (CRITICAL):** every `docker/coder/run.sh` trial must write to a unique timestamped directory under `<main-repo>/semantics_probes/dx_loop_logs/<bench>-iter-<NN>-<YYYYMMDD-HHMMSS>/`. **NEVER delete, overwrite, or prune** any directory under `semantics_probes/dx_loop_logs/` or `semantics_probes/coder_logs/` — every `session-*.json`, `opencode.db`, `changes.diff`, `summary.json`, `gates.json`, and `transcript.txt` is retained for fine-tuning.
 - **No commits or installs:** never run `git commit`, `git push`, `git add -A`, or `cargo install` without explicit user sign-off. Leave worktree changes clean and uncommitted for independent audit.
 - **File tool discipline:** use `read`, `write`, `edit`, `glob`, and `grep` for all file operations. Never read, write, or edit source files via `shell` (no heredocs `<<'EOF'`, `cat >`, `tee`, `python3` writers, or redirections).
@@ -35,10 +35,10 @@ Default model inside coder containers: `lan-leopard/qwen4-35b-a3b-fp8` (unless t
 
 | ID | Seed Path | Feature Slice | Holes |
 |---|---|---|---:|
-| **B1** | `semantics_probes/dx_bench_seed` | Fixed-width doubling tower (`TNibble` + `TUint8`..`TUint1024::Mul -> TUint2048`, `_Let_d` diamond DAGs, Karatsuba, `Reify`/`ReifyHex`) | 15 |
-| **B2** | `semantics_probes/dx_bench_gadt` | ATB-indexed `TVec`/`TFin`, `=> !` impossible arms, `PiMotive`, depth-2 `below`/`BRecOn`, `where IsDefEq` | 10 |
-| **B3** | `semantics_probes/dx_bench_pi` | `decl zfn`, direct `impl zfn ... for Target<...>;`, higher-order combinators, large elimination `Fam<N>: Type` | 10 |
-| **B4** | `semantics_probes/dx_bench_runtime` | Stateful `zenum`, `zstruct` with `'a`/`const`/`fn`, `AsDynTrait`, domain-attached `macro_rules!`, `compile_fail` doctest | 8 |
+| **B1** | `evals/b1_numerics` | Fixed-width doubling tower (`TNibble` + `TUint8`..`TUint1024::Mul -> TUint2048`, `_Let_d` diamond DAGs, Karatsuba, `Reify`/`ReifyHex`) | 15 |
+| **B2** | `evals/b2_gadt` | ATB-indexed `TVec`/`TFin`, `=> !` impossible arms, `PiMotive`, depth-2 `below`/`BRecOn`, `where IsDefEq` | 10 |
+| **B3** | `evals/b3_pi` | `decl zfn`, direct `impl zfn ... for Target<...>;`, higher-order combinators, large elimination `Fam<N>: Type` | 10 |
+| **B4** | `evals/b4_runtime` | Stateful `zenum`, `zstruct` with `'a`/`const`/`fn`, `AsDynTrait`, domain-attached `macro_rules!`, `compile_fail` doctest | 8 |
 
 ## Execution Loop Protocol
 
