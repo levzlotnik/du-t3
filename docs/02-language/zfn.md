@@ -1,6 +1,6 @@
 # Functions & Compute Blocks (`zfn`)
 
-Type-level computation in `du-t3` is written with **`zfn`** (standalone or attached to a domain via `impl Dom { ... }`) and **`{ let ...; ... }` compute blocks**. Every `zfn` is evaluated by `rustc`'s trait solver (normalization by evaluation through `HasEval`) and verified for termination at definition time by the macro's recursor-first classification plus `cargo-du-t3`'s structural termination pass.
+Type-level computation in `du-t3` is written with **`zfn`** (standalone or attached to a domain via `impl zenum|zstruct Dom { ... }`) and **`{ let ...; ... }` compute blocks**. Every `zfn` is evaluated by `rustc`'s trait solver (normalization by evaluation through `HasEval`) and verified for termination at definition time by the macro's recursor-first classification plus `cargo-du-t3`'s structural termination pass.
 
 ---
 
@@ -69,14 +69,14 @@ du_t3::program! {
 Every `zfn Name<Args...>: RetBound` exports four handles:
 - **`Name<Args...>`** — the **direct call**: an unevaluated `Expr` that `HasEval` normalizes on demand. Use it in expression positions, return types, and `type` aliases (`assert_defeq::<Double<TNat::lit!(4)>, TNat::lit!(8)>()`).
 - **`Eval<Name<Args...>>`** — the **evaluated normal form** (`<Name<...> as HasEval>::__NF`). Use it inside bounds over the result, e.g. `Eval<Numel<S>>: TNat::Reify`.
-- **`Name<Args...>: RetDom::Value`** — the **userspace calling bound** for calling `Name<...>` over abstract arguments from plain Rust generic code (backed under the hood by the emitted `Dtt::Evaluator: Name__CanCall<...>` precondition). Constructors keep unconditional deep-NbE `impl HasEval`, so only clause-functions need this bound.
+- **`Name<Args...>: RetDom::Value`** (inside `du_t3::program!`) / **`Name<Args...>: RetDom::Expr`** (in plain Rust outside `du_t3::program!`) — the calling bound for calling `Name<...>` over abstract arguments from generic Rust code (inside `du_t3::program!`, regular Rust `fn`/`impl` items automatically lower `::Value` to `::Expr` and synthesize `Dtt::Evaluator: Name__CanCall<...>`). Constructors keep unconditional deep-NbE `impl HasEval`, so only clause-functions need this bound.
 - **`Name__Lambda`** — the zero-generic **function handle** passed to higher-order `decl zfn` lambdas: `Sig::Lambda<..., Name__Lambda>` (see [Pi Signatures & Attachments](pi-and-attachments.md)).
 
 ---
 
-## 2. Associated `zfn`s Inside `impl Dom { ... }`
+## 2. Associated `zfn`s Inside `impl zenum|zstruct Dom { ... }`
 
-Attach operations directly to a `zenum` or `zstruct` declared in the same `du_t3::program!` block. The `Self` receiver parameter expands to `__Self: Dom::Value<...>`:
+Attach operations directly to a `zenum` or `zstruct` declared in the same `du_t3::program!` block using the matching kind tag (`impl zenum Dom` or `impl zstruct Dom`; untagged `impl` blocks inside `program!` are regular Rust `impl`s). The `Self` receiver parameter expands to `__Self: Dom::Value<...>`:
 
 ```rust,compiles
 du_t3::setup!();
@@ -89,7 +89,7 @@ du_t3::program! {
         Succ<S: Size::Value>,
     }
 
-    impl Size {
+    impl zenum Size {
         /// Addition on positive sizes: `1 + other = Succ<other>`, `(s + 1) + other = Succ<s + other>`.
         zfn Add<Self, Other: Size::Value>: Size::Value {
             use Size::intro::*;
@@ -137,7 +137,7 @@ Examples from `du_t3::std`:
 - `TList::Map<T, L, U, F>` (domain param `T`, then `Self = L`, op param `U`, then `F`)
 - `TVec::Zip<T, U, V2, V>` (domain param `T`, op param `U`, then `V2`, then `Self = V` — `Self` is declared last)
 
-> **Sibling calls inside `impl Dom`:** spell a sibling clause-function through its domain path (`Nat::Add<M, Mul<K, M>>`) or import it with `use zfn ...`; only top-level same-block `zfn`s resolve unqualified.
+> **Sibling calls inside `impl zenum|zstruct Dom`:** spell a sibling clause-function through its domain path (`Nat::Add<M, Mul<K, M>>`) or import it with `use zfn ...`; only top-level same-block `zfn`s resolve unqualified.
 
 ---
 
@@ -311,7 +311,7 @@ zfn BadLetRecursive<N: TNat::Value>: TNat::Value {
 `cargo du-t3 check` pinpoints the exact `let` line with a one-liner, while plain `rustc` buries the problem in a cascade of `E0277` no-normal-form / sealed-domain errors:
 
 ```text
-error: [dtt] let binding `S` in `BadLetRecursive` expects `Mode::Canonical`, but `Double<N>` has type `du_t3::std::TNat::AsType`
+error: [dtt] let binding `S` in `BadLetRecursive` expects `Mode::Value`, but `Double<N>` has type `du_t3::std::TNat::AsType`
   --> src/lib.rs:14:13
    |
 14 |             let S: Mode::Value = Double<N>;

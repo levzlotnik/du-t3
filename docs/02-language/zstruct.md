@@ -72,8 +72,8 @@ Inside `pub mod Dom`, `du_t3::program!` emits:
 - **`Dom::AsType<Params...>`** — reflected type former (`impl Type`).
 - **`Dom::Interface<Params...>`** — open trait you implement on any concrete Rust witness struct `I` (stateful or zero-sized), with the declared `type` fields weakened to their `Expr`-color bounds (`OfType<A>` → `InferType<Type: IsDefEq<A>>`, `Dom::Value` → `Dom::Term`).
 - **`Dom::Data<Params..., I>(pub I)`** — sealed transparent wrapper newtype implementing the full `Dom::Value<Params...>` judgement, with `Data::new(inner)`, `Data::into_inner(self)`, `as_inner`, `as_inner_mut`, `Deref`, and `DerefMut`.
-- **`Dom::Term` / `Dom::Value` / `Dom::Canonical`** — the three colour judgements: `Data<..., I>` implements `InferType` + `Intro` for unbounded `I`, `Elim` for weak `I: Interface<...>`, and `HasEval` / `Sealed` / `Canonical` for fully bounded `I` (deep-normalizing `Dom::Value` fields).
-- **`Dom::AsDynTrait<Params...>`** — automatically emitted object-safe trait collecting every dyn-compatible `&self` / `&mut self` method on `Dom`, with a blanket `impl<..., T: Canonical<...>> AsDynTrait<...> for T` (see [Runtime Interop & `AsDynTrait`](runtime-and-dyn.md)).
+- **`Dom::Term` / `Dom::Expr` / `Dom::Value`** — the three NbE judgements: `Data<..., I>` implements `InferType` + `Intro` for unbounded `I`, `Elim` for weak `I: Interface<...>`, and `HasEval` / `Sealed` / `Value` for fully bounded `I` (deep-normalizing `Dom::Value` fields).
+- **`Dom::AsDynTrait<Params...>`** — automatically emitted object-safe trait collecting every dyn-compatible `&self` / `&mut self` method on `Dom`, with a blanket `impl<..., T: Value<...>> AsDynTrait<...> for T` (see [Runtime Interop & `AsDynTrait`](runtime-and-dyn.md)).
 - **Top-level field projection aliases**: for every non-GAT `type Field`, `Dom::Field<Params..., C>` projects `<C as Dom::Value<Params...>>::Field` (for instance `ColSpec::Repr<Head>` or `NullableType::Ty<NullTy>`). Record items (`const` / `fn`) are also reachable through the judgement itself: `<C as Dom::Value<...>>::KIND_TAG`.
 
 ---
@@ -175,7 +175,7 @@ du_t3::program! {
     }
 
     /// Operations attached to `Pair<A, B>`.
-    impl<A: Type, B: Type> Pair<A, B> {
+    impl<A: Type, B: Type> zstruct Pair<A, B> {
         /// Swap the receiver by matching on its data carrier.
         zfn SwapMatch<Self>: Pair::Value<B, A> {
             match Self as Pair::Value<A, B> {
@@ -189,7 +189,7 @@ du_t3::program! {
 }
 ```
 
-The arm pattern `Pair::Data<A, B, I: Pair::Interface<A, B>>` binds the matched witness `I`; its fields are then projected through fully-qualified `<I as Pair::Interface<A, B>>::...` paths (or, inside `impl Dom`, via `Self::Field` on the receiver).
+The arm pattern `Pair::Data<A, B, I: Pair::Interface<A, B>>` binds the matched witness `I`; its fields are then projected through fully-qualified `<I as Pair::Interface<A, B>>::...` paths (or, inside `impl zstruct Dom`, via `Self::Field` on the receiver).
 
 ---
 

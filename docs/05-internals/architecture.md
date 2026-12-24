@@ -23,7 +23,7 @@ flowchart TD
     macros["<code>du-t3-macros</code><br/>(<code>proc-macro2</code> + <code>quote</code>, no <code>syn</code>)"]
     builtins["<code>du-t3-builtins</code><br/>(<code>proc-macro2</code> + <code>quote</code>, no <code>syn</code>)"]
     facade["<code>du-t3</code><br/>(single user-facing facade + <code>pub mod std</code>)"]
-    corpus["<code>du-t3-corpus</code><br/>(pass + 72 UI fail fixtures, <code>publish=false</code>)"]
+    corpus["<code>du-t3-corpus</code><br/>(pass + 76 UI fail fixtures, <code>publish=false</code>)"]
     examples["<code>examples/*</code><br/>(<code>tensor</code>, <code>registry</code>, <code>protocol</code>, <code>bytecode</code>)"]
     driver["<code>du-t3-driver</code><br/>(pure lib: verifier, holes, <code>WorkspaceService</code>)"]
     lsp["<code>du-t3-lsp</code><br/>(lib: LSP server over <code>WorkspaceService</code>)"]
@@ -45,7 +45,7 @@ flowchart TD
 
 | Crate | Path | Published? | Stability | Role |
 |---|---|---|---|---|
-| `du-t3-core` | `crates/du-t3-core` | Yes | 100% stable (`no_std`-compatible) | 7 judgement traits (`Expr`, `HasEval`/`Eval`, `IsDefEq`, `Type`, `InferType`, `NormalForm`, `OfType`), sealed `Dtt::Evaluator`/`CanCompute`/`ComputeBlockLayer`/`PiApplyWhere`, 27 global `Dtt::*` markers, 30-ctor `Dtt::ExprKind` + 4 sealed predicates, `Below*` primitives, `Unit`, `Void`, `prelude`, `#[cfg(test)]` `teeth.rs` |
+| `du-t3-core` | `crates/du-t3-core` | Yes | 100% stable (`no_std`-compatible) | 7 judgement traits (`Expr`, `HasEval`/`Eval`, `IsDefEq`, `Type`, `InferType`, `Normalizes`, `OfType`), sealed `Dtt::Evaluator`/`CanCompute`/`ComputeBlockLayer`/`PiApplyWhere`, 26 global `Dtt::*` markers, 30-ctor `Dtt::ExprKind` + 4 sealed predicates, `Below*` primitives, `Unit`, `Void`, `prelude`, `#[cfg(test)]` `teeth.rs` |
 | `du-t3-macros` | `crates/du-t3-macros` | Yes | 100% stable (zero `syn`) | Modular `program!` compiler: `tokens` → `parse` (10) → `syntax` (7, kind-tagged `use`) → `analyze` (11, incl. `recursion` + `bounds`) → `lower` (9, incl. `holes`, `pi_motive`, `carrier`) → `ir` (6) → `emit` (domain + cascade) |
 | `du-t3-builtins` | `crates/du-t3-builtins` | Yes | 100% stable (zero `syn`) | 10 literal proc-macros: 2 Peano (`builtin_nat_lit!`, `builtin_fin_lit!`) + 8 arbitrary-precision radix (`builtin_{nn_,}{bin,oct,dec,hex}_lit!`) |
 | `du-t3` | `crates/du-t3` | Yes | 100% stable (`#![no_std]`) | User-facing facade re-exporting core, macros, builtins; defines `pub mod std` (`TBool`, `TNat`, `TOrdering`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn` + `Map` combinators `TList::Map`/`TVec::Map`/`TOption::Map`/`TResult::Map`/`TResult::MapErr` + `lit!` + `Reify`, default `std` feature), `setup!()`, and opt-in `require-driver` |
@@ -67,7 +67,7 @@ flowchart TD
     svc["<code>WorkspaceService</code> (in-process)<br/>CLI queries · LSP · 13-tool MCP"]
     probe{"Links <code>du_t3</code> /<br/><code>du_t3_core</code>?"}
     plain["<code>exec</code> real <code>rustc</code><br/>(zero overhead)"]
-    macro["<code>du-t3-macros</code> + <code>du-t3-builtins</code><br/><code>program!{}</code> → <code>{formation,intro,elim,conv}</code> +<br/><code>{Canonical,Term,Value}</code> + <code>__du_t3_compute_&lt;Fn&gt;</code> +<br/><code>_match_k</code>/<code>_block_k</code>/<code>_struct_k</code>/<code>_pi_motive</code>/<code>below</code> + <code>holes</code>"]
+    macro["<code>du-t3-macros</code> + <code>du-t3-builtins</code><br/><code>program!{}</code> → <code>{formation,intro,elim,conv}</code> +<br/><code>{Term,Expr,Value}</code> + <code>__du_t3_compute_&lt;Fn&gt;</code> +<br/><code>_match_k</code>/<code>_block_k</code>/<code>_struct_k</code>/<code>_pi_motive</code>/<code>below</code> + <code>holes</code>"]
     driver["<code>du_t3_driver::run</code> (<code>after_expansion</code>)<br/>Phase 1 <code>Program&lt;'tcx&gt;</code> + <code>holes/</code> → Phase 2A → Phase 2B"]
     rustc["<code>rustc</code> Trait Solver + Borrow Checker + Codegen<br/>+ Phase 3 <code>DttEmitter</code> (pretty <code>[dtt]</code> diagnostics)"]
     out(["Verified binary (0B DTT runtime) or JSON / LSP / MCP result"])

@@ -66,7 +66,7 @@ du_t3::program! {
         }
     }
 
-    impl Size {
+    impl zenum Size {
         /// Converts `Self` (`>= 1`) into a `USize` carrier.
         zfn ToUSize<Self>: USize::Value {
             use Size::intro::*;
@@ -191,7 +191,7 @@ pub type Contiguous<S> = TensorLayout::Data<
 
 ### Zero-Copy Layout Transforms (Computed Purely at Compile Time)
 
-The transforms are `zfn`s attached to `impl<NDims: TNat::Canonical> TensorLayout<NDims>` (`Transpose<Self>`, `BroadcastPrepend<Self, D>`), plus the free `SliceAxis0<K, L, Idx>`:
+The transforms are `zfn`s attached to `impl<NDims: TNat::Value> zstruct TensorLayout<NDims>` (`Transpose<Self>`, `BroadcastPrepend<Self, D>`), plus the free `SliceAxis0<K, L, Idx>`:
 
 | Transform | Effect on `Shape` | Effect on `Strides` | Effect on `Offset` | Runtime Cost |
 |---|---|---|---|---|
@@ -207,7 +207,7 @@ The transforms are `zfn`s attached to `impl<NDims: TNat::Canonical> TensorLayout
 - **`Size::Le<TensorLayout::Cosize<NDims, L>, BufLen>: IsDefEq<TBool::True>`** — the single `rustc`-checked obligation gating every span iterator and kernel!
 - **`LayoutToRuntime<NDims, L>`** — projects `Shape`, `Strides`, and `Offset` into a `zstruct RuntimeLayout` (`fn shape() -> Vec<usize>`, `fn strides() -> Vec<usize>`, `fn offset() -> usize`) via the `SizeVecToRuntime` / `NatVecToRuntime` / `NatToUSize` projections, so runtime span iterators can step over strided memory.
 
-The out-of-bounds defense is the type alias **`CoordToFlatIdx<NDims, L, BufLen, C>`**: `DimIdx::FromOffsetAndSlack<CoordToFlat<...>, Size::SubLe<BufLen, NatSuccToSize<CoordToFlat<...>>>>`. Since `SubLe` saturates to `0` the moment the offset passes `BufLen`, an out-of-bounds coordinate normalizes to a *larger* bound and simply fails to satisfy `DimIdx::Canonical<S: IsDefEq<BufLen>>` — a type error instead of a panic.
+The out-of-bounds defense is the type alias **`CoordToFlatIdx<NDims, L, BufLen, C>`**: `DimIdx::FromOffsetAndSlack<CoordToFlat<...>, Size::SubLe<BufLen, NatSuccToSize<CoordToFlat<...>>>>`. Since `SubLe` saturates to `0` the moment the offset passes `BufLen`, an out-of-bounds coordinate normalizes to a *larger* bound and simply fails to satisfy `DimIdx::Value<S: IsDefEq<BufLen>>` — a type error instead of a panic.
 
 ---
 
@@ -250,7 +250,7 @@ Only `span.rs` can mint `SafeIndex<N>`:
 
 `Tensor<NDims, L, BufLen, B = Buffer<BufLen, f32>>` is `#[repr(transparent)]` over `BufferStorage::Data<BufLen, B>`:
 - **Owned** (`ContiguousTensor<Shape>` / `Tensor<NDims, L, BufLen>`) and **borrowed** (`BorrowedTensor<'a, NDims, L, BufLen>`, via `as_borrowed()` or any view transform) share **one unified type and method set**, both measuring **`8 bytes`**.
-- `tensor.get::<C>()` is literally `&self[self.index_of::<C>()]` (via `CoordToFlatIdx`), with `C: Coord::Value<__NF: Coord::Canonical<N: IsDefEq<NDims>, Shape: IsDefEq<TensorLayout::Shape<NDims, L>>>>`.
+- `tensor.get::<C>()` is literally `&self[self.index_of::<C>()]` (via `CoordToFlatIdx`), with `C: Coord::Value<N: IsDefEq<NDims>, Shape: IsDefEq<TensorLayout::Shape<NDims, L>>>`.
 - `tensor.as_dyn()` returns `&dyn BufferStorage::AsDynTrait<BufLen>`, erasing owned vs. borrowed storage behind one object-safe view; `PartialEq` compares *logical* elements through `layout_span()`, never raw storage.
 - Owned tensors additionally get `filled` / `zeros` / `from_fn` / `from_vec` / `from_slice` (the last two validate `len == BufLen` at the runtime boundary and return `Result<Self, String>`), `get_mut`, `into_transposed`, and `reshape::<NewNDims, NewShape>()` (statically requires `IsContiguous<L> == True`, `Numel<L> == ShapeNumel<NewShape>`, and `ShapeNumel<NewShape> <= BufLen`).
 - Every kernel in `src/ops.rs` (`to_contiguous`, `add`, `matmul`) is **100% safe Rust** looping over `LayoutSpan` / `AxisSpan` / `DimSpan`:

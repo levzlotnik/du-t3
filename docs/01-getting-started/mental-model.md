@@ -54,8 +54,8 @@ Why do polymorphic containers like `TList<T: Type>`, `TVec<T: Type>`, and `TOpti
 
 Because in Rust you cannot write `Head: T` when `T` is a generic type parameter (`T` is a type, not a trait). `du-t3` bridges that gap with **`OfType<T>`**:
 
-- **`OfType<T>`** means "a normalizing term whose inferred type is definitionally equal to `T`" (`NormalForm<Type: IsDefEq<T>>`). It is the open, polymorphic inhabitant judgement.
-- **`Dom::Value<...>`** is the sealed point judgement of a concrete domain: it carries the domain's elimination machinery (indices like `V::N`, motive/matcher elimination, `Canonical` normal forms). To `match` on a value or project a GADT index (`V::N`), you need the concrete sealed `Dom::Value<...>`; to store or pass a term of an abstract type `T`, `OfType<T>` suffices.
+- **`OfType<T>`** means "a normalizing term whose inferred type is definitionally equal to `T`" (`Normalizes<Type: IsDefEq<T>>`). It is the open, polymorphic inhabitant judgement.
+- **`Dom::Value<...>`** is the sealed, evaluated point judgement of a concrete domain (`HasEval<__NF = Self>`, mono-safe): it carries the domain's elimination machinery (indices like `V::N`, motive/matcher elimination, canonical normal forms). To `match` on a value or project a GADT index (`V::N`), you need the concrete sealed `Dom::Value<...>`; to store or pass a term of an abstract type `T`, `OfType<T>` suffices.
 
 ### Concrete Example: Polymorphic `Head` vs. Specialized `NatHead`
 

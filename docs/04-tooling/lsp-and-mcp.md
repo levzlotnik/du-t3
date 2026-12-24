@@ -36,8 +36,8 @@ du_t3::program! {
 The LSP hover card displays:
 - **Hole**: `?lhs` (`Step::lhs`) — `match_arm` inside `du_t3::std::TNat::Add<?lhs, B>`
 - **Direct goal**: `du_t3::std::TNat::Value`
-- **Indirect obligations**: `du_t3::std::TNat::Add<?lhs, B>: NormalForm`
-- **In scope**: `B: du_t3::std::TNat::Canonical`, `P: du_t3::std::TNat::Canonical`
+- **Indirect obligations**: `du_t3::std::TNat::Add<?lhs, B>: Normalizes`
+- **In scope**: `B: du_t3::std::TNat::Value`, `P: du_t3::std::TNat::Value`
 - **Suggestions**: `B`, `P`, `du_t3::std::TNat::Zero`, `du_t3::std::TNat::Succ<?n>`, `Step<?a, ?b>`
 
 Triggering **Code Actions** on `?lhs` offers instant one-click replacements titled ``Fill ?lhs with `P` ``, ``Fill ?lhs with `B` ``, ``Fill ?lhs with `du_t3::std::TNat::Zero` `` … that splice the exact `?lhs` span cleanly!

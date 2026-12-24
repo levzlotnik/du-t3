@@ -5,11 +5,12 @@
 **`du-t3`** (**Dependent Uniform Type Theory in Traits**): an MLTT + NbE
 (Martin-Löf type theory with normalization-by-evaluation) dependent-type layer
 where **rustc itself is the kernel**. The `du_t3::program!` proc-macro lowers
-surface syntax (`zenum`, `zstruct`, `decl zfn`, `zfn`, `impl Dom { zfn ... }`,
-`impl zfn Sig { ... } for Target;` Pi attachments, compute blocks
+surface syntax (`zenum`, `zstruct`, `decl zfn`, `zfn`, `impl zenum|zstruct Dom { zfn ... }`,
+`impl zfn Sig { ... } for Target;` Pi attachments, `:=` / `Eval<L> = R` equalities,
+regular Rust `fn`/`impl` rewriting, compute blocks
 `{ let ...; ... }`, inline struct literals, kind-tagged `[pub] use
 zfn|ctor|zenum|zstruct|(decl zfn)` imports, and named `?name` typed holes) into
-the two-color (`Expr` | `Value`) trait ABI arranged so that rustc's trait solver
+the `Dom::{Term, Expr, Value}` NbE trait ABI arranged so that rustc's trait solver
 performs all type checking, normalization, exhaustiveness, closure/sealing, and
 determinism checks. No separate type checker exists or will be written — rustc
 error codes carry DTT meaning (`E0046` = exhaustiveness / missing record item,
@@ -27,7 +28,7 @@ Design canon (read before nontrivial work; also buildable as an `mdBook` via `bo
 - `docs/02-language/` — full `du_t3::program!` language reference (`zenum` + stateful ctors, `zstruct` + GATs/defaults, `zfn` + compute blocks, `decl zfn` Pi signatures & attachments, runtime/`AsDynTrait`, `du_t3::std` & macros).
 - `docs/03-patterns-and-examples/` — reusable DTT design patterns and flagship showcase walkthroughs (`examples/tensor`, `examples/registry`).
 - `docs/04-tooling/` — `cargo-du-t3` CLI wrapper/queries, `?name` typed-hole refinement, LSP, 13-tool MCP, and troubleshooting.
-- `docs/05-internals/` — 5 consolidated reference chapters (`foundations.md`, `macro-compiler.md`, `driver.md`, `type-theory-and-errors.md` backed by 72 UI fixtures, `architecture.md`).
+- `docs/05-internals/` — 5 consolidated reference chapters (`foundations.md`, `macro-compiler.md`, `driver.md`, `type-theory-and-errors.md` backed by 76 UI fixtures, `architecture.md`).
 - `ROADMAP.md` & `IDEAS.md` — phased plan and parked `v0.2+` directions.
 
 ## Design discipline: consult Lean 4 / Agda
@@ -61,12 +62,12 @@ driver DAG (`crates/du-t3-driver`, `crates/du-t3-lsp`, `crates/du-t3-mcp`,
 - `crates/du-t3-core` (lib `du_t3_core`) — the minimal hand-written kernel: the
   7 judgement traits (`Expr` with `__DttExprKind`, `HasEval` with `__NF` plus
   the `Eval<X>` projection alias, `IsDefEq<Rhs>`, `Type`, `InferType`,
-  `NormalForm`, `OfType<T>`), uniform `pub mod Unit` and `pub mod Void`
+  `Normalizes`, `OfType<T>`), uniform `pub mod Unit` and `pub mod Void`
   (`Void::Absurd`), self-hosted `pub mod Dtt` (`Dtt::ExprKind` 30-constructor
   relational `zenum`, sealed `IsDomainKind` / `IsMotiveKind` / `IsMatcherKind` /
   `IsHoleEnclosingKind`, `Hole<In, Enclosing>`, the sealed computation singleton
   `Dtt::Evaluator` behind `Dtt::CanCompute` / `Dtt::ComputeBlockLayer` /
-  `Dtt::PiApplyWhere`, the 27 global `Dtt::*` marker supertraits, and the
+  `Dtt::PiApplyWhere`, the 26 global `Dtt::*` marker supertraits, and the
   `BelowPair` / `BelowEntry` / `BelowLookup` course-of-values primitives),
   `pub mod prelude`, and regression teeth in `src/teeth.rs`; zero dependencies,
   never macro-emitted.
@@ -173,7 +174,7 @@ lookup sees the default-features `libdu_t3.rlib`):
   compile-time assertions and negative teeth in `crates/du-t3-core/src/teeth.rs`,
   `du-t3-macros` doctests, and `du-t3` facade doctests (with and without `std`).
 - **Layer 2 (`crates/du-t3-corpus`, `crates/du-t3/tests/std_*.rs`, `examples/*`)**:
-  passing corpus (`tests/pass/*.rs`), 72-fixture failing UI suite (`tests/fail.rs`
+  passing corpus (`tests/pass/*.rs`), 76-fixture failing UI suite (`tests/fail.rs`
   + `tests/ui/*.rs`), stdlib integration tests (`std_{pass,collections_pass,interop_pass,reify_pass}.rs`),
   and the 4 flagship showcase crates (runtime tests + `compile_fail` doctests).
 - **Layer 3 (`crates/du-t3-driver/tests/driver/*.rs`, `crates/cargo-du-t3/tests/driver/*.rs`, `crates/cargo-du-t3/tests/snapshots/*.stderr`)**:
@@ -189,23 +190,24 @@ lookup sees the default-features `libdu_t3.rlib`):
 
 - **Trait-system reflection, never string matching (and no unapproved fallbacks)**:
   `du-t3-driver` must ALWAYS obtain structural information through the trait
-  system itself — `Dtt::ExprKind`, the 27 global `Dtt::*` marker supertraits
+  system itself — `Dtt::ExprKind`, the 26 global `Dtt::*` marker supertraits
   (sealed: `Dtt::{CanCompute, ComputeBlockLayer, PiApplyWhere}`; blanket:
-  `Dtt::{Intro, Elim, SmallEliminator, LargeEliminator, Canonical, Term, Value,
+  `Dtt::{Intro, Elim, SmallEliminator, LargeEliminator, Term, Value,
   Motive, SmallMotive, LargeMotive, Matcher, SmallMatcher, LargeMatcher,
   LargerType, LargeInfer, Interface, PiInterface, PiArg, ComputeBlock,
-  MatchInput, ArmCheck, ReturnCheck, BelowMotiveFamily, BRecStep}`), `DefId`
+  MatchInput, ArmCheck, ReturnCheck, BelowMotiveFamily, BRecStep}` plus kernel `Dtt::Expr`), `DefId`
   tables on `Program<'tcx>`, `StdDefs` `DefId`s, and `rustc`'s trait solver —
   **never** by string-matching item, trait, or module names. Do not introduce
   fallbacks of any kind anywhere in the repository without explicit user
   permission.
-- **The two-color (`Expr` | `Value`) axiom**: users write only `Value` color
-  (`Dom::Value<...>`, `OfType<T>`, `Type`, `IsDefEq<R>`, `Eval<X>`); the macro
-  translates every surface bound across `Expr` color (`Dom::Term<...>`:
-  `Intro + InferType<Type: IsDefEq<AsType>>`, zero evaluation), `Value` color
-  (`Dom::Value<...>`: `Term + HasEval<__NF: Dom::Canonical<...>>`), and
-  `Canonical` color (sealed normal forms inside constructors, matchers, and
-  `{Expr}__CanCall`) via the 4-mode bound translator (`analyze/bounds.rs`).
+- **The `Dom::{Term, Expr, Value}` NbE axiom**: users write only `Dom::Value`
+  inside `du_t3::program!` (`Dom::Value<...>`, `OfType<T>`, `Type`, `:=`,
+  `Eval<L> = R`); the macro translates every surface bound across `Dom::Term`
+  (lazy syntax: `Intro + InferType<Type: IsDefEq<AsType>>`, zero evaluation),
+  `Dom::Expr` (normalizable expressions: `Dtt::Expr + Term + HasEval<__NF: Dom::Value>`),
+  and `Dom::Value` (evaluated mono-safe normal forms: `Dtt::Value + Elim + HasEval<__NF = Self> + Gate`,
+  used on constructors, matchers, `{Expr}__CanCall`, positional domain params, and runtime structs)
+  via the 4-mode bound translator (`analyze/bounds.rs`).
   Every emitted trait inherits its `Dtt::*` marker supertrait, every emitted
   `Expr` struct gets its own dedicated `Dtt::ExprKind` constructor, and index
   equalities live on `Term` / `__NF` per `flip_value_eq` — never place two

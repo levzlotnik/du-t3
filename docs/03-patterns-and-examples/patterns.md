@@ -29,7 +29,7 @@ du_t3::program! {
 
 ### Why This Beats Runtime Validation
 - **Allocation without positivity checks**: `alloc_raw<N: Size::Value, T>()` in `examples/tensor/src/buffer.rs` never has to guard against `len == 0` because `Size` has no `Zero` constructor.
-- **Indexing without bounds checks**: `Buffer::get<I>(&self) -> &T` requires `I: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<N>>>` — the index's bound must be *definitionally* the buffer's capacity `N`, which `rustc`'s solver discharges for every `DimIdx::lit!(i below n)` with `i < n`.
+- **Indexing without bounds checks**: `Buffer::get<I>(&self) -> &T` requires `I: DimIdx::Value<S: IsDefEq<N>>` (or `I: DimIdx::Value<S := N>` inside `du_t3::program!`) — the index's bound must be *definitionally* the buffer's capacity `N`, which `rustc`'s solver discharges for every `DimIdx::lit!(i below n)` with `i < n`.
 - **Impossible arms become `=> !`**: whenever a function accepts a non-empty schema `S: TVec::Value<ColSpec::AsType, N = TNat::Succ<K>>`, the `VNil<ColSpec::AsType>` arm is written `VNil<ColSpec::AsType> => !` — no `unreachable!()` and no dummy default value.
 
 ```rust,does_not_compile
@@ -65,7 +65,7 @@ flowchart LR
    impl<N: Size::Value> SafeIndex<N> {
        pub fn from_dim_idx<I>() -> Self
        where
-           I: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<N>>>,
+           I: DimIdx::Value<S: IsDefEq<N>>,
            DimIdx::ToUSize<I>: USize::Value,
        {
            Self { raw: idx_of::<I>(), _cap: PhantomData }

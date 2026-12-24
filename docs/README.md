@@ -24,10 +24,10 @@ Welcome to the documentation for **`du-t3`**: a practical dependent-type layer e
 
 ### I come from Lean 4, Agda, Coq/Rocq, or Idris — or I am contributing to `du-t3`
 Jump to **[Part V — Internals & Architecture](05-internals/foundations.md)**, five comprehensive reference chapters covering:
-1. **[Kernel & Trait-Solver Foundations](05-internals/foundations.md)** — the 7 judgement traits (`Expr`, `HasEval`, `IsDefEq`, `Type`, `InferType`, `NormalForm`, `OfType` plus `Eval<X>`), the two-color (`Expr` | `Value`) system, uniform `{formation, intro, elim, conv}` ABI, recursive module nesting, `Dtt::ExprKind`, and `-Znext-solver`.
+1. **[Kernel & Trait-Solver Foundations](05-internals/foundations.md)** — the 7 judgement traits (`Expr`, `HasEval`, `IsDefEq`, `Type`, `InferType`, `Normalizes`, `OfType` plus `Eval<X>`), the `Dom::{Term, Expr, Value}` NbE system, uniform `{formation, intro, elim, conv}` ABI, recursive module nesting, `Dtt::ExprKind`, and `-Znext-solver`.
 2. **[Macro & Builtins Compiler](05-internals/macro-compiler.md)** — zero-`syn` compiler, formal grammar, lowering cascades, exact emitted Rust ABI, and the 10 `du-t3-builtins` macros.
 3. **[Driver & Interactive DX Stack](05-internals/driver.md)** — trait-system reflection into `Program<'tcx>`, Phase 2A/2B verification, the 7-file `holes/` engine, `pretty.rs` & `DttEmitter`, and in-process `WorkspaceService` / CLI / LSP / MCP.
-4. **[Type Theory Rosetta Stone & Error Maps](05-internals/type-theory-and-errors.md)** — Lean/Agda/Idris Rosetta Stone, exact stable `rustc` error-code map (backed by 72 UI fixtures), and `[dtt]` driver diagnostics map.
+4. **[Type Theory Rosetta Stone & Error Maps](05-internals/type-theory-and-errors.md)** — Lean/Agda/Idris Rosetta Stone, exact stable `rustc` error-code map (backed by 76 UI fixtures), and `[dtt]` driver diagnostics map.
 5. **[System Architecture & Testing](05-internals/architecture.md)** — workspace crate graph, end-to-end compilation lifecycle, toolchain pinning & `compat.rs`, and the 4-layer testing pyramid.
 
 ---

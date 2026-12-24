@@ -40,10 +40,10 @@ du_t3::program! {
 
 Inside `pub mod Dom`, `du_t3::program!` emits:
 - **`Dom::AsType<Params...>`** — the reflected type former (`impl Type`).
-- **`Dom::Term<Params...>`** — the syntactic (`Expr`-color) term judgement: `Intro + InferType<Type: IsDefEq<AsType<...>>>`, zero evaluation.
-- **`Dom::Value<Params...>`** — the computable (`Value`-color) judgement you write in user code: `Term + HasEval<__NF: Dom::Canonical<...>>` (normalization by evaluation).
-- **`Dom::Canonical<Params...>`** — the sealed normal-form judgement implemented by the domain's constructors.
-- **`Dom::Ctor<...>`** (also under `Dom::intro::Ctor`) — every constructor as a `struct` implementing the full `Term` / `Value` / `Canonical` stack, plus no-op `Ctor__CanCall` markers and `Ctor__Lambda` tokens.
+- **`Dom::Term<Params...>`** — the lazy syntactic term judgement: `Intro + InferType<Type: IsDefEq<AsType<...>>>`, zero evaluation (internal).
+- **`Dom::Expr<Params...>`** — the normalizable expression judgement (`Term + HasEval<__NF: Dom::Value<...>>`, satisfied by `zfn` calls and `Dom::Value`s; handled automatically inside `du_t3::program!`).
+- **`Dom::Value<Params...>`** — the sealed, evaluated normal-form judgement you write in user code (`Elim + HasEval<__NF = Self> + Gate`, mono-safe, implemented by the domain's constructors).
+- **`Dom::Ctor<...>`** (also under `Dom::intro::Ctor`) — every constructor as a `struct` implementing the full `Term` / `Expr` / `Value` stack, plus no-op `Ctor__CanCall` markers and `Ctor__Lambda` tokens.
 - **`Dom::elim::{small, large}::{Motive, Matcher, Elim}`** (also re-exported as `Dom::{Motive, Matcher, Elim}`) — the structural eliminators lowered automatically by `match`: `small` for value-indexed domains, `large` for type-indexed domains (`MatchKind::Large`).
 - **`Dom::below`** (recursive domains only) — the Lean 4 `Nat.below`-style course-of-values recursion module (`BRecOn`, `BRecMatcher`, `BRecStep`, `BelowLookup`) that powers `RecStrategy::BelowBRec`.
 

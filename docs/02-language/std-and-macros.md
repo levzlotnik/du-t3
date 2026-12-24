@@ -1,6 +1,6 @@
 # Standard Library (`du_t3::std`) & Domain Macros
 
-`du-t3` ships a practical, computation-focused standard library (`du_t3::std`) written entirely in `du_t3::program!`, plus module-attached `impl Dom { pub macro_rules! ... }` so your own domains can expose ergonomic, cross-crate literal syntax too.
+`du-t3` ships a practical, computation-focused standard library (`du_t3::std`) written entirely in `du_t3::program!`, plus module-attached `impl zenum|zstruct Dom { pub macro_rules! ... }` so your own domains can expose ergonomic, cross-crate literal syntax too.
 
 ---
 
@@ -216,9 +216,9 @@ Associated `zfn` arguments follow a predictable order: **domain lifetimes → do
 
 ---
 
-## 3. Authoring Custom Domain Macros (`impl Dom { pub macro_rules! ... }`)
+## 3. Authoring Custom Domain Macros (`impl zenum|zstruct Dom { pub macro_rules! ... }`)
 
-Any `zenum` or `zstruct` can attach custom `macro_rules!` helpers inside `impl Dom { ... }` in the same `du_t3::program!` block. Always use **`$crate::...` paths** so downstream crates can invoke `your_crate::Dom::lit!(...)` with zero imports!
+Any `zenum` or `zstruct` can attach custom `macro_rules!` helpers inside `impl zenum Dom { ... }` / `impl zstruct Dom { ... }` in the same `du_t3::program!` block. Always use **`$crate::...` paths** so downstream crates can invoke `your_crate::Dom::lit!(...)` with zero imports!
 
 ### Example 4 — Custom Peano `lit!` Using `du_t3::builtin_nat_lit!`
 
@@ -232,7 +232,7 @@ pub mod fuel {
             Tick<F: Fuel::Value>,
         }
 
-        impl Fuel {
+        impl zenum Fuel {
             /// Cross-crate public macro attached to `Fuel::lit!(n)`.
             pub macro_rules! lit {
                 ($n:literal) => {
@@ -274,7 +274,7 @@ pub mod fuel {
 You can also validate invariants directly inside `pub macro_rules!` — for instance rejecting `Size::lit!(0)` at macro-expansion time (from `examples/tensor/src/size.rs`):
 
 ```rust,compiles
-impl Size {
+impl zenum Size {
     pub macro_rules! lit {
         (0) => {
             compile_error!(
@@ -466,10 +466,10 @@ error: du_t3::builtin_nat_lit!: the literal `257` is too large; the supported ma
 
 For values above 256, use the arbitrary-precision `du_t3::builtin_dec_lit!` / `builtin_nn_dec_lit!` family with your own digit constructors (section 5), or compose `TNat::lit!(256)` with `TNat::Add`.
 
-### Mistake 3 — Using `Self` Outside `impl Dom`
+### Mistake 3 — Using `Self` Outside `impl zenum|zstruct Dom`
 
 ```rust,does_not_compile
 zfn Identity<Self>: TNat::Value { Self }
 ```
 
-`du_t3::program!` rejects this at macro-expansion time (`Self` is only valid inside `impl Dom { ... }`, where it expands to `__Self: Dom::Value<...>`).
+`du_t3::program!` rejects this at macro-expansion time (`Self` is only valid inside `impl zenum|zstruct Dom { ... }`, where it expands to `__Self: Dom::Value<...>`).

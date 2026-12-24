@@ -19,7 +19,7 @@ du_t3::program! {
     }
 
     /// Operations and a custom literal macro attached directly to `Nat`.
-    impl Nat {
+    impl zenum Nat {
         /// Expands `Nat::lit!(3)` into `Nat::Succ<Nat::Succ<Nat::Succ<Nat::Zero>>>`.
         pub macro_rules! lit {
             ($n:literal) => {
@@ -61,8 +61,8 @@ fn peano_arithmetic_holds_at_compile_time() {
 
 ### What Just Happened?
 
-1. **`zenum Nat`** emitted `pub mod Nat` containing the reflected type former `Nat::AsType`, the three colour judgements `Nat::Term` / `Nat::Value` / `Nat::Canonical`, the constructors `Nat::Zero` and `Nat::Succ<N>`, and the structural eliminator lowered by `match`.
-2. **`impl Nat { ... }`** attached `Nat::lit!`, `Nat::Add`, and `Nat::Mul` directly inside `pub mod Nat`. Inside `Add` and `Mul`, `Self` is sugar for the receiver parameter `__Self: Nat::Value`; sibling clause-functions are called through their domain path (`Nat::Add<...>`).
+1. **`zenum Nat`** emitted `pub mod Nat` containing the reflected type former `Nat::AsType`, the three NbE judgements `Nat::Term` / `Nat::Expr` / `Nat::Value`, the constructors `Nat::Zero` and `Nat::Succ<N>`, and the structural eliminator lowered by `match`.
+2. **`impl zenum Nat { ... }`** attached `Nat::lit!`, `Nat::Add`, and `Nat::Mul` directly inside `pub mod Nat` (the `zenum` kind tag distinguishes domain attachments from regular Rust `impl` blocks). Inside `Add` and `Mul`, `Self` is sugar for the receiver parameter `__Self: Nat::Value`; sibling clause-functions are called through their domain path (`Nat::Add<...>`).
 3. **`Nat::Add<Two, Three>`** is the direct call: an unevaluated expression that `HasEval` normalizes on demand. **`assert_defeq`** asked `rustc`'s trait solver to normalize both sides via `Eval` and verify they reduce to the exact same Rust type.
 
 ---

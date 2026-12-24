@@ -54,9 +54,9 @@ And holes work **nested inside constructor or function arguments** too (`TNat::S
 
 - **`name` / `owner` / `span`**: the hole name, the owning `zfn`, and the exact source span.
 - **`site`**: the structural role (`match_arm`, `zfn_body`, `let_rhs`, …) and the pretty-printed enclosing expression (for example `du_t3::std::TNat::Add<?lhs, B>`). Compute-block sites render their enclosing expression as the evaluation projection, e.g. `<?first as du_t3::HasEval>::__NF`.
-- **`context`**: every ambient binding in scope (in declaration order) with its **maximal bounds** — redundant supertraits like `Expr`/`Term` are collapsed via `rustc`'s own trait solver, and internal compiler captures (`IH_*` inductive hypotheses, `_pi_motive` motives, and course-of-values `below` parameters) are filtered out so you only ever see *your* bindings. Match-arm and compute-block parameters appear in the **Canonical color** they are actually matched/evaluated in (`B: du_t3::std::TNat::Canonical`), and `let` bindings contribute their declared type (or a bare name when unbounded).
+- **`context`**: every ambient binding in scope (in declaration order) with its **maximal bounds** — redundant supertraits like `Expr`/`Term` are collapsed via `rustc`'s own trait solver, and internal compiler captures (`IH_*` inductive hypotheses, `_pi_motive` motives, and course-of-values `below` parameters) are filtered out so you only ever see *your* bindings. Match-arm and compute-block parameters appear in the evaluated **`Value` judgement** they are actually matched/evaluated in (`B: du_t3::std::TNat::Value`), and `let` bindings contribute their declared type (or a bare name when unbounded).
 - **`goal.direct`**: the maximal trait and ATB index obligations directly required on `?name` (for example `["du_t3::std::TVec::Value<T, N = K>"]`).
-- **`goal.indirect`**: any residual cross-argument obligations on the enclosing expression — `Callee<..., ?hole, ...>: NormalForm` clauses and `IsDefEq` preconditions (for example `["du_t3::std::TNat::Add<?lhs, B>: NormalForm"]`).
+- **`goal.indirect`**: any residual cross-argument obligations on the enclosing expression — `Callee<..., ?hole, ...>: Normalizes` clauses and `IsDefEq` preconditions (for example `["du_t3::std::TNat::Add<?lhs, B>: Normalizes"]`).
 - **`suggestions`**: solver-validated candidates in three categories:
   - **`in_scope`**: local variables whose bounds satisfy every direct obligation.
   - **`constructors`**: GADT-filtered constructor templates (for example `TVec::VNil` is automatically excluded when `goal.direct` demands `N = TNat::Succ<K>`!), with fresh `?param` placeholders for their type arguments (`TVec::VCons<?t, ?head, ?tail>`).
@@ -96,7 +96,7 @@ error: [dtt] typed hole `?base` in `Step` expects `du_t3::std::TNat::Value`
 11 |             TNat::Zero => ?base,
    |                           ^^^^^
    |
-   = note: in scope: `B: du_t3::std::TNat::Canonical`
+   = note: in scope: `B: du_t3::std::TNat::Value`
    = note: matching in scope: B
    = help: replace `?base` with a DTT term satisfying `du_t3::std::TNat::Value`
 
@@ -106,9 +106,9 @@ error: [dtt] typed hole `?lhs` in `Step` expects `du_t3::std::TNat::Value`
 12 |             TNat::Succ<P: TNat::Value> => TNat::Add<?lhs, B>,
    |                                                     ^^^^
    |
-   = note: additional obligation: `du_t3::std::TNat::Add<?lhs, B>: NormalForm`
-   = note: in scope: `B: du_t3::std::TNat::Canonical`
-   = note: in scope: `P: du_t3::std::TNat::Canonical`
+   = note: additional obligation: `du_t3::std::TNat::Add<?lhs, B>: Normalizes`
+   = note: in scope: `B: du_t3::std::TNat::Value`
+   = note: in scope: `P: du_t3::std::TNat::Value`
    = note: matching in scope: B, P
    = help: replace `?lhs` with a DTT term satisfying `du_t3::std::TNat::Value`
 
@@ -125,10 +125,10 @@ $ cargo du-t3 inspect-hole Step::lhs
   site (match_arm): du_t3::std::TNat::Add<?lhs, B>
   direct:   du_t3::std::TNat::Value
   indirect:
-    - du_t3::std::TNat::Add<?lhs, B>: NormalForm
+    - du_t3::std::TNat::Add<?lhs, B>: Normalizes
   context:
-    - B: du_t3::std::TNat::Canonical
-    - P: du_t3::std::TNat::Canonical
+    - B: du_t3::std::TNat::Value
+    - P: du_t3::std::TNat::Value
   in scope: B, P
   ctors:    du_t3::std::TNat::Zero, du_t3::std::TNat::Succ<?n>
   zfns:     Step<?a, ?b>, du_t3::std::TList::Length<?t, ?self>, du_t3::std::TNat::Add<?self, ?m>, ...
@@ -286,7 +286,7 @@ $ cargo du-t3 inspect-hole BlockHoles::first
   site (let_rhs): <?first as du_t3::HasEval>::__NF
   direct:   du_t3::std::TNat::Value
   context:
-    - N: du_t3::std::TNat::Canonical
+    - N: du_t3::std::TNat::Value
   in scope: N
   ctors:    du_t3::std::TNat::Zero, du_t3::std::TNat::Succ<?n>
   ...
@@ -295,7 +295,7 @@ $ cargo du-t3 inspect-hole BlockHoles::first
   site (block_tail): <?tail as du_t3::HasEval>::__NF
   direct:   du_t3::std::TNat::Value
   context:
-    - N: du_t3::std::TNat::Canonical
+    - N: du_t3::std::TNat::Value
     - First
   in scope: N
   ...
@@ -316,5 +316,5 @@ Notice how `?tail`'s context lists the `let` binding `First` (a bare name — un
 
 1. **Start every complex `match` from `suggest-arms` or `inspect-hole`'s `matchable_bindings`**: they emit every arm with the exact index bindings and scrutinee ascription — then drop `?name` holes into the `...` bodies yourself and refine with `list-holes` / `inspect-hole` / `fill-holes`.
 2. **Use `fill-holes` without `--apply` to explore**: dry-run refinement lets you test different recursive decompositions and batch multiple holes in one compiler pass without dirtying your file; sub-holes (`TNat::Succ<?rest>`) get their goals inferred immediately (except in recursive call arguments, where structural termination cannot see through them).
-3. **Watch `goal.indirect` on generic calls**: if `goal.direct` looks satisfied but a fill still fails, `goal.indirect` tells you which `NormalForm` / `IsDefEq` side condition on the enclosing expression still needs a `where` bound or ATB narrowing.
+3. **Watch `goal.indirect` on generic calls**: if `goal.direct` looks satisfied but a fill still fails, `goal.indirect` tells you which `Normalizes` / `IsDefEq` side condition on the enclosing expression still needs a `where` bound or ATB narrowing.
 4. **Understand hole taint**: Phase 2B skips only obligations touching a `zfn` that contains (or transitively calls) a hole, so unrelated functions keep getting full solver/`IsDefEq` checking. A `zfn` with holes still hides its own other bound errors — always finish with `cargo du-t3 check` after the last hole.

@@ -81,7 +81,7 @@ du_t3::program! {
 }
 ```
 
-Inside `impl ColKind`, `ByteWidth` maps each kind to its fixed byte width (`Int -> 8`, `Float -> 4`, `Text -> 16`, `Flag -> 1`), and `Repr<Self, Nullable>` uses a single `let` binding per arm (no compute-block braces needed for one binding!) in just **4 clean arms**:
+Inside `impl zenum ColKind`, `ByteWidth` maps each kind to its fixed byte width (`Int -> 8`, `Float -> 4`, `Text -> 16`, `Flag -> 1`), and `Repr<Self, Nullable>` uses a single `let` binding per arm (no compute-block braces needed for one binding!) in just **4 clean arms**:
 
 ```rust,compiles
 ColKind::Float => {

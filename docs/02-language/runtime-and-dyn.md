@@ -18,7 +18,7 @@ pub struct Data<Params..., I: Interface<Params...>>(pub I, PhantomData<...>);
 
 ### Calling `zstruct` Methods
 
-Record methods are declared on `Dom::Interface` (with defaults kept) and forwarded bodylessly onto `Dom::Canonical` / `Dom::Value` / `Dom::AsDynTrait`, with a forwarding `impl Canonical for Data`. Three call styles cover everything:
+Record methods are declared on `Dom::Interface` (with defaults kept) and forwarded bodylessly onto `Dom::Value` / `Dom::Expr` / `Dom::AsDynTrait`, with a forwarding `impl Value for Data`. Three call styles cover everything:
 
 ```rust,compiles
 du_t3::setup!();
@@ -68,7 +68,7 @@ fn data_derefs_to_inner_and_traits_resolve() {
 
 Three rules to remember:
 
-1. **`&self` / `&mut self` methods on `Data`**: bring `Dom::AsDynTrait` into scope (`use Dom::AsDynTrait as _;`) — method resolution then resolves every dyn-compatible method (including default methods) through `Data`'s blanket `AsDynTrait` impl. For non-dyn-compatible generic or by-value `self` methods (`h.consume()`, `h.tagged::<u8>()`), bring `Dom::Canonical` into scope (`use Dom::Canonical as _;`).
+1. **`&self` / `&mut self` methods on `Data`**: bring `Dom::AsDynTrait` into scope (`use Dom::AsDynTrait as _;`) — method resolution then resolves every dyn-compatible method (including default methods) through `Data`'s blanket `AsDynTrait` impl. For non-dyn-compatible generic or by-value `self` methods (`h.consume()`, `h.tagged::<u8>()`), bring `Dom::Value` into scope (`use Dom::Value as _;`).
 2. **Receiverless methods**: call through the judgement — `<H as Handler::Value>::kind()`.
 3. **Plain field access** works through `Deref` (`h.hits += 1`) because `Data` derefs to `I`.
 
@@ -122,7 +122,7 @@ For every `zstruct Dom<'a..., Params...>`, `du_t3::program!` automatically inspe
 
 ```rust,compiles
 pub trait AsDynTrait<'a..., Params...> { /* dyn-compatible methods */ }
-impl<'a..., Params..., T: Canonical<'a..., Params...>> AsDynTrait<'a..., Params...> for T { ... }
+impl<'a..., Params..., T: Value<'a..., Params...>> AsDynTrait<'a..., Params...> for T { ... }
 ```
 
 Because of that blanket impl, **every** `Dom::Value` witness coerces to `&dyn Dom::AsDynTrait<...>` with zero extra glue — no hand-written `impl`, no `Box`, no wrapper.
@@ -178,7 +178,7 @@ Non-dyn-compatible methods (generic methods or by-value `self` methods) remain c
 
 ## 4. First-Class Lifetimes (`'a`)
 
-Lifetimes are first-class parameters across `zenum`, `zstruct`, `decl zfn`, `zfn`, `impl<'a, ...> Dom<'a, ...>`, and attachments — always ordered **before** type parameters. The `SliceView` example in section 1 already exercises the full loop: `zstruct SliceView<'a, N: TNat::Value>`, `impl<'a, N: TNat::Value> SliceView::Interface<'a, N> for BorrowedPacket<'a>`, and `SliceView::Data<'a, N, BorrowedPacket<'a>>` as an ordinary borrowed-carrying Rust struct. The `du_t3::std::TList`/`TVec` domains and `crates/du-t3-corpus/src/lifetimes.rs` (`Borrowed::Data::new(StrRef(s))`, `Box<dyn Borrowed::AsDynTrait<'a>>`) show the same pattern at library scale.
+Lifetimes are first-class parameters across `zenum`, `zstruct`, `decl zfn`, `zfn`, `impl<'a, ...> zenum|zstruct Dom<'a, ...>`, and attachments — always ordered **before** type parameters. The `SliceView` example in section 1 already exercises the full loop: `zstruct SliceView<'a, N: TNat::Value>`, `impl<'a, N: TNat::Value> SliceView::Interface<'a, N> for BorrowedPacket<'a>`, and `SliceView::Data<'a, N, BorrowedPacket<'a>>` as an ordinary borrowed-carrying Rust struct. The `du_t3::std::TList`/`TVec` domains and `crates/du-t3-corpus/src/lifetimes.rs` (`Borrowed::Data::new(StrRef(s))`, `Box<dyn Borrowed::AsDynTrait<'a>>`) show the same pattern at library scale.
 
 ---
 
@@ -249,7 +249,7 @@ The bound `NatToUSize<N>: USize::Value` is all plain Rust generic functions need
 
 ## 6. Mixing Ordinary Rust Types, Traits & Pass-Through Items
 
-Parameters inside `du_t3::program!` accept ordinary Rust types (bounded or unbounded — e.g. `zfn KeepClone<T: Clone, ...>` or `zenum Tagged<K: core::fmt::Debug>`), and `impl Dom { ... }` accepts pass-through Rust items (`pub trait`, `impl`, `pub fn`, `pub const`, `pub type`, `pub macro_rules!`) emitted straight into `pub mod Dom`:
+Parameters inside `du_t3::program!` accept ordinary Rust types (bounded or unbounded — e.g. `zfn KeepClone<T: Clone, ...>` or `zenum Tagged<K: core::fmt::Debug>`), `impl zenum|zstruct Dom { ... }` accepts pass-through Rust items (`pub trait`, `impl`, `pub fn`, `pub const`, `pub type`, `pub macro_rules!`) emitted straight into `pub mod Dom`, and top-level regular Rust `fn` / `impl` / `unsafe impl` items inside `du_t3::program!` rewrite `:=`, `Eval<L> = R`, `where ZfnApp: Dom::Value<...>`, and `<ZfnApp as Dom::Value>::item` automatically:
 
 ```rust,compiles
 du_t3::setup!();

@@ -94,7 +94,7 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
   ```
 - **Let-bound variant** (blessed snapshot shape):
   ```text
-  error: [dtt] let binding `S` in `BadLetRecursive` expects `Mode::Canonical`, but `Double<N>` has type `Nat::AsType`
+  error: [dtt] let binding `S` in `BadLetRecursive` expects `Mode::Value`, but `Double<N>` has type `Nat::AsType`
     --> tests/ui/bad_let_bound_recursive_preemption.rs:15:13
      |
   15 |             let S: Mode::Value = Double<N>;
@@ -157,7 +157,7 @@ The kernel and the macro emitter attach `#[diagnostic::on_unimplemented]` messag
 | `IsDefEq<Rhs>` | `` `{Self}` is not definitionally equal to `{Rhs}`: `IsDefEq` failed after normalization under `HasEval` `` | A `where`-clause shape equality that does not reduce (check both sides with `eval`) |
 | `Type` | `` `{Self}` does not satisfy `Type`: this expression is not a type former `` | Using a term where a type is required |
 | `InferType` | `` `{Self}` does not satisfy `InferType`: this expression carries no inferable type `` | A hole or un-imported call in a type position |
-| `NormalForm` | `` `{Self}` does not satisfy `NormalForm`: this expression does not infer a type stable under evaluation `` | Non-idempotent or untyped intermediate |
+| `Normalizes` | `` `{Self}` does not satisfy `Normalizes`: this expression does not infer a type stable under evaluation `` | Non-idempotent or untyped intermediate |
 | `OfType<T>` | `` `{Self}` does not satisfy `OfType`: the inferred type of this expression is not the target type `` | A `Head`-style `OfType<T>` result used where the concrete domain was required |
 | `Dom::Value` | `` `{Self}` does not satisfy `Dom::Value`: not a computable `Dom` term `` (zenum; `record term` for `zstruct`, `Pi term` for `decl zfn`) | An external type trying to inhabit a domain's value color |
 | `Sealed` | `` `{Self}` cannot implement the `Sealed` trait of the `Dom` domain: DTT domains are closed to external implementors `` | Rogue `impl` of a domain trait outside `program!` (closed-world violation) |
