@@ -268,6 +268,58 @@ du_t3::program! {
 
 ---
 
+## 7. Runtime Typestate Handles (Indexed Impls & Equality Gates)
+
+A runtime handle such as `Tx<'a, Mode, Depth>` carries its state in type
+parameters bounded by `Dom::Value`:
+
+```rust,compiles
+pub struct Tx<'a, M: TxMode::Value, D: TNat::Value> {
+    /* ... */
+}
+```
+
+Two rules keep the typestate sound:
+
+1. **Index-changing operations live in an impl on the indexed form.** Do not
+   simulate a state transition with a boolean gate: the return type would still
+   mention the old index.
+
+   ```rust,compiles
+   impl<'a, M: TxMode::Value, D: TNat::Value> Tx<'a, M, TNat::Succ<D>> {
+       pub fn rollback_savepoint(self) -> Tx<'a, M, D> {
+           /* ... */
+       }
+   }
+   ```
+
+   `rollback_savepoint` is then *absent* at `TNat::Zero`, so misuse is an
+   ordinary Rust method-resolution error (and a `compile_fail` doctest).
+
+2. **Never write `D: IsDefEq<T>` directly on a `Value`-typed parameter in plain
+   Rust.** `D: TNat::Value` already pins the canonical normal form of `D`;
+   adding `D: IsDefEq<TNat::Zero>` demands a second, conflicting normal-form
+   equality and rustc reports `E0284` on the `TNat::Value` bound (preempted by
+   the driver's `value_param_def_eq` diagnostic). Use one of three clean
+   encodings instead:
+
+   - **Inside `du_t3::program!`:** write `where D := TNat::Zero` (auto-flipped
+     when the RHS is concrete or an expression) or `where TNat::EqNat<D, TNat::Zero> := TBool::True`.
+   - **Specialized `impl` head:** `impl<'a, M: TxMode::Value> Tx<'a, M, TNat::Zero> { pub fn commit(self) { ... } }`.
+   - **Plain Rust outside `du_t3::program!`:** flip to `TNat::Zero: IsDefEq<D>`
+     or gate with a boolean `zfn` application:
+
+   ```rust,compiles
+   pub fn commit(self)
+   where
+       TNat::EqNat<D, TNat::Zero>: IsDefEq<TBool::True>,
+   {
+       /* ... */
+   }
+   ```
+
+---
+
 ## Common Mistakes & Compiler Outputs
 
 ### Mistake 1 — Calling Non-Dyn-Compatible Methods Through `&dyn AsDynTrait`

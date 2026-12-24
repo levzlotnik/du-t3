@@ -54,11 +54,13 @@ pub struct KernelDefs {
     pub dtt_small_elim: DefId,
     /// `du_t3_core::Dtt::LargeEliminator`.
     pub dtt_large_elim: DefId,
-    /// `du_t3_core::Dtt::Canonical`.
+    /// `du_t3_core::Dtt::Value` (the canonical normal-form marker; the field
+    /// name is historical).
     pub dtt_canonical: DefId,
     /// `du_t3_core::Dtt::Term`.
     pub dtt_term: DefId,
-    /// `du_t3_core::Dtt::Value`.
+    /// `du_t3_core::Dtt::Expr` (the `Expr`-color marker used to build the
+    /// `value_to_domain` index; the field name is historical).
     pub dtt_value: DefId,
     /// `du_t3_core::Dtt::Motive`.
     pub dtt_motive: DefId,

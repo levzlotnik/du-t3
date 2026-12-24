@@ -534,3 +534,186 @@ du_t3::program! {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A direct `D: IsDefEq<Rhs>` bound on a `Value`-typed runtime parameter is
+/// rejected by rustc with a confusing `E0284` on the `Value` bound. The driver
+/// must surface a single deduplicated `[dtt]` diagnostic pointing at clean
+/// userspace alternatives (even across multi-method `impl` blocks).
+#[test]
+fn direct_is_def_eq_on_value_param_is_diagnosed() {
+    const SOURCE: &str = r#"
+du_t3::setup!();
+use du_t3::std::TNat;
+use std::marker::PhantomData;
+
+du_t3::program! {
+    zenum Dummy {
+        D0,
+    }
+}
+
+pub struct Tx<D: TNat::Value> {
+    pub depth: PhantomData<D>,
+}
+
+impl<D: TNat::Value> Tx<D>
+where
+    D: IsDefEq<TNat::Zero>,
+{
+    pub fn commit(self) {}
+    pub fn rollback(self) {}
+}
+"#;
+    let root = fixture("value-param-def-eq", SOURCE);
+    let service = WorkspaceService::new(root.clone());
+    let result = service
+        .check(None, false, 0, None)
+        .expect("check runs");
+    assert!(!result.ok, "direct value-param IsDefEq must fail: {result:#?}");
+    let matching: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.kind == DiagKind::ValueParamDefEq)
+        .collect();
+    assert_eq!(
+        matching.len(),
+        1,
+        "impl-level direct value-param IsDefEq must be deduplicated across methods: {matching:#?}"
+    );
+    let diag = matching[0];
+    assert!(
+        diag.message.starts_with("[dtt] "),
+        "diagnostic must carry the [dtt] prefix: {diag:#?}"
+    );
+    assert!(
+        diag.message.contains("Value`-typed parameter")
+            && diag.message.contains(":=")
+            && diag.message.contains("EqNat")
+            && diag.message.contains("check_eq"),
+        "diagnostic must explain the trap and userspace remedies: {diag:#?}"
+    );
+    assert!(
+        !diag.message.contains("HasEval") && !diag.message.contains("__NF"),
+        "diagnostic must stay in userspace Value color: {diag:#?}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// The boolean zfn-application encoding
+/// (`TNat::EqNat<...>: IsDefEq<TBool::True>`) is the supported userspace form
+/// and must not trigger the value-param lint.
+#[test]
+fn zfn_application_is_def_eq_on_value_param_is_accepted() {
+    const SOURCE: &str = r#"
+du_t3::setup!();
+use du_t3::std::{TBool, TNat};
+use std::marker::PhantomData;
+
+du_t3::program! {
+    zenum Dummy {
+        D0,
+    }
+}
+
+pub struct Tx<D: TNat::Value> {
+    pub depth: PhantomData<D>,
+}
+
+impl<D: TNat::Value> Tx<D> {
+    pub fn commit(self)
+    where
+        TNat::EqNat<D, TNat::Zero>: IsDefEq<TBool::True>,
+    {
+    }
+}
+"#;
+    let root = fixture("value-param-def-eq-ok", SOURCE);
+    let service = WorkspaceService::new(root.clone());
+    let result = service
+        .check(None, false, 0, None)
+        .expect("check runs");
+    assert!(
+        result.ok,
+        "zfn-application gate must typecheck: {result:#?}"
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagKind::ValueParamDefEq),
+        "zfn-application gate must not trigger ValueParamDefEq: {result:#?}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// `list_domain` and `show_definition` return actionable guidance when queried
+/// for unknown domains or upstream stdlib items.
+#[test]
+fn list_domain_and_show_definition_upstream_hints() {
+    const SOURCE: &str = r#"
+du_t3::setup!();
+use du_t3::std::{TList, TNat, TOption};
+
+du_t3::program! {
+    zenum LocalTag { A, B }
+}
+"#;
+    let root = fixture("upstream-lookup-hints", SOURCE);
+    let service = WorkspaceService::new(root.clone());
+
+    let tnat = service
+        .list_domain("du_t3::std::TNat", None)
+        .expect("list_domain resolves stdlib TNat");
+    assert_eq!(tnat.name, "du_t3::std::TNat");
+
+    let missing_dom = service
+        .list_domain("NoSuchDomain", None)
+        .expect_err("unknown domain errors");
+    assert!(
+        missing_dom.contains("available domains:") && missing_dom.contains("du_t3::std::TNat"),
+        "unknown domain error should list available domains: {missing_dom}"
+    );
+
+    let upstream_dom = service
+        .show_definition("TOption", None)
+        .expect("show_definition resolves upstream domain TOption");
+    assert_eq!(upstream_dom.name, "du_t3::std::TOption");
+    assert!(
+        upstream_dom.source.contains("zenum TOption"),
+        "expected TOption surface snippet: {upstream_dom:#?}"
+    );
+
+    let upstream_fn = service
+        .show_definition("TList::Map", None)
+        .expect_err("upstream zfn redirects with signature");
+    assert!(
+        upstream_fn.contains("upstream")
+            && upstream_fn.contains("TList::Map")
+            && upstream_fn.contains("list_domain"),
+        "upstream zfn hint missing: {upstream_fn}"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// When a crate has not yet referenced `du_t3` (e.g., an untyped crate about
+/// to be upgraded), `list_domain` explains why no DTT domains are loaded yet.
+#[test]
+fn list_domain_in_unloaded_crate_hints_setup() {
+    const SOURCE: &str = r#"
+/// Plain Rust crate before `du_t3::setup!();` is added.
+pub fn answer() -> usize {
+    42
+}
+"#;
+    let root = fixture("unloaded-du-t3-hint", SOURCE);
+    let service = WorkspaceService::new(root.clone());
+    let err = service
+        .list_domain("TNat", None)
+        .expect_err("unloaded crate cannot find TNat");
+    assert!(
+        err.contains("du_t3::setup!()"),
+        "unloaded crate error should suggest adding du_t3::setup!(): {err}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

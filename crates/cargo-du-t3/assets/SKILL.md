@@ -149,6 +149,9 @@ zstruct ColumnView {
   - Index bindings: `I: DimIdx::Value<S := N>`, `V: TVec::Value<T, N := TNat::Succ<K>>`
   - `where` definitional equality: `where Size::Le<Cosize, BufLen> := TBool::True`
   - `where` directional evaluation (for type inference): `where Eval<Shape<LA>> = Shape2<R, K>`
+  - For runtime kernels whose output shape is computed from input layouts, return `Grid<Eval<MakeLayout<Rows<LA>, Cols<LB>>>>` and constrain the shared inner dimension with `GridLayout::Cols<LA> := GridLayout::Rows<LB>` instead of adding independent `R`, `K`, `C` parameters (which force turbofish at call sites).
+  - Hitting `recursion limit reached` / `E0275` on wide type-level arithmetic means the term is too deep, not that the crate limit should be raised (crate-root and test files may be read-only). Reduce depth with `_Let_d` DAG sharing, Karatsuba-style decomposition, or verify smaller widths first with `eval`/`check`.
+  - For arithmetic/tower holes, do not derive full bit-level circuits in reasoning. Use `eval` / `check_eq` on concrete literals to validate each identity, and fill one hole at a time (narrowest width first).
 - **Regular Rust `fn` / `impl` / `unsafe impl` inside `du_t3::program!`**:
   Untagged `fn`, `impl`, and `unsafe impl` items placed directly inside
   `du_t3::program!` keep your runtime Rust in pure `::Value` color: `:=`,
@@ -163,6 +166,18 @@ zstruct ColumnView {
   - Result expression is a bare application: **`MyFn<Args...>`** (or `Dom::Method<Receiver, Args...>`).
   - Project the normalized value with **`Eval<MyFn<Args...>>`** (and use quoting type aliases like `type Buf<N, T> = Buffer<Eval<N>, T>;` at runtime struct boundaries).
   - Inside `du_t3::program!`, write **`MyFn<Args...>: RetDom::Value`** in generic Rust `where` clauses; in plain Rust *outside* `du_t3::program!`, unevaluated `zfn` calls satisfy **`MyFn<Args...>: RetDom::Expr`**.
+- **Runtime typestate handles (`Tx<'a, M, Depth>`)**:
+  - Put state parameters on the struct as `M: Dom::Value`, `D: TNat::Value`.
+  - Operations that **change** the index belong in a separate impl on the indexed form, not behind a boolean gate:
+    ```rust
+    impl<'a, M: TxMode::Value, D: TNat::Value> Tx<'a, M, TNat::Succ<D>> {
+        pub fn rollback_savepoint(self) -> Tx<'a, M, D> { ... }
+    }
+    ```
+    A `where IsSucc<D> := TBool::True` gate does not change `D`, so the returned type keeps the old depth.
+  - Never write `D: IsDefEq<T>` directly on a `Value`-typed parameter in plain Rust (it collides with `D`'s canonical normal-form equality and triggers `E0284`, reported by the driver as `value_param_def_eq`):
+    - Inside `du_t3::program!`, write `where D := TNat::Zero` (automatically flipped when the RHS is concrete/an expression) or `where TNat::EqNat<D, TNat::Zero> := TBool::True`.
+    - Outside `du_t3::program!`, flip to `TNat::Zero: IsDefEq<D>`, gate with a boolean zfn (`TNat::EqNat<D, TNat::Zero>: IsDefEq<TBool::True>`), or specialize the `impl` head (`impl<'a, M: TxMode::Value> Tx<'a, M, TNat::Zero>`).
 
 ### 4. Pattern Matching (`match`), ATB Index Refinement & `=> !`
 

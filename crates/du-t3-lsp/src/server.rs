@@ -379,6 +379,7 @@ fn diag_kind_code(kind: DiagKind) -> &'static str {
         DiagKind::ScrutineeTypeMismatch => "scrutinee_type_mismatch",
         DiagKind::StructFieldTypeMismatch => "struct_field_type_mismatch",
         DiagKind::ReturnTypeMismatch => "return_type_mismatch",
+        DiagKind::ValueParamDefEq => "value_param_def_eq",
         DiagKind::AssertEqMismatch => "assert_eq_mismatch",
         DiagKind::CallMismatch => "call_mismatch",
         DiagKind::InferTypeMismatch => "infer_type_mismatch",

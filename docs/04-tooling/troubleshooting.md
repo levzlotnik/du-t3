@@ -242,6 +242,47 @@ A length-indexed `zstruct` literal like `LayoutSummary::Value<S::N> { ... }` can
 - Run `cargo du-t3 doctor` to verify `rustc 1.99.1`, `rustc-dev`, and `rust-src`.
 - On Linux with a non-system `cc` on `PATH`, reinstall with `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc`.
 
+### Pitfall 7 — `D: IsDefEq<T>` Directly on a `Value`-Typed Runtime Parameter
+
+A runtime generic parameter bounded by `Dom::Value` already carries its
+canonical normal-form equality. Adding `D: IsDefEq<TNat::Zero>` in plain Rust
+demands a second, conflicting equality, and rustc reports `E0284` on the
+`Value` bound instead of on the `IsDefEq` clause (preempted by the driver's
+`value_param_def_eq` diagnostic):
+
+```rust,does_not_compile
+pub fn commit(self)
+where
+    D: IsDefEq<TNat::Zero>,
+{
+}
+```
+
+Use one of these clean userspace forms instead:
+
+```rust,compiles
+du_t3::program! {
+    use zfn TNat::EqNat as _;
+
+    impl<D: TNat::Value> Tx<D> {
+        /// Inside `du_t3::program!`, `:=` auto-flips `D := TNat::Zero` cleanly
+        /// (or gate with `TNat::EqNat<D, TNat::Zero> := TBool::True`).
+        pub fn commit(self)
+        where
+            D := TNat::Zero,
+        {
+        }
+    }
+}
+```
+
+Outside `du_t3::program!`, either specialize the `impl` head (`impl Tx<TNat::Zero>`),
+flip to `TNat::Zero: IsDefEq<D>` when the RHS is concrete/an expression, or gate
+with `TNat::EqNat<D, TNat::Zero>: IsDefEq<TBool::True>`. For state that *changes*
+a type-level index (savepoint depth, connection phase, etc.), use a separate impl
+on the indexed form (`impl Tx<'a, M, TNat::Succ<D>>`) — see
+[Runtime Interop](../02-language/runtime-and-dyn.md#7-runtime-typestate-handles-indexed-impls--equality-gates).
+
 ---
 
 ## 4. Stable `rustc` Error-Code Quick Reference

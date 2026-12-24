@@ -482,13 +482,31 @@ pub(crate) fn build_search_entries<'tcx>(
 }
 
 /// Match a short or qualified name against a fully qualified path.
-fn name_matches(candidate: &str, query: &str) -> bool {
+pub(crate) fn name_matches(candidate: &str, query: &str) -> bool {
     candidate == query
         || candidate
             .rsplit("::")
             .next()
             .is_some_and(|short| short == query)
         || candidate.ends_with(&format!("::{query}"))
+}
+
+/// Format an actionable error when a requested DTT domain is not found.
+fn unknown_domain_error(domain: &str, available: &[&str]) -> String {
+    if available.is_empty() {
+        format!(
+            "unknown DTT domain `{domain}` (no DTT domains are loaded in this crate yet; \
+             add `du_t3::setup!();` to load `du_t3::std` domains)"
+        )
+    } else {
+        let mut names: Vec<&str> = available.to_vec();
+        names.sort_unstable();
+        names.dedup();
+        format!(
+            "unknown DTT domain `{domain}`; available domains: {}",
+            names.join(", ")
+        )
+    }
 }
 
 /// Case-insensitive substring test used by Hoogle-style search.
@@ -506,12 +524,19 @@ impl WorkspaceService {
         package: Option<&str>,
     ) -> Result<ListDomainResult, String> {
         let analysis = self.analysis(package)?;
-        analysis
+        if let Some(found) = analysis
             .domain_details
             .iter()
             .find(|candidate| name_matches(&candidate.name, domain))
-            .cloned()
-            .ok_or_else(|| format!("unknown DTT domain `{domain}`"))
+        {
+            return Ok(found.clone());
+        }
+        let available: Vec<&str> = analysis
+            .domain_details
+            .iter()
+            .map(|d| d.name.as_str())
+            .collect();
+        Err(unknown_domain_error(domain, &available))
     }
 
     /// Hoogle-by-domain search over local and upstream functions, constructors,
@@ -577,11 +602,18 @@ impl WorkspaceService {
         package: Option<&str>,
     ) -> Result<SuggestArmsResult, String> {
         let analysis = self.analysis(package)?;
-        let found = analysis
+        let Some(found) = analysis
             .domains
             .iter()
             .find(|candidate| name_matches(&candidate.domain, domain))
-            .ok_or_else(|| format!("unknown DTT domain `{domain}`"))?;
+        else {
+            let available: Vec<&str> = analysis
+                .domains
+                .iter()
+                .map(|d| d.domain.as_str())
+                .collect();
+            return Err(unknown_domain_error(domain, &available));
+        };
         Ok(SuggestArmsResult {
             domain: found.domain.clone(),
             indices: found.indices.clone(),

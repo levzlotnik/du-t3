@@ -402,7 +402,43 @@ impl WorkspaceService {
                 })
                 .collect();
             match matched.as_slice() {
-                [] => return Err(format!("unknown DTT definition `{name}`")),
+                [] => {
+                    if let Some(dom) = analysis
+                        .domain_details
+                        .iter()
+                        .find(|d| domain::name_matches(&d.name, query))
+                    {
+                        return Err(format!(
+                            "`{}` is an upstream {} defined outside the local crate; \
+                             call `list_domain` with `{}` to inspect its constructors, items, \
+                             macros, and zfns",
+                            dom.name, dom.kind, dom.name
+                        ));
+                    }
+                    if let Some(entry) = analysis
+                        .search_entries
+                        .iter()
+                        .find(|e| !e.is_local && domain::name_matches(&e.name, query))
+                    {
+                        let params = entry
+                            .params
+                            .iter()
+                            .map(|p| format!("{}: {}", p.name, p.bound))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let ret = entry
+                            .return_bound
+                            .as_deref()
+                            .map(|r| format!(" -> {r}"))
+                            .unwrap_or_default();
+                        return Err(format!(
+                            "`{}` is an upstream {} (`<{params}>{ret}`) defined outside the local \
+                             crate; use `list_domain` or `find_by_type` to inspect upstream items",
+                            entry.name, entry.kind
+                        ));
+                    }
+                    return Err(format!("unknown DTT definition `{name}`"));
+                }
                 [one] => *one,
                 many => {
                     let names: Vec<&str> = many.iter().map(|(n, _, _)| n.as_str()).collect();

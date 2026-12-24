@@ -1,6 +1,15 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "default_agent": "build",
+  "providers": {
+    "openrouter": {
+      "models": {
+        "tencent/hy4.1-flash": {
+          "name": "Tencent HY4.1 Flash"
+        }
+      }
+    }
+  },
   "mcp": {
     "servers": {
       "du_t3_mcp": {

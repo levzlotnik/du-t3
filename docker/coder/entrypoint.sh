@@ -341,6 +341,20 @@ EOF
   set -e
 fi
 
+if [[ -d /logs ]]; then
+  jq -n \
+    --arg run_gates "$RUN_GATES" \
+    --arg agent_exit "$AGENT_EXIT" \
+    --arg env_gates "${DU_T3_CODER_RUN_GATES:-}" \
+    --arg read_only "$READ_ONLY" \
+    '{
+      run_gates: $run_gates,
+      agent_exit: $agent_exit,
+      env_gates: $env_gates,
+      read_only: $read_only
+    }' > /logs/entrypoint-debug.json 2>/dev/null || true
+fi
+
 if [[ "$AGENT_EXIT" -eq 0 && "$RUN_GATES" == "1" ]]; then
   if ! run_verification_gates; then
     exit 1

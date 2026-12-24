@@ -12,6 +12,7 @@ mod solver;
 mod solver_crawl;
 mod struct_lits;
 mod termination;
+mod value_param_eq;
 
 pub(crate) use exhaustiveness::{ctor_skeleton, ctor_skeleton_with_subst};
 pub(crate) use solver::syntactic_infer_type;
@@ -60,6 +61,7 @@ pub fn run_all_with_views<'tcx>(
     }
 
     holes::check_with_views(tcx, prog, sink, hole_views);
+    value_param_eq::check(tcx, prog, sink);
 }
 
 /// Run all non-hole checks for speculative hole-fill validation. Named typed
@@ -86,4 +88,5 @@ pub fn run_all_for_fill<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
     if tcx.dcx().has_errors().is_none() {
         def_eq::check(tcx, prog, sink);
     }
+    value_param_eq::check(tcx, prog, sink);
 }

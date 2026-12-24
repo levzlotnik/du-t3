@@ -101,11 +101,12 @@ pub struct Program<'tcx> {
     pub as_type_to_domain: HashMap<DefId, DomainId>,
     /// Reverse index: `intro::Intro` trait `DefId` → [`DomainId`].
     pub intro_to_domain: HashMap<DefId, DomainId>,
-    /// Reverse index: `Canonical` trait `DefId` → [`DomainId`].
+    /// Reverse index: canonical `Value` judgement trait `DefId` → [`DomainId`].
     pub canonical_to_domain: HashMap<DefId, DomainId>,
     /// Reverse index: `Term` trait `DefId` → [`DomainId`].
     pub term_to_domain: HashMap<DefId, DomainId>,
-    /// Reverse index: `Value` trait `DefId` → [`DomainId`].
+    /// Reverse index: `Expr` judgement trait `DefId` → [`DomainId`] (the
+    /// field name is historical; these are the `Dtt::Expr` subtraits).
     pub value_to_domain: HashMap<DefId, DomainId>,
     /// Reverse index: `elim::{small,large}::Motive` trait `DefId` → [`DomainId`].
     pub motive_to_domain: HashMap<DefId, DomainId>,

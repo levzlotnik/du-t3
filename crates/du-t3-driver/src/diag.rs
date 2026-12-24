@@ -57,6 +57,9 @@ pub enum DiagKind {
     StructFieldTypeMismatch,
     /// A `zfn` arm / body return expression has the wrong DTT type.
     ReturnTypeMismatch,
+    /// A direct `D: IsDefEq<Rhs>` bound sits on a `Value`-typed parameter,
+    /// whose canonical normal-form equality conflicts with `IsDefEq`.
+    ValueParamDefEq,
     /// A concrete `IsDefEq` definitional-equality obligation failed.
     AssertEqMismatch,
     /// A DTT call / signature `CanCall`, `Eval`, `ReturnCheck`, or `ArmCheck` obligation failed.

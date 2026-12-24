@@ -91,7 +91,8 @@ pub struct TermDef {
     pub owner_mod: DefId,
 }
 
-/// Discovered `Dom::Value` (subtrait of `Dtt::Value`).
+/// Discovered `Dom::Expr` judgement (subtrait of `Dtt::Expr`), indexed into
+/// `Program::value_to_domain` (the field name is historical).
 #[derive(Clone, Debug)]
 pub struct ValueDef {
     /// Trait `DefId`.
