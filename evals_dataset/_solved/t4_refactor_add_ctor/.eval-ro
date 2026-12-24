@@ -1,3 +1,2 @@
-tests/pipeline_pass.rs
+tests
 src/lib.rs
-Cargo.toml

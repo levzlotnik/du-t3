@@ -319,7 +319,7 @@ fi
 
 if [[ "$READ_ONLY" -eq 0 ]]; then
   for ro_p in "${DEDUP_RO_PATHS[@]}"; do
-    [[ "$ro_p" == "tests" || "$ro_p" == "src" ]] && continue
+    [[ "$ro_p" == "tests" || "$ro_p" == "src" || "$ro_p" == "Cargo.toml" ]] && continue
     if [[ -e "${CRATE_DIR}/${ro_p}" ]]; then
       DOCKER_ARGS+=(-v "${CRATE_DIR}/${ro_p}:/work/${ro_p}:ro")
     fi
