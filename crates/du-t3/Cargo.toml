@@ -2,7 +2,12 @@
 name = "du-t3"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/du-t3"
+readme = "README.md"
 keywords.workspace = true
 categories.workspace = true
 description = "Dependent Uniform Type Theory in Traits — type-level computation, indexed GADTs, and zero-overhead dependent records in Rust"

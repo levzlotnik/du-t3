@@ -3,7 +3,7 @@
 //!
 //! Rustc's trait solver is the entire type checker. This crate defines the
 //! foundational syntax/evaluation and typing judgements (`Expr`, `HasEval`,
-//! [`Eval`], `IsDefEq`, `NormalForm`, `Type`, `InferType`, `OfType`), the uniform
+//! [`Eval`], `IsDefEq`, `Normalizes`, `Type`, `InferType`, `OfType`), the uniform
 //! `Unit` domain (carrying the exact expanded `zenum Unit { Tt }` MLTT ABI so
 //! match-exhaustiveness witnesses need no special case), the empty `Void`
 //! domain with ex falso quodlibet, the self-hosted `Dtt` meta-domain
@@ -47,6 +47,7 @@
 //! }
 //! ```
 
+#![no_std]
 #![allow(non_snake_case, non_camel_case_types, type_alias_bounds)]
 
 #[cfg(test)]

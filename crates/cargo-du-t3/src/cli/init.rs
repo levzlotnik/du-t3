@@ -7,9 +7,6 @@ use std::process::ExitCode;
 
 use super::skill::SKILL_MD;
 
-/// Pinned Rust toolchain version matched by this `du-t3` release.
-const TOOLCHAIN_CHANNEL: &str = "1.99.1";
-
 /// Parsed options for `cargo du-t3 init`.
 struct InitOptions {
     dir: PathBuf,
@@ -43,14 +40,8 @@ fn sanitize_pkg_name(raw: &str) -> String {
 /// Format the `du-t3 = ...` dependency entry.
 fn du_t3_dep_line(du_t3_path: Option<&Path>) -> String {
     match du_t3_path {
-        Some(path) => format!(
-            "du-t3 = {{ path = \"{}\", features = [\"require-driver\"] }}",
-            path.display()
-        ),
-        None => format!(
-            "du-t3 = {{ version = \"{}\", features = [\"require-driver\"] }}",
-            env!("CARGO_PKG_VERSION")
-        ),
+        Some(path) => format!("du-t3 = {{ path = \"{}\" }}", path.display()),
+        None => format!("du-t3 = \"{}\"", env!("CARGO_PKG_VERSION")),
     }
 }
 
@@ -65,15 +56,6 @@ fn render_cargo_toml(pkg_name: &str, du_t3_path: Option<&Path>) -> String {
          [dependencies]\n\
          {}\n",
         du_t3_dep_line(du_t3_path)
-    )
-}
-
-/// Render `rust-toolchain.toml` (including `rust-analyzer` for IDE and LSP tooling).
-fn render_toolchain_toml() -> String {
-    format!(
-        "[toolchain]\n\
-         channel = \"{TOOLCHAIN_CHANNEL}\"\n\
-         components = [\"rustc-dev\", \"rust-src\", \"rust-analyzer\"]\n"
     )
 }
 
@@ -307,15 +289,6 @@ pub(crate) fn run_init(rest: &[OsString]) -> ExitCode {
                 eprintln!("[dtt] {err}");
                 return ExitCode::from(1);
             }
-        }
-    }
-
-    let toolchain_path = opts.dir.join("rust-toolchain.toml");
-    match write_file(&toolchain_path, &render_toolchain_toml(), opts.force) {
-        Ok(status) => println!("  {status:16} {}", toolchain_path.display()),
-        Err(err) => {
-            eprintln!("[dtt] {err}");
-            return ExitCode::from(1);
         }
     }
 

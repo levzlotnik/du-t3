@@ -223,10 +223,13 @@ fn fingerprint_path_deps(roots: &[PathBuf]) -> u64 {
 /// The cached rustc sysroot.
 static SYSROOT: OnceLock<Option<String>> = OnceLock::new();
 
-/// Resolve (and cache) the active rustc sysroot.
+/// Resolve (and cache) the rustc sysroot matching this driver build.
 pub(crate) fn sysroot() -> Option<String> {
     SYSROOT
         .get_or_init(|| {
+            if !crate::BUILT_SYSROOT.is_empty() && crate::built_rustc().is_some() {
+                return Some(crate::BUILT_SYSROOT.to_string());
+            }
             if let Ok(value) = std::env::var("SYSROOT") {
                 if !value.is_empty() {
                     return Some(value);
@@ -251,7 +254,8 @@ pub(crate) fn cargo_bin() -> String {
 }
 
 /// Strip environment variables that would make a nested Cargo command run
-/// through the DTT wrapper or build incompatible `-Z` / `RUSTFLAGS` metadata.
+/// through the DTT wrapper or build incompatible `-Z` / `RUSTFLAGS` metadata,
+/// and pin `RUSTC`/`RUSTDOC` to [`crate::BUILT_SYSROOT`].
 pub(crate) fn clean_cargo_env(cmd: &mut Command) {
     cmd.env_remove("RUSTC_WORKSPACE_WRAPPER")
         .env_remove("DU_T3_DRIVER")
@@ -260,6 +264,7 @@ pub(crate) fn clean_cargo_env(cmd: &mut Command) {
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("RUSTC_BOOTSTRAP");
+    crate::pin_built_toolchain(cmd);
 }
 
 /// A selected Cargo target.

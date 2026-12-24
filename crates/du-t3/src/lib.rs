@@ -6,7 +6,7 @@
 //!
 //! Rustc's trait solver is the entire type checker. The kernel defines only
 //! the seven judgement traits (`Expr`, `HasEval`, `IsDefEq`, `Type`,
-//! `InferType`, `NormalForm`, `OfType`, plus `Eval<X>`), the uniform `Unit`
+//! `InferType`, `Normalizes`, `OfType`, plus `Eval<X>`), the uniform `Unit`
 //! domain, the empty `Void` domain, the self-hosted `Dtt` meta-domain
 //! (`ExprKind`), and the `prelude` re-export module that emitted modules and
 //! downstream crates import.
@@ -92,7 +92,7 @@ pub use du_t3_macros::program;
 
 /// Import the `du_t3` prelude with one line.
 ///
-/// Expands to `use $crate::prelude::*;`, bringing `Expr`, `NormalForm`, `Eval`,
+/// Expands to `use $crate::prelude::*;`, bringing `Expr`, `Normalizes`, `Eval`,
 /// `IsDefEq`, `assert_defeq`, `Type`, `InferType`, `OfType`, `Unit`, `Void`,
 /// and `Dtt` into scope.
 ///

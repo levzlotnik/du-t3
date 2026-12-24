@@ -16,10 +16,11 @@ fn main() {
         }
     }
 
-    if std::env::var_os("CARGO_FEATURE_DRIVER").is_some() {
-        if let Ok(out) = Command::new(&rustc).args(["--print", "sysroot"]).output() {
-            if out.status.success() {
-                let sysroot = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if let Ok(out) = Command::new(&rustc).args(["--print", "sysroot"]).output() {
+        if out.status.success() {
+            let sysroot = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            println!("cargo:rustc-env=DU_T3_BUILT_SYSROOT={sysroot}");
+            if std::env::var_os("CARGO_FEATURE_DRIVER").is_some() {
                 let lib_dir = format!("{sysroot}/lib");
                 println!("cargo:rustc-link-search=native={lib_dir}");
                 println!("cargo:rustc-link-arg-bin=cargo-du-t3=-Wl,-rpath,{lib_dir}");

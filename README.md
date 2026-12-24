@@ -49,18 +49,18 @@ du_t3::program! {
                 TNat::Mul<Head, Numel<Tail>>,
         }
     }
-}
 
-/// Zero-copy reshape: only compiles when `Numel<S>` equals `Numel<S2>` definitionally.
-pub fn reshape<S, S2>(buf: Vec<f32>) -> Vec<f32>
-where
-    S: TList::Value<TNat::AsType>,
-    S2: TList::Value<TNat::AsType>,
-    Numel<S>: TNat::Value,
-    Numel<S2>: TNat::Value,
-    Numel<S>: IsDefEq<Numel<S2>>,
-{
-    buf
+    /// Zero-copy reshape: only compiles when `Numel<S>` equals `Numel<S2>` definitionally.
+    pub fn reshape<S, S2>(buf: Vec<f32>) -> Vec<f32>
+    where
+        S: TList::Value<TNat::AsType>,
+        S2: TList::Value<TNat::AsType>,
+        Numel<S>: TNat::Value,
+        Numel<S2>: TNat::Value,
+        Numel<S> := Numel<S2>,
+    {
+        buf
+    }
 }
 ```
 
@@ -235,7 +235,7 @@ du-t3 = "0.1"
 
 ### 2. Install & verify `cargo-du-t3` (Linux / macOS)
 
-The library crates are 100% stable Rust. To run the proactive verification pass, typed-hole engine, LSP, and MCP server, install `cargo-du-t3` against the pinned `rustc 1.99.1` toolchain (with `rustc-dev` and `rust-src` components):
+The `du-t3` library crates are 100% stable Rust (`>= 1.99.1`) — your project can stay on any stable Rust toolchain with no `rust-toolchain.toml`. The optional `cargo-du-t3` companion binary (proactive verification, typed holes, LSP, MCP) is installed once against `rustc 1.99.1` and invokes its own built sysroot automatically:
 
 ```bash
 rustup toolchain install 1.99.1 --component rustc-dev --component rust-src
@@ -271,7 +271,7 @@ Full documentation lives in [`docs/`](docs/README.md) (also buildable as a searc
 | **[Part II — The `du_t3::program!` Language](docs/02-language/zenum.md)** | Application & library authors | `zenum` (GADTs & stateful constructors), `zstruct` (GATs, defaults, inline literals), `zfn` & compute blocks, `decl zfn` Pi signatures & attachments, runtime `'a` / `AsDynTrait`, `du_t3::std` & domain macros |
 | **[Part III — Practical Patterns & Showcases](docs/03-patterns-and-examples/patterns.md)** | Rust engineers | Six reusable DTT design patterns + full multi-file walkthroughs of `examples/tensor` and `examples/registry` |
 | **[Part IV — Tooling & Interactive Workflows](docs/04-tooling/cli.md)** | Humans & AI agents | `cargo-du-t3` CLI wrapper & queries, `?name` typed-hole refinement (`list-holes` / `inspect-hole` / `fill-holes`), LSP server, 13-tool MCP server, troubleshooting |
-| **[Part V — Internals & Architecture](docs/05-internals/foundations.md)** | Type theorists & contributors | Five consolidated reference chapters: Kernel & Foundations, Zero-`syn` Macro Compiler, `du-t3-driver` DX Stack, Lean/Agda Rosetta Stone & Error Maps (72 UI fixtures), and System Architecture & Testing |
+| **[Part V — Internals & Architecture](docs/05-internals/foundations.md)** | Type theorists & contributors | Five consolidated reference chapters: Kernel & Foundations, Zero-`syn` Macro Compiler, `du-t3-driver` DX Stack, Lean/Agda Rosetta Stone & Error Maps (76 UI fixtures), and System Architecture & Testing |
 
 ---
 

@@ -15,3 +15,9 @@ pub const BUILT_RUSTC_VERSION: &str = match option_env!("DU_T3_RUSTC_VERSION") {
     Some(v) => v,
     None => "unknown",
 };
+
+/// The `rustc` sysroot path this `cargo-du-t3` binary was compiled against.
+pub const BUILT_SYSROOT: &str = match option_env!("DU_T3_BUILT_SYSROOT") {
+    Some(v) => v,
+    None => "",
+};

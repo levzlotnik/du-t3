@@ -499,13 +499,13 @@ du_t3::program! {
 }
 
 /// End-to-end test for `cargo du-t3 init`:
-/// 1. Bootstrapping an empty directory creates `Cargo.toml`, `src/lib.rs`, and
-///    `rust-toolchain.toml` (without `.mcp.json` or Agent Skill by default) and
-///    passes `cargo du-t3 test`.
+/// 1. Bootstrapping an empty directory creates `Cargo.toml` and `src/lib.rs`
+///    (without forcing `rust-toolchain.toml`, `.mcp.json`, or Agent Skill) and
+///    passes both plain `cargo test` and `cargo du-t3 test`.
 /// 2. Opt-in `--with-mcp --with-skill` adds `.mcp.json` and
 ///    `.agents/skills/du-t3/SKILL.md`.
 /// 3. Running `init` inside an existing plain Cargo project adds `du-t3` to
-///    `[dependencies]` and `rust-toolchain.toml` without overwriting `src/lib.rs`.
+///    `[dependencies]` without creating `rust-toolchain.toml` or overwriting `src/lib.rs`.
 #[test]
 fn cargo_du_t3_init_bootstrap_and_existing_project_e2e() {
     use crate::common::unique_temp_dir;
@@ -528,7 +528,10 @@ fn cargo_du_t3_init_bootstrap_and_existing_project_e2e() {
     );
     assert!(new_dir.join("Cargo.toml").is_file());
     assert!(new_dir.join("src/lib.rs").is_file());
-    assert!(new_dir.join("rust-toolchain.toml").is_file());
+    assert!(
+        !new_dir.join("rust-toolchain.toml").exists(),
+        "init must not force rust-toolchain.toml into user projects"
+    );
     assert!(
         !new_dir.join(".mcp.json").exists(),
         ".mcp.json must be opt-in (--with-mcp)"
@@ -599,7 +602,10 @@ fn cargo_du_t3_init_bootstrap_and_existing_project_e2e() {
         updated_toml.contains("du-t3 = {"),
         "du-t3 dependency must be added to existing Cargo.toml:\n{updated_toml}"
     );
-    assert!(existing.join("rust-toolchain.toml").is_file());
+    assert!(
+        !existing.join("rust-toolchain.toml").exists(),
+        "init must not create rust-toolchain.toml in existing projects"
+    );
     assert_eq!(
         fs::read_to_string(existing.join("src/lib.rs")).expect("read lib.rs"),
         "pub fn untouched() {}\n"

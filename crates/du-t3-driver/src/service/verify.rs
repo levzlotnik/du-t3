@@ -80,6 +80,7 @@ impl WorkspaceService {
             cmd.arg("-p").arg(package);
         }
         cmd.current_dir(project_dir);
+        crate::pin_built_toolchain(&mut cmd);
         configure_wrapper(&mut cmd)?;
 
         let run = process::run_bounded(&mut cmd, timeout)

@@ -94,6 +94,43 @@ pub const BUILT_RUSTC_VERSION: &str = match option_env!("DU_T3_RUSTC_VERSION") {
     None => "unknown",
 };
 
+/// The `rustc` sysroot path this `du-t3-driver` binary was compiled against.
+pub const BUILT_SYSROOT: &str = match option_env!("DU_T3_BUILT_SYSROOT") {
+    Some(v) => v,
+    None => "",
+};
+
+/// Path to the exact `rustc` binary inside [`BUILT_SYSROOT`], when present on disk.
+pub fn built_rustc() -> Option<std::path::PathBuf> {
+    if BUILT_SYSROOT.is_empty() {
+        return None;
+    }
+    let candidate = std::path::Path::new(BUILT_SYSROOT).join("bin/rustc");
+    candidate.is_file().then_some(candidate)
+}
+
+/// Path to the exact `rustdoc` binary inside [`BUILT_SYSROOT`], when present on disk.
+pub fn built_rustdoc() -> Option<std::path::PathBuf> {
+    if BUILT_SYSROOT.is_empty() {
+        return None;
+    }
+    let candidate = std::path::Path::new(BUILT_SYSROOT).join("bin/rustdoc");
+    candidate.is_file().then_some(candidate)
+}
+
+/// Pin `cmd` to run Cargo against [`BUILT_SYSROOT`]'s `rustc` and `rustdoc` so
+/// `cargo-du-t3` and `WorkspaceService` stay decoupled from the user project's
+/// active Rust toolchain.
+pub fn pin_built_toolchain(cmd: &mut std::process::Command) {
+    if let Some(rustc) = built_rustc() {
+        cmd.env("RUSTC", rustc);
+        cmd.env_remove("RUSTUP_TOOLCHAIN");
+    }
+    if let Some(rustdoc) = built_rustdoc() {
+        cmd.env("RUSTDOC", rustdoc);
+    }
+}
+
 /// Process-wide serialization lock for every in-process `rustc_driver` pass.
 ///
 /// `rustc_driver::run_compiler` mutates process-global compiler state (session

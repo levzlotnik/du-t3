@@ -2,10 +2,20 @@
 name = "du-t3-driver"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/du-t3-driver"
+readme = "README.md"
+exclude = ["tests/**"]
 keywords.workspace = true
 categories = ["compilers", "development-tools", "rust-patterns"]
 description = "Proactive rustc_driver verifier, interactive typed-hole engine, and in-process WorkspaceService for du-t3"
+
+[package.metadata.docs.rs]
+default-features = true
+all-features = false
 
 [lib]
 name = "du_t3_driver"

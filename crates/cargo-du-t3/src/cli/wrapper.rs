@@ -200,7 +200,9 @@ pub(crate) fn run_wrapper(rustc_bin: &OsStr, rustc_args: &[OsString]) -> ExitCod
 }
 
 /// Forward `<subcmd> [rest...]` to Cargo with `RUSTC_WORKSPACE_WRAPPER` pointed
-/// at this `cargo-du-t3` executable itself.
+/// at this `cargo-du-t3` executable itself, pinning `RUSTC`/`RUSTDOC` to
+/// `cargo-du-t3`'s own built sysroot so user projects can use any stable Rust
+/// toolchain without pinning `rust-toolchain.toml`.
 pub(crate) fn run_cargo(subcmd: &str, rest: &[OsString]) -> ExitCode {
     if let Err(message) = doctor::preflight_check() {
         eprintln!("[dtt] {message}");
@@ -212,6 +214,15 @@ pub(crate) fn run_cargo(subcmd: &str, rest: &[OsString]) -> ExitCode {
     cmd.arg(subcmd)
         .args(rest)
         .env("RUSTC_WORKSPACE_WRAPPER", &self_exe);
+    du_t3_driver::pin_built_toolchain(&mut cmd);
+    let has_explicit_target_dir = std::env::var_os("CARGO_TARGET_DIR").is_some()
+        || rest.iter().any(|a| {
+            let s = a.to_string_lossy();
+            s == "--target-dir" || s.starts_with("--target-dir=")
+        });
+    if !doctor::active_matches_built() && !has_explicit_target_dir {
+        cmd.env("CARGO_TARGET_DIR", "target/du-t3");
+    }
     if matches!(subcmd, "test" | "doc") {
         let mut flags = std::env::var("RUSTDOCFLAGS").unwrap_or_default();
         if !flags.contains("du_t3_driver") {

@@ -2,7 +2,12 @@
 name = "du-t3-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/du-t3-core"
+readme = "README.md"
 keywords.workspace = true
 categories.workspace = true
 description = "Minimal hand-written kernel for du-t3 (Dependent Uniform Type Theory in Traits)"

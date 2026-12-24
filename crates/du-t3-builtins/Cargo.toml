@@ -2,9 +2,14 @@
 name = "du-t3-builtins"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/du-t3-builtins"
+readme = "README.md"
 keywords.workspace = true
-categories.workspace = true
+categories = ["rust-patterns", "development-tools::procedural-macro-helpers"]
 description = "Builtin Peano and arbitrary-precision radix literal proc-macros for du-t3"
 
 # Builtin proc-macros for Peano literals (`builtin_nat_lit!`,

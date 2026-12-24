@@ -9,33 +9,60 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  verify:
-    name: Workspace & Driver Verification
+  test:
+    name: Workspace & Driver Verification (ubuntu-latest)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install pinned toolchain (rust-toolchain.toml)
-        run: rustc -vV && cargo -V
+      - name: Install pinned Rust toolchain (1.99.1 + rustc-dev + rust-src)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          components: rustc-dev, rust-src
 
-      - name: Kernel-only facade tests (--no-default-features)
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Gate 1 — du-t3 kernel-only (--no-default-features)
         run: cargo test -p du-t3 --no-default-features
 
-      - name: Workspace tests (default solver)
-        run: cargo clean -p du-t3 && cargo test --workspace
+      - name: Gate 2 — full workspace (default features, corpus, 76 UI fail, showcases)
+        run: |
+          cargo clean -p du-t3
+          cargo test --workspace
 
-      - name: Workspace tests (-Znext-solver)
+      - name: Gate 3 — next-gen trait solver (-Znext-solver)
         env:
           RUSTC_BOOTSTRAP: "1"
           RUSTFLAGS: "-Znext-solver"
         run: cargo test --workspace
 
-      - name: Documentation build (zero warnings)
+      - name: Gate 4 — rustdoc (-D warnings)
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --no-deps --workspace
 
-      - name: Driver, CLI, MCP, and LSP tests (rustc_private)
+      - name: Gate 5 — rustc_private driver, LSP, MCP, and cargo-du-t3 CLI
         env:
           RUSTC_BOOTSTRAP: "1"
         run: cargo test -p du-t3-driver -p du-t3-lsp -p du-t3-mcp -p cargo-du-t3 --features driver
+
+      - name: Packaging check (cargo package --list)
+        run: |
+          for pkg in du-t3-core du-t3-builtins du-t3-macros du-t3 du-t3-driver du-t3-lsp du-t3-mcp cargo-du-t3; do
+            cargo package --list --allow-dirty -p "$pkg" > /dev/null
+          done
+
+  book:
+    name: mdBook Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install mdBook
+        uses: peaceiris/actions-mdbook@v2
+        with:
+          mdbook-version: latest
+
+      - name: Build documentation book
+        run: mdbook build

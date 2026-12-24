@@ -108,76 +108,97 @@ fn dir_has_rustc_driver(dir: &Path) -> bool {
     false
 }
 
-/// Fast mismatch preflight executed before forwarding Cargo commands.
-///
-/// Only fails when active `rustc` is provably a different compiler build than
-/// `BUILT_RUSTC_VERSION`, printing an actionable remediation hint.
-pub(crate) fn preflight_check() -> Result<(), String> {
+/// Resolve the sysroot that `cargo-du-t3` uses for its own `rustc_driver`
+/// passes: prefer [`crate::BUILT_SYSROOT`] when present on disk, falling back
+/// to the active `rustc --print sysroot`.
+pub(crate) fn resolved_sysroot() -> Option<String> {
+    if !crate::BUILT_SYSROOT.is_empty()
+        && Path::new(crate::BUILT_SYSROOT).join("bin/rustc").is_file()
+    {
+        return Some(crate::BUILT_SYSROOT.to_string());
+    }
+    query_sysroot()
+}
+
+/// Whether the active ambient `rustc` matches [`crate::BUILT_RUSTC_VERSION`].
+pub(crate) fn active_matches_built() -> bool {
     let built = crate::BUILT_RUSTC_VERSION;
     if built == "unknown" {
-        return Ok(());
+        return true;
     }
     let Some(active) = query_active_rustc() else {
-        return Ok(());
+        return false;
     };
     let same_header = rustc_header(built) == rustc_header(&active);
     let same_hash = match (commit_hash(built), commit_hash(&active)) {
         (Some(a), Some(b)) => a == b,
         _ => true,
     };
-    if same_header && same_hash {
+    same_header && same_hash
+}
+
+/// Fast preflight executed before forwarding Cargo commands.
+///
+/// Because `cargo-du-t3` pins `RUSTC`/`RUSTDOC` to its own built sysroot, the
+/// user's ambient toolchain may be any stable Rust version. Preflight fails
+/// only when `cargo-du-t3`'s own built sysroot is missing or incomplete (or
+/// when no built sysroot was recorded and active `rustc` mismatches).
+pub(crate) fn preflight_check() -> Result<(), String> {
+    let built = crate::BUILT_RUSTC_VERSION;
+    if !crate::BUILT_SYSROOT.is_empty() {
+        let sr = Path::new(crate::BUILT_SYSROOT);
+        if !sr.join("bin/rustc").is_file() {
+            return Err(format!(
+                "built toolchain sysroot `{}` is no longer present on disk (`bin/rustc` missing)\n  \
+                 cargo-du-t3 was built for: {}\n  \
+                 hint: reinstall that toolchain with `rustup toolchain install ... --component rustc-dev --component rust-src` \
+                 or reinstall `cargo-du-t3`",
+                crate::BUILT_SYSROOT,
+                rustc_header(built),
+            ));
+        }
         return Ok(());
     }
+    if built == "unknown" || active_matches_built() {
+        return Ok(());
+    }
+    let active = query_active_rustc().unwrap_or_else(|| "<missing>".to_string());
     Err(format!(
         "toolchain mismatch:\n  \
          cargo-du-t3 was built for: {}\n  \
          active rustc is:           {}\n  \
-         hint: pin the matching toolchain in `rust-toolchain.toml` (with components `rustc-dev`, `rust-src`) or rebuild `cargo-du-t3` with the active toolchain",
+         hint: reinstall `cargo-du-t3` against the matching toolchain",
         rustc_header(built),
         rustc_header(&active),
     ))
 }
 
-/// Collect a full [`DoctorReport`] for the active environment.
+/// Collect a full [`DoctorReport`] for the environment.
 pub(crate) fn collect_report() -> DoctorReport {
     let built = crate::BUILT_RUSTC_VERSION.to_string();
     let active = query_active_rustc();
-    let sysroot = query_sysroot();
+    let sysroot = resolved_sysroot();
 
     let mut issues = Vec::new();
-    let toolchain_match = match &active {
-        Some(act) if built != "unknown" => {
-            let same_header = rustc_header(&built) == rustc_header(act);
-            let same_hash = match (commit_hash(&built), commit_hash(act)) {
-                (Some(a), Some(b)) => a == b,
-                _ => true,
-            };
-            if !(same_header && same_hash) {
-                issues.push(format!(
-                    "active rustc (`{}`) does not match cargo-du-t3's built rustc (`{}`)",
-                    rustc_header(act),
-                    rustc_header(&built),
-                ));
-                false
-            } else {
-                true
-            }
-        }
-        Some(_) => true,
-        None => {
+    let toolchain_match = active_matches_built();
+    if crate::BUILT_SYSROOT.is_empty() && !toolchain_match {
+        if let Some(act) = &active {
+            issues.push(format!(
+                "active rustc (`{}`) does not match cargo-du-t3's built rustc (`{}`)",
+                rustc_header(act),
+                rustc_header(&built),
+            ));
+        } else {
             issues.push("could not invoke `rustc -vV` from PATH / $RUSTC".to_string());
-            false
         }
-    };
+    }
 
     let mut has_rustc_driver = false;
     let mut has_rust_src = false;
     if let Some(ref sr) = sysroot {
         let sr_path = Path::new(sr);
-        let host = active
-            .as_deref()
-            .and_then(host_triple)
-            .or_else(|| host_triple(&built));
+        let host = host_triple(&built)
+            .or_else(|| active.as_deref().and_then(host_triple));
         has_rustc_driver = dir_has_rustc_driver(&sr_path.join("lib"))
             || host.is_some_and(|h| {
                 dir_has_rustc_driver(&sr_path.join("lib").join("rustlib").join(h).join("lib"))
@@ -185,7 +206,7 @@ pub(crate) fn collect_report() -> DoctorReport {
         has_rust_src = sr_path.join("lib/rustlib/src/rust").is_dir()
             || sr_path.join("lib/rustlib/rustc-src").is_dir();
     } else {
-        issues.push("could not determine active rustc sysroot".to_string());
+        issues.push("could not determine rustc sysroot for cargo-du-t3".to_string());
     }
 
     if !has_rustc_driver {
@@ -243,7 +264,13 @@ pub(crate) fn run_doctor(rest: &[OsString]) -> ExitCode {
         println!(
             "  active rustc:  {} ({})",
             report.active_rustc.as_deref().unwrap_or("<missing>"),
-            if report.toolchain_match { "ok" } else { "MISMATCH" }
+            if report.toolchain_match {
+                "matches"
+            } else if !crate::BUILT_SYSROOT.is_empty() {
+                "decoupled — uses built sysroot"
+            } else {
+                "MISMATCH"
+            }
         );
         println!(
             "  sysroot:       {}",
