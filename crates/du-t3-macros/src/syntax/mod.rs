@@ -10,7 +10,7 @@ mod use_item;
 mod zfn;
 
 pub use attach::Attach;
-pub use attached::{ImplBlock, ImplItem, MacroDef, RustItem};
+pub use attached::{ImplBlock, ImplItem, ImplKind, MacroDef, RustFn, RustImpl, RustItem};
 pub use domain::{Ctor, CtorField, DeclZfn, StructItem, Zenum, Zstruct};
 pub use params::{Arg, LifetimeParam, Param};
 pub use use_item::{UseItem, UseKind, UseLeaf};
@@ -29,9 +29,15 @@ pub enum Item {
     DeclZfn(DeclZfn),
     /// A standalone clause-function: `zfn Name<Args>: Ret { body }`.
     Zfn(Zfn),
-    /// A module-attached block: `impl<Params...> Dom<Args...> { items }`,
-    /// merged into the `zenum` / `zstruct` of the same name.
+    /// A module-attached block: `impl[<...>] zenum|zstruct Dom<Args...> { items }`,
+    /// merged into the `zenum` / `zstruct` of the matching kind declared in the
+    /// same `program!` block.
     Impl(ImplBlock),
     /// A Pi attachment: `impl[<...>] zfn Sig { ... } for TargetExpr;`.
     Attach(Attach),
+    /// A regular Rust `impl` block: `[unsafe] impl[<...>] Header { body }` with no
+    /// `zenum` / `zstruct` / `zfn` kind tag.
+    RustImpl(RustImpl),
+    /// A regular Rust free function: `fn name<Args>(..) -> Ret where .. { body }`.
+    RustFn(RustFn),
 }

@@ -98,7 +98,13 @@ pub(crate) fn ctor_skeleton_with_subst<'tcx>(
                             if Some(tp.def_id()) == sized_did {
                                 continue;
                             }
-                            let tr_name = compat::clean_def_path(tcx, tp.def_id());
+                            let display_did = prog
+                                .value_to_domain
+                                .get(&tp.def_id())
+                                .and_then(|&dom_id| prog.domain(dom_id))
+                                .map(|dom| dom.canonical_trait())
+                                .unwrap_or(tp.def_id());
+                            let tr_name = compat::clean_def_path(tcx, display_did);
                             let arg_tys: Vec<Ty<'tcx>> = tp
                                 .trait_ref
                                 .args

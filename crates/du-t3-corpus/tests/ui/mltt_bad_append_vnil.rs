@@ -13,7 +13,7 @@ du_t3::program! {
             => Vec3::Value<N = TNat::Succ<NPrev>>,
     }
 
-    impl Vec3 {
+    impl zenum Vec3 {
         zfn Append<Self, V2: Vec3::Value<N = TNat::Zero>>:
             Vec3::Value<N = TNat::Add<Self::N, V2::N>>
         {

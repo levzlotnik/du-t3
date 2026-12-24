@@ -3,12 +3,12 @@
 //! — never `NormalForm` or `ArmCheck`.
 //! EXPECT_ERROR: E0277
 //! EXPECT_SUBSTRING: ArmVNil
-//! EXPECT_SUBSTRING: NormalForm
+//! EXPECT_SUBSTRING: Normalizes
 
 use du_t3_corpus::*;
 
 pub fn trigger() {
-    fn require_eval<T: du_t3::NormalForm>() {}
+    fn require_eval<T: du_t3::Normalizes>() {}
     require_eval::<
         du_t3_corpus::Vec::__du_t3_compute_VHead::_match_0::ArmVNil<Nat::AsType, Nat::Zero>,
     >();

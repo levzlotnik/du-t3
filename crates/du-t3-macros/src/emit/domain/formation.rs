@@ -43,7 +43,7 @@ pub fn emit_formation_mod(
             all_eval_pairs.push((n.clone(), quote! { HasEval }));
             eval_out_args.push(quote! { Eval<#n> });
         } else {
-            all_eval_pairs.push((n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))));
+            all_eval_pairs.push((n.clone(), translate_bound(b, BoundMode::Canonical, Some(table))));
             eval_out_args.push(quote! { #n });
         }
     }
@@ -55,7 +55,7 @@ pub fn emit_formation_mod(
             all_eval_pairs.push((n.clone(), quote! { HasEval }));
             eval_out_args.push(quote! { Eval<#n> });
         } else {
-            all_eval_pairs.push((n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))));
+            all_eval_pairs.push((n.clone(), translate_bound(b, BoundMode::RawValue, Some(table))));
             eval_out_args.push(quote! { #n });
         }
     }

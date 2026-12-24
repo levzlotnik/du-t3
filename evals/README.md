@@ -45,7 +45,7 @@ if needed) has your target provider/model configured. If the LLM server runs on
 `localhost` of the Docker host, add `--host-network` (or `--add-host-gateway`).
 
 ```bash
-PROMPT="Fill every named typed hole (?name) in this crate using the du-t3 MCP tools (list_holes, inspect_hole, fill_holes, check, list_program, list_domain, suggest_arms, show_definition, eval, check_eq, cargo_verify). Keep all code in clean userspace Value color (no HasEval/NormalForm/Expr/Canonical/__NF), respect every test and doc comment, and verify the crate passes cargo_verify in check, test, and doc modes with zero remaining holes."
+PROMPT="Fill every named typed hole (?name) in this crate using the du-t3 MCP tools (list_holes, inspect_hole, fill_holes, check, list_program, list_domain, suggest_arms, show_definition, eval, check_eq, cargo_verify). Keep all code in clean userspace Value color (no HasEval/Normalizes/Expr/__NF), respect every test and doc comment, and verify the crate passes cargo_verify in check, test, and doc modes with zero remaining holes."
 
 MODEL="lan-leopard/qwen4-35b-a3b-fp8"
 STAMP="$(date -u +%Y%m%d-%H%M%S)"

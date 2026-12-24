@@ -172,6 +172,8 @@ pub fn build_domain_index_table(items: &[Item]) -> DomainIndexTable {
                     let local = leaf.alias.as_ref().unwrap_or(&leaf.name);
                     if local != "_" {
                         table.register_zfn(format!("{local}::{app_seg}"));
+                    } else if leaf.prefix.is_empty() {
+                        table.register_zfn(format!("{}::{app_seg}", leaf.name));
                     }
                     if let Some(prev) = leaf.prefix.last() {
                         table.register_zfn(format!("{prev}::{}::{app_seg}", leaf.name));
@@ -200,6 +202,8 @@ pub fn build_domain_index_table(items: &[Item]) -> DomainIndexTable {
                     let local = leaf.alias.as_ref().unwrap_or(&leaf.name);
                     if local != "_" {
                         table.register_zfn(local.to_string());
+                    } else if leaf.prefix.is_empty() {
+                        table.register_zfn(leaf.name.to_string());
                     }
                     if let Some(prev) = leaf.prefix.last() {
                         table.register_zfn(format!("{prev}::{}", leaf.name));

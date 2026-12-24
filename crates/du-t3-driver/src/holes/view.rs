@@ -200,7 +200,13 @@ pub(crate) fn render_direct_obligation<'tcx>(
             assoc_eqs,
             ..
         } => {
-            let path = pretty::clean_def_path(tcx, trait_ref.def_id);
+            let display_did = prog
+                .value_to_domain
+                .get(&trait_ref.def_id)
+                .and_then(|&dom_id| prog.domain(dom_id))
+                .map(|dom| dom.canonical_trait())
+                .unwrap_or(trait_ref.def_id);
+            let path = pretty::clean_def_path(tcx, display_did);
             let mut rendered_args: Vec<String> = Vec::new();
             for arg in trait_ref.args.iter().skip(1) {
                 match arg.kind() {
@@ -231,7 +237,7 @@ pub(crate) fn render_direct_obligation<'tcx>(
 }
 
 /// Render an [`IndirectObligation`] in clean DTT syntax
-/// (e.g. `du_t3::std::TNat::Add<?add_arg, MPrev>: NormalForm`).
+/// (e.g. `du_t3::std::TNat::Add<?add_arg, MPrev>: Normalizes`).
 pub(crate) fn render_indirect_obligation<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -239,7 +245,7 @@ pub(crate) fn render_indirect_obligation<'tcx>(
 ) -> String {
     match ob {
         IndirectObligation::Call { call_ty, .. } => {
-            format!("{}: NormalForm", pretty::pretty_ty(tcx, prog, *call_ty))
+            format!("{}: Normalizes", pretty::pretty_ty(tcx, prog, *call_ty))
         }
         IndirectObligation::DefEq { lhs, rhs } => {
             format!(

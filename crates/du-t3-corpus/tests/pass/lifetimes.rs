@@ -14,7 +14,7 @@ impl<'a> Borrowed::Interface<'a> for StrRef<'a> {
 
 #[test]
 fn lifetime_parameterized_zstruct() {
-    use Borrowed::Canonical as _;
+    use Borrowed::Value as _;
 
     let owned = String::from("hello");
     let h = Borrowed::Data::new(StrRef(owned.as_str()));
@@ -48,7 +48,7 @@ fn lifetime_parameterized_zenum_and_zfn() {
     assert_defeq::<BorrowedLen<'static, BOne>, Nat::Succ<Nat::Zero>>();
     assert_defeq::<BorrowedLen<'static, BTwo>, Nat::Succ<Nat::Succ<Nat::Zero>>>();
 
-    fn assert_borrowed<'a, B: Borrowed::Value<'a>>() {}
+    fn assert_borrowed<'a, B: Borrowed::Expr<'a>>() {}
     assert_borrowed::<'static, MakeEmptyBorrowed<'static, Unit::Tt>>();
 
     assert_defeq::<BlockBorrowedLen<'static, BTwo>, Nat::Succ<Nat::Succ<Nat::Zero>>>();
@@ -68,7 +68,7 @@ impl<'a> BorrowedBox::Interface<'a, Nat::AsType> for BorrowedBoxW<'a> {
 
 #[test]
 fn lifetime_and_type_parameterized_zstruct() {
-    use BorrowedBox::Canonical as _;
+    use BorrowedBox::Value as _;
 
     type DStatic = BorrowedBox::Data<'static, Nat::AsType, BorrowedBoxW<'static>>;
     assert_defeq::<BorrowedBox::Item<'static, Nat::AsType, DStatic>, Nat::Zero>();

@@ -129,7 +129,14 @@ pub fn emit_intro_ctor(
         let new_pairs: Vec<(Ident, TokenStream)> = view
             .generics
             .iter()
-            .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))))
+            .map(|(n, b)| {
+                let mode = if view.coords.iter().any(|c| c == n) {
+                    BoundMode::Canonical
+                } else {
+                    BoundMode::RawValue
+                };
+                (n.clone(), translate_bound(b, mode, Some(table)))
+            })
             .collect();
         let new_decl = decls_with_lifetimes(&z.lifetimes, &new_pairs);
         let new_head = impl_head(&new_decl);
@@ -210,8 +217,10 @@ pub fn emit_intro_ctor(
         .generics
         .iter()
         .map(|(n, b)| {
-            let mode = if is_coord(n) || occurs_bare(n, &dep_ts) {
-                BoundMode::Verbatim
+            let mode = if is_coord(n) {
+                BoundMode::Canonical
+            } else if occurs_bare(n, &dep_ts) {
+                BoundMode::RawValue
             } else {
                 BoundMode::Weak
             };
@@ -235,7 +244,14 @@ pub fn emit_intro_ctor(
     let strong_pairs: Vec<(Ident, TokenStream)> = view
         .generics
         .iter()
-        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))))
+        .map(|(n, b)| {
+            let mode = if is_coord(n) {
+                BoundMode::Canonical
+            } else {
+                BoundMode::RawValue
+            };
+            (n.clone(), translate_bound(b, mode, Some(table)))
+        })
         .collect();
     let strong_decl = decls_with_lifetimes(&z.lifetimes, &strong_pairs);
     let strong_head = impl_head(&strong_decl);
@@ -256,7 +272,7 @@ pub fn emit_intro_ctor(
         .iter()
         .map(|(n, b)| {
             let translated = if is_coord(n) {
-                translate_bound(b, BoundMode::Verbatim, Some(table))
+                translate_bound(b, BoundMode::Canonical, Some(table))
             } else {
                 canonical_field_bound(n, b, Some(table))
             };
@@ -315,7 +331,7 @@ pub fn emit_ctor_can_call(
         .iter()
         .map(|(n, b)| {
             let translated = if is_coord(n) {
-                translate_bound(b, BoundMode::Verbatim, Some(table))
+                translate_bound(b, BoundMode::Canonical, Some(table))
             } else {
                 canonical_field_bound(n, b, Some(table))
             };
@@ -353,7 +369,7 @@ pub fn emit_conv_impl(
         .iter()
         .map(|(n, b)| {
             let translated = if is_coord(n) {
-                translate_bound(b, BoundMode::Verbatim, Some(table))
+                translate_bound(b, BoundMode::Canonical, Some(table))
             } else {
                 canonical_field_bound(n, b, Some(table))
             };

@@ -81,10 +81,10 @@ fn zstruct_runtime_const_and_fn() {
     assert_defeq::<Config::Tag<FastCfg>, Mode::Fast>();
     assert_defeq::<Config::Tag<SafeCfg>, Mode::Safe>();
 
-    assert_eq!(<FastCfg as Config::Value>::MAX_RETRIES, 0);
-    assert_eq!(<SafeCfg as Config::Value>::MAX_RETRIES, 3);
-    assert_eq!(<FastCfg as Config::Value>::label(), "fast");
-    assert_eq!(<SafeCfg as Config::Value>::label(), "safe");
+    assert_eq!(<FastCfg as Config::Expr>::MAX_RETRIES, 0);
+    assert_eq!(<SafeCfg as Config::Expr>::MAX_RETRIES, 3);
+    assert_eq!(<FastCfg as Config::Expr>::label(), "fast");
+    assert_eq!(<SafeCfg as Config::Expr>::label(), "safe");
 }
 
 #[test]

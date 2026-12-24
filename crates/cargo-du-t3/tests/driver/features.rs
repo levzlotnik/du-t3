@@ -242,7 +242,7 @@ fn associated_zfns_in_impl_blocks_under_driver() {
 
     let passing = format!(
         r#"{domains}
-        impl Bool {{
+        impl zenum Bool {{
             /// Negation on the receiver.
             zfn Not<Self>: Bool::Value {{
                 use Bool::intro::*;
@@ -267,7 +267,7 @@ fn associated_zfns_in_impl_blocks_under_driver() {
         }}
 
         /// A second block for the same domain: the receiver's index.
-        impl<T: Type> IVec<T> {{
+        impl<T: Type> zenum IVec<T> {{
             zfn Length<Self>: Nat::Value {{
                 Self::N
             }}
@@ -309,7 +309,7 @@ fn associated_zfns_in_impl_blocks_under_driver() {
 
     let missing_arm = format!(
         r#"{domains}
-        impl Bool {{
+        impl zenum Bool {{
             zfn MissingArm<Self>: Bool::Value {{
                 use Bool::intro::*;
                 match Self {{
@@ -339,7 +339,7 @@ fn associated_zfns_in_impl_blocks_under_driver() {
 
     let missing_atb = format!(
         r#"{domains}
-        impl Bool {{
+        impl zenum Bool {{
             zfn MissingIndex<Self, T: Type, V: du_t3_corpus::Vec::Value<T>>: Mode::Value {{
                 use du_t3_corpus::Vec::intro::*;
                 match V as du_t3_corpus::Vec::Value<T> {{
@@ -371,7 +371,7 @@ fn associated_zfns_in_impl_blocks_under_driver() {
 
     let non_terminating = format!(
         r#"{domains}
-        impl Bool {{
+        impl zenum Bool {{
             /// The recursive call passes the receiver through unchanged.
             zfn Spin<Self>: Bool::Value {{
                 Spin<Self>
@@ -412,7 +412,7 @@ impl Handler::Interface for Counter {
 }
 
 fn check_stateful() {
-    use Handler::Canonical as _;
+    use Handler::Value as _;
     let mut h = Handler::Data::new(Counter);
     let _ = h.describe();
     let _ = h.label();
@@ -451,7 +451,7 @@ type BOne = BorrowedList::BCons<'static, Nat::Zero, BorrowedList::BNil<'static>>
 
 fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 pub fn checks() {
-    use Borrowed::Canonical as _;
+    use Borrowed::Value as _;
     check_stateful();
     assert_defeq::<BorrowLen<'static, BOne>, Nat::Succ<Nat::Zero>>();
     assert_defeq::<
@@ -538,8 +538,8 @@ du_t3::program! {
 }
 
 pub fn exercise() -> usize {
-    use GeneralFunctor::Canonical as _;
-    use Schema::Canonical as _;
+    use GeneralFunctor::Value as _;
+    use Schema::Value as _;
     let v = Kind::Val::<TNat::lit!(3)>::new(7);
     let mapped = <Eval<OptFunctor<Unit::Tt>>>::fmap(Some(v.raw), |x| x + 1);
     let _ = <Eval<KindToSchema<Kind::Val<TNat::lit!(3)>>>>::tag();

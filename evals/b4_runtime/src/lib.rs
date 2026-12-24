@@ -67,7 +67,7 @@ du_t3::program! {
         fn byte_width(&self) -> usize;
     }
 
-    impl ConnState {
+    impl zenum ConnState {
         /// Domain-attached literal helper (`ConnState::lit!(authed)`).
         pub macro_rules! lit {
             (closed) => { $crate::ConnState::Closed };
@@ -91,7 +91,7 @@ du_t3::program! {
         }
     }
 
-    impl FieldKind {
+    impl zenum FieldKind {
         /// Fixed byte width of `Self` (`U32 => 4`, `Flag => 1`, `Str => 0`).
         zfn ByteWidth<Self>: TNat::Value {
             ?field_width

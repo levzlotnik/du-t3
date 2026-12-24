@@ -47,7 +47,7 @@ pub use types::{
 /// a single pass over `tcx.all_impls(Dtt::Expr)` and the 27 global `Dtt::*`
 /// marker traits.
 pub struct Program<'tcx> {
-    /// Kernel `DefId`s (`Expr`, `HasEval`, `NormalForm`, `IsDefEq`, `Type`,
+    /// Kernel `DefId`s (`Expr`, `HasEval`, `Normalizes`, `IsDefEq`, `Type`,
     /// `InferType`, `OfType`, `Dtt::Evaluator`, the 27 global `Dtt::*` marker
     /// traits, `BelowPairProj`, and all 30 `ExprKind` tags).
     pub kernel: KernelDefs,

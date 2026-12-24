@@ -46,6 +46,7 @@ fn desugar_field_binders(
     let mut kept_indices = Vec::new();
     for a in &vp.indices {
         let is_fresh_binder = a.explicit_bound.is_none()
+            && !a.is_defeq
             && single_ident(&a.value).is_some_and(|id| {
                 let s = id.to_string();
                 !declared_names.contains(&s) && !binder_map.iter().any(|(k, _)| *k == s)

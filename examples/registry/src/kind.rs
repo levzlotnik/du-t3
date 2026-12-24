@@ -77,7 +77,7 @@ du_t3::program! {
         fn format_value(cell: &Self::CellTy) -> String;
     }
 
-    impl ColKind {
+    impl zenum ColKind {
         /// The fixed byte width of a column kind.
         zfn ByteWidth<Self>: TNat::Value {
             match Self {

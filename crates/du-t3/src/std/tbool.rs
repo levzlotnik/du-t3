@@ -10,7 +10,7 @@ du_t3_macros::program! {
         False,
     }
 
-    impl TBool {
+    impl zenum TBool {
         /// Negation of the receiver.
         zfn Not<Self>: TBool::Value {
             use TBool::intro::*;
@@ -74,7 +74,7 @@ du_t3_macros::program! {
         }
 
         /// Reifies `B` as a `bool` at compile time.
-        pub const fn to_bool<B: TBool::Value>() -> bool
+        pub const fn to_bool<B: TBool::Expr>() -> bool
         where
             Eval<B>: Reify,
         {

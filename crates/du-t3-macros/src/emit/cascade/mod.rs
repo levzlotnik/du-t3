@@ -172,25 +172,35 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
     for wp in &spec.where_preds {
         context_ts.extend(wp.clone());
     }
+    let mut earlier_val_weak: Vec<Ident> = Vec::new();
     let weak_pairs: Vec<(Ident, TokenStream)> = raw_pairs
         .iter()
         .map(|(n, b)| {
+            let bridged = crate::analyze::bridge_dep_positional(b, &earlier_val_weak);
             let mode = if has_value_conjunct(b)
                 && (occurs_bare(n, &type_tokens) || occurs_bare(n, &context_ts))
             {
-                BoundMode::Verbatim
+                earlier_val_weak.push(n.clone());
+                BoundMode::RawValue
             } else {
                 BoundMode::Weak
             };
-            (n.clone(), translate_bound(b, mode, Some(table)))
+            (n.clone(), translate_bound(&bridged, mode, Some(table)))
         })
         .collect();
     let weak_decl = decls_with_lifetimes(lifetimes, &weak_pairs);
     let weak_head = impl_head_spanned(&weak_decl, span);
 
+    let mut earlier_val_strong: Vec<Ident> = Vec::new();
     let strong_pairs: Vec<(Ident, TokenStream)> = raw_pairs
         .iter()
-        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))))
+        .map(|(n, b)| {
+            let bridged = crate::analyze::bridge_dep_positional(b, &earlier_val_strong);
+            if has_value_conjunct(b) {
+                earlier_val_strong.push(n.clone());
+            }
+            (n.clone(), translate_bound(&bridged, BoundMode::RawValue, Some(table)))
+        })
         .collect();
     let strong_decl = decls_with_lifetimes(lifetimes, &strong_pairs);
 
@@ -320,7 +330,10 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
 
     let mut user_canon_where: Vec<Oblig> = zfn_idx_canon_obligs;
     for wp in &spec.where_preds {
-        if !crate::analyze::token_occurs("IsDefEq", wp) {
+        if !crate::analyze::token_occurs("IsDefEq", wp)
+            && crate::analyze::bounds::split_top_level_defeq(wp).is_none()
+            && crate::analyze::bounds::split_eval_eq(wp).is_none()
+        {
             user_canon_where.push(Oblig {
                 pred: translate_where_pred(wp, BoundMode::Canonical, Some(table)),
             });
@@ -330,7 +343,7 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
     let mut user_val_where: Vec<Oblig> = zfn_idx_eval_obligs;
     for wp in &spec.where_preds {
         user_val_where.push(Oblig {
-            pred: translate_where_pred(wp, BoundMode::Verbatim, Some(table)),
+            pred: translate_where_pred(wp, BoundMode::RawValue, Some(table)),
         });
     }
 
@@ -505,7 +518,7 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
                     pi_canon_args.push(quote! { #iname = #scrut::#iname });
                 }
             }
-            let pi_canon_bound = app(quote! { _pi_motive::Canonical }, &pi_canon_args);
+            let pi_canon_bound = app(quote! { _pi_motive::Value }, &pi_canon_args);
 
             let mut app_args = fixed_args;
             app_args.push(rec.clone());
@@ -554,7 +567,7 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
             pred: quote! { Self: #(#all_impl_supers)+* },
         });
     }
-    cc_impl_obligs.extend(user_canon_where);
+    cc_impl_obligs.extend(user_canon_where.clone());
     cc_impl_obligs.extend(cc_impl_extra_obligs);
 
     let data_gate = if spec.is_block_body {
@@ -704,7 +717,19 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
         TokenStream::new()
     };
 
-    let strong_generics = angle(&strong_decl);
+    let ret_check_head = impl_head_spanned(&canon_decl, body_span);
+    let mut ret_check_obligs: Vec<Oblig> = user_canon_where.clone();
+    ret_check_obligs.push(Oblig {
+        pred: quote! { Dtt::Evaluator: #cc_ref },
+    });
+    let self_to_eval = [("Self".to_string(), quote! { Dtt::Evaluator })];
+    for cc in &impl_only_supers {
+        let cc_eval = crate::analyze::subst_idents(cc, &self_to_eval);
+        ret_check_obligs.push(Oblig {
+            pred: quote! { Dtt::Evaluator: #cc_eval },
+        });
+    }
+    let ret_check_where = where_ts(&dedup_obligs(ret_check_obligs));
     let ret_check_diag_msg =
         "the body of this function does not satisfy the declared return bound (`_ReturnCheck`)";
     let ret_check_diag_label = "`{Self}` does not satisfy `_ReturnCheck`";
@@ -723,12 +748,12 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
                             label = #ret_check_diag_label,
                             note = #ret_check_diag_note
                         )]
-                        pub trait _ReturnCheck #strong_generics : Dtt::ReturnCheck #has_eval_where {
+                        pub trait _ReturnCheck #canon_generics : Dtt::ReturnCheck #ret_check_where {
                             type _Ret: #raw_ret;
                         }
 
                         #[doc(hidden)]
-                        #bhead #ret_check_ref for #struct_app #has_eval_where {
+                        #ret_check_head #ret_check_ref for #struct_app #ret_check_where {
                             type _Ret = #eval_expr;
                         }
                     }
@@ -740,12 +765,12 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
                         label = #ret_check_diag_label,
                         note = #ret_check_diag_note
                     )]
-                    pub trait _ReturnCheck #strong_generics : Dtt::ReturnCheck #has_eval_where {
+                    pub trait _ReturnCheck #canon_generics : Dtt::ReturnCheck #ret_check_where {
                         type _Ret: OfType<#t>;
                     }
 
                     #[doc(hidden)]
-                    #bhead #ret_check_ref for #struct_app #has_eval_where {
+                    #ret_check_head #ret_check_ref for #struct_app #ret_check_where {
                         type _Ret = #eval_expr;
                     }
                 },
@@ -756,12 +781,12 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
                         label = #ret_check_diag_label,
                         note = #ret_check_diag_note
                     )]
-                    pub trait _ReturnCheck #strong_generics : Dtt::ReturnCheck {
+                    pub trait _ReturnCheck #canon_generics : Dtt::ReturnCheck {
                         type _Ret: Type;
                     }
 
                     #[doc(hidden)]
-                    #bhead #ret_check_ref for #struct_app #has_eval_where {
+                    #ret_check_head #ret_check_ref for #struct_app #ret_check_where {
                         type _Ret = #eval_expr;
                     }
                 },
@@ -871,7 +896,7 @@ fn emit_one_hole(hole: &HoleSpec, table: &DomainIndexTable) -> TokenStream {
         .captures
         .as_pairs()
         .into_iter()
-        .map(|(n, b)| (n, translate_bound(&b, BoundMode::Verbatim, Some(table))))
+        .map(|(n, b)| (n, translate_bound(&b, BoundMode::Canonical, Some(table))))
         .collect();
     let unb_pairs: Vec<(Ident, TokenStream)> = pairs
         .iter()

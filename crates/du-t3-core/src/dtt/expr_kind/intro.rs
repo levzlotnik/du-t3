@@ -4,6 +4,7 @@ use core::marker::PhantomData;
 
 use super::formation::seal;
 use super::*;
+use crate::Expr;
 
 /// The introduction judgement for `ExprKind`.
 pub trait Intro: Dtt::Intro + InferType<Type = AsType> {}

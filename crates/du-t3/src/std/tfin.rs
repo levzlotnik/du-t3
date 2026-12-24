@@ -11,7 +11,7 @@ du_t3_macros::program! {
         FSucc<I: TFin::Value<N = K>> => TFin::Value<N = TNat::Succ<K>>,
     }
 
-    impl TFin {
+    impl zenum TFin {
         /// Bounded literal: `TFin::lit!(2 below 5)` is the second element of
         /// `TFin<5>`. Every path is `$crate`-relative, so the macro works from
         /// any crate without `TFin` in scope.
@@ -41,7 +41,7 @@ du_t3_macros::program! {
         }
 
         /// Reifies `I` as its numeric index at compile time.
-        pub const fn to_usize<I: TFin::Value>() -> usize
+        pub const fn to_usize<I: TFin::Expr>() -> usize
         where
             Eval<I>: Reify,
         {

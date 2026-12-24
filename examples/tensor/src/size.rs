@@ -56,7 +56,7 @@ du_t3::program! {
         }
     }
 
-    impl Size {
+    impl zenum Size {
         /// Positive dimension literal supporting `1..=24` and rejecting `0`
         /// at compile time.
         ///
@@ -220,7 +220,7 @@ du_t3::program! {
 pub fn len_of<N>() -> usize
 where
     N: Size::Value,
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
-    <Size::ToUSize<N> as USize::Value>::SIZE
+    <Size::ToUSize<N> as USize::Expr>::SIZE
 }

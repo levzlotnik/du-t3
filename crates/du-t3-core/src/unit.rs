@@ -22,7 +22,7 @@ pub mod formation {
     pub struct AsType;
 
     /// The unit type former is an expression.
-    impl Expr for AsType {
+    impl Dtt::Expr for AsType {
         type __DttExprKind = Dtt::ExprKind::Zenum;
     }
 
@@ -50,7 +50,7 @@ pub mod intro {
     pub struct Tt;
 
     /// `Tt` is an expression.
-    impl Expr for Tt {
+    impl Dtt::Expr for Tt {
         type __DttExprKind = Dtt::ExprKind::ZenumCtor<AsType>;
     }
 
@@ -66,7 +66,7 @@ pub mod intro {
     #[doc(hidden)]
     pub struct Tt__LocalEval;
 
-    impl Expr for Tt__LocalEval {
+    impl Dtt::Expr for Tt__LocalEval {
         type __DttExprKind = Dtt::ExprKind::InternalType;
     }
 
@@ -91,7 +91,7 @@ pub use intro::{Intro, Tt, Tt__LocalEval};
 /// Lambda token for constructor `Unit::Tt`.
 pub struct Tt__Lambda;
 
-impl Expr for Tt__Lambda {
+impl Dtt::Expr for Tt__Lambda {
     type __DttExprKind = Dtt::ExprKind::Zfn;
 }
 
@@ -150,7 +150,7 @@ pub mod elim {
         /// The unique canonical sort inhabitant of `LargerType`.
         pub struct SortBump;
 
-        impl Expr for SortBump {
+        impl Dtt::Expr for SortBump {
             type __DttExprKind = Dtt::ExprKind::SortBump<AsType>;
         }
         impl HasEval for SortBump {
@@ -169,7 +169,7 @@ pub mod elim {
         /// Canonical wrapper encoding any `OutTy: Type` into `SortBump`.
         pub struct SortWrap<OutTy>(PhantomData<fn() -> OutTy>);
 
-        impl<OutTy> Expr for SortWrap<OutTy> {
+        impl<OutTy> Dtt::Expr for SortWrap<OutTy> {
             type __DttExprKind = Dtt::ExprKind::SortWrap<AsType>;
         }
         impl<OutTy: Type> InferType for SortWrap<OutTy> {
@@ -203,7 +203,7 @@ pub mod elim {
         /// Default large motive mapping every point to `SortBump`.
         pub struct DefaultMotive;
 
-        impl Expr for DefaultMotive {
+        impl Dtt::Expr for DefaultMotive {
             type __DttExprKind = Dtt::ExprKind::DefaultMotive<AsType>;
         }
         impl Motive for DefaultMotive {
@@ -216,14 +216,14 @@ pub mod elim {
 
 pub use elim::{Elim, Matcher, Motive};
 
-/// Canonical normal-form values (sealed; inherits `InferType` from `Elim`).
-pub trait Canonical:
-    Dtt::Canonical + Elim + HasEval<__NF = Self> + formation::Gate
+/// Evaluated canonical normal-form values (sealed; inherits `InferType` from `Elim`).
+pub trait Value:
+    Dtt::Value + Elim + HasEval<__NF = Self> + formation::Gate
 {
 }
 
-/// The blanket witness of the canonical judgement.
-impl<__Term: Elim + HasEval<__NF = Self> + formation::Gate> Canonical for __Term {}
+/// The blanket witness of the value judgement.
+impl<__Term: Elim + HasEval<__NF = Self> + formation::Gate> Value for __Term {}
 
 /// Pure syntactic well-typed terms (no evaluation bound on `Self`).
 pub trait Term: Dtt::Term + Intro + InferType<Type: IsDefEq<AsType>> {}
@@ -231,11 +231,11 @@ pub trait Term: Dtt::Term + Intro + InferType<Type: IsDefEq<AsType>> {}
 /// The blanket witness of the syntactic term judgement.
 impl<__Term: Intro + InferType<Type: IsDefEq<AsType>>> Term for __Term {}
 
-/// Computable terms (normalization by evaluation).
-pub trait Value: Dtt::Value + Term + HasEval<__NF: Canonical> {}
+/// Normalizable expressions (normalization by evaluation into `Value`).
+pub trait Expr: Dtt::Expr + Term + HasEval<__NF: Value> {}
 
-/// The blanket witness of the computable value judgement.
-impl<__Term: Term + HasEval<__NF: Canonical>> Value for __Term {}
+/// The blanket witness of the normalizable expression judgement.
+impl<__Term: Term + HasEval<__NF: Value>> Expr for __Term {}
 
 /// The conversion position: the small and large eliminators on the constructor.
 pub mod conv {

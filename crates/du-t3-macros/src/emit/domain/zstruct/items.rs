@@ -103,7 +103,7 @@ pub fn struct_item_iface(i: &StructItem, table: &DomainIndexTable) -> TokenStrea
                 let mode = if generics.is_empty() {
                     BoundMode::Weak
                 } else {
-                    BoundMode::Verbatim
+                    BoundMode::RawValue
                 };
                 let b = translate_bound(bound, mode, Some(table));
                 quote! { : #b }
@@ -162,7 +162,7 @@ pub fn struct_item_decl(i: &StructItem, table: &DomainIndexTable) -> TokenStream
             let colon_bound = if bound.is_empty() {
                 TokenStream::new()
             } else {
-                let b = translate_bound(bound, BoundMode::Verbatim, Some(table));
+                let b = translate_bound(bound, BoundMode::RawValue, Some(table));
                 quote! { : #b }
             };
             quote_spanned! { name.span() => type #name #generics #colon_bound #where_clause; }

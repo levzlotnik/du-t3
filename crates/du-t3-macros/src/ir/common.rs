@@ -123,7 +123,7 @@ fn is_non_projection_zstruct_item(field: &str) -> bool {
             | abi::AS_TYPE
             | abi::VALUE
             | abi::TERM
-            | abi::CANONICAL
+            | abi::DOMAIN_EXPR
             | abi::ELIM
             | abi::INTRO
             | abi::INTERFACE

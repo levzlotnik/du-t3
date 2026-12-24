@@ -121,7 +121,7 @@ du_t3::program! {
             Instr::Value<In = A::In, Out = B::Out>,
     }
 
-    impl Instr {
+    impl zenum Instr {
         /// The number of primitive instructions the receiver executes.
         zfn OpCount<Self>: TNat::Value {
             use Instr::intro::*;
@@ -276,7 +276,7 @@ impl Chunk<Instr::Nop<TNat::Zero>> {
 
 impl<Code: Instr::Value> Chunk<Code> {
     /// Appends `next`, which must enter at this chunk's exit depth.
-    pub fn then<B: Instr::Value<__NF: Instr::Canonical<In: IsDefEq<Code::Out>>>>(
+    pub fn then<B: Instr::Value<In: IsDefEq<Code::Out>>>(
         self,
         next: Chunk<B>,
     ) -> Chunk<Instr::Seq<Code, B>> {

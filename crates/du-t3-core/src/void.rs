@@ -22,7 +22,7 @@ pub mod formation {
     pub struct AsType;
 
     /// The void type former is an expression.
-    impl Expr for AsType {
+    impl Dtt::Expr for AsType {
         type __DttExprKind = Dtt::ExprKind::Zenum;
     }
 
@@ -98,7 +98,7 @@ pub mod elim {
         /// The unique canonical sort inhabitant of `LargerType`.
         pub struct SortBump;
 
-        impl Expr for SortBump {
+        impl Dtt::Expr for SortBump {
             type __DttExprKind = Dtt::ExprKind::SortBump<AsType>;
         }
         impl HasEval for SortBump {
@@ -117,7 +117,7 @@ pub mod elim {
         /// Canonical wrapper encoding any `OutTy: Type` into `SortBump`.
         pub struct SortWrap<OutTy>(PhantomData<fn() -> OutTy>);
 
-        impl<OutTy> Expr for SortWrap<OutTy> {
+        impl<OutTy> Dtt::Expr for SortWrap<OutTy> {
             type __DttExprKind = Dtt::ExprKind::SortWrap<AsType>;
         }
         impl<OutTy: Type> InferType for SortWrap<OutTy> {
@@ -148,7 +148,7 @@ pub mod elim {
         /// Default large motive mapping every point to `SortBump`.
         pub struct DefaultMotive;
 
-        impl Expr for DefaultMotive {
+        impl Dtt::Expr for DefaultMotive {
             type __DttExprKind = Dtt::ExprKind::DefaultMotive<AsType>;
         }
         impl Motive for DefaultMotive {
@@ -161,14 +161,14 @@ pub mod elim {
 
 pub use elim::{Elim, Matcher, Motive};
 
-/// Canonical normal-form values (sealed; uninhabited).
-pub trait Canonical:
-    Dtt::Canonical + Elim + HasEval<__NF = Self> + formation::Gate
+/// Evaluated canonical normal-form values (sealed; uninhabited).
+pub trait Value:
+    Dtt::Value + Elim + HasEval<__NF = Self> + formation::Gate
 {
 }
 
-/// The blanket witness of the canonical judgement (uninhabited).
-impl<__Term: Elim + HasEval<__NF = Self> + formation::Gate> Canonical for __Term {}
+/// The blanket witness of the value judgement (uninhabited).
+impl<__Term: Elim + HasEval<__NF = Self> + formation::Gate> Value for __Term {}
 
 /// Pure syntactic well-typed terms (no evaluation bound on `Self`).
 pub trait Term: Dtt::Term + Intro + InferType<Type: IsDefEq<AsType>> {}
@@ -176,11 +176,11 @@ pub trait Term: Dtt::Term + Intro + InferType<Type: IsDefEq<AsType>> {}
 /// The blanket witness of the syntactic term judgement (uninhabited).
 impl<__Term: Intro + InferType<Type: IsDefEq<AsType>>> Term for __Term {}
 
-/// Computable terms (normalization by evaluation; uninhabited).
-pub trait Value: Dtt::Value + Term + HasEval<__NF: Canonical> {}
+/// Normalizable expressions (normalization by evaluation; uninhabited).
+pub trait Expr: Dtt::Expr + Term + HasEval<__NF: Value> {}
 
-/// The blanket witness of the computable value judgement (uninhabited).
-impl<__Term: Term + HasEval<__NF: Canonical>> Value for __Term {}
+/// The blanket witness of the normalizable expression judgement (uninhabited).
+impl<__Term: Term + HasEval<__NF: Value>> Expr for __Term {}
 
 /// The conversion position: empty — no constructors.
 pub mod conv {}
@@ -189,7 +189,7 @@ pub mod conv {}
 pub struct AbsurdMotive<T: Type>(::core::marker::PhantomData<fn() -> T>);
 
 /// `AbsurdMotive<T>` is a `Motive` expression over `Void::AsType`.
-impl<T: Type> Expr for AbsurdMotive<T> {
+impl<T: Type> Dtt::Expr for AbsurdMotive<T> {
     type __DttExprKind = Dtt::ExprKind::Motive<AsType>;
 }
 
@@ -202,7 +202,7 @@ impl<T: Type> elim::small::Motive for AbsurdMotive<T> {
 pub struct AbsurdMatcher<T: Type>(::core::marker::PhantomData<fn() -> T>);
 
 /// `AbsurdMatcher<T>` is a `Matcher` expression over `Void::AsType` and `AbsurdMotive<T>`.
-impl<T: Type> Expr for AbsurdMatcher<T> {
+impl<T: Type> Dtt::Expr for AbsurdMatcher<T> {
     type __DttExprKind = Dtt::ExprKind::Matcher<AsType, AbsurdMotive<T>>;
 }
 
@@ -211,10 +211,10 @@ impl<T: Type> elim::small::Matcher for AbsurdMatcher<T> {
     type Motive = AbsurdMotive<T>;
 }
 
-/// Ex falso quodlibet: eliminates any normalized void value into a term
+/// Ex falso quodlibet: eliminates any normalizable void expression into a term
 /// satisfying `OfType<T>` for any `T: Type`.
-pub type Absurd<T: Type, V: Value> = <Eval<V> as elim::small::Elim>::Rec<AbsurdMatcher<T>>;
+pub type Absurd<T: Type, V: Expr> = <Eval<V> as elim::small::Elim>::Rec<AbsurdMatcher<T>>;
 
 /// Negative-polarity alias for `Void::Absurd`.
 #[doc(hidden)]
-pub type Absurd__LocalEval<T: Type, V: Value> = Absurd<T, V>;
+pub type Absurd__LocalEval<T: Type, V: Expr> = Absurd<T, V>;

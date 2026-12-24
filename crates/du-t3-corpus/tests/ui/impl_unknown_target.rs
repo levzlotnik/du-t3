@@ -4,7 +4,7 @@
 //! EXPECT_SUBSTRING: impl block target `Missing` must be a `zenum` or `zstruct` declared in the same `du_t3::program!` block
 
 du_t3::program! {
-    impl Missing {
+    impl zenum Missing {
         /// The name of a domain that was never declared.
         pub fn name() -> &'static str {
             "missing"

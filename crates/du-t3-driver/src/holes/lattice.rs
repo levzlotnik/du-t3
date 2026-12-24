@@ -23,7 +23,7 @@ const MAX_LATTICE_REDUCE_BINDINGS: usize = 64;
 
 /// Whether `tr_did` is an elaborated kernel/ABI or Rust sizing supertrait
 /// (`Sized`, `MetaSized`, `PointeeSized`, `Gate`, `Sealed`, `Intro`, `Elim`,
-/// `Expr`, `HasEval`, `NormalForm`, `InferType`, or any of the 27 global
+/// `Expr`, `HasEval`, `Normalizes`, `InferType`, or any of the 26 global
 /// `Dtt::*` marker traits) that should be omitted from surface hole bounds.
 pub(crate) fn is_internal_supertrait(tcx: TyCtxt<'_>, prog: &Program<'_>, tr_did: DefId) -> bool {
     let k = &prog.kernel;
@@ -175,8 +175,11 @@ pub(crate) fn extract_direct_from_clauses<'tcx>(
                                     std::iter::once(ty::GenericArg::from(target_ty))
                                         .chain(tp.trait_ref.args.iter().skip(1)),
                                 );
-                                let val_tr =
-                                    ty::TraitRef::new_from_args(tcx, dom.value_trait(), val_args);
+                                let val_tr = ty::TraitRef::new_from_args(
+                                    tcx,
+                                    dom.canonical_trait(),
+                                    val_args,
+                                );
                                 raw_traits.push((val_tr, Some(dom_id)));
                                 continue;
                             }

@@ -609,9 +609,9 @@ pub fn pretty_domain_value_of_as_type<'tcx>(
     };
     let dom_id = *prog.as_type_to_domain.get(&adt.did())?;
     let value_trait = match prog.domain(dom_id)? {
-        DomainRef::Zenum(z) => z.value_trait,
-        DomainRef::Zstruct(s) => s.value_trait,
-        DomainRef::DeclZfn(d) => d.value_trait,
+        DomainRef::Zenum(z) => z.canonical_trait,
+        DomainRef::Zstruct(s) => s.canonical_trait,
+        DomainRef::DeclZfn(d) => d.canonical_trait,
     };
     let arity = tcx
         .generics_of(value_trait)

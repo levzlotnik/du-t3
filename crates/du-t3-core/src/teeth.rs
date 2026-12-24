@@ -196,9 +196,9 @@ impl Dtt::ExprKind::elim::Matcher for ExprKindTagMatcher {
     type BelowEntry = ArmTag<27>;
 }
 
-/// Domain carrying both `type Out` and `type Kind` on `Value` (plus `NormalForm`
+/// Domain carrying both `type Out` and `type Kind` on `Value` (plus `Normalizes`
 /// supertrait) to prove zero ambiguity against `Expr::__DttExprKind` and
-/// `NormalForm::__NF`.
+/// `Normalizes::__NF`.
 mod collision_free {
     use super::*;
 
@@ -213,8 +213,8 @@ mod collision_free {
     impl Type for AsType {}
 
     /// Value judgement with associated types literally named `Out` and `Kind`.
-    pub trait Value: OfType<AsType> + NormalForm {
-        /// Associated type named `Out` (must not collide with `NormalForm::__NF`).
+    pub trait Value: OfType<AsType> + Normalizes {
+        /// Associated type named `Out` (must not collide with `Normalizes::__NF`).
         type Out: Unit::Value;
         /// Associated type named `Kind` (must not collide with `Expr::__DttExprKind`).
         type Kind: Dtt::ExprKind::Value;
@@ -259,7 +259,7 @@ where
 /// against `Unit::AsType`.
 fn tt_checks()
 where
-    Unit::Tt: Unit::Canonical + Unit::Term + Unit::Value + OfType<Unit::AsType>,
+    Unit::Tt: Unit::Value + Unit::Term + Unit::Expr + OfType<Unit::AsType>,
 {
 }
 
@@ -278,9 +278,9 @@ where
 }
 
 /// `IsDefEq` is reflexive for any abstract evaluable type `T` and exposes
-/// `<L as NormalForm>::__NF == Eval<R>` whenever `L: IsDefEq<R>`.
-fn assert_eq_abstract<T: NormalForm>() {
-    fn check<L: NormalForm, R: NormalForm>()
+/// `<L as Normalizes>::__NF == Eval<R>` whenever `L: IsDefEq<R>`.
+fn assert_eq_abstract<T: Normalizes>() {
+    fn check<L: Normalizes, R: Normalizes>()
     where
         L: IsDefEq<R>,
     {
@@ -353,49 +353,49 @@ where
 }
 
 /// Every one of the 30 relational `Dtt::ExprKind` constructors satisfies
-/// `Dtt::ExprKind::Canonical` / `Value`, checks against `Dtt::ExprKind::AsType`,
+/// `Dtt::ExprKind::Value` / `Value`, checks against `Dtt::ExprKind::AsType`,
 /// carries `ZenumCtor<Dtt::ExprKind::AsType>`, and eliminates through
 /// `Dtt::ExprKind::conv` to its exact own arm in `ExprKindTagMatcher`.
 fn expr_kind_all_31_and_conv()
 where
     Dtt::ExprKind::AsType: Type + Expr<__DttExprKind = Dtt::ExprKind::Zenum>,
-    Dtt::ExprKind::Zenum: Dtt::ExprKind::Canonical
+    Dtt::ExprKind::Zenum: Dtt::ExprKind::Value
         + Dtt::ExprKind::Value
         + Expr<__DttExprKind = Dtt::ExprKind::ZenumCtor<Dtt::ExprKind::AsType>>,
-    Dtt::ExprKind::ZenumCtor<SampleType>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::Zstruct: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::ZstructData<SampleZstruct>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::Pi: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::PiLambda<SamplePi>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::Zfn: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::ZfnApp<SampleZfn>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::PiApp<SamplePi>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::Motive<SampleType>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::Matcher<SampleType, SampleMotive>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
+    Dtt::ExprKind::ZenumCtor<SampleType>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::Zstruct: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::ZstructData<SampleZstruct>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::Pi: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::PiLambda<SamplePi>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::Zfn: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::ZfnApp<SampleZfn>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::PiApp<SamplePi>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::Motive<SampleType>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::Matcher<SampleType, SampleMotive>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
     Dtt::ExprKind::MatchArm<SampleType, SampleMotive, SampleMatcher>:
-        Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::StructCarrier<SampleZstruct>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::Block<SampleZfn>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::Match<SampleZfn>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
+        Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::StructCarrier<SampleZstruct>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::Block<SampleZfn>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::Match<SampleZfn>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
     Dtt::ExprKind::PiMotiveStep<SampleType, SampleMotive, SampleMatcher>:
-        Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
+        Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
     Dtt::ExprKind::PiMotiveLam<SamplePi, SampleZfn>:
-        Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::InternalType: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::Hole<SampleZfn, SampleZfnApp>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::SortBump<SampleType>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::SortWrap<SampleType>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::DefaultMotive<SampleType>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::BelowLargeMatcher<SampleType>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::BRecMotive<SampleType>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::BRecMatcher<SampleType>: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
+        Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::InternalType: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::Hole<SampleZfn, SampleZfnApp>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::SortBump<SampleType>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::SortWrap<SampleType>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::DefaultMotive<SampleType>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::BelowLargeMatcher<SampleType>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::BRecMotive<SampleType>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::BRecMatcher<SampleType>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
     Dtt::ExprKind::BelowMotiveFamily<SampleType, SampleMotive>:
-        Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
+        Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
     Dtt::ExprKind::BRecStepImpl<SampleType, SampleMotive>:
-        Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::BelowPairType: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::BelowPair: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
-    Dtt::ExprKind::BelowEntry: Dtt::ExprKind::Canonical + Dtt::ExprKind::Value,
+        Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::BelowPairType: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::BelowPair: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::BelowEntry: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
     <Dtt::ExprKind::Zenum as Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>: IsDefEq<ArmTag<0>>,
     <Dtt::ExprKind::ZenumCtor<SampleType> as Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>:
         IsDefEq<ArmTag<1>>,
@@ -462,7 +462,7 @@ where
 }
 
 /// `X::Out` and `X::Kind` project on a domain's `Value` with zero ambiguity
-/// against `NormalForm::__NF` and `Expr::__DttExprKind`.
+/// against `Normalizes::__NF` and `Expr::__DttExprKind`.
 fn out_and_kind_project_unambiguously()
 where
     <collision_free::Point as collision_free::Value>::Out: IsDefEq<Unit::Tt>,
@@ -563,8 +563,8 @@ fn expr_kind_all_30_constructors_are_zero_sized() {
 
 #[test]
 fn prelude_reexports_all_judgements() {
-    fn check_unit<T: Type, X: OfType<T> + NormalForm>() {
-        fn check_defeq<L: NormalForm, R: NormalForm>()
+    fn check_unit<T: Type, X: OfType<T> + Normalizes>() {
+        fn check_defeq<L: Normalizes, R: Normalizes>()
         where
             L: IsDefEq<R>,
         {
@@ -578,10 +578,10 @@ fn prelude_reexports_all_judgements() {
 }
 
 /// `Dtt::BelowPair*` primitives live purely in the syntactic `Expr` column and
-/// project `Fst` / `Snd` without requiring `NormalForm` on their payloads, and
+/// project `Fst` / `Snd` without requiring `Normalizes` on their payloads, and
 /// `Unit::elim::large` decodes `SortWrap<OutTy>` cleanly into `Type`.
 fn below_primitives_check() {
-    /// Non-normalizable syntactic terms proving `BelowPair` needs zero `NormalForm` bounds.
+    /// Non-normalizable syntactic terms proving `BelowPair` needs zero `Normalizes` bounds.
     struct UnreducedA;
     impl Expr for UnreducedA {
         type __DttExprKind = Dtt::ExprKind::InternalType;

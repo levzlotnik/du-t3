@@ -10,8 +10,8 @@ pub mod names {
     pub const EXPR_KIND_ASSOC: &str = "__DttExprKind";
     /// Kernel Tier-0 evaluation trait.
     pub const HAS_EVAL: &str = "HasEval";
-    /// Kernel Tier-1 idempotent normal-form trait.
-    pub const NORMAL_FORM: &str = "NormalForm";
+    /// Kernel Tier-1 typed normalization trait.
+    pub const NORMALIZES: &str = "Normalizes";
     /// Kernel evaluation output associated type on `HasEval`.
     pub const NF_ASSOC: &str = "__NF";
     /// Sibling negative-polarity evaluation item suffix (`<Item>__LocalEval`).
@@ -53,11 +53,11 @@ pub mod names {
     pub const INTRO: &str = "Intro";
     /// Elimination judgement trait (`{Dom}::Elim<...>`).
     pub const ELIM: &str = "Elim";
-    /// Canonical normal-form judgement trait (`{Dom}::Canonical<...>`).
-    pub const CANONICAL: &str = "Canonical";
     /// Syntactic term judgement trait (`{Dom}::Term<...>`).
     pub const TERM: &str = "Term";
-    /// Computable value judgement trait (`{Dom}::Value<...>`).
+    /// Normalizable expression judgement trait (`{Dom}::Expr<...>`).
+    pub const DOMAIN_EXPR: &str = "Expr";
+    /// Evaluated canonical value judgement trait (`{Dom}::Value<...>`).
     pub const VALUE: &str = "Value";
 
     /// Record interface trait (`{Dom}::Interface<...>`).

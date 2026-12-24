@@ -65,7 +65,7 @@ du_t3::program! {
         Seq<A: Instr::Value, B: Instr::Value<In = A::Out>> => Instr::Value<In = A::In, Out = B::Out>,
     }
 
-    impl Instr {
+    impl zenum Instr {
         zfn OpCountHoles<Self>: TNat::Value {
             use Instr::intro::*;
             match Self as Instr::Value<

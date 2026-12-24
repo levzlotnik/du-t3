@@ -72,9 +72,9 @@ fn strong_indexed_pi_three_deep_and_can_call_defeq() {
     /// Three-deep un-staged call under `Dtt::Evaluator: ThreeDeep__CanCall<Eval<N>>`.
     fn generic_three_deep<N: Nat::Value>()
     where
-        Dtt::Evaluator: ThreeDeep__CanCall<Eval<N>>,
+        Dtt::Evaluator: ThreeDeep__CanCall<N>,
     {
-        fn require_nat<X: Nat::Value>() {}
+        fn require_nat<X: Nat::Expr>() {}
         require_nat::<ThreeDeep<N>>();
     }
     generic_three_deep::<One>();
@@ -84,7 +84,7 @@ fn strong_indexed_pi_three_deep_and_can_call_defeq() {
     /// Direct `IsDefEq` over `Double<A>` and `Double<B>`.
     fn same_double<A: Nat::Value, B: Nat::Value>()
     where
-        Dtt::Evaluator: Double__CanCall<Eval<A>> + Double__CanCall<Eval<B>>,
+        Dtt::Evaluator: Double__CanCall<A> + Double__CanCall<B>,
         Double<B>: IsDefEq<Double<A>>,
     {
         assert_defeq::<Double<A>, Double<B>>();

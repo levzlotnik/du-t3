@@ -77,9 +77,9 @@ named typed holes (`?name`).
   - Constructors without `{ ... }` remain ZST unit/tuple structs (`Row::Empty`).
 - **Emitted domain paths**:
   - `Dom::AsType<Params..., Indices...>` — reflected type term (for `OfType<...>`)
-  - `Dom::Value<Params..., Idx = Val>` — main surface value judgement (`Term + HasEval<__NF: Canonical>`)
-  - `Dom::Canonical<Params..., Idx = Val>` — canonical normal-form judgement (carries index ATBs `Self::Idx`)
-  - `Dom::Term<Params...>` — syntactic typing judgement (`InferType<Type: IsDefEq<Dom::AsType<...>>>`)
+  - `Dom::Value<Params..., Idx = Val>` — main surface value judgement (evaluated canonical normal form, `HasEval<__NF = Self>`, mono-safe; carries index ATBs `Self::Idx`)
+  - `Dom::Expr<Params...>` — normalizable expression judgement (`Term + HasEval<__NF: Dom::Value>`; handled automatically inside `du_t3::program!`, used in plain Rust outside `program!` when bounding an unevaluated `zfn` call)
+  - `Dom::Term<Params...>` — lazy syntactic typing judgement (internal)
   - `Dom::intro::*` — constructors (also re-exported directly as `Dom::Ctor`)
 
 ### 2. Dependent Records (`zstruct`)
@@ -114,11 +114,11 @@ zstruct ColumnView {
 - **Emitted items for `zstruct Dom<Params...>`**:
   - `Dom::Interface<Params...>` — implement this for your concrete Rust struct `MyImpl`.
   - `Dom::Data<Params..., MyImpl>` — newtype wrapper (`::new(inner)`, `.into_inner()`,
-    `.as_inner()`, `.as_inner_mut()`) implementing `Dom::Value<Params...>` & `Dom::Canonical<Params...>`.
-  - `Dom::Value<Params...>` / `Dom::Canonical<Params...>` — DTT judgement traits exposing every `type`, `const`, and `fn`.
+    `.as_inner()`, `.as_inner_mut()`) implementing `Dom::Value<Params...>`.
+  - `Dom::Value<Params...>` (and `Dom::Expr<Params...>` for unevaluated `zfn` calls outside `program!`) — DTT judgement traits exposing every `type`, `const`, and `fn`.
   - `Dom::AsDynTrait<Params...>` — auto-emitted object-safe trait containing
     every dyn-compatible `&self` / `&mut self` non-generic method whose signature
-    does not mention `Self` (blanket-implemented for all `T: Dom::Canonical`).
+    does not mention `Self` (blanket-implemented for all `T: Dom::Value`).
   - Top-level projections: `Dom::Field<Params..., D>` (and `Dom::Obj<Params..., D, X>`
     for GATs).
 - **Lifetimes on `zstruct` `fn` items**: prefer **elided lifetimes**
@@ -126,7 +126,7 @@ zstruct ColumnView {
   `<'a>` generics (explicit late-bound lifetimes fail turbofish forwarding
   with `E0794`). For callbacks, use `<F: FnMut(&dyn ColumnView::AsDynTrait)>`.
 
-### 3. Functions (`zfn`), `use zfn`, & Domain Methods (`impl Dom { ... }`)
+### 3. Functions (`zfn`), `use zfn`, Domain Methods (`impl zenum|zstruct Dom`), & Regular Rust in `program!`
 
 - **Top-level `zfn`** (DTT-bounded, Rust-trait-bounded, or unbounded params):
   ```rust
@@ -134,25 +134,35 @@ zstruct ColumnView {
       match Nullable { ... }
   }
   ```
-- **Module-attached `impl Dom { ... }`** (and parameterized `impl<T: Type> Dom<T> { ... }`):
+- **Module-attached `impl zenum Dom { ... }` / `impl zstruct Dom { ... }`** (kind tag required):
   ```rust
-  impl ColKind {
+  impl zenum ColKind {
       zfn ByteWidth<Self>: TNat::Value { ... }
   }
-  impl<T: Type> TVec<T> {
+  impl<T: Type> zenum TVec<T> {
       zfn Head<K: TNat::Value, Self<N = TNat::Succ<K>>>: OfType<T> { ... }
   }
   ```
-  `impl Dom { ... }` may also include pass-through Rust items (`pub macro_rules!`,
-  `pub const fn`, helper types).
+  `impl zenum|zstruct Dom { ... }` may also include pass-through Rust items
+  (`pub macro_rules!`, `pub const fn`, helper types).
+- **Definitional equality (`:=`) & directional eval (`Eval<L> = R`)**:
+  - Index bindings: `I: DimIdx::Value<S := N>`, `V: TVec::Value<T, N := TNat::Succ<K>>`
+  - `where` definitional equality: `where Size::Le<Cosize, BufLen> := TBool::True`
+  - `where` directional evaluation (for type inference): `where Eval<Shape<LA>> = Shape2<R, K>`
+- **Regular Rust `fn` / `impl` / `unsafe impl` inside `du_t3::program!`**:
+  Untagged `fn`, `impl`, and `unsafe impl` items placed directly inside
+  `du_t3::program!` keep your runtime Rust in pure `::Value` color: `:=`,
+  `Eval<L> = R`, `where ZfnCall<...>: Dom::Value<...>`, and
+  `<ZfnCall<...> as Dom::Value>::item` are lowered automatically (with
+  `Dtt::Evaluator: <Zfn>__CanCall<...>` synthesized for registered `zfn`s).
 - **Importing external `zfn`s inside `program!`**:
   Bring cross-block or cross-crate `zfn`s into scope with **`use zfn Path::Fn;`**
   (or `use zfn TNat::Add as _;` when keeping the qualified path `TNat::Add<A, B>`)
   so the compiler threads `{Fn}__CanCall` automatically through `Dtt::Evaluator`.
 - **Calling from DTT or Rust**:
   - Result expression is a bare application: **`MyFn<Args...>`** (or `Dom::Method<Receiver, Args...>`).
-  - Project the normalized value with **`Eval<MyFn<Args...>>`**.
-  - In generic Rust `where` clauses, add **`MyFn<Args...>: RetDom::Value`** whenever `MyFn<Args...>` is evaluated under generic parameters.
+  - Project the normalized value with **`Eval<MyFn<Args...>>`** (and use quoting type aliases like `type Buf<N, T> = Buffer<Eval<N>, T>;` at runtime struct boundaries).
+  - Inside `du_t3::program!`, write **`MyFn<Args...>: RetDom::Value`** in generic Rust `where` clauses; in plain Rust *outside* `du_t3::program!`, unevaluated `zfn` calls satisfy **`MyFn<Args...>: RetDom::Expr`**.
 
 ### 4. Pattern Matching (`match`), ATB Index Refinement & `=> !`
 

@@ -307,7 +307,8 @@ pub(super) fn diagnose_nested<'tcx>(
                 continue;
             }
             if matches!(verdict, CheckVerdict::OkOrAmbig)
-                && !matches!(node.class, MinedClass::ZfnApp | MinedClass::PiApp)
+                && (!matches!(node.class, MinedClass::ZfnApp | MinedClass::PiApp)
+                    || compat::predicate_must_hold(tcx, param_env, trait_predicate(tcx, trait_ref)))
             {
                 continue;
             }

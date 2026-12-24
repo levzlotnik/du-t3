@@ -315,7 +315,7 @@ pub(crate) fn lower_nested_match(
         .as_ref()
         .and_then(|id| ambient.iter().find(|a| a.name == *id))
         .and_then(|a| crate::analyze::parse_value_bound(&a.bound))
-        .is_some_and(|vp| vp.last == names::CANONICAL);
+        .is_some_and(|vp| vp.last == names::VALUE);
     let elim = if scrut_is_canonical {
         quote! { <#scrut_expr as #dom_elim>::Rec<#matcher> }
     } else {
@@ -445,9 +445,14 @@ fn lower_match_core(
         }
     }
 
+    let stripped_mode = if matches!(match_kind, MatchKind::Small | MatchKind::SmallBelow) {
+        BoundMode::Canonical
+    } else {
+        BoundMode::RawValue
+    };
     let translated_stripped: Vec<(Ident, TokenStream)> = stripped_pairs
         .iter()
-        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))))
+        .map(|(n, b)| (n.clone(), translate_bound(b, stripped_mode, Some(table))))
         .collect();
     let input_telescope = Telescope::from_pairs(lifetimes.to_vec(), &translated_stripped);
 
@@ -487,10 +492,29 @@ fn lower_match_core(
     }
     let capture_index_preds = dedup_obligs(capture_index_preds);
 
-    let self_map = named_self_map(&stripped_pairs);
-    let self_input_bounds = selfify_param_bounds(&stripped_pairs, &self_map, Some(table));
-
     let ret_spec = parse_ret_spec(ret_bound, table);
+    let mut canon_input_names: Vec<Ident> = vec![scrut_param.clone()];
+    if let RetKind::Value(info) = &ret_spec.kind {
+        let pos_ts: TokenStream = info.positional.iter().cloned().collect();
+        for (n, _) in &stripped_pairs {
+            if token_occurs(&n.to_string(), &pos_ts) && !canon_input_names.contains(n) {
+                canon_input_names.push(n.clone());
+            }
+        }
+    }
+    for (_, b) in &stripped_pairs {
+        if let Some(vp) = crate::analyze::parse_value_bound(b) {
+            let pos_ts: TokenStream = vp.positional.iter().cloned().collect();
+            for (n, _) in &stripped_pairs {
+                if token_occurs(&n.to_string(), &pos_ts) && !canon_input_names.contains(n) {
+                    canon_input_names.push(n.clone());
+                }
+            }
+        }
+    }
+    let self_map = named_self_map(&stripped_pairs);
+    let self_input_bounds =
+        selfify_param_bounds(&stripped_pairs, &self_map, &canon_input_names, Some(table));
     let ret_idx_items: Vec<(Ident, bool)> = match &ret_spec.kind {
         RetKind::Value(info) => info
             .indices
@@ -623,7 +647,7 @@ fn lower_match_core(
             .iter()
             .find(|a| a.name == scrut_param)
             .and_then(|a| crate::analyze::parse_value_bound(&a.bound))
-            .is_some_and(|vp| vp.last == names::CANONICAL);
+            .is_some_and(|vp| vp.last == names::VALUE);
     let atbs_trivial = st.atbs.iter().all(|a| {
         let iname = &a.name;
         crate::tokens::same_tokens(&a.value, &quote! { #scrut_param::#iname })

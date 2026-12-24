@@ -92,7 +92,7 @@ fn cross_crate_vec_tail_with_arm_field_atb() {
         T: Type,
         K: Nat::Value,
         H: OfType<T>,
-        Tail: CorpusVec::Value<T, __NF: CorpusVec::Canonical<T, N: IsDefEq<K>>>,
+        Tail: CorpusVec::Value<T, N: IsDefEq<K>>,
     >() {
         assert_defeq::<
             CrossCrateTail<T, K, CorpusVec::VCons<T, H, Tail>>,

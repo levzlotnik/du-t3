@@ -41,11 +41,11 @@ impl<Head, Tail, TailOps> ColLens::Interface<TVec::VCons<ColSpec::AsType, Head, 
 where
     Head: ColSpec::Value + 'static,
     Tail: TVec::Value<ColSpec::AsType>,
-    TailOps: SchemaOps::Value<Tail>,
+    TailOps: SchemaOps::Expr<Tail>,
 {
     type Spec = Head;
     type Columns =
-        Columns::Cons<Head, Tail, ColumnBuf<Head>, <TailOps as SchemaOps::Value<Tail>>::Cols>;
+        Columns::Cons<Head, Tail, ColumnBuf<Head>, <TailOps as SchemaOps::Expr<Tail>>::Cols>;
 
     fn get(cols: &Self::Columns) -> &ColumnView::Data<ColumnBuf<Head>> {
         &cols.col
@@ -62,18 +62,21 @@ impl<Head, Tail, Inner> ColLens::Interface<TVec::VCons<ColSpec::AsType, Head, Ta
 where
     Head: ColSpec::Value,
     Tail: TVec::Value<ColSpec::AsType>,
-    Inner: ColLens::Value<Tail>,
+    Inner: ColLens::Expr<Tail>,
 {
-    type Spec = <Inner as ColLens::Value<Tail>>::Spec;
+    type Spec = <Inner as ColLens::Expr<Tail>>::Spec;
     type Columns = Columns::Cons<
         Head,
         Tail,
         ColumnBuf<Head>,
-        <Inner as ColLens::Value<Tail>>::Columns,
+        <Inner as ColLens::Expr<Tail>>::Columns,
     >;
 
-    fn get(cols: &Self::Columns) -> &ColumnView::Data<ColumnBuf<Self::Spec>> {
-        <Inner as ColLens::Value<Tail>>::get(&cols.rest)
+    fn get(cols: &Self::Columns) -> &ColumnView::Data<ColumnBuf<Self::Spec>>
+    where
+        Self::Spec: ColSpec::Value,
+    {
+        <Inner as ColLens::Expr<Tail>>::get(&cols.rest)
     }
 }
 

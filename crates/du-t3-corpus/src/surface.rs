@@ -212,6 +212,15 @@ du_t3::program! {
         N
     }
 
+    /// The `:=` form of the same precondition (generic `zfn`-application
+    /// subject).
+    zfn AddZeroIdDefeq<N: Nat::Value>: Nat::Value
+    where
+        Add<N, Nat::Zero> := N
+    {
+        N
+    }
+
     /// A precondition that is false at every concrete call site.
     zfn AddOneId<N: Nat::Value>: Nat::Value
     where
@@ -342,7 +351,7 @@ du_t3::program! {
         Tick<N: Nat::Value>,
     }
 
-    impl Counter {
+    impl zenum Counter {
         /// Project the inner count of `Counter`.
         zfn Get<Self>: Nat::Value {
             use Counter::intro::*;

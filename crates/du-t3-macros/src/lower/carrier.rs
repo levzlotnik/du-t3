@@ -45,7 +45,7 @@ fn let_assoc_canon_bound(
         let mut out = Vec::new();
         for c in crate::tokens::split_top_level(bound, '+') {
             if single_ident(&c)
-                .is_some_and(|id| id == names::NORMAL_FORM || id == names::HAS_EVAL)
+                .is_some_and(|id| id == names::NORMALIZES || id == names::HAS_EVAL)
             {
                 continue;
             }
@@ -516,7 +516,7 @@ pub(crate) fn lower_struct_lit(
                 let _ = lower_cancall_expr(
                     &rhs,
                     &eval_subj,
-                    false,
+                    true,
                     &caps_pairs,
                     current_dom.as_ref(),
                     struct_ctx.domain_table,
@@ -616,7 +616,7 @@ pub(crate) fn lower_struct_lit(
         .map(|a| {
             (
                 a.name.clone(),
-                translate_bound(&a.bound, BoundMode::Verbatim, Some(struct_ctx.domain_table)),
+                translate_bound(&a.bound, BoundMode::Canonical, Some(struct_ctx.domain_table)),
             )
         })
         .collect();

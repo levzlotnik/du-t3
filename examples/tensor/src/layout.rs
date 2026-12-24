@@ -234,7 +234,7 @@ du_t3::program! {
         NatListEq<AL, BL>
     }
 
-    impl<NDims: TNat::Canonical> TensorLayout<NDims> {
+    impl<NDims: TNat::Value> zstruct TensorLayout<NDims> {
         /// Number of logical elements described by this layout.
         zfn Numel<Self>: Size::Value {
             let Sh: TVec::Value<Size::AsType, N = NDims> = TensorLayout::Shape<NDims, Self>;
@@ -291,7 +291,7 @@ du_t3::program! {
     /// Internal builder for [`SliceAxis0`], keeping the inline struct literal
     /// free of any `DimIdx` bound on `Idx`.
     zfn SliceAxis0Raw<
-        K: TNat::Canonical,
+        K: TNat::Value,
         L: TensorLayout::Value<TNat::Succ<K>>,
         IdxNat: TNat::Value,
     >: TensorLayout::Value<K> {
@@ -311,7 +311,7 @@ du_t3::program! {
 
     /// Drops axis `0` and advances `Offset` by `DimIdx::ToNat<Idx> * stride_0`.
     zfn SliceAxis0<
-        K: TNat::Canonical,
+        K: TNat::Value,
         L: TensorLayout::Value<TNat::Succ<K>>,
         Idx: DimIdx::Value,
     >: TensorLayout::Value<K> {
@@ -322,7 +322,7 @@ du_t3::program! {
     /// Evaluates the flat buffer index for coordinate `C` under layout `L`:
     /// `Offset + DotCoord<Shape, Strides, C>`.
     zfn CoordToFlat<
-        NDims: TNat::Canonical,
+        NDims: TNat::Value,
         L: TensorLayout::Value<NDims>,
         C: Coord::Value<N = NDims>,
     >: TNat::Value {
@@ -431,7 +431,7 @@ du_t3::program! {
     /// Projects a compile-time layout `L` of rank `NDims` into its runtime
     /// shape, strides, and offset.
     zfn LayoutToRuntime<
-        NDims: TNat::Canonical,
+        NDims: TNat::Value,
         L: TensorLayout::Value<NDims>,
     >: RuntimeLayout::Value {
         let ShapeVec: RuntimeVec::Value = SizeVecToRuntime<TensorLayout::Shape<NDims, L>>;

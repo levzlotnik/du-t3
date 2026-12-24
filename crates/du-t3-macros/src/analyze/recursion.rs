@@ -715,7 +715,7 @@ pub(crate) fn rewrite_structural_self_calls(
 
         for wp in &sc.user_where {
             let wp_sub = subst_call_args(wp, &sc.params, &type_args);
-            let wp_tr = translate_where_pred(&wp_sub, BoundMode::Verbatim, Some(table));
+            let wp_tr = translate_where_pred(&wp_sub, BoundMode::RawValue, Some(table));
             obligs.push(Oblig { pred: wp_tr });
         }
 
@@ -746,7 +746,7 @@ pub(crate) fn rewrite_structural_self_calls(
             if let Some(cur) = leaf_pair_cur {
                 if let RetKind::Value(info) = &sc.ret.kind {
                     let mut canon_segs = info.dom_segs.clone();
-                    canon_segs.push(Ident::new(abi::CANONICAL, Span::call_site()));
+                    canon_segs.push(Ident::new(abi::VALUE, Span::call_site()));
                     let canon_args: Vec<TokenStream> = info
                         .positional
                         .iter()
@@ -775,7 +775,7 @@ pub(crate) fn rewrite_structural_self_calls(
         match &sc.ret.kind {
             RetKind::Value(info) => {
                 let mut canon_segs = info.dom_segs.clone();
-                canon_segs.push(Ident::new(abi::CANONICAL, Span::call_site()));
+                canon_segs.push(Ident::new(abi::VALUE, Span::call_site()));
                 let mut canon_args: Vec<TokenStream> = info
                     .positional
                     .iter()

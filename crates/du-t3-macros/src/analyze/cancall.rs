@@ -12,13 +12,8 @@ use crate::ir::DomainIndexTable;
 use crate::tokens::{angle_end, app, is_lifetime, leading_path, path_ts, split_commas};
 
 /// Whether an ambient variable with `bound` requires `Eval<X>` when bridging
-/// from `Value` color into `Canonical`-headed `__CanCall` parameters.
-/// Already-`Canonical` parameters need no `Eval<X>` wrapper (avoiding redundant
-/// unnormalized `Eval<X>` entries in `ParamEnv`).
+/// from `Expr` color into `Value`-headed `__CanCall` parameters.
 pub fn needs_eval_bridge(bound: &TokenStream) -> bool {
-    if dtt_bound_path(bound).is_some_and(|vp| vp.last == abi::CANONICAL) {
-        return false;
-    }
     has_value_conjunct(bound) || has_of_type_conjunct(bound)
 }
 
@@ -119,6 +114,7 @@ pub fn lower_cancall_expr(
                         name: assoc.clone(),
                         explicit_bound: None,
                         value: TokenStream::new(),
+                        is_defeq: false,
                     };
                     if index_uses_def_eq(&vp, &dummy_idx, Some(table)) {
                         return quote! { Eval<#base::#assoc> };
@@ -271,7 +267,7 @@ pub fn lower_cancall_expr(
         if let Some((r_canon, targs)) = c_args.split_last() {
             let dom_path = path_ts(&segs[..segs.len() - 1]);
             let field = segs.last().expect("non-empty segs");
-            let canon_trait = app(quote! { #dom_path::Canonical }, targs);
+            let canon_trait = app(quote! { #dom_path::Value }, targs);
             return quote! { Eval<<#r_canon as #canon_trait>::#field> };
         }
     }

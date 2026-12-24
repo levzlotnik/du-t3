@@ -92,7 +92,7 @@ du_t3::program! {
 
     /// Peano literals, receiver-first addition, and runtime reification,
     /// attached to `Nat` (`Self` is the receiver of each `zfn`).
-    impl Nat {
+    impl zenum Nat {
         /// Cross-crate literal macro: `Nat::lit!(4)` is `Succ<Succ<Succ<Succ<Zero>>>>`.
         pub macro_rules! lit {
             ($n:literal) => { ::du_t3::builtin_nat_lit!($n, Nat::Zero, Nat::Succ) };
@@ -196,7 +196,7 @@ du_t3::program! {
     }
 
     /// Bounded literals attached to `Fin`.
-    impl Fin {
+    impl zenum Fin {
         /// Cross-crate literal macro: `Fin::lit!(2 below 5)`.
         pub macro_rules! lit {
             ($i:literal below $b:literal) => {
@@ -206,7 +206,7 @@ du_t3::program! {
     }
 
     /// Receiver-indexed operations attached to `Vec<T>`.
-    impl<T: Type> Vec<T> {
+    impl<T: Type> zenum Vec<T> {
         /// The length index of the receiver.
         zfn VLength<Self>: Nat::Value {
             Self::N
@@ -241,7 +241,7 @@ du_t3::program! {
     }
 
     /// Operations attached to `Pair<A, B>`.
-    impl<A: Type, B: Type> Pair<A, B> {
+    impl<A: Type, B: Type> zstruct Pair<A, B> {
         /// Swap the two components of the receiver.
         zfn Swap<Self>: Pair::Value<B, A> {
             Pair::Value<B, A> {

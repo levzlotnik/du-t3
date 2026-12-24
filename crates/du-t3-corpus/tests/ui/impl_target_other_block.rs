@@ -12,7 +12,7 @@ du_t3::program! {
 }
 
 du_t3::program! {
-    impl Nat {
+    impl zenum Nat {
         pub const NAME: &'static str = "Nat";
     }
 }

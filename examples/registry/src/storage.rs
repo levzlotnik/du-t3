@@ -108,31 +108,31 @@ impl<Head, Tail, TailOps> SchemaOps::Interface<TVec::VCons<ColSpec::AsType, Head
 where
     Head: ColSpec::Value,
     Tail: TVec::Value<ColSpec::AsType>,
-    TailOps: SchemaOps::Value<Tail>,
+    TailOps: SchemaOps::Expr<Tail>,
 {
     type Cols = Columns::Cons<
         Head,
         Tail,
         ColumnBuf<Head>,
-        <TailOps as SchemaOps::Value<Tail>>::Cols,
+        <TailOps as SchemaOps::Expr<Tail>>::Cols,
     >;
     type Row = crate::storage::Row::Cons<
         Head,
         Tail,
         CellOf<Head>,
-        <TailOps as SchemaOps::Value<Tail>>::Row,
+        <TailOps as SchemaOps::Expr<Tail>>::Row,
     >;
 
     fn new_cols() -> Self::Cols {
         Columns::Cons::new(
             ColumnView::Data::new(ColumnBuf::<Head>::new()),
-            <TailOps as SchemaOps::Value<Tail>>::new_cols(),
+            <TailOps as SchemaOps::Expr<Tail>>::new_cols(),
         )
     }
 
     fn push_row(cols: &mut Self::Cols, row: Self::Row) {
         cols.col.push(row.value);
-        <TailOps as SchemaOps::Value<Tail>>::push_row(&mut cols.rest, row.rest);
+        <TailOps as SchemaOps::Expr<Tail>>::push_row(&mut cols.rest, row.rest);
     }
 
     fn row_count(cols: &Self::Cols) -> usize {
@@ -141,15 +141,15 @@ where
 
     fn visit_views<F: FnMut(&dyn ColumnView::AsDynTrait)>(cols: &Self::Cols, f: &mut F) {
         f(&cols.col);
-        <TailOps as SchemaOps::Value<Tail>>::visit_views(&cols.rest, f);
+        <TailOps as SchemaOps::Expr<Tail>>::visit_views(&cols.rest, f);
     }
 }
 
 /// The runtime column type of the schema `S`.
-pub type SchemaCols<S> = <BuildSchemaOps<S> as SchemaOps::Value<S>>::Cols;
+pub type SchemaCols<S> = <BuildSchemaOps<S> as SchemaOps::Expr<S>>::Cols;
 
 /// The runtime row type of the schema `S`.
-pub type SchemaRow<S> = <BuildSchemaOps<S> as SchemaOps::Value<S>>::Row;
+pub type SchemaRow<S> = <BuildSchemaOps<S> as SchemaOps::Expr<S>>::Row;
 
 /// Builds a statically typed [`Row`] value.
 ///

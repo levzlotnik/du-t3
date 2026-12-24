@@ -12,7 +12,7 @@ use du_t3_example_registry::*;
 /// A concrete index witness for the `TFin` point `I` below `Len`.
 pub struct FinIx<I>(core::marker::PhantomData<I>);
 
-impl<Len: TNat::Value, I: TFin::Value<__NF: TFin::Canonical<N: IsDefEq<Len>>>> ColIndex::Interface<Len>
+impl<Len: TNat::Value, I: TFin::Value<N: IsDefEq<Len>>> ColIndex::Interface<Len>
     for FinIx<I>
 {
     type Ix = I;
@@ -137,15 +137,15 @@ fn type_level_lens_projection() {
     type L2 = Focus<FourColumnSchema, TFin::lit!(2 below 4)>;
     type L3 = Focus<FourColumnSchema, TFin::lit!(3 below 4)>;
 
-    assert_defeq::<ColLens::Spec<FourColumnSchema, L0>, ColSpec::Data<IdCol>>();
-    assert_defeq::<ColLens::Spec<FourColumnSchema, L1>, ColSpec::Data<ScoreCol>>();
-    assert_defeq::<ColLens::Spec<FourColumnSchema, L2>, ColSpec::Data<NameCol>>();
-    assert_defeq::<ColLens::Spec<FourColumnSchema, L3>, ColSpec::Data<ActiveCol>>();
+    assert_defeq::<ColLens::Spec<FourColumnSchema, Eval<L0>>, ColSpec::Data<IdCol>>();
+    assert_defeq::<ColLens::Spec<FourColumnSchema, Eval<L1>>, ColSpec::Data<ScoreCol>>();
+    assert_defeq::<ColLens::Spec<FourColumnSchema, Eval<L2>>, ColSpec::Data<NameCol>>();
+    assert_defeq::<ColLens::Spec<FourColumnSchema, Eval<L3>>, ColSpec::Data<ActiveCol>>();
 
-    assert_defeq::<ColLens::Columns<FourColumnSchema, L0>, SchemaCols<FourColumnSchema>>();
-    assert_defeq::<ColLens::Columns<FourColumnSchema, L1>, SchemaCols<FourColumnSchema>>();
-    assert_defeq::<ColLens::Columns<FourColumnSchema, L2>, SchemaCols<FourColumnSchema>>();
-    assert_defeq::<ColLens::Columns<FourColumnSchema, L3>, SchemaCols<FourColumnSchema>>();
+    assert_defeq::<ColLens::Columns<FourColumnSchema, Eval<L0>>, SchemaCols<FourColumnSchema>>();
+    assert_defeq::<ColLens::Columns<FourColumnSchema, Eval<L1>>, SchemaCols<FourColumnSchema>>();
+    assert_defeq::<ColLens::Columns<FourColumnSchema, Eval<L2>>, SchemaCols<FourColumnSchema>>();
+    assert_defeq::<ColLens::Columns<FourColumnSchema, Eval<L3>>, SchemaCols<FourColumnSchema>>();
 }
 
 #[test]

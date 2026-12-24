@@ -9,7 +9,7 @@ du_t3::program! {
         Pure<T>,
     }
 
-    impl<T: Type> Wrap<T> {
+    impl<T: Type> zenum Wrap<T> {
         zfn Identity<T: Type, Self>: Wrap::Value<T> {
             Self
         }

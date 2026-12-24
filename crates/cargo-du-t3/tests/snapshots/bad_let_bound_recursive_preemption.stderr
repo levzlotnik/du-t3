@@ -1,4 +1,4 @@
-error: [dtt] let binding `S` in `BadLetRecursive` expects `du_t3_corpus::Mode::Canonical`, but `du_t3_corpus::Double<N>` has type `du_t3_corpus::Nat::AsType`
+error: [dtt] let binding `S` in `BadLetRecursive` expects `du_t3_corpus::Mode::Value`, but `du_t3_corpus::Double<N>` has type `du_t3_corpus::Nat::AsType`
   --> <WORKSPACE>/crates/du-t3-corpus/tests/ui/bad_let_bound_recursive_preemption.rs:15:13
    |
 15 |             let S: Mode::Value = Double<N>;

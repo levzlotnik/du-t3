@@ -277,18 +277,19 @@ du_t3::program! {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// A raw nested `zfn` call in a `zstruct`-literal field RHS is diagnosed in
-/// clean userspace syntax with a `let`-binding hint, while direct shallow
-/// nested calls and `let`-bound nested calls produce no false positives.
+/// An ill-typed nested `zfn` call in a `zstruct`-literal field RHS is diagnosed
+/// cleanly as `StructFieldTypeMismatch`, while valid shallow, nested-projection,
+/// and `let`-bound calls compile with zero false positives.
 #[test]
 fn nested_call_in_struct_literal_field_is_clean_and_precise() {
     const SOURCE: &str = r#"
 du_t3::setup!();
-use du_t3::std::TBool;
+use du_t3::std::{TBool, TNat};
 
 du_t3::program! {
     zstruct Wrap {
         type Bit: TBool::Value;
+        type Num: TNat::Value;
     }
 
     zstruct Sum {
@@ -315,9 +316,15 @@ du_t3::program! {
         }
     }
 
-    zfn Bad<A: Wrap::Value>: Sum::Value {
+    zfn GoodNestedProj<A: Wrap::Value>: Sum::Value {
         Sum::Value {
             type Out = Flip<Wrap::Bit<A>>;
+        }
+    }
+
+    zfn Bad<A: Wrap::Value>: Sum::Value {
+        Sum::Value {
+            type Out = Flip<Wrap::Num<A>>;
         }
     }
 }
@@ -340,26 +347,21 @@ du_t3::program! {
         })
         .unwrap_or_else(|| panic!("missing clean nested-call diagnostic: {checked:#?}"));
     assert!(
-        bad.message.contains("nested call `Flip<Wrap::Bit<A>>`")
-            && bad.message.contains("`du_t3::std::TBool::Value`")
-            && bad.message.contains("bind it in a `let` binding first"),
+        bad.message.contains("nested call `Flip<Wrap::Num<A>>`")
+            && bad.message.contains("`du_t3::std::TBool::Value`"),
         "unexpected diagnostic message: {bad:#?}"
-    );
-    assert!(
-        bad.help
-            .as_deref()
-            .is_some_and(|help| help.contains("let` binding")),
-        "expected a `let`-binding help: {bad:#?}"
     );
     assert_eq!(
         errors.len(),
         1,
-        "GoodSimple and GoodLet must not false-positive: {checked:#?}"
+        "GoodSimple, GoodLet, and GoodNestedProj must not false-positive: {checked:#?}"
     );
     assert!(
-        !errors
-            .iter()
-            .any(|d| d.message.contains("GoodSimple") || d.message.contains("GoodLet")),
+        !errors.iter().any(|d| {
+            d.message.contains("GoodSimple")
+                || d.message.contains("GoodLet")
+                || d.message.contains("GoodNestedProj")
+        }),
         "valid nested/let-bound calls must stay clean: {checked:#?}"
     );
 

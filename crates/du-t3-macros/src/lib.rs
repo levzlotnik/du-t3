@@ -139,13 +139,16 @@
 //! }
 //! ```
 //!
-//! # Module-attached `impl Dom { ... }`
+//! # Module-attached `impl zenum|zstruct Dom { ... }`
 //!
-//! An `impl Dom { ... }` block merges into the `zenum` or `zstruct` of the
-//! same name declared in the same `program!` block. It holds `[pub]
-//! macro_rules!` macros, associated `zfn`s (where `Self` is the receiver, an
-//! ordinary parameter `__Self: Dom::Value<...>` after lowering), and ordinary
-//! Rust items that pass straight into the domain's module:
+//! An `impl zenum Dom { ... }` or `impl zstruct Dom { ... }` block merges into
+//! the `zenum` or `zstruct` of the matching kind and the same name declared in
+//! the same `program!` block. The kind tag is required: an untagged `impl ...`
+//! is always a regular Rust `impl` block with its DTT surface syntax rewritten.
+//! The block holds `[pub] macro_rules!` macros, associated `zfn`s (where `Self`
+//! is the receiver, an ordinary parameter `__Self: Dom::Value<...>` after
+//! lowering), and ordinary Rust items that pass straight into the domain's
+//! module:
 //!
 //! ```
 //! use du_t3::prelude::*;
@@ -157,7 +160,7 @@
 //!         Succ<N: Nat::Value>,
 //!     }
 //!
-//!     impl Nat {
+//!     impl zenum Nat {
 //!         /// A literal macro, re-exported as `Nat::lit!`.
 //!         pub macro_rules! lit {
 //!             ($n:literal) => { ::du_t3::builtin_nat_lit!($n, Nat::Zero, Nat::Succ) };
@@ -218,7 +221,7 @@
 //!         }
 //!     }
 //!
-//!     impl<A: Type, B: Type> Pair<A, B> {
+//!     impl<A: Type, B: Type> zstruct Pair<A, B> {
 //!         /// Swap the components of the receiver.
 //!         zfn Swap<Self>: Pair::Value<B, A> {
 //!             Pair::Value<B, A> {
@@ -238,12 +241,12 @@
 //! }
 //! ```
 //!
-//! The target of an `impl` block must be a `zenum` or `zstruct` declared in
-//! the same `program!` block:
+//! The target of an `impl zenum|zstruct` block must be a `zenum` or `zstruct`
+//! of the matching kind declared in the same `program!` block:
 //!
 //! ```compile_fail
 //! du_t3_macros::program! {
-//!     impl Missing {
+//!     impl zenum Missing {
 //!         pub const NAME: &'static str = "Missing";
 //!     }
 //! }
@@ -261,7 +264,7 @@
 //!         Pure<T>,
 //!     }
 //!
-//!     impl<T: Type> Wrap<T> {
+//!     impl<T: Type> zenum Wrap<T> {
 //!         zfn Identity<T: Type, Self>: Wrap::Value<T> {
 //!             Self
 //!         }
@@ -304,7 +307,7 @@
 //!         Succ<N: Nat::Value>,
 //!     }
 //!
-//!     impl Nat {
+//!     impl zenum Nat {
 //!         pub const MASK: u32 = 1 << 4;
 //!         pub const SHIFTED: u32 = (1u32 << (2 + 1)) | 0b0001_0000;
 //!         pub const BLOCK: u32 = { 1 };
@@ -350,8 +353,8 @@ mod tokens;
 use proc_macro::TokenStream;
 
 /// Lower `du_t3::program!` surface syntax (`zenum`, `zstruct`, `zfn`, and
-/// `impl Dom { ... }` blocks) into traits and impls checked by rustc's trait
-/// solver.
+/// `impl zenum|zstruct Dom { ... }` blocks) into traits and impls checked by
+/// rustc's trait solver.
 #[proc_macro]
 pub fn program(input: TokenStream) -> TokenStream {
     let stream: proc_macro2::TokenStream = input.into();

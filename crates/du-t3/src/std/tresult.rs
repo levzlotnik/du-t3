@@ -13,7 +13,7 @@ du_t3_macros::program! {
         Err<T, E, ErrVal: OfType<E>>,
     }
 
-    impl<T: Type, E: Type> TResult<T, E> {
+    impl<T: Type, E: Type> zenum TResult<T, E> {
         /// Whether the receiver holds a success value.
         zfn IsOk<Self>: TBool::Value {
             use TResult::intro::*;

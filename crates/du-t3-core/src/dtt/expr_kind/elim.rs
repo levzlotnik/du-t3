@@ -2,6 +2,7 @@
 
 use super::intro;
 use super::*;
+use crate::Expr;
 
 /// The motive family over `ExprKind` points.
 pub trait Motive: Dtt::Motive {

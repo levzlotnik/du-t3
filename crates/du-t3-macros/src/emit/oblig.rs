@@ -28,11 +28,16 @@ fn has_subject_colon(toks: &[TokenTree]) -> bool {
     false
 }
 
-/// Validate one explicit `where` predicate as standard `Subject: Bound` form.
+/// Validate one explicit `where` predicate as standard `Subject: Bound` form
+/// (or the directional equality `Eval<L> = R`, which `translate_where_pred`
+/// lowers to `L: HasEval<__NF = R>`).
 pub fn normalize_where_pred(pred: &TokenStream) -> Result<TokenStream, Error> {
     let toks: Vec<TokenTree> = pred.clone().into_iter().collect();
     let span = toks.first().map(|t| t.span()).unwrap_or_else(Span::call_site);
     if has_subject_colon(&toks) {
+        return Ok(pred.clone());
+    }
+    if crate::analyze::bounds::split_eval_eq(pred).is_some() {
         return Ok(pred.clone());
     }
     Err(Error::new(

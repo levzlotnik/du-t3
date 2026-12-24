@@ -9,7 +9,7 @@ du_t3_macros::program! {
         type Snd: OfType<B>;
     }
 
-    impl<A: Type, B: Type> TPair<A, B> {
+    impl<A: Type, B: Type> zstruct TPair<A, B> {
         /// The receiver with its two components exchanged.
         zfn Swap<Self>: TPair::Value<B, A> {
             TPair::Value<B, A> {

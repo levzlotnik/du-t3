@@ -28,7 +28,7 @@ pub fn rewrite_self(ts: &TokenStream, dom: &str) -> TokenStream {
                     t.to_string().as_str(),
                     names::VALUE
                         | names::TERM
-                        | names::CANONICAL
+                        | names::DOMAIN_EXPR
                         | names::INTRO
                         | names::ELIM
                         | names::AS_TYPE
@@ -219,7 +219,7 @@ pub fn value_to_astype(bound: &TokenStream) -> TokenStream {
         .into_iter()
         .map(|t| match &t {
             TokenTree::Ident(i)
-                if i == names::VALUE || i == names::TERM || i == names::CANONICAL =>
+                if i == names::VALUE || i == names::TERM || i == names::DOMAIN_EXPR =>
             {
                 TokenTree::Ident(Ident::new(names::AS_TYPE, i.span()))
             }

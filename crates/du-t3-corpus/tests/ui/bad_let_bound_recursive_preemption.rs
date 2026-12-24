@@ -3,7 +3,7 @@
 //! `E0275` overflow.
 //! EXPECT_ERROR: E0277
 //! EXPECT_ABSENT: E0275
-//! EXPECT_SUBSTRING: Mode::Canonical
+//! EXPECT_SUBSTRING: Mode::Value
 
 du_t3::setup!();
 use du_t3_corpus::*;

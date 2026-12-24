@@ -327,7 +327,7 @@ pub(crate) fn lower_match_arms(
                 &ctor_indices,
             );
             let p2 = subst_idents(&p1, &derived);
-            let p3 = translate_where_pred(&p2, BoundMode::Verbatim, Some(env.table));
+            let p3 = translate_where_pred(&p2, BoundMode::Canonical, Some(env.table));
             restored_where.push(Oblig { pred: p3 });
         }
         let restored_where = dedup_obligs(restored_where);

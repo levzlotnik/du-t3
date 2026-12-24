@@ -57,7 +57,7 @@ fn indexed_fin_eq_expr_and_void() {
     fn check_eq_parametric<
         T: Type,
         X: OfType<T>,
-        P2: du_t3_corpus::Eq::Value<T, __NF: du_t3_corpus::Eq::Canonical<T, A: IsDefEq<X>>>,
+        P2: du_t3_corpus::Eq::Value<T, A: IsDefEq<X>>,
     >() {
         assert_defeq::<EqSym<T, du_t3_corpus::Eq::Refl<T, X>>, du_t3_corpus::Eq::Refl<T, X>>();
         assert_defeq::<EqTrans<T, du_t3_corpus::Eq::Refl<T, X>, P2>, P2>();

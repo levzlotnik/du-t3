@@ -2,7 +2,7 @@
 //! global marker supertraits classifying every emitted ABI trait, and the
 //! purely-syntactic `BelowPair` course-of-values primitives).
 
-pub use crate::{Eval, Expr, HasEval, InferType, IsDefEq, NormalForm, OfType, Type};
+pub use crate::{Eval, Expr, HasEval, InferType, IsDefEq, Normalizes, OfType, Type};
 
 /// Private seal ensuring only `Dtt::Evaluator` implements `Dtt::CanCompute`.
 mod compute_seal {
@@ -36,15 +36,11 @@ impl<T: ?Sized> SmallEliminator for T {}
 pub trait LargeEliminator: Elim {}
 impl<T: ?Sized> LargeEliminator for T {}
 
-/// Global marker supertrait for every DTT domain's `Canonical`.
-pub trait Canonical {}
-impl<T: ?Sized> Canonical for T {}
-
 /// Global marker supertrait for every DTT domain's `Term`.
 pub trait Term {}
 impl<T: ?Sized> Term for T {}
 
-/// Global marker supertrait for every DTT domain's `Value`.
+/// Global marker supertrait for every DTT domain's `Value` (evaluated normal forms).
 pub trait Value {}
 impl<T: ?Sized> Value for T {}
 

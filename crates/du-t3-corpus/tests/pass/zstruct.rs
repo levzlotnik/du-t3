@@ -90,7 +90,7 @@ impl Config::Interface for ZstConfig {
 
 #[test]
 fn stateful_zstruct_runtime_methods() {
-    use Handler::Canonical as _;
+    use Handler::Value as _;
 
     type H = Handler::Data<Counter>;
     let mut h = H::new(Counter { hits: 0, id: 7 });

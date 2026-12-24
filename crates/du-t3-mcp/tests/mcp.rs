@@ -668,7 +668,7 @@ du_t3::program! {
         views["Step::lhs"].goal,
         GoalView {
             direct: vec!["du_t3::std::TNat::Value".into()],
-            indirect: vec!["du_t3::std::TNat::Add<?lhs, B>: NormalForm".into()],
+            indirect: vec!["du_t3::std::TNat::Add<?lhs, B>: Normalizes".into()],
         }
     );
     assert_eq!(
@@ -676,12 +676,12 @@ du_t3::program! {
         vec![
             HoleContextEntry {
                 name: "B".into(),
-                bounds: vec!["du_t3::std::TNat::Canonical".into()],
+                bounds: vec!["du_t3::std::TNat::Value".into()],
                 zenum_domain: Some("du_t3::std::TNat".into()),
             },
             HoleContextEntry {
                 name: "P".into(),
-                bounds: vec!["du_t3::std::TNat::Canonical".into()],
+                bounds: vec!["du_t3::std::TNat::Value".into()],
                 zenum_domain: Some("du_t3::std::TNat".into()),
             },
         ]

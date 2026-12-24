@@ -12,7 +12,7 @@ use du_t3::std::{TBool, TNat, TOrdering, TVec};
 use du_t3_example_tensor::*;
 
 /// Bound assertion helper: `I` is a bounded index of the dimension `B`.
-fn assert_bound<I: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<B>>>, B: Size::Value>() {}
+fn assert_bound<I: DimIdx::Expr<__NF: DimIdx::Value<S: IsDefEq<B>>>, B: Size::Value>() {}
 
 type One = Size::lit!(1);
 type Two = Size::lit!(2);
@@ -73,9 +73,9 @@ fn type_level_size_index_and_layout_algebra() {
     assert_defeq::<NatSuccToSize<TNat::Zero>, One>();
     assert_defeq::<NatSuccToSize<TNat::lit!(5)>, Six>();
 
-    assert_eq!(<Size::ToUSize<Six> as USize::Value>::SIZE, 6);
-    assert_eq!(<NatToUSize<TNat::lit!(0)> as USize::Value>::SIZE, 0);
-    assert_eq!(<NatToUSize<TNat::lit!(7)> as USize::Value>::SIZE, 7);
+    assert_eq!(<Size::ToUSize<Six> as USize::Expr>::SIZE, 6);
+    assert_eq!(<NatToUSize<TNat::lit!(0)> as USize::Expr>::SIZE, 0);
+    assert_eq!(<NatToUSize<TNat::lit!(7)> as USize::Expr>::SIZE, 7);
     assert_eq!(len_of::<Six>(), 6);
     assert_eq!(len_of::<One>(), 1);
 
@@ -84,7 +84,7 @@ fn type_level_size_index_and_layout_algebra() {
     assert_eq!(idx_of::<DimIdx::lit!(2 below 3)>(), 2);
     assert_eq!(idx_of::<DimIdx::lit!(0 below 3)>(), 0);
     assert_eq!(
-        <DimIdx::ToUSize<DimIdx::lit!(2 below 3)> as USize::Value>::SIZE,
+        <DimIdx::ToUSize<DimIdx::lit!(2 below 3)> as USize::Expr>::SIZE,
         2
     );
 
@@ -278,7 +278,7 @@ fn axis_spans_yield_rows_and_columns() {
     let transposed_col: Vec<f32> = tr.col_span(tr_cols[1]).map(|idx| tr[idx]).collect();
     assert_eq!(transposed_col, vec![4.0, 5.0, 6.0]);
 
-    let typed_col: Vec<usize> = AxisSpan::<Six>::col::<Three, Two, L23T>(tr_cols[0])
+    let typed_col: Vec<usize> = AxisSpan::<Six>::col::<Three, Two, Eval<L23T>>(tr_cols[0])
         .map(SafeIndex::as_usize)
         .collect();
     assert_eq!(typed_col, vec![0, 1, 2]);

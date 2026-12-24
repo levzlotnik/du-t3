@@ -16,14 +16,18 @@ mod inline_lit;
 mod receiver;
 pub(crate) mod recursion;
 mod rewrite;
+pub(crate) mod rust_rewrite;
 mod scrut;
 mod telescope;
 
+pub use rust_rewrite::rewrite_rust_item;
+
 pub use bounds::{
-    BoundMode, Oblig, ValuePath, bound_implies_has_eval, canonical_field_bound,
-    canonical_from_bound, dedup_obligs, dtt_bound_path, has_of_type_conjunct, has_value_conjunct,
-    index_uses_def_eq, index_wf_pred, parse_of_type, parse_value_bound, strip_value_atbs,
-    translate_bound, translate_bound_with_retidx, translate_where_pred,
+    BoundMode, Oblig, ValuePath, bound_implies_has_eval, bridge_dep_positional,
+    canonical_field_bound, canonical_from_bound, dedup_obligs, dtt_bound_path,
+    has_of_type_conjunct, has_value_conjunct, index_uses_def_eq, index_wf_pred, parse_of_type,
+    parse_value_bound, split_where_pred, strip_value_atbs, translate_bound,
+    translate_bound_with_retidx, translate_where_pred,
 };
 pub use capture::{
     capture_closure, capture_lifetimes, scan_body, scan_match, scan_match_arms_and_ty,

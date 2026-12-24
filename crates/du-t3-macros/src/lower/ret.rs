@@ -53,19 +53,28 @@ pub fn apply_self_map(ts: &TokenStream, map: &SelfMap) -> TokenStream {
 }
 
 /// Selfify every parameter's bound in `params` for `pub trait Input`.
+/// Parameters in `canon_names` (the scrutinee and captures appearing in
+/// positional domain arguments of the return bound) stay in `Value` color;
+/// index-derived captures stay in `Expr` color (`Tail::N` may be an `Expr`).
 pub fn selfify_param_bounds(
     params: &[(Ident, TokenStream)],
     map: &SelfMap,
+    canon_names: &[Ident],
     table: Option<&DomainIndexTable>,
 ) -> Vec<Option<TokenStream>> {
     params
         .iter()
-        .map(|(_, b)| {
+        .map(|(n, b)| {
             if b.is_empty() {
                 None
             } else {
                 let sb = apply_self_map(b, map);
-                Some(translate_bound(&sb, BoundMode::Verbatim, table))
+                let mode = if canon_names.iter().any(|c| c == n) {
+                    BoundMode::Canonical
+                } else {
+                    BoundMode::RawValue
+                };
+                Some(translate_bound(&sb, mode, table))
             }
         })
         .collect()
@@ -238,7 +247,7 @@ pub fn ret_canon_bound_for_cancall(
     match &ret.kind {
         RetKind::Value(info) => {
             let mut segs = info.dom_segs.clone();
-            segs.push(Ident::new(abi::CANONICAL, Span::call_site()));
+            segs.push(Ident::new(abi::VALUE, Span::call_site()));
             let mut args = info.positional.clone();
             for idx in &info.indices {
                 let n = &idx.name;
@@ -277,11 +286,11 @@ pub fn ret_canon_bound_for_cancall(
     }
 }
 
-/// Build the raw `Dom::Value<...>` bound for `_ReturnCheck::_Ret` (using the
-/// flipped `__NF: Dom::Canonical<..., Idx: IsDefEq<...>>` form).
+/// Build the raw `Dom::Expr<...>` bound for `_ReturnCheck::_Ret` (using the
+/// flipped `__NF: Dom::Value<..., Idx: IsDefEq<...>>` form).
 pub fn raw_bound_for_ret(info: &ValueRetInfo) -> TokenStream {
     let mut segs = info.dom_segs.clone();
-    segs.push(Ident::new(abi::VALUE, Span::call_site()));
+    segs.push(Ident::new(abi::DOMAIN_EXPR, Span::call_site()));
     let has_def_eq = info.indices.iter().any(|idx| idx.uses_def_eq);
     if has_def_eq {
         let mut val_args = info.positional.clone();
@@ -296,7 +305,7 @@ pub fn raw_bound_for_ret(info: &ValueRetInfo) -> TokenStream {
             }
         }
         let mut csegs = info.dom_segs.clone();
-        csegs.push(Ident::new(abi::CANONICAL, Span::call_site()));
+        csegs.push(Ident::new(abi::VALUE, Span::call_site()));
         let canon = app(path_ts(&csegs), &canon_args);
         val_args.push(quote! { __NF: #canon });
         app(path_ts(&segs), &val_args)

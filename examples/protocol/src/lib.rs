@@ -77,7 +77,7 @@ du_t3::program! {
         Done => State::Value<P = Phase::Closed, Credits = TNat::Zero>,
     }
 
-    impl State {
+    impl zenum State {
         /// Whether the handle may send a frame: only `Ready` with at least
         /// one credit. The nested match on `C` distinguishes `Zero` from
         /// `Succ<K>`.
@@ -281,33 +281,37 @@ impl<'a, S: State::Value> Conn<'a, S> {
     }
 }
 
-impl<'a, C: TNat::Value> Conn<'a, State::Ready<C>> {
-    /// Records a ping without spending a credit.
-    pub fn record_ping(&mut self) {
-        self.0.as_inner_mut().pings += 1;
-    }
+du_t3::program! {
+    use zfn TNat::Add as _;
 
-    /// The number of credits left in the `Ready` phase.
-    pub fn remaining_credits(&self) -> usize
-    where
-        Eval<C>: TNat::Reify,
-    {
-        TNat::to_usize::<C>()
-    }
+    impl<'a, C: TNat::Value> Conn<'a, State::Ready<C>> {
+        /// Records a ping without spending a credit.
+        pub fn record_ping(&mut self) {
+            self.0.as_inner_mut().pings += 1;
+        }
 
-    /// Replenishes `Delta` credits through `TNat::Add`.
-    pub fn grant_credits<Delta: TNat::Value>(
-        self,
-    ) -> Conn<'a, State::Ready<Eval<TNat::Add<C, Delta>>>>
-    where
-        TNat::Add<C, Delta>: TNat::Value,
-    {
-        Conn(Transport::Data::new(self.0.into_inner()))
-    }
+        /// The number of credits left in the `Ready` phase.
+        pub fn remaining_credits(&self) -> usize
+        where
+            Eval<C>: TNat::Reify,
+        {
+            TNat::to_usize::<C>()
+        }
 
-    /// Enters the `Draining` phase, carrying the remaining credits along.
-    pub fn begin_drain(self) -> Conn<'a, State::Closing<C>> {
-        Conn(Transport::Data::new(self.0.into_inner()))
+        /// Replenishes `Delta` credits through `TNat::Add`.
+        pub fn grant_credits<Delta: TNat::Value>(
+            self,
+        ) -> Conn<'a, State::Ready<Eval<TNat::Add<C, Delta>>>>
+        where
+            TNat::Add<C, Delta>: TNat::Value,
+        {
+            Conn(Transport::Data::new(self.0.into_inner()))
+        }
+
+        /// Enters the `Draining` phase, carrying the remaining credits along.
+        pub fn begin_drain(self) -> Conn<'a, State::Closing<C>> {
+            Conn(Transport::Data::new(self.0.into_inner()))
+        }
     }
 }
 

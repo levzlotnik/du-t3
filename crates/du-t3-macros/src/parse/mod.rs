@@ -6,12 +6,14 @@ mod common;
 mod cursor;
 mod domain;
 mod impl_block;
+mod rust_fn;
 mod rust_item;
 mod struct_lit;
 mod use_item;
 mod zfn;
 
-use proc_macro2::TokenStream;
+use proc_macro2::{TokenStream, TokenTree};
+use quote::quote;
 
 use crate::diagnostics::Error;
 use crate::syntax::Item;
@@ -20,6 +22,11 @@ use cursor::Cur;
 pub(crate) use struct_lit::parse_lit_items;
 
 /// Parse a whole `program! { ... }` block into top-level surface items.
+///
+/// Regular Rust free functions are collected as [`Item::RustFn`]; `unsafe impl`
+/// blocks are collected as [`Item::RustImpl`] with the `unsafe` keyword
+/// preserved in the item's prefix token stream; everything else dispatches on
+/// its leading keyword.
 pub fn parse_items(ts: TokenStream) -> Result<Vec<Item>, Error> {
     let mut cur = Cur::new(ts);
     let mut items = Vec::new();
@@ -27,6 +34,10 @@ pub fn parse_items(ts: TokenStream) -> Result<Vec<Item>, Error> {
         let attrs = cur.take_attrs();
         if cur.eof() {
             break;
+        }
+        if rust_fn::peek_is_rust_fn(&cur) {
+            items.push(Item::RustFn(rust_fn::parse_rust_fn(&mut cur, attrs)?));
+            continue;
         }
         if cur.eat_ident("pub") {
             let span = cur.span();
@@ -45,6 +56,15 @@ pub fn parse_items(ts: TokenStream) -> Result<Vec<Item>, Error> {
             items.push(Item::DeclZfn(domain::parse_decl_zfn(&mut cur, attrs)?));
         } else if cur.eat_ident("zfn") {
             items.push(Item::Zfn(zfn::parse_zfn(&mut cur, attrs)?));
+        } else if cur.peek_ident("unsafe")
+            && matches!(cur.toks.get(cur.pos + 1), Some(TokenTree::Ident(id)) if id == "impl")
+        {
+            let span = cur.span();
+            cur.pos += 1;
+            let mut unsafed = attrs;
+            unsafed.extend(quote! { unsafe });
+            cur.pos += 1;
+            items.push(impl_block::parse_impl_or_attach(&mut cur, span, unsafed)?);
         } else if cur.peek_ident("impl") {
             let span = cur.span();
             cur.pos += 1;
@@ -52,7 +72,7 @@ pub fn parse_items(ts: TokenStream) -> Result<Vec<Item>, Error> {
         } else {
             return Err(Error::new(
                 cur.span(),
-                "expected `zenum`, `zstruct`, `decl`, or `zfn` (or an `impl Dom { ... }` block)",
+                "expected `zenum`, `zstruct`, `decl`, or `zfn`, an `impl zenum|zstruct Dom { ... }` block, a regular Rust `impl`/`unsafe impl`/`fn` item, or a `use` import",
             ));
         }
     }

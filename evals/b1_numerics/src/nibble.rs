@@ -52,7 +52,7 @@ du_t3::program! {
         type Lo: TNibble::Value;
     }
 
-    impl TNibble {
+    impl zenum TNibble {
         /// Literal helper for 4-bit nibbles (`0x0..=0xF` or `0..=15`).
         pub macro_rules! lit {
             (0) => { $crate::nibble::TNibble::Data<::du_t3::std::TBool::False, ::du_t3::std::TBool::False, ::du_t3::std::TBool::False, ::du_t3::std::TBool::False> };

@@ -89,7 +89,7 @@ pub fn emit_attach(a: &Attach, items: &[Item], table: &DomainIndexTable) -> Toke
         .map(|p| {
             (
                 p.name.clone(),
-                translate_bound(&p.bound, BoundMode::Verbatim, Some(table)),
+                translate_bound(&p.bound, BoundMode::Canonical, Some(table)),
             )
         })
         .collect();
@@ -120,7 +120,7 @@ pub fn emit_attach(a: &Attach, items: &[Item], table: &DomainIndexTable) -> Toke
         .where_preds
         .iter()
         .map(|wp| crate::analyze::Oblig {
-            pred: translate_where_pred(wp, BoundMode::Verbatim, Some(table)),
+            pred: translate_where_pred(wp, BoundMode::RawValue, Some(table)),
         })
         .collect();
     let impl_where = where_ts(&where_obs);

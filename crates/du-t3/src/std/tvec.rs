@@ -16,7 +16,7 @@ du_t3_macros::program! {
             => TVec::Value<T, N = TNat::Succ<NPrev>>,
     }
 
-    impl TVec {
+    impl zenum TVec {
         /// Vector literal: `TVec::lit![T]` (or `TVec::lit![T;]`) is the empty
         /// vector, and `TVec::lit![T; a, b, c]` (an optional trailing comma is
         /// accepted) is `VCons<T, a, VCons<T, b, VCons<T, c, VNil<T>>>>`, a
@@ -32,7 +32,7 @@ du_t3_macros::program! {
         }
     }
 
-    impl<T: Type> TVec<T> {
+    impl<T: Type> zenum TVec<T> {
         /// The receiver followed by `V2`: a vector of length
         /// `Add<Self::N, V2::N>`.
         zfn Append<Self, V2: TVec::Value<T>>:

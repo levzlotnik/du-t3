@@ -27,6 +27,9 @@ pub struct ScrutAtb {
     pub bound: Option<TokenStream>,
     /// The bound index expression (`TNat::Zero`, `V1::N`, `K`, etc.).
     pub value: TokenStream,
+    /// Whether the binding was written in the `Idx := Val` form (optionally
+    /// with an explicit `: Bound`).
+    pub is_defeq: bool,
 }
 
 /// Parsed view of `Dom::Value<Params..., Idx [: Bound] = Value, ...>`.
@@ -55,8 +58,8 @@ pub fn scrut_value_no_atbs(st: &ScrutType) -> TokenStream {
     app(quote! { #dom::Value }, &st.params)
 }
 
-/// Render a `ScrutType` as valid Rust `Dom::Value<Params..., Idx: IsDefEq<Value>, ...>`
-/// (or `Idx = Value` for non-`NormalForm` indices) with any `: Bound` annotations stripped.
+/// Render a `ScrutType` as valid Rust `Dom::Expr<Params..., __NF: Dom::Value<..., Idx: IsDefEq<Value>>>`
+/// (or `Idx = Value` for non-`Normalizes` indices) with any `: Bound` annotations stripped.
 pub fn strip_scrut_atb_bounds(st: &ScrutType, table: Option<&DomainIndexTable>) -> TokenStream {
     let dom = path_ts(&st.dom);
     let vp = crate::analyze::bounds::ValuePath {
@@ -70,15 +73,16 @@ pub fn strip_scrut_atb_bounds(st: &ScrutType, table: Option<&DomainIndexTable>) 
                 name: a.name.clone(),
                 explicit_bound: a.bound.clone(),
                 value: a.value.clone(),
+                is_defeq: a.is_defeq,
             })
             .collect(),
-        last: names::VALUE.to_string(),
+        last: names::DOMAIN_EXPR.to_string(),
     };
-    crate::analyze::bounds::render_value_path(&vp, names::VALUE, table)
+    crate::analyze::bounds::render_value_path(&vp, names::DOMAIN_EXPR, table)
 }
 
-/// Render a `ScrutType` as `Dom::Canonical<Params..., Idx: IsDefEq<Value>, ...>`
-/// (or `Idx = Value` for non-`NormalForm` indices).
+/// Render a `ScrutType` as `Dom::Value<Params..., Idx: IsDefEq<Value>, ...>`
+/// (or `Idx = Value` for non-`Normalizes` indices).
 pub fn scrut_canonical_bound(st: &ScrutType, table: Option<&DomainIndexTable>) -> TokenStream {
     let dom = path_ts(&st.dom);
     let vp = crate::analyze::bounds::ValuePath {
@@ -92,9 +96,10 @@ pub fn scrut_canonical_bound(st: &ScrutType, table: Option<&DomainIndexTable>) -
                 name: a.name.clone(),
                 explicit_bound: a.bound.clone(),
                 value: a.value.clone(),
+                is_defeq: a.is_defeq,
             })
             .collect(),
-        last: names::CANONICAL.to_string(),
+        last: names::VALUE.to_string(),
     };
     let mut args: Vec<TokenStream> = st.params.clone();
     for (a, ia) in st.atbs.iter().zip(vp.indices.iter()) {
@@ -106,7 +111,7 @@ pub fn scrut_canonical_bound(st: &ScrutType, table: Option<&DomainIndexTable>) -
             args.push(quote! { #n = #v });
         }
     }
-    app(quote! { #dom::Canonical }, &args)
+    app(quote! { #dom::Value }, &args)
 }
 
 /// Render a `ScrutType`'s base eliminator `Dom::Elim<Params...>` without index ATBs.
@@ -158,6 +163,7 @@ pub fn split_scrut_type(ty: &TokenStream) -> Option<ScrutType> {
                 name: i.name,
                 bound: i.explicit_bound,
                 value: i.value,
+                is_defeq: i.is_defeq,
             })
             .collect(),
     })
@@ -224,7 +230,7 @@ pub fn arm_field_bounds(
     table: Option<&DomainIndexTable>,
 ) -> (TokenStream, TokenStream) {
     if has_interface(bound) {
-        let v = translate_bound(bound, BoundMode::Verbatim, table);
+        let v = translate_bound(bound, BoundMode::RawValue, table);
         return (v.clone(), v);
     }
     if is_recursive_arm_field(bound, scrut) {
@@ -254,7 +260,7 @@ pub fn arm_field_bounds(
             translate_bound(bound, BoundMode::Canonical, table),
         );
     }
-    let v = translate_bound(bound, BoundMode::Verbatim, table);
+    let v = translate_bound(bound, BoundMode::RawValue, table);
     (v.clone(), v)
 }
 

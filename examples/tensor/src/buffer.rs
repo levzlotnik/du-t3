@@ -101,7 +101,7 @@ impl<T> Drop for InitGuard<T> {
 /// positivity check is needed (or possible) here.
 fn alloc_raw<N: Size::Value, T>() -> NonNull<T>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     if size_of::<T>() == 0 {
         return NonNull::dangling();
@@ -120,7 +120,7 @@ where
 #[repr(transparent)]
 pub struct Buffer<N: Size::Value, T>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     ptr: NonNull<T>,
     _len: PhantomData<N>,
@@ -156,7 +156,7 @@ impl<'a, N: Size::Value, T> Clone for BufferRef<'a, N, T> {
 
 impl<N: Size::Value, T> Drop for Buffer<N, T>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     fn drop(&mut self) {
         let _dealloc = DeallocGuard {
@@ -174,7 +174,7 @@ where
 
 impl<N: Size::Value, T> Buffer<N, T>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     /// Allocates a buffer and initializes every slot `i` in `0..N` with `f(i)`.
     /// If `f` panics partway through, every already-initialized element is
@@ -298,8 +298,8 @@ where
     #[inline]
     pub fn get<I>(&self) -> &T
     where
-        I: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<N>>>,
-        DimIdx::ToUSize<I>: USize::Value,
+        I: DimIdx::Value<S: IsDefEq<N>>,
+        DimIdx::ToUSize<I>: USize::Expr,
     {
         &self[SafeIndex::from_dim_idx::<I>()]
     }
@@ -308,8 +308,8 @@ where
     #[inline]
     pub fn get_mut<I>(&mut self) -> &mut T
     where
-        I: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<N>>>,
-        DimIdx::ToUSize<I>: USize::Value,
+        I: DimIdx::Value<S: IsDefEq<N>>,
+        DimIdx::ToUSize<I>: USize::Expr,
     {
         &mut self[SafeIndex::from_dim_idx::<I>()]
     }
@@ -363,7 +363,7 @@ where
 
 impl<N: Size::Value, T> Index<SafeIndex<N>> for Buffer<N, T>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     type Output = T;
 
@@ -378,7 +378,7 @@ where
 
 impl<N: Size::Value, T> IndexMut<SafeIndex<N>> for Buffer<N, T>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     #[inline]
     fn index_mut(&mut self, idx: SafeIndex<N>) -> &mut T {
@@ -388,7 +388,7 @@ where
 
 impl<N: Size::Value, T: Clone> Clone for Buffer<N, T>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     fn clone(&self) -> Self {
         let slice = self.as_slice();
@@ -398,7 +398,7 @@ where
 
 impl<N: Size::Value, T: fmt::Debug> fmt::Debug for Buffer<N, T>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.as_slice().fmt(f)
@@ -407,7 +407,7 @@ where
 
 impl<N: Size::Value, T: PartialEq> PartialEq for Buffer<N, T>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     fn eq(&self, other: &Self) -> bool {
         self.as_slice() == other.as_slice()
@@ -416,7 +416,7 @@ where
 
 impl<'a, N: Size::Value, T> Index<SafeIndex<N>> for BufferRef<'a, N, T>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     type Output = T;
 
@@ -428,14 +428,14 @@ where
 
 impl<'a, N: Size::Value, T> BufferRef<'a, N, T>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     /// Zero-bounds-check element access; see [`Buffer::get`].
     #[inline]
     pub fn get<I>(&self) -> &T
     where
-        I: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<N>>>,
-        DimIdx::ToUSize<I>: USize::Value,
+        I: DimIdx::Value<S: IsDefEq<N>>,
+        DimIdx::ToUSize<I>: USize::Expr,
     {
         &self[SafeIndex::from_dim_idx::<I>()]
     }
@@ -468,7 +468,7 @@ where
 
 impl<'a, N: Size::Value, T: fmt::Debug> fmt::Debug for BufferRef<'a, N, T>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.as_slice().fmt(f)
@@ -477,7 +477,7 @@ where
 
 impl<'a, N: Size::Value, T: PartialEq> PartialEq for BufferRef<'a, N, T>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     fn eq(&self, other: &Self) -> bool {
         self.as_slice() == other.as_slice()
@@ -486,7 +486,7 @@ where
 
 impl<N: Size::Value> BufferStorage::Interface<N> for Buffer<N, f32>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     fn as_ptr(&self) -> *const f32 {
         Buffer::as_ptr(self)
@@ -507,7 +507,7 @@ where
 
 impl<'a, N: Size::Value> BufferStorage::Interface<N> for BufferRef<'a, N, f32>
 where
-    Size::ToUSize<N>: USize::Value,
+    Size::ToUSize<N>: USize::Expr,
 {
     fn as_ptr(&self) -> *const f32 {
         BufferRef::as_ptr(self)

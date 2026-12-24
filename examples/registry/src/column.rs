@@ -91,11 +91,11 @@ impl<C: ColSpec::Value> ColumnView::Interface for ColumnBuf<C> {
     }
 
     fn kind_tag(&self) -> &'static str {
-        <ColSpec::Repr<C> as ColRepr::Value>::KIND_TAG
+        <ColSpec::Repr<C> as ColRepr::Expr>::KIND_TAG
     }
 
     fn is_nullable(&self) -> bool {
-        <ColSpec::Repr<C> as ColRepr::Value>::IS_NULLABLE
+        <ColSpec::Repr<C> as ColRepr::Expr>::IS_NULLABLE
     }
 
     fn row_count(&self) -> usize {
@@ -104,6 +104,6 @@ impl<C: ColSpec::Value> ColumnView::Interface for ColumnBuf<C> {
 
     fn format_cell(&self, row: usize) -> Option<String> {
         self.get(row)
-            .map(|cell| <ColSpec::Repr<C> as ColRepr::Value>::format_value(cell))
+            .map(|cell| <ColSpec::Repr<C> as ColRepr::Expr>::format_value(cell))
     }
 }

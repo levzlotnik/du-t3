@@ -44,7 +44,7 @@ where
     L: TensorLayout::Value<NDims>,
     BufLen: Size::Value,
     B: BufferStorage::Interface<BufLen>,
-    Size::ToUSize<BufLen>: USize::Value,
+    Size::ToUSize<BufLen>: USize::Expr,
 {
     buf: BufferStorage::Data<BufLen, B>,
     _marker: PhantomData<(NDims, L)>,
@@ -61,7 +61,7 @@ pub type ContiguousTensor<Shape> = Tensor<
 
 /// Borrowed tensor over storage borrowed for `'a`.
 pub type BorrowedTensor<'a, NDims, L, BufLen> =
-    Tensor<NDims, L, BufLen, BufferRef<'a, BufLen, f32>>;
+    Tensor<NDims, Eval<L>, BufLen, BufferRef<'a, BufLen, f32>>;
 
 impl<NDims, L, BufLen, B> Tensor<NDims, L, BufLen, B>
 where
@@ -69,7 +69,7 @@ where
     L: TensorLayout::Value<NDims>,
     BufLen: Size::Value,
     B: BufferStorage::Interface<BufLen>,
-    Size::ToUSize<BufLen>: USize::Value,
+    Size::ToUSize<BufLen>: USize::Expr,
 {
     /// Internal constructor wrapping a storage witness.
     #[inline]
@@ -163,14 +163,12 @@ where
     pub fn index_of<C>(&self) -> SafeIndex<BufLen>
     where
         C: Coord::Value<
-            __NF: Coord::Canonical<
-                N: IsDefEq<NDims>,
-                Shape: IsDefEq<TensorLayout::Shape<NDims, L>>,
-            >,
+            N: IsDefEq<NDims>,
+            Shape: IsDefEq<TensorLayout::Shape<NDims, L>>,
         >,
         CoordToFlatIdx<NDims, L, BufLen, C>:
-            DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
-        DimIdx::ToUSize<CoordToFlatIdx<NDims, L, BufLen, C>>: USize::Value,
+            DimIdx::Expr<__NF: DimIdx::Value<S: IsDefEq<BufLen>>>,
+        DimIdx::ToUSize<CoordToFlatIdx<NDims, L, BufLen, C>>: USize::Expr,
     {
         SafeIndex::from_dim_idx::<CoordToFlatIdx<NDims, L, BufLen, C>>()
     }
@@ -182,14 +180,12 @@ where
     pub fn get<C>(&self) -> &f32
     where
         C: Coord::Value<
-            __NF: Coord::Canonical<
-                N: IsDefEq<NDims>,
-                Shape: IsDefEq<TensorLayout::Shape<NDims, L>>,
-            >,
+            N: IsDefEq<NDims>,
+            Shape: IsDefEq<TensorLayout::Shape<NDims, L>>,
         >,
         CoordToFlatIdx<NDims, L, BufLen, C>:
-            DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
-        DimIdx::ToUSize<CoordToFlatIdx<NDims, L, BufLen, C>>: USize::Value,
+            DimIdx::Expr<__NF: DimIdx::Value<S: IsDefEq<BufLen>>>,
+        DimIdx::ToUSize<CoordToFlatIdx<NDims, L, BufLen, C>>: USize::Expr,
     {
         &self[self.index_of::<C>()]
     }
@@ -202,7 +198,7 @@ where
     #[inline]
     pub fn layout_span(&self) -> LayoutSpan<NDims, L, BufLen>
     where
-        LayoutToRuntime<NDims, L>: RuntimeLayout::Value,
+        LayoutToRuntime<NDims, L>: RuntimeLayout::Expr,
         Size::Le<TensorLayout::Cosize<NDims, L>, BufLen>: IsDefEq<TBool::True>,
     {
         LayoutSpan::new()
@@ -215,7 +211,7 @@ where
         &self,
     ) -> BorrowedTensor<'_, NDims, TensorLayout::Transpose<NDims, L>, BufLen>
     where
-        TensorLayout::Transpose<NDims, L>: TensorLayout::Value<NDims>,
+        TensorLayout::Transpose<NDims, L>: TensorLayout::Expr<NDims>,
     {
         Tensor::from_storage(BufferStorage::Data::new(self.buf.as_ref_storage()))
     }
@@ -232,7 +228,7 @@ where
         BufLen,
     >
     where
-        TensorLayout::BroadcastPrepend<NDims, L, D>: TensorLayout::Value<TNat::Succ<NDims>>,
+        TensorLayout::BroadcastPrepend<NDims, L, D>: TensorLayout::Expr<TNat::Succ<NDims>>,
     {
         Tensor::from_storage(BufferStorage::Data::new(self.buf.as_ref_storage()))
     }
@@ -243,7 +239,7 @@ where
     L: TensorLayout::Value<TNat::lit!(2)>,
     BufLen: Size::Value,
     B: BufferStorage::Interface<BufLen>,
-    Size::ToUSize<BufLen>: USize::Value,
+    Size::ToUSize<BufLen>: USize::Expr,
 {
     /// The elements of row `row` in logical order.
     ///
@@ -254,7 +250,7 @@ where
     where
         R: Size::Value,
         RowExtent<L>: IsDefEq<R>,
-        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Value,
+        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Expr,
         Size::Le<TensorLayout::Cosize<TNat::lit!(2), L>, BufLen>: IsDefEq<TBool::True>,
     {
         AxisSpan::row_by_extent::<R, L>(row)
@@ -269,7 +265,7 @@ where
     where
         C: Size::Value,
         ColExtent<L>: IsDefEq<C>,
-        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Value,
+        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Expr,
         Size::Le<TensorLayout::Cosize<TNat::lit!(2), L>, BufLen>: IsDefEq<TBool::True>,
     {
         AxisSpan::col_by_extent::<C, L>(col)
@@ -282,20 +278,18 @@ where
     L: TensorLayout::Value<TNat::Succ<K>>,
     BufLen: Size::Value,
     B: BufferStorage::Interface<BufLen>,
-    Size::ToUSize<BufLen>: USize::Value,
+    Size::ToUSize<BufLen>: USize::Expr,
 {
     /// O(1) zero-copy slice fixing axis `0` to bounded index `Idx`, dropping
     /// the leading axis and advancing the compile-time `Offset`.
     #[inline]
     pub fn slice_axis0<Idx>(&self) -> BorrowedTensor<'_, K, SliceAxis0<K, L, Idx>, BufLen>
     where
-        SizeHead<K, TensorLayout::Shape<TNat::Succ<K>, L>>: Size::Value,
+        SizeHead<K, TensorLayout::Shape<TNat::Succ<K>, L>>: Size::Expr,
         Idx: DimIdx::Value<
-            __NF: DimIdx::Canonical<
-                S: IsDefEq<SizeHead<K, TensorLayout::Shape<TNat::Succ<K>, L>>>,
-            >,
+            S: IsDefEq<SizeHead<K, TensorLayout::Shape<TNat::Succ<K>, L>>>,
         >,
-        SliceAxis0<K, L, Idx>: TensorLayout::Value<K>,
+        SliceAxis0<K, L, Idx>: TensorLayout::Expr<K>,
     {
         Tensor::from_storage(BufferStorage::Data::new(self.buf.as_ref_storage()))
     }
@@ -306,7 +300,7 @@ where
     NDims: TNat::Value,
     L: TensorLayout::Value<NDims>,
     BufLen: Size::Value,
-    Size::ToUSize<BufLen>: USize::Value,
+    Size::ToUSize<BufLen>: USize::Expr,
     Size::Le<TensorLayout::Cosize<NDims, L>, BufLen>: IsDefEq<TBool::True>,
 {
     /// Allocates a tensor whose backing storage is filled with `value`.
@@ -368,14 +362,12 @@ where
     pub fn get_mut<C>(&mut self) -> &mut f32
     where
         C: Coord::Value<
-            __NF: Coord::Canonical<
-                N: IsDefEq<NDims>,
-                Shape: IsDefEq<TensorLayout::Shape<NDims, L>>,
-            >,
+            N: IsDefEq<NDims>,
+            Shape: IsDefEq<TensorLayout::Shape<NDims, L>>,
         >,
         CoordToFlatIdx<NDims, L, BufLen, C>:
-            DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
-        DimIdx::ToUSize<CoordToFlatIdx<NDims, L, BufLen, C>>: USize::Value,
+            DimIdx::Expr<__NF: DimIdx::Value<S: IsDefEq<BufLen>>>,
+        DimIdx::ToUSize<CoordToFlatIdx<NDims, L, BufLen, C>>: USize::Expr,
     {
         let index = self.index_of::<C>();
         &mut self[index]
@@ -386,9 +378,9 @@ where
     #[inline]
     pub fn into_transposed(
         self,
-    ) -> Tensor<NDims, TensorLayout::Transpose<NDims, L>, BufLen, Buffer<BufLen, f32>>
+    ) -> Tensor<NDims, Eval<TensorLayout::Transpose<NDims, L>>, BufLen, Buffer<BufLen, f32>>
     where
-        TensorLayout::Transpose<NDims, L>: TensorLayout::Value<NDims>,
+        TensorLayout::Transpose<NDims, L>: TensorLayout::Expr<NDims>,
     {
         Tensor::from_storage(BufferStorage::Data::new(self.buf.into_inner()))
     }
@@ -438,17 +430,14 @@ where
     ) -> Tensor<NewNDims, Contiguous<NewShape>, BufLen, Buffer<BufLen, f32>>
     where
         NewNDims: TNat::Value,
-        NewShape: TVec::Value<
-            Size::AsType,
-            __NF: TVec::Canonical<Size::AsType, N: IsDefEq<NewNDims>>,
-        >,
-        RowMajorStrides<NewShape>: TVec::Value<
+        NewShape: TVec::Value<Size::AsType, N: IsDefEq<NewNDims>>,
+        RowMajorStrides<NewShape>: TVec::Expr<
             TNat::AsType,
-            __NF: TVec::Canonical<TNat::AsType, N: IsDefEq<NewNDims>>,
+            __NF: TVec::Value<TNat::AsType, N: IsDefEq<NewNDims>>,
         >,
         TensorLayout::IsContiguous<NDims, L>: IsDefEq<TBool::True>,
         TensorLayout::Numel<NDims, L>: IsDefEq<ShapeNumel<NewShape>>,
-        ShapeNumel<NewShape>: Size::Value,
+        ShapeNumel<NewShape>: Size::Expr,
         Contiguous<NewShape>: TensorLayout::Value<NewNDims>,
         Size::Le<ShapeNumel<NewShape>, BufLen>: IsDefEq<TBool::True>,
     {
@@ -462,7 +451,7 @@ where
     L: TensorLayout::Value<NDims>,
     BufLen: Size::Value,
     B: BufferStorage::Interface<BufLen>,
-    Size::ToUSize<BufLen>: USize::Value,
+    Size::ToUSize<BufLen>: USize::Expr,
 {
     type Output = f32;
 
@@ -478,7 +467,7 @@ where
     NDims: TNat::Value,
     L: TensorLayout::Value<NDims>,
     BufLen: Size::Value,
-    Size::ToUSize<BufLen>: USize::Value,
+    Size::ToUSize<BufLen>: USize::Expr,
 {
     #[inline]
     fn index_mut(&mut self, idx: SafeIndex<BufLen>) -> &mut f32 {
@@ -492,7 +481,7 @@ where
     L: TensorLayout::Value<NDims>,
     BufLen: Size::Value,
     B: BufferStorage::Interface<BufLen> + Clone,
-    Size::ToUSize<BufLen>: USize::Value,
+    Size::ToUSize<BufLen>: USize::Expr,
 {
     fn clone(&self) -> Self {
         Self::from_storage(BufferStorage::Data::new(self.buf.as_inner().clone()))
@@ -505,7 +494,7 @@ where
     L: TensorLayout::Value<NDims>,
     BufLen: Size::Value,
     B: BufferStorage::Interface<BufLen>,
-    Size::ToUSize<BufLen>: USize::Value,
+    Size::ToUSize<BufLen>: USize::Expr,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Tensor")
@@ -521,8 +510,8 @@ where
     L: TensorLayout::Value<NDims>,
     BufLen: Size::Value,
     B: BufferStorage::Interface<BufLen>,
-    Size::ToUSize<BufLen>: USize::Value,
-    LayoutToRuntime<NDims, L>: RuntimeLayout::Value,
+    Size::ToUSize<BufLen>: USize::Expr,
+    LayoutToRuntime<NDims, L>: RuntimeLayout::Expr,
     Size::Le<TensorLayout::Cosize<NDims, L>, BufLen>: IsDefEq<TBool::True>,
 {
     /// Compares the *logical* elements of the two tensors through the layout

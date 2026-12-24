@@ -13,7 +13,7 @@ du_t3_macros::program! {
         Some<T, Val: OfType<T>>,
     }
 
-    impl<T: Type> TOption<T> {
+    impl<T: Type> zenum TOption<T> {
         /// Whether the receiver holds a value.
         zfn IsSome<Self>: TBool::Value {
             use TOption::intro::*;

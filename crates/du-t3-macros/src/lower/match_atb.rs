@@ -38,7 +38,7 @@ pub(crate) fn build_scrut_atb_check(
     let assert_caps = capture_closure(&param_scan, &amb_pairs);
     let assert_caps_tr: Vec<(Ident, TokenStream)> = assert_caps
         .iter()
-        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))))
+        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Canonical, Some(table))))
         .collect();
     let scrut_s = Ident::new("__S", m.span);
     let stripped_ty = strip_scrut_atb_bounds(st, Some(table));
@@ -47,7 +47,7 @@ pub(crate) fn build_scrut_atb_check(
 
     let check_pairs: Vec<(Ident, TokenStream)> = amb_pairs
         .iter()
-        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))))
+        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Canonical, Some(table))))
         .collect();
 
     let eval_subj = quote! { Dtt::Evaluator };
@@ -325,7 +325,17 @@ pub(crate) fn resolve_dom_indices(
 ) -> Result<Vec<TypeParam>, Error> {
     let dom_last = st.dom.last().map(|i| i.to_string()).unwrap_or_default();
     if let Some(info) = table.domain(&dom_last) {
-        return Ok(info.indices.clone());
+        return Ok(info
+            .indices
+            .iter()
+            .map(|p| TypeParam {
+                name: p.name.clone(),
+                bound: p
+                    .bound
+                    .as_ref()
+                    .map(|b| translate_bound(b, BoundMode::RawValue, Some(table))),
+            })
+            .collect());
     }
     if !st.atbs.is_empty() {
         let mut out = Vec::with_capacity(st.atbs.len());
@@ -341,7 +351,7 @@ pub(crate) fn resolve_dom_indices(
             };
             out.push(TypeParam {
                 name: a.name.clone(),
-                bound: Some(bound.clone()),
+                bound: Some(translate_bound(bound, BoundMode::RawValue, Some(table))),
             });
         }
         return Ok(out);
@@ -367,7 +377,7 @@ pub(crate) fn resolve_dom_param_decls(
                 bound: p
                     .bound
                     .as_ref()
-                    .map(|b| translate_bound(b, BoundMode::Verbatim, Some(table))),
+                    .map(|b| translate_bound(b, BoundMode::Canonical, Some(table))),
             })
             .collect();
     }
@@ -381,7 +391,7 @@ pub(crate) fn resolve_dom_param_decls(
                 out.push(TypeParam {
                     name: id,
                     bound: (!found.bound.is_empty())
-                        .then(|| translate_bound(&found.bound, BoundMode::Verbatim, Some(table))),
+                        .then(|| translate_bound(&found.bound, BoundMode::Canonical, Some(table))),
                 });
                 continue;
             }

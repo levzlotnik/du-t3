@@ -53,7 +53,7 @@ du_t3::program! {
         type Lsb: TNibble::Value;
     }
 
-    impl TNibble {
+    impl zenum TNibble {
         /// 1-bit full adder: `A + B + CarryIn = 2 * Carry + Sum`.
         zfn AddBit<
             A: TBool::Value,

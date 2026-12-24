@@ -24,7 +24,27 @@ pub fn unknown_target(target: &Ident) -> TokenStream {
     )
 }
 
-/// Lower every item of one `impl Dom { ... }` block into the items emitted
+/// The spanned `compile_error!` for a kind-tagged `impl zenum|zstruct Dom`
+/// block whose `Dom` is declared with the opposite kind in the same `program!`
+/// block (`impl zenum` on a `zstruct`, or `impl zstruct` on a `zenum`).
+pub fn kind_mismatch(
+    span: proc_macro2::Span,
+    kind: crate::syntax::ImplKind,
+    target: &Ident,
+) -> TokenStream {
+    let (written, expected) = match kind {
+        crate::syntax::ImplKind::Zenum => ("zenum", "zstruct"),
+        crate::syntax::ImplKind::Zstruct => ("zstruct", "zenum"),
+    };
+    compile_error(
+        span,
+        &format!(
+            "`impl {written} {target}` cannot attach to a `{expected}`: `{target}` is declared with the opposite kind tag; write `impl {expected} {target}`"
+        ),
+    )
+}
+
+/// Lower every item of one `impl zenum|zstruct Dom { ... }` block into the items emitted
 /// inside `pub mod Dom`, in declaration order.
 pub fn emit_impl_block(
     blk: &ImplBlock,

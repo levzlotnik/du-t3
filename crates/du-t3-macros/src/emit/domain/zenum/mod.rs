@@ -32,11 +32,11 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream, table: &DomainIndexTable) -
     let dom_str = dom.to_string();
 
     let canon_diag_msg = format!(
-        "`{{Self}}` does not satisfy `{dom_str}::Canonical`: not a canonical normal-form value of the `{dom_str}` domain"
+        "`{{Self}}` does not satisfy `{dom_str}::Value`: not an evaluated canonical value of the `{dom_str}` domain"
     );
-    let canon_diag_label = format!("`{{Self}}` is not a canonical `{dom_str}` value");
+    let canon_diag_label = format!("`{{Self}}` is not an evaluated `{dom_str}` value");
     let canon_diag_note = format!(
-        "canonical `{dom_str}` values are exactly the domain's constructors with well-formed fields and indices"
+        "evaluated `{dom_str}` values are exactly the domain's constructors with well-formed fields and indices"
     );
     let term_diag_msg = format!(
         "`{{Self}}` does not satisfy `{dom_str}::Term`: not a syntactically well-typed `{dom_str}` term"
@@ -46,11 +46,11 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream, table: &DomainIndexTable) -
         "a `{dom_str}` term is a constructor application whose inferred type is the `{dom_str}` `AsType` former"
     );
     let value_diag_msg = format!(
-        "`{{Self}}` does not satisfy `{dom_str}::Value`: not a computable `{dom_str}` term"
+        "`{{Self}}` does not satisfy `{dom_str}::Expr`: not a normalizable `{dom_str}` expression"
     );
-    let value_diag_label = format!("`{{Self}}` is not a computable `{dom_str}` value");
+    let value_diag_label = format!("`{{Self}}` is not a normalizable `{dom_str}` expression");
     let value_diag_note = format!(
-        "a `{dom_str}` value evaluates to a canonical normal form whose indices match the declared bounds"
+        "a `{dom_str}` expression evaluates to a canonical `{dom_str}::Value` whose indices match the declared bounds"
     );
     let seal_diag_msg = format!(
         "`{{Self}}` cannot implement the `Sealed` trait of the `{dom_str}` domain: DTT domains are closed to external implementors"
@@ -66,7 +66,7 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream, table: &DomainIndexTable) -
         .map(|p| {
             (
                 p.name.clone(),
-                translate_bound(&p.bound, BoundMode::Verbatim, Some(table)),
+                translate_bound(&p.bound, BoundMode::Canonical, Some(table)),
             )
         })
         .collect();
@@ -75,7 +75,7 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream, table: &DomainIndexTable) -
         .iter()
         .map(|p| {
             let rw = rewrite_self(&p.bound, &dom_str);
-            (p.name.clone(), translate_bound(&rw, BoundMode::Verbatim, Some(table)))
+            (p.name.clone(), translate_bound(&rw, BoundMode::RawValue, Some(table)))
         })
         .collect();
 
@@ -549,9 +549,9 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream, table: &DomainIndexTable) -
     };
 
     let term_id = Ident::new("__Term", Span::call_site());
-    let canon_applied = app(quote! { Canonical }, &names);
+    let canon_applied = app(quote! { Value }, &names);
     let term_applied = app(quote! { Term }, &names);
-    let value_applied = app(quote! { Value }, &names);
+    let value_applied = app(quote! { Expr }, &names);
 
     let canon_blanket_entries: Vec<(Ident, TokenStream)> = params
         .iter()
@@ -641,8 +641,8 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream, table: &DomainIndexTable) -
     }
     let value_term_self = app(quote! { Term }, &value_term_self_args);
     let value_term_blanket = app(quote! { Term }, &value_term_blanket_args);
-    let value_canon_self = app(quote! { Canonical }, &value_canon_self_args);
-    let value_canon_term = app(quote! { Canonical }, &value_canon_term_args);
+    let value_canon_self = app(quote! { Value }, &value_canon_self_args);
+    let value_canon_term = app(quote! { Value }, &value_canon_term_args);
 
     let value_blanket_entries: Vec<(Ident, TokenStream)> = params
         .iter()
@@ -655,32 +655,32 @@ pub fn emit_zenum(z: &Zenum, attached: &TokenStream, table: &DomainIndexTable) -
     let value_blanket_decl = decls_with_lifetimes(lifetimes, &value_blanket_entries);
 
     let judgements = quote::quote_spanned! { dom.span() =>
-        #[doc = "Canonical normal-form values (sealed)."]
+        #[doc = "Evaluated canonical normal-form values (sealed)."]
         #[diagnostic::on_unimplemented(
             message = #canon_diag_msg,
             label = #canon_diag_label,
             note = #canon_diag_note
         )]
-        pub trait Canonical #generics :
-            Dtt::Canonical + #elim_trait + HasEval<__NF = Self> + formation::Gate
+        pub trait Value #generics :
+            Dtt::Value + #elim_trait + HasEval<__NF = Self> + formation::Gate
         {}
 
-        #[doc = "The blanket witness of the canonical judgement."]
+        #[doc = "The blanket witness of the value judgement."]
         impl<#canon_blanket_decl> #canon_applied for #term_id {}
 
         #term_decl_and_blanket
 
-        #[doc = "Computable terms (normalization by evaluation)."]
+        #[doc = "Normalizable expressions (normalization by evaluation into `Value`)."]
         #[diagnostic::on_unimplemented(
             message = #value_diag_msg,
             label = #value_diag_label,
             note = #value_diag_note
         )]
-        pub trait Value #generics :
-            Dtt::Value + #value_term_self + HasEval<__NF: #value_canon_self>
+        pub trait Expr #generics :
+            Dtt::Expr + #value_term_self + HasEval<__NF: #value_canon_self>
         {}
 
-        #[doc = "The blanket witness of the computable value judgement."]
+        #[doc = "The blanket witness of the normalizable expression judgement."]
         impl<#value_blanket_decl> #value_applied for #term_id {}
     };
 

@@ -51,7 +51,7 @@
 //!         Succ<N: Nat::Value>,
 //!     }
 //!
-//!     impl Nat {
+//!     impl zenum Nat {
 //!         /// Peano literal: `Nat::lit!(3)` is `Succ<Succ<Succ<Zero>>>`.
 //!         pub macro_rules! lit {
 //!             ($n:literal) => { ::du_t3::builtin_nat_lit!($n, Nat::Zero, Nat::Succ) };

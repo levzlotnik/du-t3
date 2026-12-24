@@ -35,16 +35,36 @@ pub(crate) fn emit_block(spec: &BlockSpec, table: &DomainIndexTable) -> TokenStr
     let unb_decl = decls_with_lifetimes(lifetimes, &unb_pairs);
     let unb_head = impl_head(&unb_decl);
 
+    let block_context: TokenStream = raw_pairs.iter().map(|(_, bb)| bb.clone()).collect();
+    let mut earlier_weak: Vec<Ident> = Vec::new();
     let weak_pairs: Vec<(Ident, TokenStream)> = raw_pairs
         .iter()
-        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Weak, Some(table))))
+        .map(|(n, b)| {
+            let bridged = crate::analyze::bridge_dep_positional(b, &earlier_weak);
+            let mode = if crate::analyze::has_value_conjunct(b)
+                && crate::emit::cascade::occurs_bare(n, &block_context)
+            {
+                earlier_weak.push(n.clone());
+                BoundMode::RawValue
+            } else {
+                BoundMode::Weak
+            };
+            (n.clone(), translate_bound(&bridged, mode, Some(table)))
+        })
         .collect();
     let weak_decl = decls_with_lifetimes(lifetimes, &weak_pairs);
     let weak_head = impl_head(&weak_decl);
 
+    let mut earlier_val: Vec<Ident> = Vec::new();
     let val_pairs: Vec<(Ident, TokenStream)> = raw_pairs
         .iter()
-        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))))
+        .map(|(n, b)| {
+            let bridged = crate::analyze::bridge_dep_positional(b, &earlier_val);
+            if crate::analyze::has_value_conjunct(b) {
+                earlier_val.push(n.clone());
+            }
+            (n.clone(), translate_bound(&bridged, BoundMode::RawValue, Some(table)))
+        })
         .collect();
     let val_decl = decls_with_lifetimes(lifetimes, &val_pairs);
     let val_head = impl_head(&val_decl);

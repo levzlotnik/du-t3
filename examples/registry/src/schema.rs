@@ -69,7 +69,7 @@ du_t3::program! {
     /// The columns of the schema `S` selected by the bounded indices
     /// `Indices`.
     zfn Select<
-        Len: TNat::Canonical,
+        Len: TNat::Value,
         S: TVec::Value<ColSpec::AsType, N = Len>,
         Indices: TVec::Value<ColIndex::AsType<Len>>,
     >: TVec::Value<ColSpec::AsType, N = Indices::N> {
@@ -89,7 +89,7 @@ du_t3::program! {
 }
 
 /// The Rust cell type stored by the column `C`.
-pub type CellOf<C> = <ColSpec::Repr<C> as ColRepr::Value>::CellTy;
+pub type CellOf<C> = <ColSpec::Repr<C> as ColRepr::Expr>::CellTy;
 
 /// The number of columns in the schema `S`.
 pub type SchemaLen<S> = <S as TVec::Intro<ColSpec::AsType>>::N;

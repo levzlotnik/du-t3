@@ -14,7 +14,7 @@ du_t3_macros::program! {
         Succ<N: TNat::Value>,
     }
 
-    impl TNat {
+    impl zenum TNat {
         /// Peano literal: `TNat::lit!(4)` is `Succ<Succ<Succ<Succ<Zero>>>>`.
         /// Every path is `$crate`-relative, so the macro works from any crate
         /// without `TNat` in scope.
@@ -134,7 +134,7 @@ du_t3_macros::program! {
         }
 
         /// Reifies `N` as a `usize` at compile time.
-        pub const fn to_usize<N: TNat::Value>() -> usize
+        pub const fn to_usize<N: TNat::Expr>() -> usize
         where
             Eval<N>: Reify,
         {

@@ -1,6 +1,6 @@
 //! `Dtt::ExprKind` — the 30-constructor relational syntactic kinds of every `Expr`.
 
-use crate::{Dtt, Expr, HasEval, InferType, IsDefEq, Type};
+use crate::{Dtt, HasEval, InferType, IsDefEq, Type};
 
 /// The formation position: the seal, the gate, and the type former.
 pub mod formation {
@@ -27,7 +27,7 @@ pub mod formation {
     pub struct AsType;
 
     /// `ExprKind::AsType` is a `Zenum` type former expression.
-    impl Expr for AsType {
+    impl Dtt::Expr for AsType {
         type __DttExprKind = intro::Zenum;
     }
 
@@ -59,14 +59,14 @@ pub mod elim;
 
 pub use elim::Elim;
 
-/// Canonical normal-form `ExprKind` values (sealed).
-pub trait Canonical:
-    Dtt::Canonical + Elim + HasEval<__NF = Self> + formation::Gate
+/// Evaluated canonical normal-form `ExprKind` values (sealed).
+pub trait Value:
+    Dtt::Value + Elim + HasEval<__NF = Self> + formation::Gate
 {
 }
 
-/// The blanket witness of `ExprKind::Canonical`.
-impl<__Term: Elim + HasEval<__NF = Self> + formation::Gate> Canonical for __Term {}
+/// The blanket witness of `ExprKind::Value`.
+impl<__Term: Elim + HasEval<__NF = Self> + formation::Gate> Value for __Term {}
 
 /// Pure syntactic well-typed `ExprKind` terms.
 pub trait Term: Dtt::Term + Intro + InferType<Type: IsDefEq<AsType>> {}
@@ -74,15 +74,15 @@ pub trait Term: Dtt::Term + Intro + InferType<Type: IsDefEq<AsType>> {}
 /// The blanket witness of `ExprKind::Term`.
 impl<__Term: Intro + InferType<Type: IsDefEq<AsType>>> Term for __Term {}
 
-/// Computable `ExprKind` values (normalization by evaluation).
-pub trait Value: Dtt::Value + Term + HasEval<__NF: Canonical> {}
+/// Normalizable `ExprKind` expressions (normalization by evaluation).
+pub trait Expr: Dtt::Expr + Term + HasEval<__NF: Value> {}
 
-/// The blanket witness of `ExprKind::Value`.
-impl<__Term: Term + HasEval<__NF: Canonical>> Value for __Term {}
+/// The blanket witness of `ExprKind::Expr`.
+impl<__Term: Term + HasEval<__NF: Value>> Expr for __Term {}
 
 /// Sealed marker trait for the three domain type-former kinds: `Zenum`,
 /// `Zstruct`, and `Pi`.
-pub trait IsDomainKind: formation::seal::Sealed + Canonical {}
+pub trait IsDomainKind: formation::seal::Sealed + Value {}
 
 impl IsDomainKind for intro::Zenum {}
 impl IsDomainKind for intro::Zstruct {}
@@ -90,33 +90,33 @@ impl IsDomainKind for intro::Pi {}
 
 /// Sealed marker trait for the three motive kinds for domain `Dom`:
 /// `Motive<Dom>`, `DefaultMotive<Dom>`, and `BRecMotive<Dom>`.
-pub trait IsMotiveKind<Dom: Expr<__DttExprKind: IsDomainKind>>:
-    formation::seal::Sealed + Canonical
+pub trait IsMotiveKind<Dom: Dtt::Expr<__DttExprKind: IsDomainKind>>:
+    formation::seal::Sealed + Value
 {
 }
 
-impl<Dom: Expr<__DttExprKind: IsDomainKind>> IsMotiveKind<Dom> for intro::Motive<Dom> {}
-impl<Dom: Expr<__DttExprKind: IsDomainKind>> IsMotiveKind<Dom> for intro::DefaultMotive<Dom> {}
-impl<Dom: Expr<__DttExprKind = intro::Zenum>> IsMotiveKind<Dom> for intro::BRecMotive<Dom> {}
+impl<Dom: Dtt::Expr<__DttExprKind: IsDomainKind>> IsMotiveKind<Dom> for intro::Motive<Dom> {}
+impl<Dom: Dtt::Expr<__DttExprKind: IsDomainKind>> IsMotiveKind<Dom> for intro::DefaultMotive<Dom> {}
+impl<Dom: Dtt::Expr<__DttExprKind = intro::Zenum>> IsMotiveKind<Dom> for intro::BRecMotive<Dom> {}
 
 /// Sealed marker trait for the two matcher/step kinds for `(Dom, M)`:
 /// `Matcher<Dom, M>` and `BRecStepImpl<Dom, M>`.
 pub trait IsMatcherKind<
-    Dom: Expr<__DttExprKind: IsDomainKind>,
-    M: Expr<__DttExprKind: IsMotiveKind<Dom>>,
->: formation::seal::Sealed + Canonical
+    Dom: Dtt::Expr<__DttExprKind: IsDomainKind>,
+    M: Dtt::Expr<__DttExprKind: IsMotiveKind<Dom>>,
+>: formation::seal::Sealed + Value
 {
 }
 
 impl<
-    Dom: Expr<__DttExprKind: IsDomainKind>,
-    M: Expr<__DttExprKind: IsMotiveKind<Dom>>,
+    Dom: Dtt::Expr<__DttExprKind: IsDomainKind>,
+    M: Dtt::Expr<__DttExprKind: IsMotiveKind<Dom>>,
 > IsMatcherKind<Dom, M> for intro::Matcher<Dom, M>
 {
 }
 impl<
-    Dom: Expr<__DttExprKind = intro::Zenum>,
-    M: Expr<__DttExprKind = intro::Motive<Dom>>,
+    Dom: Dtt::Expr<__DttExprKind = intro::Zenum>,
+    M: Dtt::Expr<__DttExprKind = intro::Motive<Dom>>,
 > IsMatcherKind<Dom, M> for intro::BRecStepImpl<Dom, M>
 {
 }
@@ -124,44 +124,45 @@ impl<
 /// Sealed marker trait for the eight expression kinds that can directly
 /// enclose a named typed hole: `ZfnApp`, `MatchArm`, `Matcher`,
 /// `BRecStepImpl`, `Block`, `Match`, `PiMotiveStep`, and `StructCarrier`.
-pub trait IsHoleEnclosingKind: formation::seal::Sealed + Canonical {}
+pub trait IsHoleEnclosingKind: formation::seal::Sealed + Value {}
 
-impl<Fn: Expr<__DttExprKind = intro::Zfn>> IsHoleEnclosingKind for intro::ZfnApp<Fn> {}
+impl<Fn: Dtt::Expr<__DttExprKind = intro::Zfn>> IsHoleEnclosingKind for intro::ZfnApp<Fn> {}
 impl<
-    Dom: Expr<__DttExprKind: IsDomainKind>,
-    M: Expr<__DttExprKind: IsMotiveKind<Dom>>,
-    Of: Expr<__DttExprKind: IsMatcherKind<Dom, M>>,
+    Dom: Dtt::Expr<__DttExprKind: IsDomainKind>,
+    M: Dtt::Expr<__DttExprKind: IsMotiveKind<Dom>>,
+    Of: Dtt::Expr<__DttExprKind: IsMatcherKind<Dom, M>>,
 > IsHoleEnclosingKind for intro::MatchArm<Dom, M, Of>
 {
 }
 impl<
-    Dom: Expr<__DttExprKind: IsDomainKind>,
-    Of: Expr<__DttExprKind: IsMotiveKind<Dom>>,
+    Dom: Dtt::Expr<__DttExprKind: IsDomainKind>,
+    Of: Dtt::Expr<__DttExprKind: IsMotiveKind<Dom>>,
 > IsHoleEnclosingKind for intro::Matcher<Dom, Of>
 {
 }
 impl<
-    Dom: Expr<__DttExprKind = intro::Zenum>,
-    M: Expr<__DttExprKind = intro::Motive<Dom>>,
+    Dom: Dtt::Expr<__DttExprKind = intro::Zenum>,
+    M: Dtt::Expr<__DttExprKind = intro::Motive<Dom>>,
 > IsHoleEnclosingKind for intro::BRecStepImpl<Dom, M>
 {
 }
-impl<In: Expr<__DttExprKind = intro::Zfn>> IsHoleEnclosingKind for intro::Block<In> {}
-impl<In: Expr<__DttExprKind = intro::Zfn>> IsHoleEnclosingKind for intro::Match<In> {}
+impl<In: Dtt::Expr<__DttExprKind = intro::Zfn>> IsHoleEnclosingKind for intro::Block<In> {}
+impl<In: Dtt::Expr<__DttExprKind = intro::Zfn>> IsHoleEnclosingKind for intro::Match<In> {}
 impl<
-    Dom: Expr<__DttExprKind: IsDomainKind>,
-    M: Expr<__DttExprKind: IsMotiveKind<Dom>>,
-    Of: Expr<__DttExprKind: IsMatcherKind<Dom, M>>,
+    Dom: Dtt::Expr<__DttExprKind: IsDomainKind>,
+    M: Dtt::Expr<__DttExprKind: IsMotiveKind<Dom>>,
+    Of: Dtt::Expr<__DttExprKind: IsMatcherKind<Dom, M>>,
 > IsHoleEnclosingKind for intro::PiMotiveStep<Dom, M, Of>
 {
 }
-impl<Of: Expr<__DttExprKind = intro::Zstruct>> IsHoleEnclosingKind for intro::StructCarrier<Of> {}
+impl<Of: Dtt::Expr<__DttExprKind = intro::Zstruct>> IsHoleEnclosingKind for intro::StructCarrier<Of> {}
 
 /// The conversion position: the eliminator on each of the 30 constructors.
 pub mod conv {
     use super::elim::Matcher as ElimMatcher;
     use super::intro;
     use super::*;
+    use crate::Expr;
 
     /// `Zenum` eliminates to its arm.
     impl Elim for intro::Zenum {

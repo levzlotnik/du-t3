@@ -16,7 +16,7 @@ du_t3::program! {
         BSucc<X: B::Value>,
     }
 
-    impl A {
+    impl zenum A {
         zfn Step<Self: A::Value>: A::Value {
             match Self {
                 A::AZero => A::AZero,
@@ -25,7 +25,7 @@ du_t3::program! {
         }
     }
 
-    impl B {
+    impl zenum B {
         zfn Step<Self: B::Value>: B::Value {
             Self
         }

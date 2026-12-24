@@ -92,7 +92,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
         .collect();
     let targ_typed: Vec<(Ident, TokenStream)> = targ_raw
         .iter()
-        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))))
+        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Canonical, Some(table))))
         .collect();
     let targ_nf: Vec<(Ident, TokenStream)> = targ_raw
         .iter()
@@ -112,7 +112,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
     let mut all_nf = targ_nf.clone();
     for (n, b) in &idx_raw {
         all_unb.push((n.clone(), TokenStream::new()));
-        all_typed.push((n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))));
+        all_typed.push((n.clone(), translate_bound(b, BoundMode::RawValue, Some(table))));
         all_nf.push((n.clone(), quote! { HasEval }));
     }
     let all_unb_decl = decls_with_lifetimes(lifetimes, &all_unb);
@@ -157,7 +157,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
         .where_preds
         .iter()
         .map(|wp| Oblig {
-            pred: translate_where_pred(wp, BoundMode::Verbatim, Some(table)),
+            pred: translate_where_pred(wp, BoundMode::RawValue, Some(table)),
         })
         .collect();
     let user_where_ts = where_ts(&dedup_obligs(user_where_val.clone()));
@@ -326,7 +326,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
     let idx_assoc_decls: Vec<TokenStream> = idx_raw
         .iter()
         .map(|(n, b)| {
-            let vb = translate_bound(b, BoundMode::Verbatim, Some(table));
+            let vb = translate_bound(b, BoundMode::RawValue, Some(table));
             if vb.is_empty() {
                 quote! { type #n; }
             } else {
@@ -337,9 +337,9 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
 
     let iface_ref = app(quote! { Interface }, &targ_names);
     let intro_ref = app(quote! { Intro }, &targ_names);
-    let canon_ref = app(quote! { Canonical }, &targ_names);
+    let canon_ref = app(quote! { Value }, &targ_names);
     let term_ref = app(quote! { Term }, &targ_names);
-    let value_ref = app(quote! { Value }, &targ_names);
+    let value_ref = app(quote! { Expr }, &targ_names);
 
     let i_id = Ident::new("__I", span);
     let mut lam_unb = targ_unb.clone();
@@ -405,13 +405,13 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
                 #t_blank_head #term_ref for #x_id {}
             },
             quote! {
-                #[doc = "`Value`-color Pi judgement."]
+                #[doc = "`Expr`-color Pi judgement."]
                 #[diagnostic::on_unimplemented(
                     message = #value_diag_msg,
                     label = #value_diag_label,
                     note = #value_diag_note
                 )]
-                pub trait Value #targ_generics : Dtt::Value + #term_ref + HasEval<__NF: #canon_ref> {}
+                pub trait Expr #targ_generics : Dtt::Expr + #term_ref + HasEval<__NF: #canon_ref> {}
                 #v_blank_head #value_ref for #x_id {}
             },
         )
@@ -438,8 +438,8 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
         }
         let term_f_self = app(quote! { Term }, &term_flipped_self);
         let term_f_x = app(quote! { Term }, &term_flipped_x);
-        let canon_e_self = app(quote! { Canonical }, &canon_eq_self);
-        let canon_e_x = app(quote! { Canonical }, &canon_eq_x);
+        let canon_e_self = app(quote! { Value }, &canon_eq_self);
+        let canon_e_x = app(quote! { Value }, &canon_eq_x);
 
         let mut v_blank = targ_typed.clone();
         v_blank.push((x_id.clone(), quote! { #term_f_x + HasEval<__NF: #canon_e_x> }));
@@ -457,13 +457,13 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
                 #t_blank_head #term_ref for #x_id {}
             },
             quote! {
-                #[doc = "`Value`-color indexed Pi judgement (`flip_value_eq`)."]
+                #[doc = "`Expr`-color indexed Pi judgement (`flip_value_eq`)."]
                 #[diagnostic::on_unimplemented(
                     message = #value_diag_msg,
                     label = #value_diag_label,
                     note = #value_diag_note
                 )]
-                pub trait Value #targ_generics : Dtt::Value + #term_f_self + HasEval<__NF: #canon_e_self> {}
+                pub trait Expr #targ_generics : Dtt::Expr + #term_f_self + HasEval<__NF: #canon_e_self> {}
                 #v_blank_head #value_ref for #x_id {}
             },
         )
@@ -499,7 +499,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
     for (n, b) in &iarg_raw {
         let bf = subst_idx_in_bound(b, &idx_f_map);
         let mode = if matches!(&ret_spec.kind, RetKind::OfType(t) if crate::analyze::token_occurs(&n.to_string(), t)) {
-            BoundMode::Verbatim
+            BoundMode::RawValue
         } else {
             BoundMode::Weak
         };
@@ -633,7 +633,7 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
     val_pairs.push((f_id.clone(), value_ref.clone()));
     for (n, b) in &iarg_raw {
         let bf = subst_idx_in_bound(b, &idx_eval_f_map);
-        val_pairs.push((n.clone(), translate_bound(&bf, BoundMode::Verbatim, Some(table))));
+        val_pairs.push((n.clone(), translate_bound(&bf, BoundMode::RawValue, Some(table))));
     }
     let val_head = impl_head(&decls_with_lifetimes(lifetimes, &val_pairs));
     let mut bridged_app_args = targ_names.clone();
@@ -741,16 +741,16 @@ pub fn emit_decl_zfn(d: &DeclZfn, table: &DomainIndexTable) -> TokenStream {
             }
             pub use intro::{Interface, Intro, #lam_id};
 
-            #[doc = "Sealed canonical Pi point encapsulating its `Interface` witness."]
+            #[doc = "Sealed evaluated Pi point encapsulating its `Interface` witness."]
             #[diagnostic::on_unimplemented(
                 message = #canon_diag_msg,
                 label = #canon_diag_label,
                 note = #canon_diag_note
             )]
-            pub trait Canonical #targ_generics :
-                Dtt::Canonical + #intro_ref + HasEval<__NF = Self> + Gate #user_where_ts
+            pub trait Value #targ_generics :
+                Dtt::Value + #intro_ref + HasEval<__NF = Self> + Gate #user_where_ts
             {
-                #[doc = "The underlying `Interface` witness of this canonical lambda."]
+                #[doc = "The underlying `Interface` witness of this evaluated lambda."]
                 type #pi_iface_assoc_id: #pi_iface_bound;
             }
             #lam_typed_head #canon_ref for #lam_app #user_where_ts {

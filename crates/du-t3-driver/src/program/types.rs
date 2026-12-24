@@ -30,7 +30,7 @@ pub struct KernelDefs {
     pub has_eval_trait: DefId,
     /// `du_t3_core::HasEval::__NF`.
     pub nf_assoc: DefId,
-    /// `du_t3_core::NormalForm`.
+    /// `du_t3_core::Normalizes`.
     pub normal_form_trait: DefId,
     /// `du_t3_core::IsDefEq`.
     pub is_def_eq: DefId,

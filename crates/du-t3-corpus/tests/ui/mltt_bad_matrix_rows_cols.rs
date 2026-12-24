@@ -13,7 +13,7 @@ du_t3::program! {
             => Matrix::Value<T, Rows = TNat::Succ<R>, Cols = C>,
     }
 
-    impl<T: Type> Matrix<T> {
+    impl<T: Type> zenum Matrix<T> {
         zfn BadAddRow<Self>: Matrix::Value<T, Rows = TNat::Succ<Self::Rows>, Cols = Self::Cols> {
             match Self {
                 Matrix::Empty<T, C: TNat::Value> =>

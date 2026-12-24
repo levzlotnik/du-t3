@@ -87,8 +87,8 @@ impl<N: Size::Value> SafeIndex<N> {
     #[inline]
     pub fn from_dim_idx<I>() -> Self
     where
-        I: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<N>>>,
-        DimIdx::ToUSize<I>: USize::Value,
+        I: DimIdx::Expr<__NF: DimIdx::Value<S: IsDefEq<N>>>,
+        DimIdx::ToUSize<I>: USize::Expr,
     {
         Self {
             raw: idx_of::<I>(),
@@ -141,8 +141,8 @@ pub struct Span<Start, End, BufLen> {
 
 impl<Start, End, BufLen> Span<Start, End, BufLen>
 where
-    Start: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
-    End: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
+    Start: DimIdx::Value<S: IsDefEq<BufLen>>,
+    End: DimIdx::Value<S: IsDefEq<BufLen>>,
     BufLen: Size::Value,
 {
     /// Builds the span, requiring `Start <= End` as a definitional equality on
@@ -150,8 +150,8 @@ where
     #[inline]
     pub fn new() -> Self
     where
-        DimIdx::ToUSize<Start>: USize::Value,
-        DimIdx::ToUSize<End>: USize::Value,
+        DimIdx::ToUSize<Start>: USize::Expr,
+        DimIdx::ToUSize<End>: USize::Expr,
         DimIdx::InOrder<Start, End, BufLen>: IsDefEq<TBool::True>,
     {
         Self {
@@ -164,8 +164,8 @@ where
 
 impl<Start, End, BufLen> Iterator for Span<Start, End, BufLen>
 where
-    Start: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
-    End: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
+    Start: DimIdx::Value<S: IsDefEq<BufLen>>,
+    End: DimIdx::Value<S: IsDefEq<BufLen>>,
     BufLen: Size::Value,
 {
     type Item = SafeIndex<BufLen>;
@@ -191,8 +191,8 @@ where
 
 impl<Start, End, BufLen> ExactSizeIterator for Span<Start, End, BufLen>
 where
-    Start: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
-    End: DimIdx::Value<__NF: DimIdx::Canonical<S: IsDefEq<BufLen>>>,
+    Start: DimIdx::Value<S: IsDefEq<BufLen>>,
+    End: DimIdx::Value<S: IsDefEq<BufLen>>,
     BufLen: Size::Value,
 {
     fn len(&self) -> usize {
@@ -225,12 +225,12 @@ where
     #[inline]
     pub fn new() -> Self
     where
-        LayoutToRuntime<NDims, L>: RuntimeLayout::Value,
+        LayoutToRuntime<NDims, L>: RuntimeLayout::Expr,
         Size::Le<TensorLayout::Cosize<NDims, L>, BufLen>: IsDefEq<TBool::True>,
     {
-        let shape = <LayoutToRuntime<NDims, L> as RuntimeLayout::Value>::shape();
-        let strides = <LayoutToRuntime<NDims, L> as RuntimeLayout::Value>::strides();
-        let offset = <LayoutToRuntime<NDims, L> as RuntimeLayout::Value>::offset();
+        let shape = <LayoutToRuntime<NDims, L> as RuntimeLayout::Expr>::shape();
+        let strides = <LayoutToRuntime<NDims, L> as RuntimeLayout::Expr>::strides();
+        let offset = <LayoutToRuntime<NDims, L> as RuntimeLayout::Expr>::offset();
         let numel = shape.iter().product();
         Self {
             flat: 0,
@@ -333,7 +333,7 @@ impl<D: Size::Value> DimSpan<D> {
     #[inline]
     pub fn new() -> Self
     where
-        Size::ToUSize<D>: USize::Value,
+        Size::ToUSize<D>: USize::Expr,
     {
         Self {
             pos: 0,
@@ -406,12 +406,12 @@ impl<BufLen: Size::Value> AxisSpan<BufLen> {
         C: Size::Value,
         L: TensorLayout::Value<TNat::lit!(2)>,
         TensorLayout::Shape<TNat::lit!(2), L>: IsDefEq<Shape2<R, C>>,
-        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Value,
+        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Expr,
         Size::Le<TensorLayout::Cosize<TNat::lit!(2), L>, BufLen>: IsDefEq<TBool::True>,
     {
-        let shape = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::shape();
-        let strides = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::strides();
-        let offset = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::offset();
+        let shape = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Expr>::shape();
+        let strides = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Expr>::strides();
+        let offset = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Expr>::offset();
         Self::from_strided(
             offset + row.as_usize() * strides[0],
             strides[1],
@@ -430,12 +430,12 @@ impl<BufLen: Size::Value> AxisSpan<BufLen> {
         C: Size::Value,
         L: TensorLayout::Value<TNat::lit!(2)>,
         TensorLayout::Shape<TNat::lit!(2), L>: IsDefEq<Shape2<R, C>>,
-        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Value,
+        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Expr,
         Size::Le<TensorLayout::Cosize<TNat::lit!(2), L>, BufLen>: IsDefEq<TBool::True>,
     {
-        let shape = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::shape();
-        let strides = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::strides();
-        let offset = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::offset();
+        let shape = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Expr>::shape();
+        let strides = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Expr>::strides();
+        let offset = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Expr>::offset();
         Self::from_strided(
             offset + col.as_usize() * strides[1],
             strides[0],
@@ -450,12 +450,12 @@ impl<BufLen: Size::Value> AxisSpan<BufLen> {
         R: Size::Value,
         L: TensorLayout::Value<TNat::lit!(2)>,
         RowExtent<L>: IsDefEq<R>,
-        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Value,
+        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Expr,
         Size::Le<TensorLayout::Cosize<TNat::lit!(2), L>, BufLen>: IsDefEq<TBool::True>,
     {
-        let shape = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::shape();
-        let strides = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::strides();
-        let offset = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::offset();
+        let shape = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Expr>::shape();
+        let strides = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Expr>::strides();
+        let offset = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Expr>::offset();
         Self::from_strided(
             offset + row.as_usize() * strides[0],
             strides[1],
@@ -470,12 +470,12 @@ impl<BufLen: Size::Value> AxisSpan<BufLen> {
         C: Size::Value,
         L: TensorLayout::Value<TNat::lit!(2)>,
         ColExtent<L>: IsDefEq<C>,
-        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Value,
+        LayoutToRuntime<TNat::lit!(2), L>: RuntimeLayout::Expr,
         Size::Le<TensorLayout::Cosize<TNat::lit!(2), L>, BufLen>: IsDefEq<TBool::True>,
     {
-        let shape = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::shape();
-        let strides = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::strides();
-        let offset = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Value>::offset();
+        let shape = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Expr>::shape();
+        let strides = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Expr>::strides();
+        let offset = <LayoutToRuntime<TNat::lit!(2), L> as RuntimeLayout::Expr>::offset();
         Self::from_strided(
             offset + col.as_usize() * strides[1],
             strides[0],

@@ -249,8 +249,8 @@ fn holes_phase2_diagnostics_exact() {
     assert_eq!(
         by_key["MatchHoles::step"].notes,
         vec![
-            "in scope: `B: du_t3::std::TNat::Canonical`",
-            "in scope: `P: du_t3::std::TNat::Canonical`",
+            "in scope: `B: du_t3::std::TNat::Value`",
+            "in scope: `P: du_t3::std::TNat::Value`",
             "matching in scope: B, P",
         ]
     );
@@ -459,7 +459,7 @@ du_t3::program! {
         Empty,
     }
 
-    impl Boxed {
+    impl zenum Boxed {
         zfn AssociatedHole<Self>: TNat::Value {
             ?assoc
         }

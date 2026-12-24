@@ -28,8 +28,8 @@ fn compute_blocks_with_match_and_literal_tails() {
 
     assert_defeq::<Config::Tag<BlockLit<Mode::Fast>>, Mode::Fast>();
     assert_defeq::<Config::Tag<BlockLit<Mode::Safe>>, Mode::Safe>();
-    assert_eq!(<BlockLit<Mode::Safe> as Config::Value>::MAX_RETRIES, 7);
-    assert_eq!(<BlockLit<Mode::Safe> as Config::Value>::label(), "block");
+    assert_eq!(<BlockLit<Mode::Safe> as Config::Expr>::MAX_RETRIES, 7);
+    assert_eq!(<BlockLit<Mode::Safe> as Config::Expr>::label(), "block");
 
     type Seven = Nat::Succ<Six>;
     assert_defeq::<NestedBlocks<One, Two>, Seven>();
@@ -40,25 +40,25 @@ fn compute_blocks_with_match_and_literal_tails() {
 fn inline_struct_literals() {
     type Full = MakeFull<Unit::Tt>;
     assert_defeq::<Config::Tag<Unbox<Full>>, Mode::Safe>();
-    assert_eq!(<Unbox<Full> as Config::Value>::MAX_RETRIES, 2);
-    assert_eq!(<Unbox<Full> as Config::Value>::label(), "inline");
+    assert_eq!(<Unbox<Full> as Config::Expr>::MAX_RETRIES, 2);
+    assert_eq!(<Unbox<Full> as Config::Expr>::label(), "inline");
     assert_defeq::<Retag<Unit::Tt>, Mode::Safe>();
     assert_defeq::<LetLit<Mode::Fast>, Mode::Safe>();
     assert_defeq::<LetLit<Mode::Safe>, Mode::Fast>();
     type Nested = Unbox<HolderItem<NestedLit<Mode::Fast>>>;
     assert_defeq::<Config::Tag<Nested>, Mode::Fast>();
-    assert_eq!(<Nested as Config::Value>::label(), "nested");
+    assert_eq!(<Nested as Config::Expr>::label(), "nested");
     assert_defeq::<ScrutLit<Unit::Tt>, Mode::Fast>();
     type EmptyBox = Unbox<Boxed::Empty<Config::AsType>>;
     assert_defeq::<Config::Tag<EmptyBox>, Mode::Fast>();
-    assert_eq!(<EmptyBox as Config::Value>::MAX_RETRIES, 9);
-    assert_eq!(<EmptyBox as Config::Value>::label(), "empty");
+    assert_eq!(<EmptyBox as Config::Expr>::MAX_RETRIES, 9);
+    assert_eq!(<EmptyBox as Config::Expr>::label(), "empty");
 
     /// A runtime `fn` of a literal may use Rust's own `Self` (the carrier).
     fn check_runtime_self() {
         type SelfLabeled = SelfLabel<Unit::Tt>;
-        assert_eq!(<SelfLabeled as Config::Value>::label(), "self");
-        assert_eq!(<SelfLabeled as Config::Value>::MAX_RETRIES, 1);
+        assert_eq!(<SelfLabeled as Config::Expr>::label(), "self");
+        assert_eq!(<SelfLabeled as Config::Expr>::MAX_RETRIES, 1);
     }
     check_runtime_self();
 }
@@ -78,10 +78,10 @@ fn unbounded_and_rust_trait_bounded_parameters() {
     check_ring_debug::<u32, RingOf1>();
 
     type HolderOfBool = MakeWrapHolder<u32, bool>;
-    assert_eq!(<HolderOfBool as WrapHolder::Value<u32, bool>>::WIDTH, 4);
-    fn check_holder_debug<T, E: core::fmt::Debug, H: WrapHolder::Value<T, E>>() {}
+    assert_eq!(<HolderOfBool as WrapHolder::Expr<u32, bool>>::WIDTH, 4);
+    fn check_holder_debug<T, E: core::fmt::Debug, H: WrapHolder::Expr<T, E>>() {}
     check_holder_debug::<u32, bool, HolderOfBool>();
-    let passed = <HolderOfBool as WrapHolder::Value<u32, bool>>::pass_through(7u32, true);
+    let passed = <HolderOfBool as WrapHolder::Expr<u32, bool>>::pass_through(7u32, true);
     assert_eq!(passed, (7u32, true));
 }
 
@@ -92,9 +92,9 @@ fn explicit_where_clauses() {
     assert_defeq::<SumTo<Two>, Three>();
 
     type R = MakeRefined<u8>;
-    assert_eq!(<R as Refined::Value<u8>>::CAP, 4);
+    assert_eq!(<R as Refined::Expr<u8>>::CAP, 4);
     fn check_debug<D: core::fmt::Debug>() {}
-    check_debug::<Refined::Item<u8, R>>();
+    check_debug::<Refined::Item<u8, Eval<R>>>();
 
     assert_defeq::<Refinement::Note<Mode::Safe, MakeRefinement<Unit::Tt>>, Zero>();
 

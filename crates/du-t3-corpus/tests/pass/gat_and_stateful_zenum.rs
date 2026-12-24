@@ -163,7 +163,7 @@ fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
 
 #[test]
 fn general_functor_gat_and_inline_lit() {
-    use GeneralFunctor::Value as _;
+    use GeneralFunctor::Expr as _;
 
     type VecF = GeneralFunctor::Data<VecFunctor>;
     type VecInt = GeneralFunctor::Obj<VecF, i32>;
@@ -178,7 +178,7 @@ fn general_functor_gat_and_inline_lit() {
 
 #[test]
 fn leutenant_functor_over_stateful_dtt_cells() {
-    use Cell::Canonical as _;
+    use Cell::Value as _;
     use LeutenantFunctor::Value as _;
 
     type IdF = LeutenantFunctor::Data<Cell::AsType, IdFunctor>;
@@ -192,8 +192,8 @@ fn leutenant_functor_over_stateful_dtt_cells() {
 
 #[test]
 fn stateful_zenum_ctors_and_mixed_schema_dispatch() {
-    use Cell::Canonical as _;
-    use Schema::Value as _;
+    use Cell::Value as _;
+    use Schema::Expr as _;
 
     let k = SchemaKind::CellKind::new(Cell::Data::new(IntCell(99)), "price");
     assert_eq!(k.x.get(), 99);
@@ -210,9 +210,9 @@ fn stateful_zenum_ctors_and_mixed_schema_dispatch() {
     assert_eq!(SSpec::TAG, "special");
     assert_eq!(SSpec::describe(), "external-data-witness");
 
-    let payload: Schema::Payload<SCell> = Cell::Data::new(IntCell(5));
+    let payload: Schema::Payload<Eval<SCell>> = Cell::Data::new(IntCell(5));
     assert_eq!(payload.get(), 5);
-    let raw: Schema::Payload<SSpec> = [1, 2, 3, 4];
+    let raw: Schema::Payload<Eval<SSpec>> = [1, 2, 3, 4];
     assert_eq!(raw, [1, 2, 3, 4]);
 
     let leaf = Tagged::Leaf::new(10);

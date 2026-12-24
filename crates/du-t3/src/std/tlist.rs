@@ -14,7 +14,7 @@ du_t3_macros::program! {
         Cons<T, Head: OfType<T>, Tail: TList::Value<T>>,
     }
 
-    impl TList {
+    impl zenum TList {
         /// List literal: `TList::lit![T]` (or `TList::lit![T;]`) is the empty
         /// list, and `TList::lit![T; a, b, c]` (an optional trailing comma is
         /// accepted) is `Cons<T, a, Cons<T, b, Cons<T, c, Nil<T>>>>`. Every
@@ -30,7 +30,7 @@ du_t3_macros::program! {
         }
     }
 
-    impl<T: Type> TList<T> {
+    impl<T: Type> zenum TList<T> {
         /// The receiver followed by `L2`.
         zfn Append<Self, L2: TList::Value<T>>: TList::Value<T> {
             use TList::intro::*;

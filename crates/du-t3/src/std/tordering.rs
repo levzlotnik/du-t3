@@ -13,7 +13,7 @@ du_t3_macros::program! {
         Greater,
     }
 
-    impl TOrdering {
+    impl zenum TOrdering {
         /// Whether the receiver is `Less`.
         zfn IsLess<Self>: TBool::Value {
             use TOrdering::intro::*;
@@ -76,7 +76,7 @@ du_t3_macros::program! {
         }
 
         /// Reifies `O` as a `core::cmp::Ordering` at compile time.
-        pub const fn to_ordering<O: TOrdering::Value>() -> ::core::cmp::Ordering
+        pub const fn to_ordering<O: TOrdering::Expr>() -> ::core::cmp::Ordering
         where
             Eval<O>: Reify,
         {

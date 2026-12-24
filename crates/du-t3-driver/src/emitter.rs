@@ -98,7 +98,7 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
                 || text.contains("__NF")
                 || text.contains("HasEval")
                 || text.contains("__CanCall")
-                || text.contains("NormalForm") =>
+                || text.contains("Normalizes") =>
         {
             Some(Classified {
                 kind: DiagKind::CallMismatch,
@@ -106,7 +106,7 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
                     .to_string(),
             })
         }
-        "E0271" if text.contains("__NF") || text.contains("HasEval") || text.contains("NormalForm") => Some(Classified {
+        "E0271" if text.contains("__NF") || text.contains("HasEval") || text.contains("Normalizes") => Some(Classified {
             kind: DiagKind::CallMismatch,
             note: "[dtt] DTT normalization mismatch: the normalized result does not match the expected type"
                 .to_string(),
@@ -119,7 +119,7 @@ fn classify(diag: &DiagInner) -> Option<Classified> {
         "E0275"
             if text.contains("ComputeBlock")
                 || text.contains("HasEval")
-                || text.contains("NormalForm")
+                || text.contains("Normalizes")
                 || text.contains("__CanCall")
                 || text.contains("Elim") =>
         {

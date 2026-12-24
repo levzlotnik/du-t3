@@ -19,7 +19,7 @@ du_t3::program! {
             => DimIdx::Value<S = Size::Succ<K>>,
     }
 
-    impl DimIdx {
+    impl zenum DimIdx {
         /// Bounded dimension-index literal `DimIdx::lit!(i below s)`.
         ///
         /// Supports `0 <= i < s <= 24` and rejects `s == 0` or `i >= s` at
@@ -231,7 +231,7 @@ du_t3::program! {
         >,
     }
 
-    impl Coord {
+    impl zenum Coord {
         /// Multi-dimensional coordinate literal:
         /// `Coord::lit![]` builds `CNil`, and
         /// `Coord::lit![0 below 2, 1 below 3]` builds nested `CCons` terms
@@ -280,8 +280,8 @@ du_t3::program! {
 #[inline]
 pub fn idx_of<I>() -> usize
 where
-    I: DimIdx::Value,
-    DimIdx::ToUSize<I>: USize::Value,
+    I: DimIdx::Expr,
+    DimIdx::ToUSize<I>: USize::Expr,
 {
-    <DimIdx::ToUSize<I> as USize::Value>::SIZE
+    <DimIdx::ToUSize<I> as USize::Expr>::SIZE
 }

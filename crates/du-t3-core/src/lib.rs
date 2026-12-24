@@ -19,7 +19,7 @@
 //! fn unit_term_checks()
 //! where
 //!     Unit::AsType: Type,
-//!     Unit::Tt: OfType<Unit::AsType> + Unit::Value + Unit::Canonical,
+//!     Unit::Tt: OfType<Unit::AsType> + Unit::Value + Unit::Expr,
 //! {
 //! }
 //!
@@ -35,7 +35,7 @@
 //! fn expr_kinds_check()
 //! where
 //!     Dtt::ExprKind::Zenum: Dtt::ExprKind::Value
-//!         + Dtt::ExprKind::Canonical
+//!         + Dtt::ExprKind::Expr
 //!         + Dtt::ExprKind::IsDomainKind
 //!         + OfType<Dtt::ExprKind::AsType>,
 //! {
@@ -116,15 +116,15 @@ pub trait InferType: Expr {
     type Type: Type;
 }
 
-/// Tier-1 typed normal form: `Self` infers a `Type`, evaluates under `HasEval`
+/// Tier-1 typed normalization: `Self` infers a `Type`, evaluates under `HasEval`
 /// to an idempotent normal form (`Eval<Eval<Self>> == Eval<Self>`), and
 /// preserves its inferred type under evaluation (subject reduction).
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` does not satisfy `NormalForm`: this expression does not infer a type stable under evaluation",
-    label = "`{Self}` is not a typed normal form (`NormalForm`)",
-    note = "a normal form infers a type, evaluates to an idempotent normal form, and preserves its inferred type under evaluation"
+    message = "`{Self}` does not satisfy `Normalizes`: this expression does not infer a type stable under evaluation",
+    label = "`{Self}` does not normalize cleanly (`Normalizes`)",
+    note = "a normalizing expression infers a type, evaluates to an idempotent normal form, and preserves its inferred type under evaluation"
 )]
-pub trait NormalForm:
+pub trait Normalizes:
     InferType
     + HasEval<
         __NF: InferType<Type: IsDefEq<<Self as InferType>::Type>> + HasEval<__NF = Eval<Self>>,
@@ -132,8 +132,8 @@ pub trait NormalForm:
 {
 }
 
-/// Blanket witness for `NormalForm`.
-impl<X> NormalForm for X
+/// Blanket witness for `Normalizes`.
+impl<X> Normalizes for X
 where
     X: InferType
         + HasEval<
@@ -149,11 +149,11 @@ where
     label = "`{Self}` does not inhabit the target type (`OfType`)",
     note = "check that the inferred type of the term reduces to the same normal form as the target type"
 )]
-pub trait OfType<T: Type>: NormalForm<Type: IsDefEq<T>> {}
+pub trait OfType<T: Type>: Normalizes<Type: IsDefEq<T>> {}
 
 /// Every normalizing term whose inferred type is definitionally equal to `T`
 /// satisfies `OfType<T>`.
-impl<X: NormalForm, T: Type> OfType<T> for X where X::Type: IsDefEq<T> {}
+impl<X: Normalizes, T: Type> OfType<T> for X where X::Type: IsDefEq<T> {}
 
 /// The unit domain: the motive of match-exhaustiveness witnesses, carried
 /// through the full expanded `zenum Unit { Tt }` MLTT ABI so the kernel itself
@@ -163,7 +163,7 @@ pub mod Unit;
 
 /// The empty domain: full expanded `zenum Void {}` MLTT ABI plus ex falso
 /// quodlibet (`Void::Absurd<T, V>`). `intro` has no constructors, `conv` is
-/// empty, `Matcher` carries zero constructor arms, and `Canonical` / `Value`
+/// empty, `Matcher` carries zero constructor arms, and `Value` / `Expr`
 /// are uninhabited.
 #[path = "void.rs"]
 pub mod Void;
@@ -178,7 +178,7 @@ pub mod Dtt;
 /// witnesses reach `Unit`, `Void`, and `Dtt`.
 pub mod prelude {
     pub use crate::{
-        Dtt, Eval, Expr, HasEval, InferType, IsDefEq, NormalForm, OfType, Type, Unit, Void,
+        Dtt, Eval, Expr, HasEval, InferType, IsDefEq, Normalizes, OfType, Type, Unit, Void,
         assert_defeq,
     };
 }

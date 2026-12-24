@@ -571,7 +571,7 @@ pub mod BrokenDom {
     pub mod formation {
         use super::*;
         pub struct AsType;
-        impl Expr for AsType {
+        impl Dtt::Expr for AsType {
             type __DttExprKind = Dtt::ExprKind::Zenum;
         }
         impl HasEval for AsType {
@@ -583,9 +583,9 @@ pub mod BrokenDom {
         use super::*;
         pub trait Intro: Dtt::Intro + InferType<Type = formation::AsType> {}
     }
-    pub trait Canonical: Dtt::Canonical {}
+    pub trait Value: Dtt::Value {}
     pub trait Term: Dtt::Term + InferType<Type: IsDefEq<formation::AsType>> {}
-    pub trait Value: Dtt::Value + Term {}
+    pub trait Expr: Dtt::Expr + Term {}
     pub mod elim {
         use super::*;
         pub mod small {

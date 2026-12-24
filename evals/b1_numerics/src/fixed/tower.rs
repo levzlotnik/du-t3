@@ -185,7 +185,7 @@ du_t3::program! {
         type Lo: TUint1024::Value;
     }
 
-    impl TUint8 {
+    impl zstruct TUint8 {
         /// Constant zero (`0x00`).
         zfn Zero<U: Unit::Value>: TUint8::Value {
             TUint8::Value {
@@ -228,7 +228,7 @@ du_t3::program! {
         }
     }
 
-    impl TUint16 {
+    impl zstruct TUint16 {
         /// Constant zero (`0x0000`).
         zfn Zero<U: Unit::Value>: TUint16::Value {
             TUint16::Value {
@@ -271,7 +271,7 @@ du_t3::program! {
         }
     }
 
-    impl TUint32 {
+    impl zstruct TUint32 {
         /// Constant zero.
         zfn Zero<U: Unit::Value>: TUint32::Value {
             TUint32::Value {
@@ -358,7 +358,7 @@ du_t3::program! {
         }
     }
 
-    impl TUint64 {
+    impl zstruct TUint64 {
         /// Constant zero.
         zfn Zero<U: Unit::Value>: TUint64::Value {
             TUint64::Value {
@@ -445,7 +445,7 @@ du_t3::program! {
         }
     }
 
-    impl TUint128 {
+    impl zstruct TUint128 {
         /// Constant zero.
         zfn Zero<U: Unit::Value>: TUint128::Value {
             TUint128::Value {
@@ -532,7 +532,7 @@ du_t3::program! {
         }
     }
 
-    impl TUint256 {
+    impl zstruct TUint256 {
         /// Constant zero.
         zfn Zero<U: Unit::Value>: TUint256::Value {
             TUint256::Value {
@@ -619,7 +619,7 @@ du_t3::program! {
         }
     }
 
-    impl TUint512 {
+    impl zstruct TUint512 {
         /// Constant zero.
         zfn Zero<U: Unit::Value>: TUint512::Value {
             TUint512::Value {
@@ -706,7 +706,7 @@ du_t3::program! {
         }
     }
 
-    impl TUint1024 {
+    impl zstruct TUint1024 {
         /// Constant zero.
         zfn Zero<U: Unit::Value>: TUint1024::Value {
             TUint1024::Value {

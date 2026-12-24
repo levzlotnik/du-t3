@@ -14,7 +14,7 @@ du_t3::program! {
         Nat::Succ<Nat::Succ<N>>
     }
 
-    impl Double {
+    impl zenum Double {
         pub const NAME: &'static str = "Double";
     }
 }

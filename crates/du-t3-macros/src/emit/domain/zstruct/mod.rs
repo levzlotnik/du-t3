@@ -27,6 +27,47 @@ use crate::ir::DomainIndexTable;
 use crate::syntax::{LifetimeParam, StructItem, Zstruct};
 use crate::tokens::app;
 
+/// Orient `L: IsDefEq<R>` (or `L := R`) on a `zstruct` `where` clause so a
+/// `Value`-bounded positional parameter (`HasEval<__NF = Self>`) sits on the
+/// RHS (`R: IsDefEq<L>`), preventing duplicate `HasEval::__NF` bounds (`E0284`).
+fn flip_canonical_is_def_eq(pred: &TokenStream, value_params: &[String]) -> TokenStream {
+    if let Some((lhs, rhs)) = crate::analyze::bounds::split_top_level_defeq(pred) {
+        if let Some(lhs_id) = crate::tokens::single_ident(&lhs) {
+            if value_params.iter().any(|p| p == &lhs_id.to_string()) {
+                return quote! { #rhs: IsDefEq<#lhs_id> };
+            }
+        }
+        return pred.clone();
+    }
+    let Some((lhs, rhs)) = crate::analyze::split_where_pred(pred) else {
+        return pred.clone();
+    };
+    let Some(lhs_id) = crate::tokens::single_ident(&lhs) else {
+        return pred.clone();
+    };
+    if !value_params.iter().any(|p| p == &lhs_id.to_string()) {
+        return pred.clone();
+    }
+    let rtoks: Vec<proc_macro2::TokenTree> = rhs.into_iter().collect();
+    let Some((segs, consumed)) = crate::tokens::leading_path(&rtoks) else {
+        return pred.clone();
+    };
+    if segs.last().is_none_or(|s| s != "IsDefEq") {
+        return pred.clone();
+    }
+    if !matches!(rtoks.get(consumed), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '<') {
+        return pred.clone();
+    }
+    let Some(end) = crate::tokens::angle_end(&rtoks, consumed) else {
+        return pred.clone();
+    };
+    if end != rtoks.len() {
+        return pred.clone();
+    }
+    let inner: TokenStream = rtoks[consumed + 1..end - 1].iter().cloned().collect();
+    quote! { #inner: IsDefEq<#lhs_id> }
+}
+
 /// Emit one `zstruct` module, followed by the lowered items of the
 /// `impl Dom { ... }` blocks attached to it (`attached`).
 pub fn emit_zstruct(
@@ -38,11 +79,11 @@ pub fn emit_zstruct(
     let dom_str = dom.to_string();
 
     let canon_diag_msg = format!(
-        "`{{Self}}` does not satisfy `{dom_str}::Canonical`: not a canonical normal-form record of the `{dom_str}` domain"
+        "`{{Self}}` does not satisfy `{dom_str}::Value`: not an evaluated canonical record of the `{dom_str}` domain"
     );
-    let canon_diag_label = format!("`{{Self}}` is not a canonical `{dom_str}` record");
+    let canon_diag_label = format!("`{{Self}}` is not an evaluated `{dom_str}` record");
     let canon_diag_note = format!(
-        "canonical `{dom_str}` records are exactly the domain's data carriers with well-formed record items"
+        "evaluated `{dom_str}` records are exactly the domain's data carriers with well-formed record items"
     );
     let term_diag_msg = format!(
         "`{{Self}}` does not satisfy `{dom_str}::Term`: not a syntactically well-typed `{dom_str}` record term"
@@ -52,21 +93,27 @@ pub fn emit_zstruct(
         "a `{dom_str}` record term is a syntactic carrier whose inferred type is the `{dom_str}` `AsType` former"
     );
     let value_diag_msg = format!(
-        "`{{Self}}` does not satisfy `{dom_str}::Value`: not a computable `{dom_str}` record term"
+        "`{{Self}}` does not satisfy `{dom_str}::Expr`: not a normalizable `{dom_str}` record expression"
     );
-    let value_diag_label = format!("`{{Self}}` is not a computable `{dom_str}` record");
+    let value_diag_label = format!("`{{Self}}` is not a normalizable `{dom_str}` expression");
     let value_diag_note = format!(
-        "a `{dom_str}` value evaluates to a canonical record whose items forward through the canonical normal form"
+        "a `{dom_str}` expression evaluates to a canonical `{dom_str}::Value` whose items forward through the normal form"
     );
 
     let lifetimes = &s.lifetimes;
+    let value_param_names: Vec<String> = s
+        .params
+        .iter()
+        .filter(|p| crate::analyze::has_value_conjunct(&p.bound))
+        .map(|p| p.name.to_string())
+        .collect();
     let params: Vec<(Ident, TokenStream)> = s
         .params
         .iter()
         .map(|p| {
             (
                 p.name.clone(),
-                translate_bound(&p.bound, BoundMode::Verbatim, Some(table)),
+                translate_bound(&p.bound, BoundMode::Canonical, Some(table)),
             )
         })
         .collect();
@@ -80,13 +127,18 @@ pub fn emit_zstruct(
     let matcher = app(quote! { Matcher }, &names);
     let intro_trait = app(quote! { Intro }, &names);
     let elim_trait = app(quote! { Elim }, &names);
-    let canonical_trait = app(quote! { Canonical }, &names);
+    let canonical_trait = app(quote! { Value }, &names);
     let term_trait = app(quote! { Term }, &names);
-    let value_trait = app(quote! { Value }, &names);
+    let value_trait = app(quote! { Expr }, &names);
     let iface_ref = app(quote! { Interface }, &names);
 
+    let oriented_where_preds: Vec<TokenStream> = s
+        .where_preds
+        .iter()
+        .map(|wp| flip_canonical_is_def_eq(wp, &value_param_names))
+        .collect();
     let user_obligs: Vec<Oblig> =
-        match user_where_obligs(&s.where_preds, BoundMode::Verbatim, Some(table)) {
+        match user_where_obligs(&oriented_where_preds, BoundMode::RawValue, Some(table)) {
             Ok(obligs) => obligs,
             Err(e) => return e.into_compile_error(),
         };
@@ -120,7 +172,7 @@ pub fn emit_zstruct(
                 && (crate::analyze::has_value_conjunct(bound)
                     || crate::analyze::has_of_type_conjunct(bound))
             {
-                let strong_b = translate_bound(bound, BoundMode::Verbatim, Some(table));
+                let strong_b = translate_bound(bound, BoundMode::RawValue, Some(table));
                 iface_value_args.push(quote! { #iname: #strong_b });
             }
         }
@@ -207,14 +259,14 @@ pub fn emit_zstruct(
         .map(|i| items::struct_item_decl(i, table))
         .collect();
     let canonical_decl = quote_spanned! { dom.span() =>
-        #[doc = "Canonical normal-form records, carrying all record items and runtime methods."]
+        #[doc = "Evaluated canonical normal-form records, carrying all record items and runtime methods."]
         #[diagnostic::on_unimplemented(
             message = #canon_diag_msg,
             label = #canon_diag_label,
             note = #canon_diag_note
         )]
-        pub trait Canonical #generics :
-            Dtt::Canonical + #elim_trait + HasEval<__NF = Self> + formation::Gate #user_where
+        pub trait Value #generics :
+            Dtt::Value + #elim_trait + HasEval<__NF = Self> + formation::Gate #user_where
         {
             #(#canon_items)*
         }
@@ -268,19 +320,19 @@ pub fn emit_zstruct(
         #[doc = "The blanket witness of the syntactic record term judgement."]
         impl<#term_blanket_decl> #term_trait for #term_id #user_where {}
 
-        #[doc = "Computable record terms (forwarding items through the canonical normal form)."]
+        #[doc = "Normalizable record expressions (forwarding items through the evaluated `Value` normal form)."]
         #[diagnostic::on_unimplemented(
             message = #value_diag_msg,
             label = #value_diag_label,
             note = #value_diag_note
         )]
-        pub trait Value #generics :
-            Dtt::Value + #term_trait + HasEval<__NF: #canonical_trait> #user_where
+        pub trait Expr #generics :
+            Dtt::Expr + #term_trait + HasEval<__NF: #canonical_trait> #user_where
         {
             #(#value_items)*
         }
 
-        #[doc = "The blanket witness of the computable record value judgement."]
+        #[doc = "The blanket witness of the normalizable record expression judgement."]
         impl<#value_blanket_decl> #value_trait for #term_id #user_where {
             #(#value_forward_items)*
         }
@@ -391,20 +443,27 @@ fn emit_projections(
         }
         let d_ident = Ident::new("D", Span::call_site());
         let mut proj_generics: Vec<(Ident, TokenStream)> = params.to_vec();
-        proj_generics.push((d_ident.clone(), value_trait.clone()));
         let proj_doc = format!("The {name} projection.");
         if gat_args.is_empty() && gat_where.is_empty() {
-            let proj_decl = decls_with_lifetimes(lifetimes, &proj_generics);
-            let rhs = if crate::analyze::has_of_type_conjunct(bound) {
-                quote! { <Eval<#d_ident> as #canonical_trait>::#name }
+            let (d_bound, rhs) = if crate::analyze::has_of_type_conjunct(bound) {
+                (
+                    value_trait.clone(),
+                    quote! { <Eval<#d_ident> as #canonical_trait>::#name },
+                )
             } else {
-                quote! { <#d_ident as #value_trait>::#name }
+                (
+                    canonical_trait.clone(),
+                    quote! { <#d_ident as #canonical_trait>::#name },
+                )
             };
+            proj_generics.push((d_ident.clone(), d_bound));
+            let proj_decl = decls_with_lifetimes(lifetimes, &proj_generics);
             projections.push(quote! {
                 #[doc = #proj_doc]
                 pub type #name<#proj_decl> #user_where = #rhs;
             });
         } else {
+            proj_generics.push((d_ident.clone(), value_trait.clone()));
             let (gat_lives, gat_others) = split_generic_params(gat_generics);
             let dom_lives: Vec<TokenStream> = lifetimes
                 .iter()
@@ -491,13 +550,27 @@ fn emit_nominal_projection(
     let tuple = phantom_tuple(&phantoms);
     let applied = app(quote! { #field }, &gen_names);
 
-    let mut infer_pairs = params.to_vec();
-    infer_pairs.push((r_ident.clone(), term_trait.clone()));
+    let expr_params: Vec<(Ident, TokenStream)> = params
+        .iter()
+        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::RawValue, None)))
+        .collect();
+    let val_param_subst: Vec<(String, TokenStream)> = params
+        .iter()
+        .filter(|(_, b)| crate::analyze::has_value_conjunct(b))
+        .map(|(n, _)| (n.to_string(), quote! { Eval<#n> }))
+        .collect();
+    let eval_term_trait = subst_idents(term_trait, &val_param_subst);
+    let eval_value_trait = subst_idents(value_trait, &val_param_subst);
+    let eval_canonical_trait = subst_idents(canonical_trait, &val_param_subst);
+    let eval_user_where = subst_idents(user_where, &val_param_subst);
+
+    let mut infer_pairs = expr_params.clone();
+    infer_pairs.push((r_ident.clone(), eval_term_trait));
     let infer_decl = decls_with_lifetimes(lifetimes, &infer_pairs);
     let infer_head = impl_head(&infer_decl);
 
-    let mut eval_pairs = params.to_vec();
-    eval_pairs.push((r_ident.clone(), value_trait.clone()));
+    let mut eval_pairs = expr_params;
+    eval_pairs.push((r_ident.clone(), eval_value_trait));
     let eval_decl = decls_with_lifetimes(lifetimes, &eval_pairs);
     let eval_head = impl_head(&eval_decl);
 
@@ -515,13 +588,13 @@ fn emit_nominal_projection(
         }
 
         #[doc = "Syntactic type inference on the nominal projection (no evaluation on `R`)."]
-        #infer_head InferType for #applied #user_where {
+        #infer_head InferType for #applied #eval_user_where {
             type Type = #field_as_type;
         }
 
         #[doc = "Unconditional deep NbE evaluation of the nominal projection."]
-        #eval_head HasEval for #applied #user_where {
-            type __NF = Eval<<Eval<#r_ident> as #canonical_trait>::#field>;
+        #eval_head HasEval for #applied #eval_user_where {
+            type __NF = Eval<<Eval<#r_ident> as #eval_canonical_trait>::#field>;
         }
     }
 }

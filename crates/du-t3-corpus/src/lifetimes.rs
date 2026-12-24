@@ -42,7 +42,7 @@ du_t3::program! {
     }
 
     /// Lifetime-parameterized associated items.
-    impl<'a> Borrowed<'a> {
+    impl<'a> zstruct Borrowed<'a> {
         /// The constant type-level tag of a borrowed record.
         zfn Constant<Self>: Nat::Value {
             Nat::Zero

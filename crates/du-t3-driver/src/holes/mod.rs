@@ -164,7 +164,7 @@ pub enum DirectObligation<'tcx> {
 /// One residual indirect obligation on a super-expression containing the hole.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IndirectObligation<'tcx> {
-    /// Enclosing `zfn` application `Callee<..., ?hole, ...>: NormalForm`.
+    /// Enclosing `zfn` application `Callee<..., ?hole, ...>: Normalizes`.
     Call {
         /// Target standalone `zfn` ID.
         callee: ZfnId,

@@ -18,6 +18,7 @@ pub mod common;
 mod core;
 pub mod cross_crate_gadt_atb;
 pub mod cross_mod_zstruct_proj;
+pub mod defeq_syntax;
 pub mod gat_and_stateful_zenum;
 pub mod index_shenanigans;
 mod indexed;

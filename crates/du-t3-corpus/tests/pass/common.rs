@@ -11,7 +11,7 @@ du_t3::program! {
         Ff,
     }
 
-    impl Bool {
+    impl zenum Bool {
         /// Negation on the receiver.
         zfn Not<Self>: Bool::Value {
             use Bool::intro::*;
@@ -40,7 +40,7 @@ du_t3::program! {
     }
 
     /// A second `impl` block for the same domain, merged in declaration order.
-    impl Bool {
+    impl zenum Bool {
         /// Disjunction with the receiver as the left operand.
         zfn Or<Self, Other: Bool::Value>: Bool::Value {
             match Self {

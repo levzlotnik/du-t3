@@ -13,7 +13,7 @@ use proc_macro2::{Ident, TokenStream};
 use crate::convention::names as abi;
 use crate::ir::DomainIndexTable;
 use crate::lower::{build_domain_index_table, lower_zfn};
-use crate::syntax::{Item, Param, UseItem, UseKind};
+use crate::syntax::{ImplKind, Item, Param, UseItem, UseKind};
 use quote::{format_ident, quote, quote_spanned};
 
 /// Emit Rust `use` statements for one kind-tagged `program!` import.
@@ -113,14 +113,14 @@ pub fn expand(items: &[Item]) -> TokenStream {
             Item::Zenum(z) => {
                 out.extend(domain::emit_zenum(
                     z,
-                    &attached_items(items, &z.name, &domain_table),
+                    &attached_items(items, &z.name, ImplKind::Zenum, &domain_table),
                     &domain_table,
                 ));
             }
             Item::Zstruct(s) => {
                 out.extend(domain::emit_zstruct(
                     s,
-                    &attached_items(items, &s.name, &domain_table),
+                    &attached_items(items, &s.name, ImplKind::Zstruct, &domain_table),
                     &domain_table,
                 ));
             }
@@ -131,13 +131,33 @@ pub fn expand(items: &[Item]) -> TokenStream {
                 Ok(spec) => out.extend(cascade::emit_zfn(&spec, &domain_table)),
                 Err(e) => out.extend(e.into_compile_error()),
             },
-            Item::Impl(block) => {
-                if domain_of(items, &block.target).is_none() {
-                    out.extend(attached::unknown_target(&block.target));
+            Item::Impl(block) => match domain_of(items, &block.target) {
+                None => out.extend(attached::unknown_target(&block.target)),
+                Some(Item::Zstruct(_)) if block.kind == ImplKind::Zenum => {
+                    out.extend(attached::kind_mismatch(block.span, block.kind, &block.target));
                 }
-            }
+                Some(Item::Zenum(_)) if block.kind == ImplKind::Zstruct => {
+                    out.extend(attached::kind_mismatch(block.span, block.kind, &block.target));
+                }
+                Some(_) => {}
+            },
             Item::Attach(a) => {
                 out.extend(attach::emit_attach(a, items, &domain_table));
+            }
+            Item::RustImpl(ri) => {
+                let attrs = &ri.attrs;
+                let header = &ri.header;
+                let body = &ri.body;
+                let full: TokenStream =
+                    quote_spanned! { ri.span => #attrs impl #header { #body } };
+                out.extend(crate::analyze::rewrite_rust_item(full, &domain_table));
+            }
+            Item::RustFn(rf) => {
+                let attrs = &rf.attrs;
+                let header = &rf.header;
+                let body = &rf.body;
+                let full: TokenStream = quote_spanned! { rf.span => #attrs #header { #body } };
+                out.extend(crate::analyze::rewrite_rust_item(full, &domain_table));
             }
         }
     }
@@ -153,10 +173,15 @@ fn domain_of<'a>(items: &'a [Item], dom: &Ident) -> Option<&'a Item> {
     })
 }
 
-/// Lower every `impl Dom { ... }` block of this `program!` block that
-/// targets the domain `dom`, in declaration order, into the items emitted
-/// inside `pub mod Dom`.
-fn attached_items(items: &[Item], dom: &Ident, domain_table: &DomainIndexTable) -> TokenStream {
+/// Lower every `impl zenum|zstruct Dom { ... }` block of this `program!` block
+/// that targets the domain `dom` with the matching kind tag, in declaration
+/// order, into the items emitted inside `pub mod Dom`.
+fn attached_items(
+    items: &[Item],
+    dom: &Ident,
+    kind: ImplKind,
+    domain_table: &DomainIndexTable,
+) -> TokenStream {
     let indices: Vec<Param> = match domain_of(items, dom) {
         Some(Item::Zenum(z)) => z.indices.clone(),
         _ => Vec::new(),
@@ -164,7 +189,7 @@ fn attached_items(items: &[Item], dom: &Ident, domain_table: &DomainIndexTable) 
     let mut attached = TokenStream::new();
     for item in items {
         if let Item::Impl(block) = item {
-            if block.target == *dom {
+            if block.target == *dom && block.kind == kind {
                 attached.extend(attached::emit_impl_block(block, &indices, domain_table));
             }
         }

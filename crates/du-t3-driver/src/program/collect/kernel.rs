@@ -47,7 +47,7 @@ fn resolve_kernel_defs(tcx: TyCtxt<'_>, kernel_crate: CrateNum, root: DefId) -> 
     let expr_kind_assoc = single_assoc_type(expr_trait)?;
     let has_eval_trait = compat::find_child(tcx, root, "HasEval")?.0;
     let nf_assoc = single_assoc_type(has_eval_trait)?;
-    let normal_form_trait = compat::find_child(tcx, root, "NormalForm")?.0;
+    let normal_form_trait = compat::find_child(tcx, root, "Normalizes")?.0;
     let is_def_eq = compat::find_child(tcx, root, "IsDefEq")?.0;
     let type_trait = compat::find_child(tcx, root, "Type")?.0;
     let infer_type = compat::find_child(tcx, root, "InferType")?.0;
@@ -61,9 +61,9 @@ fn resolve_kernel_defs(tcx: TyCtxt<'_>, kernel_crate: CrateNum, root: DefId) -> 
     let dtt_elim = compat::find_child(tcx, dtt_mod, "Elim")?.0;
     let dtt_small_elim = compat::find_child(tcx, dtt_mod, "SmallEliminator")?.0;
     let dtt_large_elim = compat::find_child(tcx, dtt_mod, "LargeEliminator")?.0;
-    let dtt_canonical = compat::find_child(tcx, dtt_mod, "Canonical")?.0;
+    let dtt_canonical = compat::find_child(tcx, dtt_mod, "Value")?.0;
     let dtt_term = compat::find_child(tcx, dtt_mod, "Term")?.0;
-    let dtt_value = compat::find_child(tcx, dtt_mod, "Value")?.0;
+    let dtt_value = expr_trait;
     let dtt_motive = compat::find_child(tcx, dtt_mod, "Motive")?.0;
     let dtt_small_motive = compat::find_child(tcx, dtt_mod, "SmallMotive")?.0;
     let dtt_large_motive = compat::find_child(tcx, dtt_mod, "LargeMotive")?.0;

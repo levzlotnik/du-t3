@@ -44,7 +44,7 @@ pub(crate) fn emit_pi_motive_match(spec: &PiMotiveSpec, table: &DomainIndexTable
     let fixed_typed: Vec<(Ident, TokenStream)> = spec
         .fixed_raw
         .iter()
-        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Verbatim, Some(table))))
+        .map(|(n, b)| (n.clone(), translate_bound(b, BoundMode::Canonical, Some(table))))
         .collect();
     let fixed_canon: Vec<(Ident, TokenStream)> = spec
         .fixed_raw
@@ -61,7 +61,7 @@ pub(crate) fn emit_pi_motive_match(spec: &PiMotiveSpec, table: &DomainIndexTable
         motive_unb.push((iname.clone(), TokenStream::new()));
         motive_typed.push((
             iname.clone(),
-            translate_bound(ibound, BoundMode::Verbatim, Some(table)),
+            translate_bound(ibound, BoundMode::RawValue, Some(table)),
         ));
         motive_names.push(quote! { #iname });
     }
@@ -122,8 +122,8 @@ pub(crate) fn emit_pi_motive_match(spec: &PiMotiveSpec, table: &DomainIndexTable
     let mut all_child_mods = Vec::new();
 
     let pi_iface_ref = app(quote! { __fn::_pi_motive::Interface }, &fixed_names);
-    let pi_canon_ref = app(quote! { __fn::_pi_motive::Canonical }, &fixed_names);
-    let pi_value_ref = app(quote! { __fn::_pi_motive::Value }, &fixed_names);
+    let pi_canon_ref = app(quote! { __fn::_pi_motive::Value }, &fixed_names);
+    let pi_value_ref = app(quote! { __fn::_pi_motive::Expr }, &fixed_names);
     let pi_intro_ref = app(quote! { __fn::_pi_motive::Intro }, &fixed_names);
 
     for arm in &spec.arms {
@@ -175,10 +175,10 @@ pub(crate) fn emit_pi_motive_match(spec: &PiMotiveSpec, table: &DomainIndexTable
                         c_args.push(quote! { #iname = #fexpr });
                     }
                 }
-                let c_bound = app(quote! { __fn::_pi_motive::Canonical }, &c_args);
+                let c_bound = app(quote! { __fn::_pi_motive::Value }, &c_args);
                 let mut v_args = fixed_names.clone();
                 v_args.push(quote! { __NF: #c_bound });
-                let v_bound = app(quote! { __fn::_pi_motive::Value }, &v_args);
+                let v_bound = app(quote! { __fn::_pi_motive::Expr }, &v_args);
                 ih_canon_bounds.push((ih.clone(), c_bound));
                 ih_val_bounds.push((ih.clone(), v_bound));
             }
@@ -512,7 +512,7 @@ pub(crate) fn emit_pi_motive_match(spec: &PiMotiveSpec, table: &DomainIndexTable
             .scrut_indices
             .iter()
             .map(|(n, b)| {
-                let vb = translate_bound(b, BoundMode::Verbatim, Some(table));
+                let vb = translate_bound(b, BoundMode::RawValue, Some(table));
                 if vb.is_empty() {
                     quote! { #n }
                 } else {
