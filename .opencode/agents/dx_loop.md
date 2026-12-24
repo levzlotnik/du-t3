@@ -24,8 +24,8 @@ Your job is to measure real end-to-end LLM coding performance against `du-t3`'s 
 
 ## Architectural Invariants for Fixes
 
-- **Trait-system reflection ONLY in `du-t3-driver`:** obtain all structural and diagnostic information via `Dtt::ExprKind` (30 constructors), the 27 global `Dtt::*` marker traits, `Program<'tcx>` / `KernelDefs` / `StdDefs` `DefId` tables, and `rustc`'s trait solver. **Never** add string-matching heuristics, regex/needle error censoring in `emitter.rs`, or unapproved fallbacks.
-- **Userspace color ONLY:** user-facing diagnostics, hovers, tool outputs, and docs must speak strictly in `Value` color (`Dom::Value`, `OfType<T>`, `Type`, `IsDefEq<R>`, `Eval<X>`) — never leak `HasEval`, `NormalForm`, `Expr`, `Canonical`, `__NF`, `Elim::Rec`, `Evaluator`, `__CanCall`, `__du_t3`, or bare `_`. Fix leaks at their real source (Phase 2A/2B checks, `pretty.rs`, or `#[diagnostic::on_unimplemented]`), never by post-hoc text wiping in `DttEmitter`.
+- **Trait-system reflection ONLY in `du-t3-driver`:** obtain all structural and diagnostic information via `Dtt::ExprKind` (30 constructors), the 26 global `Dtt::*` marker traits (plus kernel `Dtt::Expr`), `Program<'tcx>` / `KernelDefs` / `StdDefs` `DefId` tables, and `rustc`'s trait solver. **Never** add string-matching heuristics, regex/needle error censoring in `emitter.rs`, or unapproved fallbacks.
+- **Userspace color ONLY:** user-facing diagnostics, hovers, tool outputs, and docs must speak strictly in `Value` color (`Dom::Value`, `OfType<T>`, `Type`, `:=` / `IsDefEq<R>`, `Eval<X>`) — never leak `HasEval`, `Normalizes`, `Expr`, `__NF`, `Elim::Rec`, `Evaluator`, `__CanCall`, `__du_t3`, or bare `_`. Fix leaks at their real source (Phase 2A/2B checks, `pretty.rs`, or `#[diagnostic::on_unimplemented]`), never by post-hoc text wiping in `DttEmitter`.
 - **Two `param_env` helpers only in `compat.rs`:** keep strictly `compat::param_env(tcx, def_id)` (elaborated `explicit_predicates_of`, zero raw `tcx.param_env` incidental diagnostics) and `compat::elaborated_param_env(tcx, clauses)`.
 - **No compatibility shims:** treat the project as unpublished pre-`v0.1.0`; replace broken designs outright with zero old aliases or deprecated branches.
 
@@ -53,19 +53,33 @@ Default model inside coder containers: `lan-leopard/qwen4-35b-a3b-fp8` (unless t
 
 ### Step 1 — Run Benchmark Trial(s)
 
-1. Copy each target seed to a fresh `/tmp/opencode/dx-trial-<id>-iter-<NN>-<ts>/` directory (excluding any `target/` directory if present).
-2. Run headless (`--port 0`) with a bounded timeout (default `--timeout 1800`) and a unique `--log-dir` under `<main-repo>/semantics_probes/dx_loop_logs/`:
-   ```bash
-   DU_T3_CODER_IMAGE=<image> /usr/bin/time -p docker/coder/run.sh \
-     /tmp/opencode/dx-trial-<id>-iter-<NN>-<ts> \
-     --port 0 \
-     --workflow fill_holes \
-     --timeout 1800 \
-     --log-dir <main-repo>/semantics_probes/dx_loop_logs/<id>-iter-<NN>-<ts> \
-     --model lan-leopard/qwen4-35b-a3b-fp8 \
-     "<benchmark prompt>"
-   ```
-3. When running multiple orthogonal slices (e.g. B1–B4), they may run in parallel using `--port 0` and distinct `/tmp/opencode/dx-trial-*` + `--log-dir` paths.
+1. Run **all** target evals for the iteration in **a single `shell` (bash) tool call** with `background: true` (do not issue separate `shell` calls per benchmark). Inside that single bash command:
+   - Copy each target seed to a fresh `/tmp/opencode/dx-trial-<id>-iter-<NN>-<ts>/` directory (excluding any `target/` directory if present).
+   - Launch every `docker/coder/run.sh` headless (`--port 0`, `--workflow fill_holes`, `--timeout 1800`) in parallel with `&`, using distinct `/tmp/opencode/dx-trial-*` and unique `--log-dir` paths under `<main-repo>/semantics_probes/dx_loop_logs/`.
+   - End the single bash command with `wait` so the background bash tool call completes only once **all** evals in the iteration have finished:
+     ```bash
+     TS="$(date -u +%Y%m%d-%H%M%S)"
+     PIDS=()
+     for spec in "b1-numerics:evals/b1_numerics" "b2-gadt:evals/b2_gadt" "b3-pi:evals/b3_pi" "b4-runtime:evals/b4_runtime"; do
+       id="${spec%%:*}"
+       seed="${spec#*:}"
+       trial="/tmp/opencode/dx-trial-${id}-iter-${ITER}-${TS}"
+       rm -rf "$trial" && cp -r "$seed" "$trial" && rm -rf "$trial/target"
+       DU_T3_CODER_IMAGE="<image>" /usr/bin/time -p docker/coder/run.sh \
+         "$trial" \
+         --port 0 \
+         --workflow fill_holes \
+         --timeout 1800 \
+         --log-dir "<main-repo>/semantics_probes/dx_loop_logs/${id}-iter-${ITER}-${TS}" \
+         --model lan-leopard/qwen4-35b-a3b-fp8 \
+         "<benchmark prompt>" &
+       PIDS+=($!)
+     done
+     for pid in "${PIDS[@]}"; do
+       wait "$pid" || true
+     done
+     ```
+2. Immediately after starting that single background `shell` tool call, **update your owner** with a short status message stating which iteration you started (iteration number, target evals, and log directory prefix) and **end your response to await the `<background-result>` notification** from that bash tool call. Never sleep, poll, or run `docker ps` while waiting — you will be resumed automatically as soon as all evals finish.
 
 ### Step 2 — Inspect Exported Trajectories
 
