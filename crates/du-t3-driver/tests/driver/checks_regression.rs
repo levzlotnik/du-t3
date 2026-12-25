@@ -402,6 +402,51 @@ du_t3::program! {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// A match arm whose expression is only `OfType<TNat::AsType>` cannot satisfy
+/// the stronger `TNat::Value` return bound even though its inferred `AsType`
+/// matches; Phase 2 must report the structured return-bound error itself.
+#[test]
+fn arm_returning_of_type_only_cannot_satisfy_value_bound() {
+    const SOURCE: &str = r#"
+du_t3::setup!();
+use du_t3::std::{TNat, TVec};
+
+du_t3::program! {
+    use zenum TNat;
+    use zenum TVec;
+    use zfn TNat::Add;
+
+    zfn PairSum<V: TVec::Value<TNat::AsType>>: TNat::Value {
+        match V as TVec::Value<TNat::AsType, N: TNat::Value = V::N> {
+            TVec::VNil<TNat::AsType> => TNat::Zero,
+            TVec::VCons<TNat::AsType, Head: OfType<TNat::AsType>, Tail: TVec::Value<TNat::AsType>> =>
+                match Tail as TVec::Value<TNat::AsType, N: TNat::Value = Tail::N> {
+                    TVec::VNil<TNat::AsType> => Head,
+                    TVec::VCons<TNat::AsType, Head2: OfType<TNat::AsType>, Tail2: TVec::Value<TNat::AsType>> =>
+                        Add<Head, Add<Head2, PairSum<Tail2>>>,
+                },
+        }
+    }
+}
+"#;
+    let root = fixture("checks-of-type-only-arm", SOURCE);
+    let service = WorkspaceService::new(root.clone());
+    let checked = service
+        .check(None, false, 0, None)
+        .expect("check succeeds");
+    assert!(!checked.ok, "arm must not satisfy TNat::Value: {checked:#?}");
+    let structured: Vec<_> = checked
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error && d.message.contains("PairSum"))
+        .collect();
+    assert!(
+        !structured.is_empty(),
+        "Phase 2 must report the PairSum return-bound mismatch: {checked:#?}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
 /// `inspect_hole` matchable arms must specialize domain coordinate bounds
 /// (so `TVec::Value<TNat::AsType>` renders `Head: TNat::Value`), qualify
 /// constructor paths, keep non-indexed scrutinee hints arity-correct, and

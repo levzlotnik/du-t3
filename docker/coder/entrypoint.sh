@@ -86,14 +86,14 @@ export_trajectories() {
   fi
 
   local sessions_json=""
-  sessions_json="$(opencode session list "${mode_args[@]}" --format json 2>/dev/null || true)"
+  sessions_json="$(timeout 8s opencode session list "${mode_args[@]}" --format json 2>/dev/null || true)"
   if [[ -n "$sessions_json" ]]; then
     local sids=""
     sids="$(printf '%s' "$sessions_json" | jq -r '(if type == "object" then (.sessions // []) else . end)[]? | .id? // empty' 2>/dev/null || true)"
     while IFS= read -r sid; do
       [[ -z "$sid" ]] && continue
       local safe_sid="${sid//[^A-Za-z0-9_.-]/_}"
-      if opencode session export "${mode_args[@]}" "$sid" > "/logs/session-${safe_sid}.json" 2>/dev/null; then
+      if timeout 8s opencode session export "${mode_args[@]}" "$sid" > "/logs/session-${safe_sid}.json" 2>/dev/null; then
         TRAJECTORIES_EXPORTED=$((TRAJECTORIES_EXPORTED + 1))
       else
         rm -f "/logs/session-${safe_sid}.json"
@@ -243,13 +243,14 @@ cleanup() {
     return
   fi
   CLEANED_UP=1
-  export_trajectories || true
+  write_changes_diff || true
+  persist_db_and_logs || true
   if [[ -n "$SERVE_PID" ]]; then
     kill "$SERVE_PID" >/dev/null 2>&1 || true
     wait "$SERVE_PID" >/dev/null 2>&1 || true
     SERVE_PID=""
   fi
-  write_changes_diff || true
+  export_trajectories || true
   persist_db_and_logs || true
 }
 
@@ -263,6 +264,9 @@ on_signal() {
       fi
       sleep 0.1
     done
+    if kill -0 "$RUN_PID" >/dev/null 2>&1; then
+      kill -KILL "$RUN_PID" >/dev/null 2>&1 || true
+    fi
     wait "$RUN_PID" >/dev/null 2>&1 || true
     RUN_PID=""
   fi
@@ -289,7 +293,6 @@ run_opencode() {
     status=$?
   fi
   RUN_PID=""
-  set -e
   return "$status"
 }
 
@@ -355,7 +358,7 @@ if [[ -d /logs ]]; then
     }' > /logs/entrypoint-debug.json 2>/dev/null || true
 fi
 
-if [[ "$AGENT_EXIT" -eq 0 && "$RUN_GATES" == "1" ]]; then
+if [[ "$RUN_GATES" == "1" ]]; then
   if ! run_verification_gates; then
     exit 1
   fi

@@ -26,6 +26,9 @@ You are a pure userspace Rust and `du-t3` (Dependent Uniform Type Theory in Trai
 
 ## Working Rules
 
+- `tests/` and `.eval-ro`-listed source files are mounted read-only: never edit them or add files under `tests/`.
+- Shell commands using `echo`, `sed`, `printf`, `awk`, `cat`, `perl`, or heredocs are denied by the harness; use `read`/`grep`/`glob` tools instead. Web search and interactive questions are disabled in the headless `--auto` harness.
+- **Reasoning budget:** keep reasoning under 16384 tokens per turn and never hit `finish=length`.
 - Do NOT inspect internal `du-t3` crate sources under `/opt/du-t3/` — rely on the `du-t3` skill, `/opt/du-t3-docs/`, and the `du_t3_mcp_*` MCP tools.
 - Prefer `zstruct` (with `Interface`, `Data`, `Value`, `AsDynTrait`) over plain Rust `trait`s unless explicitly instructed otherwise.
 - Open files with `du_t3::setup!();` and put DTT definitions inside `du_t3::program! { ... }`. Never add crate-level `#![allow(...)]`.

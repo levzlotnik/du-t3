@@ -25,6 +25,8 @@
     }
   },
   "permissions": [
+    { "action": "websearch", "resource": "*", "effect": "deny" },
+    { "action": "question", "resource": "*", "effect": "deny" },
     { "action": "external_directory", "resource": "/opt/du-t3-docs", "effect": "allow" },
     { "action": "external_directory", "resource": "/opt/du-t3-docs/*", "effect": "allow" },
     { "action": "read", "resource": "/opt/du-t3-docs", "effect": "allow" },
