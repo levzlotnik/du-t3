@@ -11,6 +11,7 @@
 # Part II — The `du_t3::program!` Language
 
 - [Inductive Types, GADTs & Stateful `zenum`](02-language/zenum.md)
+- [Recursion Patterns & Termination Lowering](02-language/recursion-and-termination.md)
 - [Dependent Records (`zstruct`)](02-language/zstruct.md)
 - [Functions & Compute Blocks (`zfn`)](02-language/zfn.md)
 - [Higher-Order Functions & Pi Signatures (`decl zfn`)](02-language/pi-and-attachments.md)

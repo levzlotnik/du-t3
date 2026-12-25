@@ -45,7 +45,7 @@ Inside `pub mod Dom`, `du_t3::program!` emits:
 - **`Dom::Value<Params...>`** — the sealed, evaluated normal-form judgement you write in user code (`Elim + HasEval<__NF = Self> + Gate`, mono-safe, implemented by the domain's constructors).
 - **`Dom::Ctor<...>`** (also under `Dom::intro::Ctor`) — every constructor as a `struct` implementing the full `Term` / `Expr` / `Value` stack, plus no-op `Ctor__CanCall` markers and `Ctor__Lambda` tokens.
 - **`Dom::elim::{small, large}::{Motive, Matcher, Elim}`** (also re-exported as `Dom::{Motive, Matcher, Elim}`) — the structural eliminators lowered automatically by `match`: `small` for value-indexed domains, `large` for type-indexed domains (`MatchKind::Large`).
-- **`Dom::below`** (recursive domains only) — the Lean 4 `Nat.below`-style course-of-values recursion module (`BRecOn`, `BRecMatcher`, `BRecStep`, `BelowLookup`) that powers `RecStrategy::BelowBRec`.
+- **`Dom::below`** (recursive domains only) — the Lean 4 `Nat.below`-style course-of-values recursion module (`BRecOn`, `BRecMatcher`, `BRecStep`, `BelowLookup`) that powers `RecStrategy::BelowBRec` (see [Recursion Patterns & Termination Lowering](recursion-and-termination.md)).
 
 ---
 
