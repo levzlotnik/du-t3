@@ -216,30 +216,32 @@ fn check_rhs_against_bound<'tcx>(
             let Some(found_ty) = normalize_dtt_type(tcx, prog, param_env, raw_found) else {
                 return BoundCheck::Ok;
             };
-            if found_ty == exp_norm {
+            if found_ty == exp_norm && !matches!(rhs.kind(), TyKind::Param(_)) {
                 return BoundCheck::Ok;
             }
-            if !ty_is_reducible(prog, found_ty) {
-                let exp_is_rigid = matches!(exp_norm.kind(), TyKind::Adt(..) | TyKind::Param(_));
-                let found_is_rigid =
-                    matches!(found_ty.kind(), TyKind::Adt(..) | TyKind::Param(_));
-                if exp_is_rigid && found_is_rigid {
-                    return BoundCheck::DttTypeMismatch {
-                        expected_bound: format_bound(tcx, prog, bound_tr),
-                        found_type: compat::format_dtt_ty(tcx, prog, found_ty),
-                    };
-                }
-            } else if let (TyKind::Adt(exp_adt, _), TyKind::Adt(found_adt, _)) =
-                (exp_norm.kind(), found_ty.kind())
-            {
-                if !prog.app_struct_to_zfn.contains_key(&found_adt.did())
-                    && !prog.field_proj_to_zstruct.contains_key(&found_adt.did())
-                    && exp_adt.did() != found_adt.did()
+            if found_ty != exp_norm {
+                if !ty_is_reducible(prog, found_ty) {
+                    let exp_is_rigid = matches!(exp_norm.kind(), TyKind::Adt(..) | TyKind::Param(_));
+                    let found_is_rigid =
+                        matches!(found_ty.kind(), TyKind::Adt(..) | TyKind::Param(_));
+                    if exp_is_rigid && found_is_rigid {
+                        return BoundCheck::DttTypeMismatch {
+                            expected_bound: format_bound(tcx, prog, bound_tr),
+                            found_type: compat::format_dtt_ty(tcx, prog, found_ty),
+                        };
+                    }
+                } else if let (TyKind::Adt(exp_adt, _), TyKind::Adt(found_adt, _)) =
+                    (exp_norm.kind(), found_ty.kind())
                 {
-                    return BoundCheck::DttTypeMismatch {
-                        expected_bound: format_bound(tcx, prog, bound_tr),
-                        found_type: compat::format_dtt_ty(tcx, prog, found_ty),
-                    };
+                    if !prog.app_struct_to_zfn.contains_key(&found_adt.did())
+                        && !prog.field_proj_to_zstruct.contains_key(&found_adt.did())
+                        && exp_adt.did() != found_adt.did()
+                    {
+                        return BoundCheck::DttTypeMismatch {
+                            expected_bound: format_bound(tcx, prog, bound_tr),
+                            found_type: compat::format_dtt_ty(tcx, prog, found_ty),
+                        };
+                    }
                 }
             }
         }

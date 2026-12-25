@@ -77,8 +77,8 @@ named typed holes (`?name`).
   - Constructors without `{ ... }` remain ZST unit/tuple structs (`Row::Empty`).
 - **Emitted domain paths**:
   - `Dom::AsType<Params..., Indices...>` — reflected type term (for `OfType<...>`)
-  - `Dom::Value<Params..., Idx = Val>` — main surface value judgement (evaluated canonical normal form, `HasEval<__NF = Self>`, mono-safe; carries index ATBs `Self::Idx`)
-  - `Dom::Expr<Params...>` — normalizable expression judgement (`Term + HasEval<__NF: Dom::Value>`; handled automatically inside `du_t3::program!`, used in plain Rust outside `program!` when bounding an unevaluated `zfn` call)
+  - `Dom::Value<Params..., Idx = Val>` — main surface value judgement (evaluated canonical normal form, mono-safe; carries index ATBs `Self::Idx`)
+  - `Dom::Expr<Params...>` — normalizable expression judgement (handled automatically inside `du_t3::program!`, used in plain Rust outside `program!` when bounding an unevaluated `zfn` call)
   - `Dom::Term<Params...>` — lazy syntactic typing judgement (internal)
   - `Dom::intro::*` — constructors (also re-exported directly as `Dom::Ctor`)
 
@@ -151,17 +151,17 @@ zstruct ColumnView {
   - `where` directional evaluation (for type inference): `where Eval<Shape<LA>> = Shape2<R, K>`
   - For runtime kernels whose output shape is computed from input layouts, return `Grid<Eval<MakeLayout<Rows<LA>, Cols<LB>>>>` and constrain the shared inner dimension with `GridLayout::Cols<LA> := GridLayout::Rows<LB>` instead of adding independent `R`, `K`, `C` parameters (which force turbofish at call sites).
   - Hitting `recursion limit reached` / `E0275` on wide type-level arithmetic means the term is too deep, not that the crate limit should be raised (crate-root and test files may be read-only). Reduce depth with `_Let_d` DAG sharing, Karatsuba-style decomposition, or verify smaller widths first with `eval`/`check`.
-  - For arithmetic/tower holes, do not derive full bit-level circuits in reasoning. Use `eval` / `check_eq` on concrete literals to validate each identity, and fill one hole at a time (narrowest width first).
+  - For arithmetic/tower holes, validate each identity with `eval` / `check_eq` on concrete literals and fill one hole at a time (narrowest width first), preferring tool feedback over hand-deriving full bit-level circuits.
 - **Regular Rust `fn` / `impl` / `unsafe impl` inside `du_t3::program!`**:
   Untagged `fn`, `impl`, and `unsafe impl` items placed directly inside
   `du_t3::program!` keep your runtime Rust in pure `::Value` color: `:=`,
   `Eval<L> = R`, `where ZfnCall<...>: Dom::Value<...>`, and
   `<ZfnCall<...> as Dom::Value>::item` are lowered automatically (with
-  `Dtt::Evaluator: <Zfn>__CanCall<...>` synthesized for registered `zfn`s).
+  the evaluation requirements of registered `zfn` calls synthesized for you).
 - **Importing external `zfn`s inside `program!`**:
   Bring cross-block or cross-crate `zfn`s into scope with **`use zfn Path::Fn;`**
   (or `use zfn TNat::Add as _;` when keeping the qualified path `TNat::Add<A, B>`)
-  so the compiler threads `{Fn}__CanCall` automatically through `Dtt::Evaluator`.
+  so the compiler threads the call's evaluation requirements automatically.
 - **Calling from DTT or Rust**:
   - Result expression is a bare application: **`MyFn<Args...>`** (or `Dom::Method<Receiver, Args...>`).
   - Project the normalized value with **`Eval<MyFn<Args...>>`** (and use quoting type aliases like `type Buf<N, T> = Buffer<Eval<N>, T>;` at runtime struct boundaries).
@@ -215,11 +215,37 @@ zstruct ColumnView {
     ```
     Inside the `VCons` arm, `Tail::N == K` is automatically unified in scope!
   - **Indexing a `TVec` with a `TFin`**: match on **`I: TFin::Value`** *first*
-    (`FZero<K>` / `FSucc<Prev>`), then delegate to helper `zfn`s parameterized
-    by a **bare** `K: TNat::Value` (`S: TVec::Value<..., N = TNat::Succ<K>>`
-    and `Prev: TFin::Value<N = K>`) — bare `K` unifies automatically with
-    `Tail::N` inside the `VCons` arm, while `VNil => !` is discharged as
-    impossible.
+    with its own index ascription, then match `V` with **its own** index
+    ascription (do not ascribe `V` to `Succ<K>` directly unless that equality
+    already holds in scope), discharging `VNil => !` and carrying the refined
+    index on the recursive tail:
+    ```rust
+    match I as TFin::Value<N: TNat::Value = I::N> {
+        FZero<K: TNat::Value> => match V as TVec::Value<T, N: TNat::Value = V::N> {
+            VNil<T> => !,
+            VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> => Head,
+        },
+        FSucc<Prev: TFin::Value> => match V as TVec::Value<T, N: TNat::Value = V::N> {
+            VNil<T> => !,
+            VCons<T, Head: OfType<T>, Tail: TVec::Value<T, N = Prev::N>> =>
+                VecIndex<T, Tail, Prev>,
+        },
+    }
+    ```
+  - **Equal-length `TVec` zip (`V2: TVec::Value<U, N = V1::N>`)**: match `V1`
+    as `N = V1::N`, then inside `VCons` match `V2` as `N = V2::N`; in the
+    `V2` `VCons` arm bind its tail with the refined equality
+    `TailU: TVec::Value<U, N = Tail::N>` and recurse on `Tail`/`TailU`:
+    ```rust
+    match V1 as TVec::Value<T, N: TNat::Value = V1::N> {
+        VNil<T> => TVec::VNil<TPair::AsType<T, U>>,
+        VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> =>
+            match V2 as TVec::Value<U, N: TNat::Value = V2::N> {
+                VNil<U> => !,
+                VCons<U, HeadU: OfType<U>, TailU: TVec::Value<U, N = Tail::N>> => ...,
+            },
+    }
+    ```
   - Use **`du_t3_mcp_suggest_arms`** (or `cargo du-t3 suggest-arms <Dom>`) to get
     exact arm skeletons and ATB hints instead of guessing.
 
@@ -358,8 +384,8 @@ When a `rust-analyzer` MCP server is available alongside `du_t3_mcp`:
 ## Stable `rustc` Error-Code Quick Map
 
 - **`E0046`** — Non-exhaustive `match` (missing arm) or missing `zstruct` item.
-- **`E0277`** — Type mismatch, closed-world seal violation, missing `__CanCall`
-  bound, or unfilled `?name` typed hole.
+- **`E0277`** — Type mismatch, closed-world seal violation, missing call
+  evaluation bound, or unfilled `?name` typed hole.
 - **`E0271`** — Arm field bound or ATB index projection mismatch (`N = ...`).
 - **`E0119`** — Duplicate/overlapping match arm (determinism).
 - **`E0275`** — Non-terminating recursion or overflow preemption.
