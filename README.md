@@ -7,11 +7,14 @@
 **Dependent Uniform Type Theory in Traits**
 *(pronounced "duty-free" — checked at compile time, zero runtime baggage)*
 
+[![book](https://img.shields.io/badge/docs-du--t3%20Book-2A9D8F?style=flat-square)](https://levzlotnik.github.io/du-t3/)
 [![rustc](https://img.shields.io/badge/rustc-1.99.1-E4572E?style=flat-square)](rust-toolchain.toml)
 [![edition](https://img.shields.io/badge/edition-2024-1B263B?style=flat-square)](Cargo.toml)
 [![license](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-1B998B?style=flat-square)](LICENSE-MIT)
 [![no syn](https://img.shields.io/badge/macros-zero%20syn-415A77?style=flat-square)](crates/du-t3-macros)
 [![solver](https://img.shields.io/badge/solver-default%20%2B%20--Znext--solver-F4A261?style=flat-square)](.github/workflows/ci.yml)
+
+**[Read the `du-t3` Book → https://levzlotnik.github.io/du-t3/](https://levzlotnik.github.io/du-t3/)**
 
 <br />
 
@@ -263,15 +266,15 @@ cargo du-t3 mcp --project-dir .            # stdio 13-tool MCP server for AI age
 
 ## Documentation Map
 
-Full documentation lives in [`docs/`](docs/README.md) (also buildable as a searchable site with `mdbook build`):
+Read the searchable online book at **[https://levzlotnik.github.io/du-t3/](https://levzlotnik.github.io/du-t3/)**, or browse the Markdown sources directly in [`docs/`](docs/README.md) (buildable locally with `mdbook build`):
 
 | Section | Audience | Topics Covered |
 |---|---|---|
-| **[Part I — Getting Started](docs/01-getting-started/installation.md)** | New users | Installation, `cargo-du-t3` setup, first `du_t3::program!`, userspace mental model (`AsType` vs `Value`, direct `Fn<...>` calls, `OfType<T>`) |
-| **[Part II — The `du_t3::program!` Language](docs/02-language/zenum.md)** | Application & library authors | `zenum` (GADTs & stateful constructors), `zstruct` (GATs, defaults, inline literals), `zfn` & compute blocks, `decl zfn` Pi signatures & attachments, runtime `'a` / `AsDynTrait`, `du_t3::std` & domain macros |
-| **[Part III — Practical Patterns & Showcases](docs/03-patterns-and-examples/patterns.md)** | Rust engineers | Six reusable DTT design patterns + full multi-file walkthroughs of `examples/tensor` and `examples/registry` |
-| **[Part IV — Tooling & Interactive Workflows](docs/04-tooling/cli.md)** | Humans & AI agents | `cargo-du-t3` CLI wrapper & queries, `?name` typed-hole refinement (`list-holes` / `inspect-hole` / `fill-holes`), LSP server, 13-tool MCP server, troubleshooting |
-| **[Part V — Internals & Architecture](docs/05-internals/foundations.md)** | Type theorists & contributors | Five consolidated reference chapters: Kernel & Foundations, Zero-`syn` Macro Compiler, `du-t3-driver` DX Stack, Lean/Agda Rosetta Stone & Error Maps (76 UI fixtures), and System Architecture & Testing |
+| **[Part I — Getting Started](https://levzlotnik.github.io/du-t3/01-getting-started/installation.html)** | New users | Installation, `cargo-du-t3` setup, first `du_t3::program!`, userspace mental model (`AsType` vs `Value`, direct `Fn<...>` calls, `OfType<T>`) |
+| **[Part II — The `du_t3::program!` Language](https://levzlotnik.github.io/du-t3/02-language/zenum.html)** | Application & library authors | `zenum` (GADTs & stateful constructors), [recursion patterns & guaranteed termination](https://levzlotnik.github.io/du-t3/02-language/recursion-and-termination.html), `zstruct` (GATs, defaults, inline literals), `zfn` & compute blocks, `decl zfn` Pi signatures & attachments, runtime `'a` / `AsDynTrait`, [`du_t3::std`](https://levzlotnik.github.io/du-t3/02-language/std-and-macros.html) (4096-bit Karatsuba tower, `TStr`, radix domains) & domain macros |
+| **[Part III — Practical Patterns & Showcases](https://levzlotnik.github.io/du-t3/03-patterns-and-examples/patterns.html)** | Rust engineers | Six reusable DTT design patterns + full multi-file walkthroughs of `examples/tensor` and `examples/registry` |
+| **[Part IV — Tooling & Interactive Workflows](https://levzlotnik.github.io/du-t3/04-tooling/cli.html)** | Humans & AI agents | `cargo-du-t3` CLI wrapper & queries, `?name` typed-hole refinement (`list-holes` / `inspect-hole` / `fill-holes`), LSP server, 13-tool MCP server, troubleshooting |
+| **[Part V — Internals & Architecture](https://levzlotnik.github.io/du-t3/05-internals/foundations.html)** | Type theorists & contributors | Five consolidated reference chapters: Kernel & Foundations, Zero-`syn` Macro Compiler, `du-t3-driver` DX Stack, Lean/Agda Rosetta Stone & Error Maps (76 UI fixtures), and System Architecture & Testing |
 
 ---
 
