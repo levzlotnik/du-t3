@@ -24,12 +24,12 @@ Options:
 
 Examples:
   docker/coder/run.sh examples/registry \
-    --model lan-tiger/deepseek-v4.1-flash-1214-q8-dspark \
+    --model <provider>/<model> \
     "Add a new aggregate query..."
 
   # Read-only audit (mounts src/ & tests/ :ro, headless by default):
   docker/coder/run.sh examples/tensor --workflow audit \
-    --model lan-leopard/qwen4-35b-a3b-fp8 \
+    --model <provider>/<model> \
     "Audit unsafe boundaries and DTT invariants"
 EOF
 }

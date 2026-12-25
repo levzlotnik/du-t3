@@ -31,7 +31,7 @@ Your job is to measure real end-to-end LLM coding performance against `du-t3`'s 
 
 ## Benchmark & Dataset Suites (`evals/manifest.json`)
 
-Default model inside coder containers: `lan-leopard/qwen4-35b-a3b-fp8` (unless the prompt specifies another model). See `evals/README.md` for all 22 evals (`tier1`, `tier2`, `userspace`, `workflows`) and utility scripts (`evals/scripts/{run_eval.py, audit_scope.py, verify_evals.py, extract_trajectories.py, inspect_trajectory.py}`).
+Default model inside coder containers: `<provider>/<model>` (specified by the caller). See `evals/README.md` for all 22 evals (`tier1`, `tier2`, `userspace`, `workflows`) and utility scripts (`evals/scripts/{run_eval.py, audit_scope.py, verify_evals.py, extract_trajectories.py, inspect_trajectory.py}`).
 
 | ID | Seed Path | Feature Slice | Holes |
 |---|---|---|---:|
@@ -72,7 +72,7 @@ Default model inside coder containers: `lan-leopard/qwen4-35b-a3b-fp8` (unless t
          --ro-tests \
          --timeout 1800 \
          --log-dir "<main-repo>/semantics_probes/dx_loop_logs/${id}-iter-${ITER}-${TS}" \
-         --model lan-leopard/qwen4-35b-a3b-fp8 \
+         --model "<provider>/<model>" \
          "<benchmark prompt>" &
        PIDS+=($!)
      done

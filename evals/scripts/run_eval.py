@@ -97,6 +97,8 @@ def run_one_task(
     timeout: int,
     log_root: Path,
     stamp: str,
+    cpus: str | None,
+    memory: str | None,
     host_network: bool,
     add_host_gateway: bool,
     keep_scratch: bool,
@@ -120,6 +122,10 @@ def run_one_task(
         "--log-dir",
         str(log_dir),
     ]
+    if cpus:
+        cmd.extend(["--cpus", cpus])
+    if memory:
+        cmd.extend(["--memory", memory])
     if host_network:
         cmd.append("--host-network")
     if add_host_gateway:
@@ -127,7 +133,13 @@ def run_one_task(
     cmd.extend(["--model", model, task["prompt"]])
 
     if dry_run:
-        print(f"[dry-run] {task['short_id']} ({task_id}) -> {log_dir}")
+        res_info = []
+        if cpus:
+            res_info.append(f"cpus={cpus}")
+        if memory:
+            res_info.append(f"memory={memory}")
+        extra = f" ({', '.join(res_info)})" if res_info else ""
+        print(f"[dry-run] {task['short_id']} ({task_id}) -> {log_dir}{extra}")
         print(f"          seed={seed_dir} workflow={task['workflow']} image={image}")
         return task, log_dir, 0, 0.0
 
@@ -174,6 +186,8 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Base trajectory log directory (default: <repo>/semantics_probes/dx_loop_logs)",
     )
+    parser.add_argument("--cpus", default=None, help="Per-container CPU limit forwarded to docker/coder/run.sh (e.g. 2)")
+    parser.add_argument("--memory", default=None, help="Per-container memory limit forwarded to docker/coder/run.sh (e.g. 8g)")
     parser.add_argument("--host-network", action="store_true", help="Pass --host-network to docker/coder/run.sh")
     parser.add_argument("--add-host-gateway", action="store_true", help="Pass --add-host-gateway to docker/coder/run.sh")
     parser.add_argument("--keep-scratch", action="store_true", help="Keep /tmp/opencode/eval-trial-* scratch dirs")
@@ -217,6 +231,8 @@ def main(argv: list[str] | None = None) -> int:
                     timeout=args.timeout,
                     log_root=log_root,
                     stamp=stamp,
+                    cpus=args.cpus,
+                    memory=args.memory,
                     host_network=args.host_network,
                     add_host_gateway=args.add_host_gateway,
                     keep_scratch=args.keep_scratch,
@@ -237,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
                     timeout=args.timeout,
                     log_root=log_root,
                     stamp=stamp,
+                    cpus=args.cpus,
+                    memory=args.memory,
                     host_network=args.host_network,
                     add_host_gateway=args.add_host_gateway,
                     keep_scratch=args.keep_scratch,
