@@ -73,9 +73,9 @@ pub fn emit_intro_mod(c: &DataConfig<'_>) -> TokenStream {
     let iface_decl_items: Vec<TokenStream> =
         items.iter().map(|i| struct_item_iface(i, table)).collect();
     let new_value = if data_phantom.is_empty() {
-        quote! { Self(inner) }
+        quote_spanned! { *dom_span => Self(inner) }
     } else {
-        quote! { Self(inner, ::core::marker::PhantomData) }
+        quote_spanned! { *dom_span => Self(inner, ::core::marker::PhantomData) }
     };
     let data_cc_generics = {
         let inner: TokenStream = (*data_iface_head).clone().into_iter().skip(1).collect();

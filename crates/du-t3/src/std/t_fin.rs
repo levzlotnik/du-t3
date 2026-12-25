@@ -21,6 +21,25 @@ du_t3_macros::program! {
             };
         }
 
+        /// Forget the upper bound of a `TFin` index, returning its `TNat` value.
+        zfn ToNat<Self>: TNat::Value {
+            use TFin::intro::*;
+            match Self as TFin::Value<N: TNat::Value = Self::N> {
+                FZero<K: TNat::Value> => TNat::Zero,
+                FSucc<I: TFin::Value> => TNat::Succ<ToNat<I>>,
+            }
+        }
+
+        /// Widen the exclusive upper bound of a `TFin<N>` index to `TFin<Succ<N>>`
+        /// without changing its numeric value.
+        zfn Weaken<Self>: TFin::Value<N = TNat::Succ<Self::N>> {
+            use TFin::intro::*;
+            match Self as TFin::Value<N: TNat::Value = Self::N> {
+                FZero<K: TNat::Value> => FZero<TNat::Succ<K>>,
+                FSucc<I: TFin::Value> => FSucc<Weaken<I>>,
+            }
+        }
+
         /// Runtime reification of a bounded index: its numeric index and the
         /// bound it was built under.
         pub trait Reify {

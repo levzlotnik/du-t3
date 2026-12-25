@@ -3,10 +3,11 @@
 
 use du_t3_core::prelude::*;
 
-use super::{TFin, TFn, TNat, TPair};
+use super::{TFin, TFn, TFn2, TNat, TPair};
 
 du_t3_macros::program! {
     use decl zfn TFn;
+    use decl zfn TFn2;
     use zfn TNat::Add;
 
     /// A vector of exactly `N` elements of type `T`.
@@ -122,6 +123,26 @@ du_t3_macros::program! {
                 VNil<T> => VNil<U>,
                 VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> =>
                     VCons<U, TFn::App<T, U, F, Head>, Map<T, Tail, U, F>>,
+            }
+        }
+
+        /// Left fold over a length-indexed vector.
+        zfn Foldl<Self, Acc: Type, F: TFn2::Value<Acc, T, Acc>, Init: OfType<Acc>>: OfType<Acc> {
+            use TVec::intro::*;
+            match Self as TVec::Value<T, N: TNat::Value = Self::N> {
+                VNil<T> => Init,
+                VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> =>
+                    Foldl<T, Tail, Acc, F, TFn2::App<Acc, T, Acc, F, Init, Head>>,
+            }
+        }
+
+        /// Right fold over a length-indexed vector.
+        zfn Foldr<Self, Acc: Type, F: TFn2::Value<T, Acc, Acc>, Init: OfType<Acc>>: OfType<Acc> {
+            use TVec::intro::*;
+            match Self as TVec::Value<T, N: TNat::Value = Self::N> {
+                VNil<T> => Init,
+                VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> =>
+                    TFn2::App<T, Acc, Acc, F, Head, Foldr<T, Tail, Acc, F, Init>>,
             }
         }
     }

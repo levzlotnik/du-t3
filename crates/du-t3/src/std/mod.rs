@@ -5,22 +5,25 @@
 //!
 //! | Domain | Operations |
 //! |---|---|
-//! | [`TBool`] | `True`, `False`; `Not`, `And`, `Or`, `If`, `IfType`; `Reify`, `to_bool` |
+//! | [`TBool`] | `True`, `False`; `Not`, `And`, `Or`, `Xor`, `EqBool`, `If`, `IfType`; `Reify`, `to_bool` |
 //! | [`TOrdering`] | `Less`, `Equal`, `Greater`; `IsLess`, `IsEqual`, `IsGreater`, `Reverse`; `Reify`, `to_ordering` |
 //! | [`TNat`] | `Zero`, `Succ`; `lit!`, `Add`, `Mul`, `Sub`, `Pred`, `Cmp`, `EqNat`, `Lt`, `Le`, `Min`, `Max`; `Reify`, `to_usize` |
-//! | [`TFin`] | `FZero`, `FSucc`; `lit!(i below n)`; `Reify`, `to_usize`, `bound` |
+//! | [`TFin`] | `FZero`, `FSucc`; `lit!(i below n)`, `ToNat`, `Weaken`; `Reify`, `to_usize`, `bound` |
 //! | [`TOption`] | `None`, `Some`; `IsSome`, `UnwrapOr`, `Map` |
 //! | [`TResult`] | `Ok`, `Err`; `IsOk`, `Map`, `MapErr` |
 //! | [`TPair`] | `Swap` |
-//! | [`TList`] | `Nil`, `Cons`; `lit!`, `Append`, `Length`, `Snoc`, `Reverse`, `Map` |
-//! | [`TVec`] | `VNil`, `VCons`; `lit!`, `Append`, `Head`, `Tail`, `Zip`, `Snoc`, `Reverse`, `Index`, `Map` |
-//! | [`TFn`] | First-class unary Pi signature (`decl zfn TFn { A, B } <X: OfType<A>> -> OfType<B>`) |
+//! | [`TList`] | `Nil`, `Cons`; `lit!`, `Append`, `Length`, `Snoc`, `Reverse`, `Map`, `Foldl`, `Foldr` |
+//! | [`TVec`] | `VNil`, `VCons`; `lit!`, `Append`, `Head`, `Tail`, `Zip`, `Snoc`, `Reverse`, `Index`, `Map`, `Foldl`, `Foldr` |
+//! | [`TFn`] / [`TFn2`] | First-class unary and binary Pi signatures (`decl zfn TFn`, `decl zfn TFn2`) |
+//! | [`TNibble`] / [`TUint8`]..[`TUint4096`] | Fixed-width unsigned doubling tower (`zstruct` pairs, Karatsuba `Mul` up to `TUint2048::Mul -> TUint4096`, `lit!`, `Reify`, `ReifyHex`) |
+//! | [`TByte`] / [`TStr`] | Compile-time UTF-8 byte strings (`TStr::lit!("...")`, `IsEmpty`, `Len`, `Concat`, `Snoc`, `Reverse`, `Eq`, `StartsWith`, `to_str`, `to_bytes`) |
+//! | [`TBin`] / [`TNNBin`] / [`TOct`] / [`TDec`] / [`THex`] | Arbitrary-precision radix domains wired to the 8 `du-t3-builtins` radix macros, with binary `Add`/`Sub`/`Mul`/`Cmp` and `Reify` |
 //!
 //! # Usage
 //!
 //! ```
 //! du_t3::setup!();
-//! use du_t3::std::{TBool, TList, TNat, TOption, TVec};
+//! use du_t3::std::{TBool, TList, TNat, TOption, TStr, TUint64, TVec, reify, t_uint, to_hex};
 //!
 //! fn literals_need_no_imports() {
 //!     assert_defeq::<du_t3::std::TNat::lit!(2), TNat::Succ<TNat::Succ<TNat::Zero>>>();
@@ -62,27 +65,53 @@
 //!
 //!     assert_defeq::<TOption::IsSome<TNat::AsType, TOption::Some<TNat::AsType, Two>>, TBool::True>();
 //!     assert_defeq::<TOption::UnwrapOr<TNat::AsType, TOption::None<TNat::AsType>, Two>, Two>();
+//!
+//!     type Greeting = TStr::Concat<TStr::lit!("hello, "), TStr::lit!("du-t3!")>;
+//!     assert_eq!(TStr::to_str::<Greeting>(), "hello, du-t3!");
+//!
+//!     type Prod = TUint64::Mul<
+//!         t_uint::lit!(0x0000_0001_0000_0002 as u64),
+//!         t_uint::lit!(0x0000_0003_0000_0004 as u64),
+//!     >;
+//!     assert_eq!(reify::<u128, Prod>(), 0x0000_0001_0000_0002u128 * 0x0000_0003_0000_0004u128);
+//!     assert_eq!(to_hex::<Prod>(), "00000000000000030000000a00000008");
 //! }
 //! ```
 
-mod tbool;
-mod tfin;
-mod tfn;
-mod tlist;
-mod tnat;
-mod toption;
-mod tordering;
-mod tpair;
-mod tresult;
-mod tvec;
+mod t_bool;
+mod t_fin;
+mod t_fn;
+mod t_list;
+mod t_nat;
+mod t_option;
+mod t_ordering;
+mod t_pair;
+pub mod t_radix;
+mod t_result;
+mod t_str;
+pub mod t_uint;
+mod t_vec;
 
-pub use tbool::TBool;
-pub use tfin::TFin;
-pub use tfn::TFn;
-pub use tlist::TList;
-pub use tnat::TNat;
-pub use toption::TOption;
-pub use tordering::TOrdering;
-pub use tpair::TPair;
-pub use tresult::TResult;
-pub use tvec::TVec;
+pub use t_bool::TBool;
+pub use t_fin::TFin;
+pub use t_fn::{TFn, TFn2};
+pub use t_list::TList;
+pub use t_nat::TNat;
+pub use t_option::TOption;
+pub use t_ordering::TOrdering;
+pub use t_pair::TPair;
+pub use t_radix::{
+    TBin, TDec, TDecDigit, TDecNz, THex, THexDigit, THexNz, TNNBin, TNNDec, TNNHex, TNNOct, TOct,
+    TOctDigit, TOctNz, TPosBin, TPosDec, TPosHex, TPosOct,
+};
+pub use t_result::TResult;
+pub use t_str::{TByte, TStr};
+pub use t_uint::{
+    NibbleZero, Reify, ReifyHex, TAdd8, TAdd16, TAdd32, TAdd64, TAdd128, TAdd256, TAdd512,
+    TAdd1024, TAdd2048, TAdd4096, TAddNibble, TBitDiff, TBitSum, TMulNibble, TNibble, TSub8,
+    TSub16, TSub32, TSub64, TSub128, TSub256, TSub512, TSub1024, TSub2048, TSub4096, TSubNibble,
+    TUint8, TUint16, TUint32, TUint64, TUint128, TUint256, TUint512, TUint1024, TUint2048,
+    TUint4096, U8, U16, U32, U64, U128, U256, U512, U1024, U2048, U4096, concat_limbs, hex_char,
+    limbs_to_hex_buf, reify, to_hex,
+};
+pub use t_vec::TVec;

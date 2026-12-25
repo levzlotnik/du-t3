@@ -206,9 +206,11 @@
 //! ```
 
 mod bigint;
+mod fixed_uint;
 mod parse;
 mod peano;
 mod radix;
+mod str_lit;
 
 use proc_macro::TokenStream;
 
@@ -317,6 +319,27 @@ pub fn builtin_nn_dec_lit(input: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn builtin_dec_lit(input: TokenStream) -> TokenStream {
     match radix::expand_dec(input.into()) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.into_compile_error().into(),
+    }
+}
+
+/// Expand `builtin_str_lit!(<str_lit>, <Empty>, <Cons>, <Byte>, <NibbleData>,
+/// <False>, <True>)` into a type-level UTF-8 byte list of nibble pairs.
+#[proc_macro]
+pub fn builtin_str_lit(input: TokenStream) -> TokenStream {
+    match str_lit::expand_str(input.into()) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.into_compile_error().into(),
+    }
+}
+
+/// Expand `builtin_uint_lit!(<bits>, <lit>, <NibbleData>, <False>, <True>,
+/// <Data8>, <Pair8>, ..., <DataW>, <PairW>)` into a canonical fixed-width
+/// doubling-tower normal form (`8..=4096` bits).
+#[proc_macro]
+pub fn builtin_uint_lit(input: TokenStream) -> TokenStream {
+    match fixed_uint::expand_fixed_uint(input.into()) {
         Ok(ts) => ts.into(),
         Err(e) => e.into_compile_error().into(),
     }

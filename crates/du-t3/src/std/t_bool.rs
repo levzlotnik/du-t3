@@ -38,6 +38,24 @@ du_t3_macros::program! {
             }
         }
 
+        /// Exclusive-or with the receiver as the left operand.
+        zfn Xor<Self, Other: TBool::Value>: TBool::Value {
+            use TBool::intro::*;
+            match Self {
+                True => TBool::Not<Other>,
+                False => Other,
+            }
+        }
+
+        /// Boolean equality (`True` iff both operands match).
+        zfn EqBool<Self, Other: TBool::Value>: TBool::Value {
+            use TBool::intro::*;
+            match Self {
+                True => Other,
+                False => TBool::Not<Other>,
+            }
+        }
+
         /// The type-level conditional: `Then` when the receiver is `True`,
         /// `Else` when it is `False`. Both branches check against the same
         /// type `T`, and so does the result.

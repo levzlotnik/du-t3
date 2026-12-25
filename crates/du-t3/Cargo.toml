@@ -40,3 +40,6 @@ require-driver = []
 du-t3-core = { version = "0.1.0", path = "../du-t3-core" }
 du-t3-macros = { version = "0.1.0", path = "../du-t3-macros" }
 du-t3-builtins = { version = "0.1.0", path = "../du-t3-builtins" }
+
+[dev-dependencies]
+num-bigint = "0.4"

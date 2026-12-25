@@ -3,10 +3,11 @@
 
 use du_t3_core::prelude::*;
 
-use super::{TFn, TNat};
+use super::{TFn, TFn2, TNat};
 
 du_t3_macros::program! {
     use decl zfn TFn;
+    use decl zfn TFn2;
 
     /// A polymorphic cons-list.
     zenum TList<T: Type> {
@@ -78,6 +79,26 @@ du_t3_macros::program! {
                 Nil<T> => Nil<U>,
                 Cons<T, Head: OfType<T>, Tail: TList::Value<T>> =>
                     Cons<U, TFn::App<T, U, F, Head>, Map<T, Tail, U, F>>,
+            }
+        }
+
+        /// Left fold: `Foldl<T, [x0, x1, ...], Acc, F, Init> = F(F(Init, x0), x1) ...`.
+        zfn Foldl<Self, Acc: Type, F: TFn2::Value<Acc, T, Acc>, Init: OfType<Acc>>: OfType<Acc> {
+            use TList::intro::*;
+            match Self {
+                Nil<T> => Init,
+                Cons<T, Head: OfType<T>, Tail: TList::Value<T>> =>
+                    Foldl<T, Tail, Acc, F, TFn2::App<Acc, T, Acc, F, Init, Head>>,
+            }
+        }
+
+        /// Right fold: `Foldr<T, [x0, x1, ...], Acc, F, Init> = F(x0, F(x1, ... Init))`.
+        zfn Foldr<Self, Acc: Type, F: TFn2::Value<T, Acc, Acc>, Init: OfType<Acc>>: OfType<Acc> {
+            use TList::intro::*;
+            match Self {
+                Nil<T> => Init,
+                Cons<T, Head: OfType<T>, Tail: TList::Value<T>> =>
+                    TFn2::App<T, Acc, Acc, F, Head, Foldr<T, Tail, Acc, F, Init>>,
             }
         }
     }
