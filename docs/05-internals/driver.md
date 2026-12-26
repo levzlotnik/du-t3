@@ -2,7 +2,7 @@
 
 Plain stable `rustc` is already a sound kernel — **but** raw trait-solver errors can expose lowered `_match_k` / `Arm*__CanCall` / `__NF` machinery, and plain `rustc` has no built-in termination checker or interactive typed-hole assistant.
 
-**`crates/du-t3-driver`** (core verifier library) together with **`crates/du-t3-lsp`**, **`crates/du-t3-mcp`**, and **`crates/cargo-du-t3`** (shipping as the single unified **`cargo-du-t3`** binary behind `--features driver`, targeting Linux and macOS) sits cleanly above `rustc`:
+**`crates/cargo-du-t3`** (shipping as the single unified **`cargo-du-t3`** binary — driver verifier, typed-hole engine, `WorkspaceService`, LSP server, 13-tool MCP server, and Cargo wrapper, targeting Linux and macOS) sits cleanly above `rustc`:
 
 1. Preempts raw `rustc` noise via proactive Phase 1 / 2A / 2B checks inside `rustc_driver::Callbacks::after_expansion`.
 2. Enforces totality (recursor-first by construction + Lee–Jones–Ben-Amram SCT for kept self-calls and mutual cycles) and closed-world invariants.

@@ -21,8 +21,8 @@ name = "du_t3_macros"
 proc-macro = true
 
 [dependencies]
-proc-macro2 = { workspace = true }
-quote = { workspace = true }
+proc-macro2.workspace = true
+quote.workspace = true
 
 [dev-dependencies]
 du-t3 = { path = "../du-t3" }

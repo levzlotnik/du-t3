@@ -2,7 +2,7 @@
 
 **Dependent Uniform Type Theory in Traits** — practical MLTT + NbE dependent types directly in stable Rust, where **`rustc`'s own trait solver is the sole kernel**.
 
-- **100% stable `#![no_std]` library crate** (default `std` feature provides `du_t3::std::{TBool, TOrdering, TNat, TFin, TOption, TResult, TPair, TList, TVec, TFn}`).
+- **100% stable `#![no_std]` library crate** (always `#![no_std]`, even with the default `std` feature enabling `du_t3::std::{TBool, TOrdering, TNat, TFin, TOption, TResult, TPair, TList, TVec, TFn, TFn2, TNibble, TUint8..TUint4096, TByte, TStr, t_radix}`).
 - **One dependency (`du-t3`)**: open files with `du_t3::setup!();` and write `du_t3::program! { ... }` alongside ordinary Rust code — no crate-level `#![allow(...)]` required.
 - **Full Rust interop**: indexed GADTs (`zenum`), dependent records (`zstruct`) with GATs, default `const`s, borrowed `'a` lifetimes, and auto-emitted object-safe `AsDynTrait`.
 - **Interactive DX companion (`cargo-du-t3`)**: proactive `[dtt]` diagnostics, Size-Change Termination, named `?name` typed holes, LSP, and a 13-tool MCP server.
@@ -49,7 +49,7 @@ du_t3::program! {
 
 ```bash
 rustup toolchain install 1.99.1 --component rustc-dev --component rust-src
-RUSTC_BOOTSTRAP=1 cargo +1.99.1 install cargo-du-t3 --features driver
+RUSTC_BOOTSTRAP=1 cargo +1.99.1 install cargo-du-t3
 cargo du-t3 doctor
 cargo du-t3 check
 ```

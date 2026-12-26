@@ -1,5 +1,5 @@
 //! Shared in-process driver test harness: artifact discovery, `Env`, and inline
-//! fixtures for `du_t3_driver::run_collecting` / `run_with_program`.
+//! fixtures for `cargo_du_t3::run_collecting` / `run_with_program`.
 
 use std::fs;
 use std::path::{Path, PathBuf};

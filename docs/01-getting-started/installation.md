@@ -47,7 +47,7 @@ When `require-driver` is enabled and someone runs plain `cargo check` instead of
 
 | Feature | Default? | Effect |
 |---|---|---|
-| `std` | **Yes** | Re-exports `du_t3::std` (`TBool`, `TOrdering`, `TNat`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn`). |
+| `std` | **Yes** | Re-exports the `#![no_std]` `du_t3::std` library (`TBool`, `TOrdering`, `TNat`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn`, `TFn2`, `TNibble`, `TUint8..TUint4096`, `TByte`, `TStr`, `t_radix`). `du-t3` remains `#![no_std]` even with `std` enabled. |
 | `require-driver` | No | Rejects builds that bypass `cargo-du-t3` via `#[cfg(not(du_t3_driver))] compile_error!(...)`. |
 
 ---
@@ -58,7 +58,7 @@ Because `cargo-du-t3` links `rustc_private` to inspect `TyCtxt<'tcx>` directly i
 
 ```bash
 rustup toolchain install 1.99.1 --component rustc-dev --component rust-src
-RUSTC_BOOTSTRAP=1 cargo +1.99.1 install cargo-du-t3 --features driver
+RUSTC_BOOTSTRAP=1 cargo +1.99.1 install cargo-du-t3
 ```
 
 ### Platform-Specific Notes
@@ -68,7 +68,7 @@ RUSTC_BOOTSTRAP=1 cargo +1.99.1 install cargo-du-t3 --features driver
   ```bash
   RUSTC_BOOTSTRAP=1 \
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc \
-    cargo +1.99.1 install cargo-du-t3 --features driver
+    cargo +1.99.1 install cargo-du-t3
   ```
 - **Windows**: The `du-t3` library crates compile on Windows without issue; `cargo-du-t3` currently targets Unix (Linux & macOS) or WSL2 on Windows.
 

@@ -2,8 +2,7 @@
 //! (`run_collecting`, `run_with_program`, Phase 1 `Program<'tcx>`, typed-hole
 //! engine, Phase 2A/2B checks, and `WorkspaceService`).
 
-#![cfg(feature = "driver")]
-#![cfg_attr(feature = "driver", feature(rustc_private))]
+#![feature(rustc_private)]
 
 extern crate rustc_hir;
 extern crate rustc_middle;

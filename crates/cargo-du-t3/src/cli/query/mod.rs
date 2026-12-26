@@ -1,4 +1,4 @@
-//! Direct CLI query subcommands backed by [`du_t3_driver::service::WorkspaceService`]:
+//! Direct CLI query subcommands backed by [`crate::service::WorkspaceService`]:
 //! `check --json`, `list-holes`, `inspect-hole`, `fill-holes`, `list-program`,
 //! `list-domain`, `find-by-type`, `show-definition`, `suggest-arms`,
 //! `inspect-goal`, `eval`, `check-eq`, and `cargo-verify`.

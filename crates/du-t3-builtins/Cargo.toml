@@ -10,18 +10,19 @@ documentation = "https://docs.rs/du-t3-builtins"
 readme = "README.md"
 keywords.workspace = true
 categories = ["rust-patterns", "development-tools::procedural-macro-helpers"]
-description = "Builtin Peano and arbitrary-precision radix literal proc-macros for du-t3"
+description = "Builtin Peano, fixed-width uint, byte-string, and radix literal proc-macros for du-t3"
 
-# Builtin proc-macros for Peano literals (`builtin_nat_lit!`,
-# `builtin_fin_lit!`) and arbitrary-precision unsigned/signed radix literals
+# Builtin proc-macros for Peano (`builtin_nat_lit!`, `builtin_fin_lit!`),
+# fixed-width unsigned (`builtin_uint_lit!`), UTF-8 byte-string
+# (`builtin_str_lit!`), and arbitrary-precision unsigned/signed radix literals
 # (`builtin_{nn_,}{bin,oct,dec,hex}_lit!`). Emitted tokens are ordinary paths,
 # so the crate mints them with no dependency on `du-t3`: the `du-t3` facade
-# re-exports all ten macros directly under `du_t3::*`. Uses `proc-macro2` and
-# `quote` only — no `syn`.
+# re-exports all twelve macros directly under `du_t3::*`. Uses `proc-macro2`
+# and `quote` only — no `syn`.
 [lib]
 name = "du_t3_builtins"
 proc-macro = true
 
 [dependencies]
-proc-macro2 = { workspace = true }
-quote = { workspace = true }
+proc-macro2.workspace = true
+quote.workspace = true

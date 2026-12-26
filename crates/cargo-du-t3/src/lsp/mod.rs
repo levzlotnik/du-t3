@@ -7,7 +7,7 @@
 //!
 //! Advertised capabilities: full-text document sync (open/change/save/close),
 //! hover, inlay hints, and quick-fix code actions. Diagnostics are published
-//! from the same structured [`du_t3_driver::diag::DttDiagnostic`] model the MCP
+//! from the same structured [`crate::diag::DttDiagnostic`] model the MCP
 //! server and the driver emitter use.
 
 use std::collections::HashMap;
@@ -33,8 +33,8 @@ use lsp_types::{
     WorkspaceEdit,
 };
 
-use du_t3_driver::diag::{DiagKind, DttDiagnostic, Severity, SpanInfo, Suggestion};
-use du_t3_driver::service::{same_file, HoverInfo, InlayHintInfo, WorkspaceService};
+use crate::diag::{DiagKind, DttDiagnostic, Severity, SpanInfo, Suggestion};
+use crate::service::{same_file, HoverInfo, InlayHintInfo, WorkspaceService};
 
 /// The server capabilities advertised during initialization.
 fn server_capabilities() -> ServerCapabilities {

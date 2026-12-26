@@ -8,7 +8,7 @@ The `du-t3` library crates are 100% stable Rust. `cargo-du-t3` links against `ru
 
 ```bash
 rustup toolchain install 1.99.1 --component rustc-dev --component rust-src
-RUSTC_BOOTSTRAP=1 cargo +1.99.1 install cargo-du-t3 --features driver
+RUSTC_BOOTSTRAP=1 cargo +1.99.1 install cargo-du-t3
 cargo du-t3 doctor
 ```
 

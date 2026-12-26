@@ -1,8 +1,7 @@
 //! Layer 4 black-box LSP child-process test: spawns the real `cargo-du-t3 lsp`
 //! binary and drives it over Content-Length framed JSON-RPC stdio.
 
-#![cfg(feature = "driver")]
-#![cfg_attr(feature = "driver", feature(rustc_private))]
+#![feature(rustc_private)]
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -128,7 +127,7 @@ impl LspFixture {
 
     /// The `file://` URI of the fixture source.
     fn source_uri(&self) -> String {
-        du_t3_lsp::path_to_uri(&self.source_path())
+        cargo_du_t3::lsp::path_to_uri(&self.source_path())
             .expect("source URI")
             .as_str()
             .to_string()

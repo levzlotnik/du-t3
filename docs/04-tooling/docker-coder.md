@@ -14,7 +14,7 @@ docker build -f docker/coder/Dockerfile -t du-t3-coder .
 
 The build runs three stages:
 1. **`base`**: Debian bookworm-slim + `build-essential`, `ca-certificates`, `curl`, `diffutils`, `jq`, and rustup `1.99.1` with all components pinned in `rust-toolchain.toml`.
-2. **`builder`**: Compiles `cargo-du-t3 --release --features driver` using BuildKit cache mounts.
+2. **`builder`**: Compiles `cargo-du-t3 --release` using BuildKit cache mounts.
 3. **`runtime`**: Installs `opencode`, copies `cargo-du-t3`, the 4 public userspace crates (`/opt/du-t3`), the public docs (`/opt/du-t3-docs/`), static workspace templates (`/opt/du-t3-template/`), and pre-warms `/opt/cargo-home-seed` + `/opt/cargo-target-seed` while smoke-testing `cargo du-t3 check`, `cargo du-t3 list-program --json`, and the `cargo-du-t3 mcp` stdio `initialize` handshake.
 
 ---

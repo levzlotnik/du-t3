@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-use du_t3_driver::service::{
+use crate::service::{
     FillHolesResult, HoleInfoView, InspectHoleResult, WorkspaceService,
 };
 
@@ -57,7 +57,7 @@ pub(super) fn collect_fills(args: QueryArgs, subcmd: &str) -> Result<Vec<(String
 }
 
 /// Print one compact hole list entry in human-readable form.
-fn print_hole_item(item: &du_t3_driver::service::HoleListItem) {
+fn print_hole_item(item: &crate::service::HoleListItem) {
     if item.file.is_empty() {
         println!("?{} at <unknown>", item.key);
     } else {

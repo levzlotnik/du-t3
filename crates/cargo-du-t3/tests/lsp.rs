@@ -1,7 +1,6 @@
 //! Layer 4 in-process LSP tests over `lsp_server::Connection::memory()`.
 
-#![cfg(feature = "driver")]
-#![cfg_attr(feature = "driver", feature(rustc_private))]
+#![feature(rustc_private)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -122,7 +121,7 @@ impl LspFixture {
 
     /// The `file://` URI of the fixture source.
     fn source_uri(&self) -> String {
-        du_t3_lsp::path_to_uri(&self.source_path())
+        cargo_du_t3::lsp::path_to_uri(&self.source_path())
             .expect("source URI")
             .as_str()
             .to_string()
@@ -286,9 +285,9 @@ fn lsp_in_process_memory_full_flow() {
     let uri = fixture.source_uri();
     let (client, server) = Connection::memory();
     let project_dir = fixture.project_dir().to_path_buf();
-    let server_thread = thread::spawn(move || du_t3_lsp::serve(server, Some(project_dir)));
+    let server_thread = thread::spawn(move || cargo_du_t3::lsp::serve(server, Some(project_dir)));
 
-    let workspace_uri = du_t3_lsp::path_to_uri(fixture.project_dir())
+    let workspace_uri = cargo_du_t3::lsp::path_to_uri(fixture.project_dir())
         .expect("workspace URI")
         .as_str()
         .to_string();
@@ -450,13 +449,13 @@ fn lsp_in_process_memory_full_flow() {
 fn lsp_malformed_request_stays_alive() {
     let fixture = LspFixture::new("lsp-malformed");
     let uri = fixture.source_uri();
-    let workspace_uri = du_t3_lsp::path_to_uri(fixture.project_dir())
+    let workspace_uri = cargo_du_t3::lsp::path_to_uri(fixture.project_dir())
         .expect("workspace URI")
         .as_str()
         .to_string();
     let (client, server) = Connection::memory();
     let project_dir = fixture.project_dir().to_path_buf();
-    let server_thread = thread::spawn(move || du_t3_lsp::serve(server, Some(project_dir)));
+    let server_thread = thread::spawn(move || cargo_du_t3::lsp::serve(server, Some(project_dir)));
 
     initialize_memory(&client, Some(workspace_uri));
 
@@ -524,7 +523,7 @@ fn lsp_broken_project_returns_internal_error() {
     let root = unique_temp_dir("lsp-broken-project");
     let project_dir = root.join("does-not-exist");
     let (client, server) = Connection::memory();
-    let server_thread = thread::spawn(move || du_t3_lsp::serve(server, Some(project_dir)));
+    let server_thread = thread::spawn(move || cargo_du_t3::lsp::serve(server, Some(project_dir)));
 
     initialize_memory(&client, None);
 
@@ -571,13 +570,13 @@ fn lsp_broken_project_returns_internal_error() {
 fn lsp_did_save_and_did_close() {
     let fixture = LspFixture::new("lsp-save-close");
     let uri = fixture.source_uri();
-    let workspace_uri = du_t3_lsp::path_to_uri(fixture.project_dir())
+    let workspace_uri = cargo_du_t3::lsp::path_to_uri(fixture.project_dir())
         .expect("workspace URI")
         .as_str()
         .to_string();
     let (client, server) = Connection::memory();
     let project_dir = fixture.project_dir().to_path_buf();
-    let server_thread = thread::spawn(move || du_t3_lsp::serve(server, Some(project_dir)));
+    let server_thread = thread::spawn(move || cargo_du_t3::lsp::serve(server, Some(project_dir)));
 
     initialize_memory(&client, Some(workspace_uri));
 
@@ -661,13 +660,13 @@ du_t3::program! {
 "#;
     let fixture = LspFixture::new("lsp-holes");
     let uri = fixture.source_uri();
-    let workspace_uri = du_t3_lsp::path_to_uri(fixture.project_dir())
+    let workspace_uri = cargo_du_t3::lsp::path_to_uri(fixture.project_dir())
         .expect("workspace URI")
         .as_str()
         .to_string();
     let (client, server) = Connection::memory();
     let project_dir = fixture.project_dir().to_path_buf();
-    let server_thread = thread::spawn(move || du_t3_lsp::serve(server, Some(project_dir)));
+    let server_thread = thread::spawn(move || cargo_du_t3::lsp::serve(server, Some(project_dir)));
 
     initialize_memory(&client, Some(workspace_uri));
 

@@ -11,8 +11,8 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use du_t3_driver::diag::{DiagKind, HoleInfoView};
-use du_t3_driver::program::{HoleEnclosingExpr, MatchKind, ZfnBody};
+use cargo_du_t3::diag::{DiagKind, HoleInfoView};
+use cargo_du_t3::program::{HoleEnclosingExpr, MatchKind, ZfnBody};
 
 use crate::common::{Env, workspace_root};
 
@@ -137,14 +137,14 @@ du_t3::program! {
     fs::write(&file, src).expect("write mltt match kinds fixture");
     let args = env.compile_args("proc_mltt_match_kinds", &file, true);
 
-    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&args);
     assert!(
         ok && diags.is_empty(),
         "clean MLTT + NbE fixture must pass with 0 diagnostics: ok={ok}, diags={diags:#?}"
     );
 
     let kinds: BTreeMap<String, (MatchKind, usize, bool)> =
-        du_t3_driver::run_with_program(&args, |tcx, prog| {
+        cargo_du_t3::run_with_program(&args, |tcx, prog| {
             let tree_zenum = prog
                 .zenums
                 .values()
@@ -222,7 +222,7 @@ du_t3::program! {
     fs::write(&file, src).expect("write missing arms fixture");
     let args = env.compile_args("proc_mltt_missing_arms", &file, false);
 
-    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&args);
     assert!(!ok, "missing arms must fail");
     let missing_msgs: Vec<&str> = diags
         .iter()
@@ -305,7 +305,7 @@ du_t3::program! {
     fs::write(&file, src).expect("write mltt holes fixture");
     let args = env.compile_args("proc_mltt_holes", &file, false);
 
-    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&args);
     assert!(!ok, "fixture with holes must fail");
     assert_eq!(
         diags.len(),
@@ -318,7 +318,7 @@ du_t3::program! {
     );
 
     let views: BTreeMap<String, HoleInfoView> =
-        du_t3_driver::run_with_program(&args, |tcx, prog| {
+        cargo_du_t3::run_with_program(&args, |tcx, prog| {
             prog.local_holes
                 .iter()
                 .map(|hid| {
@@ -367,7 +367,7 @@ du_t3::program! {
 /// `eval`, `check_eq`) over `du-t3-corpus` using the MLTT + NbE ABI.
 #[test]
 fn workspace_service_queries_over_mltt_nbe_abi() {
-    let svc = du_t3_driver::service::WorkspaceService::new(workspace_root());
+    let svc = cargo_du_t3::service::WorkspaceService::new(workspace_root());
 
     let summary = svc
         .list_program(None, None, Some("zfn"), Some("du-t3-corpus"))

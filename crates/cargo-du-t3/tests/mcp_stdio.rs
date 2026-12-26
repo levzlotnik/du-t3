@@ -1,8 +1,7 @@
 //! Layer 4 black-box MCP child-process test: spawns the real `cargo-du-t3 mcp`
 //! binary and drives it over stdio via `rmcp`'s `TokioChildProcess` transport.
 
-#![cfg(feature = "driver")]
-#![cfg_attr(feature = "driver", feature(rustc_private))]
+#![feature(rustc_private)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

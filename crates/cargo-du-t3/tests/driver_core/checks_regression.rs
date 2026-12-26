@@ -4,8 +4,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use du_t3_driver::diag::{DiagKind, Severity};
-use du_t3_driver::service::WorkspaceService;
+use cargo_du_t3::diag::{DiagKind, Severity};
+use cargo_du_t3::service::WorkspaceService;
 
 use crate::common::{unique_temp_dir, workspace_root};
 

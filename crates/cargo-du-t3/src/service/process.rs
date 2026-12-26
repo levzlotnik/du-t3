@@ -347,11 +347,12 @@ mod tests {
     /// A fast command reports its exit code and never trips the watchdog.
     #[test]
     fn run_bounded_reports_exit_code() {
-        let mut cmd = Command::new("/bin/true");
-        let run = run_bounded(&mut cmd, Duration::from_secs(30)).expect("run /bin/true");
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg("true");
+        let run = run_bounded(&mut cmd, Duration::from_secs(30)).expect("run /bin/sh -c true");
         assert!(!run.timed_out, "a fast command must not time out");
-        assert_eq!(run.exit_code, Some(0), "/bin/true must exit 0");
-        assert!(run.success(), "/bin/true must count as success");
+        assert_eq!(run.exit_code, Some(0), "`true` must exit 0");
+        assert!(run.success(), "`true` must count as success");
     }
 
     /// A hanging command is killed at the deadline and its process group is

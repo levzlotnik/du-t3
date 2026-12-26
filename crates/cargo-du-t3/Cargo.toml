@@ -6,16 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://docs.rs/cargo-du-t3"
+documentation = "https://levzlotnik.github.io/du-t3/04-tooling/cli.html"
 readme = "README.md"
 exclude = ["tests/**"]
 keywords.workspace = true
 categories = ["development-tools::cargo-plugins", "compilers", "rust-patterns"]
-description = "Unified CLI, Cargo wrapper, query runner, LSP, and MCP binary (`cargo-du-t3`) for du-t3"
-
-[package.metadata.docs.rs]
-default-features = true
-all-features = false
+description = "Unified rustc_driver verifier, Cargo wrapper, typed-hole query CLI, LSP, and 13-tool MCP binary (`cargo-du-t3`) for du-t3"
 
 [lib]
 name = "cargo_du_t3"
@@ -23,25 +19,18 @@ name = "cargo_du_t3"
 [[bin]]
 name = "cargo-du-t3"
 path = "src/main.rs"
-required-features = ["driver"]
-
-[features]
-default = []
-driver = [
-    "du-t3-driver/driver",
-    "du-t3-lsp/driver",
-    "du-t3-mcp/driver",
-]
 
 [dependencies]
-du-t3-driver = { version = "0.1.0", path = "../du-t3-driver" }
-du-t3-lsp = { version = "0.1.0", path = "../du-t3-lsp" }
-du-t3-mcp = { version = "0.1.0", path = "../du-t3-mcp" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde.workspace = true
+serde_json.workspace = true
+lsp-server.workspace = true
+lsp-types.workspace = true
+rmcp = { workspace = true, features = ["server", "macros", "transport-io", "schemars"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "io-std", "time"] }
+schemars.workspace = true
 
 [dev-dependencies]
 du-t3 = { path = "../du-t3" }
 du-t3-corpus = { path = "../du-t3-corpus" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "process"] }
-rmcp = { version = "3", default-features = false, features = ["client", "transport-child-process"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-util", "process", "sync"] }
+rmcp = { workspace = true, features = ["client", "transport-async-rw", "transport-child-process"] }

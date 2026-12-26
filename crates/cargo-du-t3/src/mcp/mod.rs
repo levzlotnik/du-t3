@@ -26,7 +26,7 @@ use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use du_t3_driver::service::{CargoVerifyMode, WorkspaceService};
+use crate::service::{CargoVerifyMode, WorkspaceService};
 
 /// Default maximum errors returned by `check` before truncation.
 const DEFAULT_MAX_ERRORS: usize = 50;

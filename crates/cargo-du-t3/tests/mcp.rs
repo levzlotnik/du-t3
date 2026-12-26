@@ -1,15 +1,14 @@
 //! Layer 4 in-process MCP tests: the official `rmcp` client against
-//! `du_t3_mcp::DttMcpServer` over `tokio::io::duplex`.
+//! `cargo_du_t3::mcp::DttMcpServer` over `tokio::io::duplex`.
 
-#![cfg(feature = "driver")]
-#![cfg_attr(feature = "driver", feature(rustc_private))]
+#![feature(rustc_private)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use du_t3_driver::service::WorkspaceService;
-use du_t3_mcp::new_server;
+use cargo_du_t3::service::WorkspaceService;
+use cargo_du_t3::mcp::new_server;
 use rmcp::model::CallToolRequestParams;
 use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt};
@@ -589,7 +588,7 @@ async fn mcp_eval_unresolved_type_reports_error() {
 /// and cross-fn reused `?name` holes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mcp_named_typed_holes_tools_exact() {
-    use du_t3_driver::service::{GoalView, HoleContextEntry};
+    use cargo_du_t3::service::{GoalView, HoleContextEntry};
 
     const HOLES_SOURCE: &str = r#"
 du_t3::setup!();

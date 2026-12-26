@@ -248,8 +248,12 @@ pub(crate) fn sysroot() -> Option<String> {
         .clone()
 }
 
-/// The Cargo executable to use.
+/// The Cargo executable to use, preferring [`crate::BUILT_SYSROOT`]'s `cargo`
+/// so the service stays decoupled from the ambient Rust toolchain.
 pub(crate) fn cargo_bin() -> String {
+    if let Some(cargo) = crate::built_cargo() {
+        return cargo.display().to_string();
+    }
     std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string())
 }
 

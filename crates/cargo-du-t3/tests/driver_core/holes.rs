@@ -6,11 +6,11 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use du_t3_driver::diag::{
+use cargo_du_t3::diag::{
     DiagKind, DttDiagnostic, GoalView, HoleContextEntry, HoleInfoView, Severity,
 };
-use du_t3_driver::holes::{DirectObligation, HoleBinding, HoleSite, IndirectObligation};
-use du_t3_driver::program::{
+use cargo_du_t3::holes::{DirectObligation, HoleBinding, HoleSite, IndirectObligation};
+use cargo_du_t3::program::{
     ExprKind, HoleEnclosingExpr, ModuleRef, ZfnTarget, classify_expr_kind,
 };
 
@@ -80,7 +80,7 @@ fn holes_program_ir_and_expr_kind_exact() {
     fs::write(&file, ALL_HOLE_POSITIONS_FIXTURE).expect("write holes fixture");
     let args = env.compile_args("proc_holes_ir", &file, false);
 
-    let report = du_t3_driver::run_with_program(&args, |tcx, prog| {
+    let report = cargo_du_t3::run_with_program(&args, |tcx, prog| {
         let mut collected: Vec<(String, String, &'static str)> = Vec::new();
         for &hid in &prog.local_holes {
             let hole = &prog.holes[&hid];
@@ -193,7 +193,7 @@ fn holes_phase2_diagnostics_exact() {
     fs::write(&file, ALL_HOLE_POSITIONS_FIXTURE).expect("write holes phase2 fixture");
     let args = env.compile_args("proc_holes_phase2", &file, false);
 
-    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&args);
     assert!(!ok, "unfinished program with holes must fail compilation");
 
     assert!(
@@ -328,7 +328,7 @@ du_t3::program! {
     let args = env.compile_args("proc_holes_mul", &file, false);
 
     let views: BTreeMap<String, HoleInfoView> =
-        du_t3_driver::run_with_program(&args, |tcx, prog| {
+        cargo_du_t3::run_with_program(&args, |tcx, prog| {
             let mut out = BTreeMap::new();
             for &hid in &prog.local_holes {
                 let hole = &prog.holes[&hid];
@@ -476,7 +476,7 @@ du_t3::program! {
     let args = env.compile_args("proc_holes_lattice", &file, false);
 
     let views: BTreeMap<String, HoleInfoView> =
-        du_t3_driver::run_with_program(&args, |tcx, prog| {
+        cargo_du_t3::run_with_program(&args, |tcx, prog| {
             let mut out = BTreeMap::new();
             for &hid in &prog.local_holes {
                 let hole = &prog.holes[&hid];

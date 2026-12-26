@@ -68,11 +68,29 @@ impl WorkspaceService {
                 if let Some(filter) = test_filter.map(str::trim).filter(|s| !s.is_empty()) {
                     cmd.arg(filter);
                 }
+                let mut flags = std::env::var("RUSTDOCFLAGS").unwrap_or_default();
+                if !flags.contains("du_t3_driver") {
+                    if !flags.is_empty() {
+                        flags.push(' ');
+                    }
+                    flags.push_str("--cfg du_t3_driver --check-cfg=cfg(du_t3_driver)");
+                }
+                cmd.env("RUSTDOCFLAGS", flags);
             }
             CargoVerifyMode::Doc => {
                 cmd.arg("doc");
                 cmd.arg("--no-deps");
-                cmd.env("RUSTDOCFLAGS", "-D warnings");
+                let mut flags = std::env::var("RUSTDOCFLAGS").unwrap_or_default();
+                if !flags.contains("-D warnings") {
+                    if !flags.is_empty() {
+                        flags.push(' ');
+                    }
+                    flags.push_str("-D warnings");
+                }
+                if !flags.contains("du_t3_driver") {
+                    flags.push_str(" --cfg du_t3_driver --check-cfg=cfg(du_t3_driver)");
+                }
+                cmd.env("RUSTDOCFLAGS", flags);
             }
         }
         cmd.arg("--manifest-path").arg(&manifest);

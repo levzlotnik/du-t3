@@ -6,9 +6,9 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use du_t3_driver::diag::{GoalView, HoleInfoView};
-use du_t3_driver::holes::{HoleSite, IndirectObligation};
-use du_t3_driver::program::HoleEnclosingExpr;
+use cargo_du_t3::diag::{GoalView, HoleInfoView};
+use cargo_du_t3::holes::{HoleSite, IndirectObligation};
+use cargo_du_t3::program::HoleEnclosingExpr;
 
 use crate::common::Env;
 
@@ -180,7 +180,7 @@ fn holes_heavy_stress_large_zfns_and_nested_zstructs_exact() {
     let args = env.compile_args("proc_holes_stress", &file, false);
 
     let views: BTreeMap<String, HoleInfoView> =
-        du_t3_driver::run_with_program(&args, |tcx, prog| {
+        cargo_du_t3::run_with_program(&args, |tcx, prog| {
             let mut out = BTreeMap::new();
             for &hid in &prog.local_holes {
                 let hole = &prog.holes[&hid];
@@ -393,14 +393,14 @@ fn holes_heavy_stress_large_zfns_and_nested_zstructs_exact() {
 /// diagnostics and preempts every downstream solver cascade.
 #[test]
 fn holes_heavy_stress_phase2_zero_cascade() {
-    use du_t3_driver::diag::DiagKind;
+    use cargo_du_t3::diag::DiagKind;
 
     let env = Env::new();
     let file = env.out_dir.join("proc_holes_stress_p2.rs");
     fs::write(&file, HEAVY_STRESS_FIXTURE).expect("write heavy stress p2 fixture");
     let args = env.compile_args("proc_holes_stress_p2", &file, false);
 
-    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&args);
     assert!(!ok, "unfinished stress fixture must fail compilation");
     assert_eq!(
         diags.len(),
@@ -471,7 +471,7 @@ du_t3::program! {
     let args = env.compile_args("proc_holes_m7", &file, false);
 
     let (no_hole_caps, hole_ctx_names): (Vec<String>, Vec<String>) =
-        du_t3_driver::run_with_program(&args, |tcx, prog| {
+        cargo_du_t3::run_with_program(&args, |tcx, prog| {
             let no_hole_zfn = prog
                 .local_zfns
                 .iter()

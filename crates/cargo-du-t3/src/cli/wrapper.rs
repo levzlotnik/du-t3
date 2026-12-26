@@ -196,32 +196,67 @@ pub(crate) fn run_wrapper(rustc_bin: &OsStr, rustc_args: &[OsString]) -> ExitCod
     {
         args.push("--check-cfg=cfg(du_t3_driver)".to_string());
     }
-    du_t3_driver::run(&args)
+    crate::run(&args)
+}
+
+/// Resolve the isolated `target/du-t3` directory anchored at the Cargo
+/// workspace root (falling back to relative `target/du-t3` when invoked
+/// outside a Cargo project).
+fn isolated_target_dir(cargo: &OsStr, rest: &[OsString]) -> PathBuf {
+    let mut locate = Command::new(cargo);
+    locate.args(["locate-project", "--workspace", "--message-format", "plain"]);
+    let mut i = 0;
+    while i < rest.len() {
+        let s = rest[i].to_string_lossy();
+        if s == "--manifest-path" {
+            if let Some(val) = rest.get(i + 1) {
+                locate.arg("--manifest-path").arg(val);
+            }
+            break;
+        } else if s.starts_with("--manifest-path=") {
+            locate.arg(&rest[i]);
+            break;
+        }
+        i += 1;
+    }
+    if let Ok(out) = locate.output() {
+        if out.status.success() {
+            let manifest = String::from_utf8_lossy(&out.stdout);
+            let manifest_path = Path::new(manifest.trim());
+            if let Some(root) = manifest_path.parent() {
+                return root.join("target").join("du-t3");
+            }
+        }
+    }
+    PathBuf::from("target/du-t3")
 }
 
 /// Forward `<subcmd> [rest...]` to Cargo with `RUSTC_WORKSPACE_WRAPPER` pointed
-/// at this `cargo-du-t3` executable itself, pinning `RUSTC`/`RUSTDOC` to
-/// `cargo-du-t3`'s own built sysroot so user projects can use any stable Rust
-/// toolchain without pinning `rust-toolchain.toml`.
+/// at this `cargo-du-t3` executable itself, pinning `CARGO`/`RUSTC`/`RUSTDOC`
+/// to `cargo-du-t3`'s own built sysroot so user projects can use any stable
+/// Rust toolchain without pinning `rust-toolchain.toml`.
 pub(crate) fn run_cargo(subcmd: &str, rest: &[OsString]) -> ExitCode {
     if let Err(message) = doctor::preflight_check() {
         eprintln!("[dtt] {message}");
         return ExitCode::from(1);
     }
     let self_exe: PathBuf = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cargo-du-t3"));
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
+    let cargo = crate::built_cargo()
+        .map(OsString::from)
+        .or_else(|| std::env::var_os("CARGO"))
+        .unwrap_or_else(|| OsString::from("cargo"));
     let mut cmd = Command::new(&cargo);
     cmd.arg(subcmd)
         .args(rest)
         .env("RUSTC_WORKSPACE_WRAPPER", &self_exe);
-    du_t3_driver::pin_built_toolchain(&mut cmd);
+    crate::pin_built_toolchain(&mut cmd);
     let has_explicit_target_dir = std::env::var_os("CARGO_TARGET_DIR").is_some()
         || rest.iter().any(|a| {
             let s = a.to_string_lossy();
             s == "--target-dir" || s.starts_with("--target-dir=")
         });
     if !doctor::active_matches_built() && !has_explicit_target_dir {
-        cmd.env("CARGO_TARGET_DIR", "target/du-t3");
+        cmd.env("CARGO_TARGET_DIR", isolated_target_dir(&cargo, rest));
     }
     if matches!(subcmd, "test" | "doc") {
         let mut flags = std::env::var("RUSTDOCFLAGS").unwrap_or_default();

@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-use du_t3_driver::service::{CargoVerifyMode, WorkspaceService};
+use crate::service::{CargoVerifyMode, WorkspaceService};
 
 use super::args::{parse_query_args, print_json, reject_positionals};
 

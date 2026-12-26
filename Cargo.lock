@@ -47,10 +47,10 @@ version = "0.1.0"
 dependencies = [
  "du-t3",
  "du-t3-corpus",
- "du-t3-driver",
- "du-t3-lsp",
- "du-t3-mcp",
+ "lsp-server",
+ "lsp-types",
  "rmcp",
+ "schemars",
  "serde",
  "serde_json",
  "tokio",
@@ -182,16 +182,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "du-t3-driver"
-version = "0.1.0"
-dependencies = [
- "du-t3",
- "du-t3-corpus",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "du-t3-example-bytecode"
 version = "0.1.0"
 dependencies = [
@@ -220,35 +210,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "du-t3-lsp"
-version = "0.1.0"
-dependencies = [
- "du-t3-driver",
- "lsp-server",
- "lsp-types",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "du-t3-macros"
 version = "0.1.0"
 dependencies = [
  "du-t3",
  "proc-macro2",
  "quote",
-]
-
-[[package]]
-name = "du-t3-mcp"
-version = "0.1.0"
-dependencies = [
- "du-t3-driver",
- "rmcp",
- "schemars",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]

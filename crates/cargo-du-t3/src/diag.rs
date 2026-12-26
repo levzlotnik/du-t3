@@ -308,7 +308,6 @@ impl DiagSink {
 ///
 /// Dummy spans (macro-generated or synthetic) have no source location and
 /// return `None`.
-#[cfg(feature = "driver")]
 pub fn span_info(sm: &rustc_span::source_map::SourceMap, span: rustc_span::Span) -> Option<SpanInfo> {
     if span.is_dummy() {
         return None;

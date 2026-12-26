@@ -1,17 +1,19 @@
 //! `du-t3-builtins` — builtin proc-macros expanding Peano literals
-//! (`builtin_nat_lit!`, `builtin_fin_lit!`) and arbitrary-precision unsigned /
-//! signed radix literals in binary, octal, decimal, and hexadecimal
+//! (`builtin_nat_lit!`, `builtin_fin_lit!`), fixed-width unsigned integer
+//! literals (`builtin_uint_lit!`), UTF-8 byte-string literals
+//! (`builtin_str_lit!`), and arbitrary-precision unsigned / signed radix
+//! literals in binary, octal, decimal, and hexadecimal
 //! (`builtin_nn_bin_lit!`, `builtin_bin_lit!`, `builtin_nn_oct_lit!`,
 //! `builtin_oct_lit!`, `builtin_nn_dec_lit!`, `builtin_dec_lit!`,
 //! `builtin_nn_hex_lit!`, `builtin_hex_lit!`).
 //!
-//! Every macro is purely syntactic: it expands an integer literal written in
-//! the surface syntax into the corresponding nesting of constructor paths
-//! passed in as arguments, so this crate needs no dependency on `du-t3`. Paths
+//! Every macro is purely syntactic: it expands a literal written in the
+//! surface syntax into the corresponding nesting of constructor paths passed
+//! in as arguments, so this crate needs no dependency on `du-t3`. Paths
 //! resolve at the invocation site, so `macro_rules!` wrappers stay usable from
 //! any crate that has the constructors in scope.
 //!
-//! The `du-t3` facade re-exports all ten macros directly under `du_t3::*`.
+//! The `du-t3` facade re-exports all twelve macros directly under `du_t3::*`.
 //!
 //! # Peano literals: `builtin_nat_lit!` and `builtin_fin_lit!`
 //!

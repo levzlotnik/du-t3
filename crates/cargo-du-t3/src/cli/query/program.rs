@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-use du_t3_driver::service::{
+use crate::service::{
     DomainDetail, FindByTypeResult, ListDomainResult, ListProgramResult, WorkspaceService,
 };
 

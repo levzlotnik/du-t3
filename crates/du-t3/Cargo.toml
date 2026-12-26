@@ -12,23 +12,25 @@ keywords.workspace = true
 categories.workspace = true
 description = "Dependent Uniform Type Theory in Traits — type-level computation, indexed GADTs, and zero-overhead dependent records in Rust"
 
+[package.metadata.docs.rs]
+features = ["std"]
+all-features = false
+
 [lib]
 name = "du_t3"
 
-# The single user-facing facade. The hand-written kernel lives in `du-t3-core`
-# and is re-exported wholesale (`du_t3::Type`, `du_t3::prelude`, `du_t3::Unit`,
-# `du_t3::Void`, `du_t3::Dtt`, ...), the builtin literal proc-macros in
-# `du-t3-builtins` (`du_t3::builtin_nat_lit!`, `du_t3::builtin_fin_lit!`), the
-# practical standard library lives directly in `src/std/` (`du_t3::std` behind
-# the default `std` feature), and `du_t3::program!` is re-exported from
-# `du-t3-macros`. `du_t3::setup!()` is defined here. Rustc is the kernel, so
-# nothing beyond these modules and re-exports is needed. Pinned to rustc 1.99.1
-# via the workspace `rust-toolchain.toml`.
+# The single user-facing `#![no_std]` facade. Re-exports the hand-written
+# kernel (`du-t3-core`), the 12 builtin literal proc-macros (`du-t3-builtins`),
+# the `program!` proc-macro (`du-t3-macros`), the `#![no_std]` DTT standard
+# library (`du_t3::std`, behind the default `std` feature), and `du_t3::setup!()`.
 [features]
 default = ["std"]
-# The practical standard library (`du_t3::std`: `TBool`, `TNat`, `TOrdering`,
-# `TOption`, `TResult`, `TPair`, `TList`, `TFin`, `TVec`, `TFn`). Disable it
-# with `default-features = false` for a kernel-only dependency.
+# Enables the `#![no_std]` DTT standard library (`du_t3::std`: `TBool`,
+# `TOrdering`, `TNat`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`,
+# `TFn`, `TFn2`, `TNibble`, `TUint8`..`TUint4096`, `TByte`, `TStr`, and
+# `t_radix`). Note: `du-t3` itself is always `#![no_std]` even with this
+# feature enabled. Disable it with `default-features = false` for a
+# kernel-only dependency.
 std = []
 # Opt in to a hard requirement that the crate is compiled under
 # `cargo-du-t3`: `du_t3::setup!()` emits a `compile_error!` unless the
@@ -37,9 +39,9 @@ std = []
 require-driver = []
 
 [dependencies]
-du-t3-core = { version = "0.1.0", path = "../du-t3-core" }
-du-t3-macros = { version = "0.1.0", path = "../du-t3-macros" }
-du-t3-builtins = { version = "0.1.0", path = "../du-t3-builtins" }
+du-t3-core.workspace = true
+du-t3-macros.workspace = true
+du-t3-builtins.workspace = true
 
 [dev-dependencies]
-num-bigint = "0.4"
+num-bigint.workspace = true

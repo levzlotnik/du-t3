@@ -6,19 +6,19 @@
 //!   [`IndirectObligation`], [`HoleGoal`], and [`HoleSuggestions`] live
 //!   strictly in typed `DefId` / `'tcx` / `Symbol` / `Span` terms inside
 //!   [`Program::holes`] (zero `String`s).
-//! - [`context`] translates `<zfn>::holes::<name>::Hole<Caps...>` generics and
+//! - `context` translates `<zfn>::holes::<name>::Hole<Caps...>` generics and
 //!   predicates into typed [`HoleBinding`] entries (comparing `ty::Region`
 //!   directly, filtering internal `IH_*` and `below` captures).
-//! - [`infer`] uses `HoleExpr::enclosing` (`IsHoleEnclosingKind`) in O(1) to
+//! - `infer` uses `HoleExpr::enclosing` (`IsHoleEnclosingKind`) in O(1) to
 //!   locate the hole's exact enclosing carrier, walks super-expressions and
 //!   impl `where`-clauses, and back-chains unique concrete impls into
 //!   `direct` + `indirect` obligations.
-//! - [`lattice`] reduces `direct` obligations to the maximal elements of the
+//! - `lattice` reduces `direct` obligations to the maximal elements of the
 //!   trait-implication meet-semilattice using `tcx` elaboration and solver
 //!   entailment.
-//! - [`suggest`] derives solver-validated fill candidates from `context` and
+//! - `suggest` derives solver-validated fill candidates from `context` and
 //!   `Program<'tcx>` domains, constructors, attachments, and functions.
-//! - [`view`] projects [`HoleInfo`] into [`crate::diag::HoleInfoView`] for
+//! - `view` projects [`HoleInfo`] into [`crate::diag::HoleInfoView`] for
 //!   diagnostics, `WorkspaceService`, MCP, and LSP.
 
 mod context;

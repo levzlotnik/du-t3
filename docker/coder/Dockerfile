@@ -39,7 +39,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     mkdir -p /out \
     && RUSTC_BOOTSTRAP=1 cargo build --release \
-         -p cargo-du-t3 --features driver --bin cargo-du-t3 \
+         -p cargo-du-t3 --bin cargo-du-t3 \
     && cp target/release/cargo-du-t3 /out/cargo-du-t3 \
     && cargo install rust-analyzer-mcp --version 0.4.0 --locked --root /out-ra \
     && cp /out-ra/bin/rust-analyzer-mcp /out/rust-analyzer-mcp \

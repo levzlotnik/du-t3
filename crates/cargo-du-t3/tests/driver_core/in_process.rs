@@ -5,7 +5,7 @@
 
 use std::fs;
 
-use du_t3_driver::diag::{DiagKind, DttDiagnostic, Severity};
+use cargo_du_t3::diag::{DiagKind, DttDiagnostic, Severity};
 
 use crate::common::{
     Env, LITERAL_FOLD_FIXTURE, SCT_MUTUAL_CYCLE_FIXTURE, ZFN_APP_RENDER_FIXTURE, unique_temp_dir,
@@ -24,7 +24,7 @@ fn in_process_diagnostics_and_pretty_printer() {
         &ui_dir.join("missing_arm_vec.rs"),
         true,
     );
-    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&args);
     assert!(!ok, "missing_arm_vec should fail in-process");
     let missing = diags
         .iter()
@@ -74,7 +74,7 @@ fn in_process_diagnostics_and_pretty_printer() {
         &ui_dir.join("bad_let_bound_recursive_preemption.rs"),
         true,
     );
-    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&args);
     assert!(!ok, "bad_let_bound should fail in-process");
     let bad_let = diags
         .iter()
@@ -109,7 +109,7 @@ fn in_process_diagnostics_and_pretty_printer() {
     let file = env.out_dir.join("proc_sct_mutual_cycle.rs");
     fs::write(&file, SCT_MUTUAL_CYCLE_FIXTURE).expect("write SCT fixture");
     let args = env.compile_args("proc_sct_mutual_cycle", &file, true);
-    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&args);
     assert!(!ok, "SCT mutual cycle should fail in-process");
     let cycle = diags
         .iter()
@@ -128,7 +128,7 @@ fn in_process_diagnostics_and_pretty_printer() {
         &ui_dir.join("nonvacuity_wrong_assert_eq.rs"),
         true,
     );
-    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&args);
     assert!(!ok, "nonvacuity fixture should fail in-process");
     let assert_eq = diags
         .iter()
@@ -156,7 +156,7 @@ fn in_process_diagnostics_and_pretty_printer() {
     let file = env.out_dir.join("proc_literal_fold.rs");
     fs::write(&file, LITERAL_FOLD_FIXTURE).expect("write literal-fold fixture");
     let args = env.compile_args("proc_literal_fold", &file, false);
-    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&args);
     assert!(!ok, "literal-fold fixture should fail in-process");
     let expected_terms: Vec<&str> = diags
         .iter()
@@ -177,7 +177,7 @@ fn in_process_diagnostics_and_pretty_printer() {
     let file = env.out_dir.join("proc_zfn_app_render.rs");
     fs::write(&file, ZFN_APP_RENDER_FIXTURE).expect("write zfn app render fixture");
     let args = env.compile_args("proc_zfn_app_render", &file, true);
-    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&args);
     assert!(!ok, "zfn app render fixture should fail in-process");
     assert!(
         diags
@@ -210,7 +210,7 @@ du_t3::program! {
     let file = env.out_dir.join("proc_m9_expr_match.rs");
     fs::write(&file, src).expect("write M9 fixture");
     let args = env.compile_args("proc_m9_expr_match", &file, true);
-    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&args);
     assert!(!ok, "missing arm on body expression match must fail");
     let missing_arms: Vec<&DttDiagnostic> = diags
         .iter()
@@ -234,7 +234,7 @@ du_t3::program! {
 /// `BRec*`, `BelowPair*`, `Block`, `Match`, etc.).
 #[test]
 fn expr_kind_query_decodes_all_mltt_variants() {
-    use du_t3_driver::program::{DomainTypeExpr, ExprKind, ModuleRef, ZfnTarget, classify_expr_kind};
+    use cargo_du_t3::program::{DomainTypeExpr, ExprKind, ModuleRef, ZfnTarget, classify_expr_kind};
     use rustc_hir::def_id::LOCAL_CRATE;
     use rustc_middle::ty::ParamEnv;
 
@@ -289,7 +289,7 @@ pub type PBelowEntry = Dtt::BelowEntry<Nat::Zero, Nat::Zero>;
     fs::write(&file, src).expect("write H4 fixture");
     let args = env.compile_args("proc_h4_expr_kind", &file, true);
 
-    du_t3_driver::run_with_program(&args, |tcx, prog| {
+    cargo_du_t3::run_with_program(&args, |tcx, prog| {
         let root_mod = LOCAL_CRATE.as_def_id();
         let lookup = |name: &str| {
             for item_id in tcx.hir_crate_items(()).free_items() {
@@ -466,7 +466,7 @@ pub type PBelowEntry = Dtt::BelowEntry<Nat::Zero, Nat::Zero>;
 /// `def_eq::check` after `solver::check` so root DTT mismatches do not cascade.
 #[test]
 fn phase2b_def_eq_broadened_hir_and_assoc_calls() {
-    use du_t3_driver::diag::DiagKind;
+    use cargo_du_t3::diag::DiagKind;
 
     let env = Env::new();
 
@@ -498,7 +498,7 @@ pub fn trigger_all() {
     let calls_file = env.out_dir.join("proc_def_eq_m4.rs");
     fs::write(&calls_file, calls_src).expect("write broadened def_eq fixture");
     let calls_args = env.compile_args("proc_def_eq_m4", &calls_file, false);
-    let (ok, diags) = du_t3_driver::run_collecting(&calls_args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&calls_args);
     assert!(!ok, "mismatched def_eq calls must fail");
     let mismatches: Vec<(Option<&str>, Option<&str>)> = diags
         .iter()
@@ -548,7 +548,7 @@ pub fn check() {
     let gated_file = env.out_dir.join("proc_def_eq_gated.rs");
     fs::write(&gated_file, gated_src).expect("write gated solver/def_eq fixture");
     let gated_args = env.compile_args("proc_def_eq_gated", &gated_file, false);
-    let (ok, diags) = du_t3_driver::run_collecting(&gated_args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&gated_args);
     assert!(!ok);
     assert!(
         diags.iter().all(|d| d.kind == DiagKind::ReturnTypeMismatch),
@@ -599,7 +599,7 @@ pub mod BrokenDom {
     let file = env.out_dir.join("missing_small_elim.rs");
     fs::write(&file, src).expect("write missing_small_elim fixture");
     let args = env.compile_args("missing_small_elim", &file, false);
-    let (ok, diags) = du_t3_driver::run_collecting(&args);
+    let (ok, diags) = cargo_du_t3::run_collecting(&args);
     assert!(!ok, "domain lacking elim::small::Elim must fail compilation");
     assert!(
         diags
@@ -615,7 +615,7 @@ pub mod BrokenDom {
 /// imports named after the local crate (`use <crate_name>::...`).
 #[test]
 fn check_runs_rustc_analysis_and_probe_aliases_crate_name() {
-    let svc = du_t3_driver::service::WorkspaceService::new(workspace_root());
+    let svc = cargo_du_t3::service::WorkspaceService::new(workspace_root());
     let corpus_lib = workspace_root().join("crates/du-t3-corpus/src/lib.rs");
     let orig = fs::read_to_string(&corpus_lib).expect("read du-t3-corpus lib.rs");
 
@@ -735,7 +735,7 @@ fn workspace_service_survives_next_solver_pollution_and_path_dep_edits() {
         fs::copy(&toolchain, root.join("rust-toolchain.toml")).expect("copy rust-toolchain.toml");
     }
 
-    let service = du_t3_driver::service::WorkspaceService::new(root.clone());
+    let service = cargo_du_t3::service::WorkspaceService::new(root.clone());
     let first = service
         .check(None, false, 0, Some("app"))
         .expect("initial check succeeds");
@@ -827,7 +827,7 @@ fn broken_target_source_still_resolves_dependencies() {
         fs::copy(&toolchain, root.join("rust-toolchain.toml")).expect("copy rust-toolchain.toml");
     }
 
-    let service = du_t3_driver::service::WorkspaceService::new(root.clone());
+    let service = cargo_du_t3::service::WorkspaceService::new(root.clone());
     let checked = service
         .check(None, false, 0, Some("app"))
         .expect("check resolves dependencies despite the broken target source");
@@ -842,7 +842,7 @@ fn broken_target_source_still_resolves_dependencies() {
 
     let full = service
         .cargo_verify(
-            du_t3_driver::service::CargoVerifyMode::Check,
+            cargo_du_t3::service::CargoVerifyMode::Check,
             None,
             Some("app"),
             Some(300),
