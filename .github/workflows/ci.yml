@@ -26,7 +26,7 @@ jobs:
       - name: Gate 1 — du-t3 kernel-only (--no-default-features)
         run: cargo test -p du-t3 --no-default-features
 
-      - name: Gate 2 — full stable workspace (default-members: libs, corpus, 76 UI fail, showcases)
+      - name: "Gate 2 — full stable workspace (default-members: libs, corpus, 76 UI fail, showcases)"
         run: |
           cargo clean -p du-t3
           cargo test
