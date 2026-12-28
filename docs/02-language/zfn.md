@@ -13,8 +13,8 @@ du_t3::setup!();
 use du_t3::std::{TBool, TNat};
 
 du_t3::program! {
-    use zfn TBool::Not;
-    use zfn TNat::Add;
+    use TBool::Not is zfn;
+    use TNat::Add is zfn;
 
     /// Standalone unary function.
     zfn Double<N: TNat::Value>: TNat::Value {
@@ -43,26 +43,31 @@ fn standalone_zfns_evaluate() {
 }
 ```
 
-### Kind-Tagged Imports Inside `program!`
+### Kind-Tagged Imports (`use ... is ...`) & External Declarations (`extern ... is ...`)
 
-Cross-crate `zfn`s and signatures are brought into scope with **kind-tagged `use` items** at the top of the block:
+Cross-crate `zfn`s, records, constructors, and Pi signatures are imported with **kind-tagged `use` items**, or registered without emitting Rust `use` statements via **`extern`** when already in scope:
 
 ```rust,compiles
 du_t3::program! {
-    use zfn TNat::{Add, Mul as NatMul, Sub as _};
-    use decl zfn TFn;
-    use ctor MyDomain::SomeCtor;
-    use zenum OtherDomain;
-    use zstruct MyRecord;
+    // Mixed-kind import tree with `self is zenum`, constructors, functions, and aliases:
+    use du_t3::std::TNat::{self is zenum, Zero is ctor, Succ is ctor, Add is zfn, Mul is zfn as NatMul};
+    // Group-trailing kind tag:
+    use TNat::{Add, Mul} is zfn;
+    // Register already-in-scope external items without emitting Rust `use` statements:
+    extern TNat::{Add, Mul} is zfn;
+    extern { TFn, TFn2 } is decl zfn;
+    extern MyRecord is zstruct;
     ...
 }
 ```
 
-- **`use zfn <tree>;`** imports a type-level function from another module or crate together with its `Name__Lambda` handle and internal call plumbing (`as NatMul` renames the import; `as _` registers the path for qualified calls like `TNat::Sub<...>` without putting `Sub` in scope).
-- **`use ctor <tree>;`** imports a `zenum` constructor and its `Ctor__Lambda` handle.
-- **`use zenum|zstruct|decl zfn <tree>;`** imports the domain module or Pi signature itself.
-- **`[pub] use ...`** re-exports the binding from the block's enclosing scope.
-- Same-block `zfn`s, `decl zfn` applications (`Sig::App` / `Sig::Lambda`), and `zstruct` projections (`Dom::Field`) resolve automatically — no import needed.
+- **`[pub] use <tree>;`** always emits Rust `use` statements, requires a qualified path, forbids `as _`, and supports per-leaf `is <kind>` (`zfn`, `ctor`, `zenum`, `zstruct`, `decl zfn`), group-trailing `{...} is <kind>`, `self is <kind>` inside braces, and `as Alias` (before or after `is <kind>`):
+  - **`is zfn`** imports a type-level function together with its `Name__Lambda` handle and internal call plumbing (`as NatMul` renames every bound item together).
+  - **`is ctor`** imports a `zenum` constructor and its `Ctor__Lambda` handle.
+  - **`is zenum` / `is zstruct` / `is decl zfn`** imports the domain module or Pi signature itself.
+  - Adding `pub` re-exports the binding from the block's enclosing scope.
+- **`extern <tree>;`** never emits Rust `use` statements; it registers already-in-scope `zfn`, `zstruct`, and `decl zfn` paths (e.g. from an outer `use du_t3::std::*;`) so `program!` threads their evaluation and projection plumbing automatically. `extern` rejects `pub`, `as ...`, and `zenum`/`ctor` (which already work without `extern`).
+- Same-block `zfn`s, `decl zfn` applications (`Sig::App` / `Sig::Lambda`), and `zstruct` projections (`Dom::Field`) resolve automatically — no `use` or `extern` needed.
 
 ### Calling a `zfn`: the Four Handles
 
@@ -81,7 +86,7 @@ Regular Rust `fn`/`impl` blocks placed inside `du_t3::program!` support two equa
 
 ```rust,compiles
 du_t3::program! {
-    use zfn TensorLayout::Shape as _;
+    extern TensorLayout::Shape is zfn;
 
     pub fn matmul<LA, LB, R, K, C>(a: &Grid<LA>, b: &Grid<LB>) -> Grid<Eval<MakeLayout<R, C>>>
     where
@@ -166,7 +171,7 @@ Examples from `du_t3::std`:
 - `TList::Map<T, L, U, F>` (domain param `T`, then `Self = L`, op param `U`, then `F`)
 - `TVec::Zip<T, U, V2, V>` (domain param `T`, op param `U`, then `V2`, then `Self = V` — `Self` is declared last)
 
-> **Sibling calls inside `impl zenum|zstruct Dom`:** call a sibling `zfn` through its domain path (`Nat::Add<M, Mul<K, M>>`) or import it with `use zfn ...`; only top-level same-block `zfn`s resolve unqualified.
+> **Sibling calls inside `impl zenum|zstruct Dom`:** call a sibling `zfn` through its domain path (`Nat::Add<M, Mul<K, M>>`) or import/register it with `use ... is zfn` / `extern ... is zfn`; only top-level same-block `zfn`s resolve unqualified.
 
 ---
 
@@ -178,7 +183,7 @@ Any `zfn` body or `match` arm can open a compute block with one or more sequenti
 
 ```rust,compiles
 du_t3::program! {
-    use zfn TNat::Add;
+    use TNat::Add is zfn;
 
     zfn QuadruplePlusOne<N: TNat::Value>: TNat::Value {
         let Twice: TNat::Value = Add<N, N>;
@@ -298,7 +303,7 @@ error[E0277]: `Succ<Succ<K>>` is not a structurally smaller sub-term available i
 
 ```rust,compiles
 du_t3::program! {
-    use zfn TBool::{Not};
+    use TBool::Not is zfn;
 
     /// `IsEven` and `IsOdd` call each other on strictly smaller predecessor `K < N`.
     zfn IsEven<N: TNat::Value>: TBool::Value {

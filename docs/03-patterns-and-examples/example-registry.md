@@ -109,9 +109,7 @@ A `ColSpec` pairs a computed `ColRepr` with a `const NAME: &'static str`:
 
 ```rust,compiles
 du_t3::program! {
-    use zfn TNat::Add as _;
-    use zfn ColKind::ByteWidth as _;
-    use zfn TVec::Index as _;
+    extern { TNat::Add, ColKind::ByteWidth, TVec::Index } is zfn;
 
     zstruct ColSpec {
         type Repr: ColRepr::Value;
@@ -235,7 +233,7 @@ Instead of walking `Columns` at runtime with a `usize` counter returning `Option
 
 ```rust,compiles
 du_t3::program! {
-    use zfn crate::storage::BuildSchemaOps;
+    use crate::storage::BuildSchemaOps is zfn;
 
     zstruct ColLens<S: TVec::Value<ColSpec::AsType>> {
         type Spec: ColSpec::Value + 'static;

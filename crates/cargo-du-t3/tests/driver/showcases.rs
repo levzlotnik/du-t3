@@ -37,7 +37,7 @@ du_t3::setup!();
 use du_t3::std::{TBool, TFin, TList, TNat, TOption, TPair, TResult, TVec};
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     /// The sum of a downstream vector of natural numbers.
     zfn Total<V: TVec::Value<TNat::AsType>>: TNat::Value {

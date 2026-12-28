@@ -22,9 +22,9 @@ where
 }
 
 du_t3::program! {
-    use zfn crate::lens::Focus;
-    use zfn crate::schema::{NullableCount, RowWidth};
-    use zfn crate::storage::BuildSchemaOps;
+    use crate::lens::Focus is zfn;
+    use crate::schema::{NullableCount, RowWidth} is zfn;
+    use crate::storage::BuildSchemaOps is zfn;
 
     impl<S: TVec::Value<ColSpec::AsType>> TableRegistry<S>
     where

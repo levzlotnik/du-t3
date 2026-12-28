@@ -9,16 +9,9 @@ use crate::fixed::tower::{
 use crate::nibble::TNibble;
 
 du_t3::program! {
-    use zenum TNibble;
-    use zstruct TUint8;
-    use zstruct TUint16;
-    use zstruct TUint32;
-    use zstruct TUint64;
-    use zstruct TUint128;
-    use zstruct TUint256;
-    use zstruct TUint512;
-    use zstruct TUint1024;
-    use zstruct TUint2048;
+    extern {
+        TUint8, TUint16, TUint32, TUint64, TUint128, TUint256, TUint512, TUint1024, TUint2048,
+    } is zstruct;
 
     /// Construct a `TUint8` from high and low nibbles.
     zfn U8<Hi: TNibble::Value, Lo: TNibble::Value>: TUint8::Value {

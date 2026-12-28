@@ -98,7 +98,7 @@ Notice how clean the `Succ` arm is: `let Prev: USize::Value = NatToUSize<K>;` co
 
 ```rust,compiles
 du_t3::program! {
-    use zfn crate::size::{NatSuccToSize, NatToUSize};
+    use crate::size::{NatSuccToSize, NatToUSize} is zfn;
 
     /// A 0-based index strictly below a positive dimension `S: Size` (`0 .. S`).
     zenum DimIdx: <S: Size::Value> -> Type {
@@ -134,10 +134,10 @@ Every tensor's memory mapping is captured in one `zstruct`:
 
 ```rust,compiles
 du_t3::program! {
-    use zfn TVec::{Tail as _, Reverse as _};
-    use zfn Size::{Pred as _, Mul as _, ToNat as _, ToUSize as _, SubLe as _};
-    use zfn DimIdx::ToNat as _;
-    use zfn crate::size::{NatSuccToSize, NatToUSize};
+    extern TVec::{Tail, Reverse} is zfn;
+    extern Size::{Pred, Mul, ToNat, ToUSize, SubLe} is zfn;
+    extern DimIdx::ToNat is zfn;
+    use crate::size::{NatSuccToSize, NatToUSize} is zfn;
 
     /// A compile-time strided layout for a rank-`NDims` tensor:
     /// `flat_offset(c) = Offset + Σ c_i * Strides_i`.

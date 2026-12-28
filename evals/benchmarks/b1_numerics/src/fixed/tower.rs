@@ -18,13 +18,8 @@ use crate::nibble::{
 };
 
 du_t3::program! {
-    use zenum TNibble;
-    use zstruct TBitSum;
-    use zstruct TBitDiff;
-    use zstruct TAddNibble;
-    use zstruct TSubNibble;
-    use zstruct TMulNibble;
-    use zfn TNibble::{
+    extern { TBitSum, TBitDiff, TAddNibble, TSubNibble, TMulNibble } is zstruct;
+    use TNibble::{
         Add as NibbleAdd,
         AddBit,
         Cmp as NibbleCmp,
@@ -32,8 +27,8 @@ du_t3::program! {
         Sel as NibbleSel,
         Sub as NibbleSub,
         SubBit,
-    };
-    use zfn TBool::{And, Or};
+    } is zfn;
+    use TBool::{And, Or} is zfn;
 
     /// 8-bit unsigned integer: `16 * Hi + Lo`.
     zstruct TUint8 {

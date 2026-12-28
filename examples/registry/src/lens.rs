@@ -81,7 +81,7 @@ where
 }
 
 du_t3::program! {
-    use zfn crate::storage::BuildSchemaOps;
+    use crate::storage::BuildSchemaOps is zfn;
 
     /// Focuses on column 0 of a non-empty schema of length `Succ<K>`.
     zfn FocusHead<

@@ -41,12 +41,20 @@ pub fn parse_items(ts: TokenStream) -> Result<Vec<Item>, Error> {
         }
         if cur.eat_ident("pub") {
             let span = cur.span();
+            if cur.peek_ident("extern") {
+                return Err(Error::new(
+                    span,
+                    "du_t3::program!: `extern` declarations only register already-in-scope items for this `program!` block and cannot be `pub`",
+                ));
+            }
             cur.expect_ident("use", "after `pub` at top level of `program!`")?;
-            items.push(Item::Use(use_item::parse_use_item(&mut cur, true, span)?));
+            items.push(Item::Use(use_item::parse_use_item(&mut cur, true)?));
         } else if cur.peek_ident("use") {
-            let span = cur.span();
             cur.pos += 1;
-            items.push(Item::Use(use_item::parse_use_item(&mut cur, false, span)?));
+            items.push(Item::Use(use_item::parse_use_item(&mut cur, false)?));
+        } else if cur.peek_ident("extern") {
+            cur.pos += 1;
+            items.push(Item::Extern(use_item::parse_extern_item(&mut cur)?));
         } else if cur.eat_ident("zenum") {
             items.push(Item::Zenum(domain::parse_zenum(&mut cur)?));
         } else if cur.eat_ident("zstruct") {
@@ -72,7 +80,7 @@ pub fn parse_items(ts: TokenStream) -> Result<Vec<Item>, Error> {
         } else {
             return Err(Error::new(
                 cur.span(),
-                "expected `zenum`, `zstruct`, `decl`, or `zfn`, an `impl zenum|zstruct Dom { ... }` block, a regular Rust `impl`/`unsafe impl`/`fn` item, or a `use` import",
+                "expected `zenum`, `zstruct`, `decl`, or `zfn`, an `impl zenum|zstruct Dom { ... }` block, a regular Rust `impl`/`unsafe impl`/`fn` item, or a `use`/`extern` declaration",
             ));
         }
     }

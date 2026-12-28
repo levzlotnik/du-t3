@@ -90,7 +90,7 @@ pub enum Op {
 }
 
 du_t3::program! {
-    use zfn TNat::{Add as _, EqNat as _};
+    extern TNat::{Add, EqNat} is zfn;
 
     /// Bytecode instructions indexed by the operand stack depth before (`In`)
     /// and after (`Out`) execution.

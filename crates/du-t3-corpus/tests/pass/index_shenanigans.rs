@@ -6,8 +6,8 @@ du_t3::setup!();
 use du_t3::std::{TNat, TVec};
 
 du_t3::program! {
-    use zfn TNat::{Add, Mul};
-    use zfn TVec::{Append, Head, Snoc};
+    use TNat::{Add, Mul} is zfn;
+    use TVec::{Append, Head, Snoc} is zfn;
 
     /// Recursive `Double<N> = 2 * N` (`Double<Succ<K>> == Succ<Succ<Double<K>>>`).
     zfn Double<N: TNat::Value>: TNat::Value {

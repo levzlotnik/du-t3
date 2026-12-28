@@ -17,9 +17,11 @@ use du_t3::std::{TBool, TFin, TNat, TVec};
 du_t3::setup!();
 
 du_t3::program! {
-    use zfn TNat::Add as _;
-    use zfn ColKind::ByteWidth as _;
-    use zfn TVec::Index as _;
+    extern {
+        TNat::Add,
+        ColKind::ByteWidth,
+        TVec::Index,
+    } is zfn;
 
     /// One column of a table schema.
     zstruct ColSpec {

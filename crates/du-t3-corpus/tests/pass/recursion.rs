@@ -12,7 +12,7 @@ du_t3::setup!();
 use du_t3::std::{TList, TNat, TPair, TVec};
 
 du_t3::program! {
-    use zfn TNat::Add;
+    use TNat::Add is zfn;
 
     /// Branching 2-child binary tree with values at internal nodes.
     zenum Tree<T: Type> {

@@ -105,7 +105,7 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    use zfn TNat::Add;
+    use TNat::Add is zfn;
 
     decl zfn NatOp {} <N: TNat::Value> -> TNat::Value;
 
@@ -138,9 +138,8 @@ du_t3::setup!();
 use du_t3::std::{TBool, TFn, TList, TNat, TOption, TResult, TVec};
 
 du_t3::program! {
-    use decl zfn TFn;
-    use zfn TNat::Add;
-    use zfn TBool::Not;
+    extern TFn is decl zfn;
+    extern { TNat::Add, TBool::Not } is zfn;
 
     /// Polymorphic identity `zfn`.
     zfn PolyId<T: Type, X: OfType<T>>: OfType<T> {
@@ -220,7 +219,7 @@ fn map_double_over_every_container() {
 }
 ```
 
-Every attached `zfn` exposes a zero-generic `Name__Lambda` handle (re-exported by `use zfn` imports) that is passed directly to `TFn::Lambda<A, B, Name__Lambda>`.
+Every attached `zfn` exposes a zero-generic `Name__Lambda` handle (re-exported by `use ... is zfn` imports) that is passed directly to `TFn::Lambda<A, B, Name__Lambda>`.
 
 ### Example 3 — Dependent & Indexed Codomains
 
@@ -231,7 +230,7 @@ du_t3::setup!();
 use du_t3::std::{TNat, TVec};
 
 du_t3::program! {
-    use zfn TNat::Add;
+    extern TNat::Add is zfn;
 
     zfn Fam<N: TNat::Value>: Type {
         match N {

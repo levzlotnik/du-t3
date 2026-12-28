@@ -20,7 +20,7 @@ du_t3::setup!();
 use du_t3::std::{TNat, TVec};
 
 du_t3::program! {
-    use zfn TNat::Add;
+    use TNat::Add is zfn;
 
     /// Value-level 1-step recursion: `V1` shrinks by one `VCons` each step while `V2` stays fixed.
     zfn VecAppend<T: Type, V1: TVec::Value<T>, V2: TVec::Value<T>>:
@@ -104,7 +104,7 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    use zfn TNat::Add;
+    use TNat::Add is zfn;
 
     /// Depth-2 structural recursion: peels two `Succ` layers at a time (`N / 2`).
     zfn Half<N: TNat::Value>: TNat::Value {

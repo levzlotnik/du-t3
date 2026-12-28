@@ -33,8 +33,8 @@ pub struct Grid<L: GridLayout::Value> {
 pub type TransposedGrid<L> = Grid<Eval<TransposeLayout<L>>>;
 
 du_t3::program! {
-    use zfn crate::dim::Dim::ToUSize as _;
-    use zfn crate::layout::LayoutDims;
+    extern crate::dim::Dim::ToUSize is zfn;
+    use crate::layout::LayoutDims is zfn;
 
     impl<N: Dim::Value> Signal<N> {
         /// Build a signal from a `Vec<f32>` whose length matches `N`.

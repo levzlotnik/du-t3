@@ -74,7 +74,7 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     zfn Step<A: TNat::Value, B: TNat::Value>: TNat::Value {
         match A {

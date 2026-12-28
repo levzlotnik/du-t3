@@ -97,7 +97,7 @@ impl DomainIndexInfo {
 }
 
 /// Same-block `zenum` metadata and known computational `zfn` table (from
-/// same-block declarations and `use zfn` imports).
+/// same-block declarations and `use ... is zfn` / `extern ... is zfn` items).
 #[derive(Clone, Default)]
 pub struct DomainIndexTable {
     /// `zenum` domains declared in the same `program!` block.
@@ -109,8 +109,9 @@ pub struct DomainIndexTable {
     pub projections: Vec<String>,
     /// Same-block `zstruct` domain names declared in the current `program!` block.
     pub zstructs: Vec<String>,
-    /// External `zstruct` domain names and paths imported via `use zstruct ...;`,
-    /// whose non-builtin `Dom::Field<...>` paths evaluate as field projections.
+    /// External `zstruct` domain names and paths registered via
+    /// `use ... is zstruct` / `extern ... is zstruct`, whose non-builtin
+    /// `Dom::Field<...>` paths evaluate as field projections.
     pub external_zstructs: Vec<String>,
 }
 
@@ -174,7 +175,7 @@ impl DomainIndexTable {
     }
 
     /// Whether `dom_segs` refers to a known `zstruct` domain (same-block or
-    /// imported via `use zstruct`).
+    /// registered via `use ... is zstruct` / `extern ... is zstruct`).
     pub fn is_zstruct(&self, dom_segs: &[Ident]) -> bool {
         let Some(last) = dom_segs.last() else {
             return false;
@@ -204,7 +205,7 @@ impl DomainIndexTable {
     }
 
     /// Whether `segs` refers to a known `zstruct` field projection (`Dom::Field`),
-    /// either from a same-block `zstruct` or an imported `use zstruct` domain.
+    /// either from a same-block `zstruct` or a registered external `zstruct` domain.
     pub fn is_projection(&self, segs: &[Ident], current_dom: Option<&Ident>) -> bool {
         if segs.len() < 2 || self.is_zfn(segs, current_dom) {
             return false;

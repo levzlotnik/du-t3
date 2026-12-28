@@ -22,7 +22,7 @@
 
 ---
 
-`du-t3` lets you write type-level enums, structs, pattern matches, and recursive functions directly inside ordinary Rust code — and have **`rustc` itself check and evaluate them at compile time**.
+`du-t3` lets you write dependent type-level enums, structs, pattern matches, and recursive functions directly inside ordinary Rust code — and have **`rustc` itself check and evaluate them at compile time**.
 
 There is no custom compiler and no separate type checker. `du_t3::program!` is a proc-macro that lowers your definitions into standard Rust traits, so everything compiles on stable Rust (`>= 1.99.1`) and erases away to zero runtime overhead.
 
@@ -37,7 +37,7 @@ There is no custom compiler and no separate type checker. `du_t3::program!` is a
 
 `du-t3` is an early (`0.1.x`), experimental library — not production-ready infrastructure:
 
-- **Expect rough edges**: surface syntax, kind-tagged imports (`use zfn` / `use ctor`), and stdlib APIs are still evolving.
+- **Expect rough edges**: surface syntax, kind-tagged imports (`use ... is zfn` / `extern ... is zfn`), and stdlib APIs are still evolving.
 - **Trait-solver costs apply**: everything compiles down to Rust traits, so deep type-level computation adds compile time, can hit `recursion_limit`, and produces verbose raw `rustc` errors without `cargo-du-t3`.
 - **Narrow scope by design**: `du-t3` only checks the type-level properties you model inside `du_t3::program!`; it doesn't verify arbitrary Rust function bodies or replace tools like Lean, Verus, or Kani.
 - **`cargo-du-t3` is Unix-only and version-pinned**: the library crate is 100% stable Rust (`>= 1.99.1`), while the optional CLI/LSP binary links `rustc_private` on `1.99.1` (Linux / macOS / WSL2).
@@ -48,14 +48,14 @@ Issues, ergonomics feedback, and small PRs are very welcome.
 
 ## Quick Example
 
-Define a type-level function `Numel` that multiplies a list of dimensions, then gate `reshape` on compile-time element-count equality (`:=`):
+Define a type-level function `Numel` that multiplies a list of dimensions, gate `reshape` on compile-time element-count equality (`:=`), and call it from ordinary Rust:
 
 ```rust
 du_t3::setup!();
 use du_t3::std::{TList, TNat};
 
 du_t3::program! {
-    use zfn TNat::Mul;
+    use TNat::Mul is zfn;
 
     /// Multiply all dimensions of a type-level tensor shape.
     zfn Numel<S: TList::Value<TNat::AsType>>: TNat::Value {
@@ -79,9 +79,20 @@ du_t3::program! {
         buf
     }
 }
-```
 
-Reshaping `2 × 3` into `3 × 2` compiles to a no-op move. Reshaping `2 × 3` into `2 × 4` is a compile-time error in `rustc`.
+fn main() {
+    type S2x3 = TList::lit![TNat::AsType; TNat::lit!(2), TNat::lit!(3)];
+    type S3x2 = TList::lit![TNat::AsType; TNat::lit!(3), TNat::lit!(2)];
+    type S2x4 = TList::lit![TNat::AsType; TNat::lit!(2), TNat::lit!(4)];
+
+    let buf = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let reshaped = reshape::<S2x3, S3x2>(buf); // compiles: 2 * 3 == 3 * 2 == 6
+    assert_eq!(TNat::to_usize::<Numel<S3x2>>(), 6);
+    assert_eq!(reshaped.len(), 6);
+
+    // let bad = reshape::<S2x3, S2x4>(reshaped); // compile error: 6 != 8
+}
+```
 
 ---
 
@@ -90,7 +101,7 @@ Reshaping `2 × 3` into `3 × 2` compiles to a no-op move. Reshaping `2 × 3` in
 <details>
 <summary><strong>1. Indexed enums (GADTs) &amp; computing types</strong></summary>
 
-Enums can carry indices that vary per variant (like a vector's length), so impossible branches are marked `!` instead of panicking at runtime. Functions can also return `Type` directly:
+Enums can carry indices that vary per variant (like a vector's length), so impossible branches are marked `!` instead of panicking at runtime. Functions can also return `Type` directly (large elimination) to compute dependent return types:
 
 ```rust
 du_t3::setup!();
@@ -112,13 +123,38 @@ du_t3::program! {
         }
     }
 
-    /// Compute a type from a type-level boolean.
+    /// Compute a DTT type from a type-level boolean (large elimination).
     zfn PickType<B: TBool::Value, T: Type, F: Type>: Type {
         match B {
             TBool::True => T,
             TBool::False => F,
         }
     }
+
+    /// Dependent return type: returns a `TNat` on `True`, or a `TBool` on `False`.
+    zfn DefaultFor<B: TBool::Value>: OfType<PickType<B, TNat::AsType, TBool::AsType>> {
+        match B as TBool::Value {
+            TBool::True => TNat::lit!(42),
+            TBool::False => TBool::False,
+        }
+    }
+}
+
+fn main() {
+    // Construct `[7, 3]` (length 2) and extract its head at compile time:
+    type V1 = Vec::VCons<TNat::AsType, TNat::lit!(0), TNat::lit!(3), Vec::VNil<TNat::AsType>>;
+    type V2 = Vec::VCons<TNat::AsType, TNat::lit!(1), TNat::lit!(7), V1>;
+
+    type First = Head<TNat::AsType, TNat::lit!(1), V2>;
+    assert_defeq::<First, TNat::lit!(7)>();
+    assert_eq!(TNat::to_usize::<First>(), 7);
+
+    // Calling `Head` on `VNil` fails to compile (`Zero != Succ<_>`):
+    // type Bad = Eval<Head<TNat::AsType, TNat::lit!(0), Vec::VNil<TNat::AsType>>>;
+
+    // Call the dependent-return-type function and reify both branches to Rust values:
+    assert_eq!(TNat::to_usize::<DefaultFor<TBool::True>>(), 42);
+    assert_eq!(TBool::to_bool::<DefaultFor<TBool::False>>(), false);
 }
 ```
 
@@ -127,15 +163,15 @@ du_t3::program! {
 <details>
 <summary><strong>2. Higher-order functions (<code>decl zfn</code>)</strong></summary>
 
-You can declare a function signature with `decl zfn` and attach any matching `zfn` to it after the fact with `impl zfn`:
+Declare a function signature with `decl zfn`, attach any matching `zfn` after the fact with `impl zfn`, and pass functions as first-class type arguments:
 
 ```rust
 du_t3::setup!();
 use du_t3::std::{TFn, TList, TNat};
 
 du_t3::program! {
-    use decl zfn TFn;
-    use zfn TNat::Add;
+    extern TFn is decl zfn;
+    use TNat::Add is zfn;
 
     /// Ordinary type-level function — doesn't need to know about `TFn` or `NatOp`.
     zfn Double<N: TNat::Value>: TNat::Value {
@@ -154,15 +190,32 @@ du_t3::program! {
         Add<TNat::lit!(1), N>
     }
     impl zfn NatOp {} for AddOne<N>;
+
+    /// Higher-order combinator: apply any `NatOp` twice.
+    zfn Twice<F: NatOp::Value, N: TNat::Value>: TNat::Value {
+        NatOp::App<F, NatOp::App<F, N>>
+    }
 }
 
-/// Map `Double` over `[1, 2, 3]` at compile time:
-type Doubled = TList::Map<
-    TNat::AsType,
-    TList::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2), TNat::lit!(3)],
-    TNat::AsType,
-    TFn::Lambda<TNat::AsType, TNat::AsType, Double__Lambda>,
->;
+fn main() {
+    // Pass `Double` and `AddOne` into `Twice`:
+    type QuadFive = Twice<NatOp::Lambda<Double__Lambda>, TNat::lit!(5)>;
+    type PlusTwo = Twice<NatOp::Lambda<AddOne__Lambda>, TNat::lit!(5)>;
+    assert_eq!(TNat::to_usize::<QuadFive>(), 20);
+    assert_eq!(TNat::to_usize::<PlusTwo>(), 7);
+
+    // Map `Double` over `[1, 2, 3]` with the stdlib's `TList::Map`:
+    type Doubled = TList::Map<
+        TNat::AsType,
+        TList::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2), TNat::lit!(3)],
+        TNat::AsType,
+        TFn::Lambda<TNat::AsType, TNat::AsType, Double__Lambda>,
+    >;
+    assert_defeq::<
+        Doubled,
+        TList::lit![TNat::AsType; TNat::lit!(2), TNat::lit!(4), TNat::lit!(6)],
+    >();
+}
 ```
 
 </details>
@@ -185,11 +238,48 @@ du_t3::program! {
         Done => State::Value<P = Phase::Closed, Credits = TNat::Zero>,
     }
 
-    /// Generates `Transport::Data<'a, S, I>` and object-safe `Transport::AsDynTrait<'a, S>`.
+    /// Generates `Transport::Interface<'a, S>`, `Transport::Data<'a, S, I>`,
+    /// and object-safe `Transport::AsDynTrait<'a, S>`.
     zstruct Transport<'a, S: State::Value> {
         fn peer(&self) -> &'a str;
-        fn send_bytes(&mut self, frame: &str);
+        fn sent_count(&self) -> usize;
+        fn push_frame(&mut self, frame: String);
+        fn status(&self) -> String {
+            format!("{} ({} frames)", self.peer(), self.sent_count())
+        }
     }
+}
+
+struct MemTransport<'a> {
+    peer: &'a str,
+    frames: Vec<String>,
+}
+
+impl<'a, S: State::Value> Transport::Interface<'a, S> for MemTransport<'a> {
+    fn peer(&self) -> &'a str { self.peer }
+    fn sent_count(&self) -> usize { self.frames.len() }
+    fn push_frame(&mut self, frame: String) { self.frames.push(frame); }
+}
+
+/// Inspect heterogeneous transports that share the same compile-time state `S`.
+fn inspect<'a, S: State::Value>(items: &[&dyn Transport::AsDynTrait<'a, S>]) -> Vec<String> {
+    items.iter().map(|t| t.status()).collect()
+}
+
+fn main() {
+    use Transport::AsDynTrait as _;
+    type OpenTwo = State::Ready<TNat::lit!(2)>;
+
+    let mut conn: Transport::Data<'_, OpenTwo, _> = Transport::Data::new(MemTransport {
+        peer: "peer-a.local",
+        frames: Vec::new(),
+    });
+    conn.push_frame("hello".into());
+    assert_eq!(conn.peer(), "peer-a.local");
+
+    // Object-safe `dyn` dispatch, still indexed by the compile-time state `OpenTwo`:
+    let reports = inspect::<OpenTwo>(&[&conn]);
+    assert_eq!(reports, vec!["peer-a.local (1 frames)"]);
 }
 ```
 
@@ -202,7 +292,7 @@ Leave named holes (`?base`, `?lhs`, ...) while writing a `zfn`, then inspect the
 
 ```rust
 du_t3::program! {
-    use zfn TNat::Add;
+    extern TNat::Add is zfn;
 
     zfn Step<A: TNat::Value, B: TNat::Value>: TNat::Value {
         match A {

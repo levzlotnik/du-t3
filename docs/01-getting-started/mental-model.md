@@ -20,7 +20,7 @@ du_t3::setup!();
 use du_t3::std::{TNat, TVec};
 
 du_t3::program! {
-    use zfn TNat::Add;
+    use TNat::Add is zfn;
 
     /// `TNat::AsType` is passed as the element TYPE to `TVec::Value<...>`.
     /// `TVec::Value<...>` and `TNat::Value` are VALUE BOUNDS on `V` and the return.
@@ -97,8 +97,8 @@ du_t3::setup!();
 use du_t3::std::{TFn, TList, TNat};
 
 du_t3::program! {
-    use decl zfn TFn;
-    use zfn TNat::Add;
+    extern TFn is decl zfn;
+    use TNat::Add is zfn;
 
     zfn Double<N: TNat::Value>: TNat::Value {
         Add<N, N>
@@ -140,7 +140,7 @@ type Mapped = TList::Map<
 | **`Name<...>: RetDom::Value`** *(in `program!`)* / **`RetDom::Expr`** *(plain Rust)* | Calling bound for abstract arguments | Write `::Value` + `:=` on Rust `fn`/`impl` items inside `du_t3::program!` (lowered automatically), or `::Expr` in plain Rust outside `program!` |
 | **`Name__Lambda`** | First-class handle for `Name` itself | Pass into `Sig::Lambda<..., Name__Lambda>` |
 
-To call a `zfn` defined in another module or block, import it with `use zfn TNat::Add;` inside your `du_t3::program!` block — that brings `Add`, `Add__Lambda`, and its evaluation helpers into scope together (see [Functions & Compute Blocks](../02-language/zfn.md)).
+To call a `zfn` defined in another module or block, import it with `use TNat::Add is zfn;` (or register an already-in-scope qualified path with `extern TNat::Add is zfn;`) inside your `du_t3::program!` block — `use ... is zfn` brings `Add`, `Add__Lambda`, and its evaluation helpers into scope together (see [Functions & Compute Blocks](../02-language/zfn.md)).
 
 ---
 

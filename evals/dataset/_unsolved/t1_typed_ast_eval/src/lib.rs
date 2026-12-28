@@ -16,8 +16,8 @@ du_t3::setup!();
 use du_t3::std::{TBool, TNat};
 
 du_t3::program! {
-    use zfn TBool::Not as _;
-    use zfn TNat::{Add as _, EqNat as _};
+    extern TBool::Not is zfn;
+    extern TNat::{Add, EqNat} is zfn;
 
     /// The type tags of the expression language.
     zenum ValTy {

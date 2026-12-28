@@ -198,7 +198,7 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    use zfn du_t3_corpus::Double;
+    use du_t3_corpus::Double is zfn;
 
     zfn MissingExprArm<N: Nat::Value>: Nat::Value {
         match Double<N> as Nat::Value {

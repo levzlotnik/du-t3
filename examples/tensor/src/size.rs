@@ -6,7 +6,7 @@ du_t3::setup!();
 use du_t3::std::{TBool, TNat, TOrdering};
 
 du_t3::program! {
-    use zfn TOrdering::IsEqual as _;
+    extern TOrdering::IsEqual is zfn;
 
     /// Strictly positive Peano natural numbers (`>= 1`).
     ///

@@ -7,7 +7,7 @@ du_t3::setup!();
 use du_t3::std::{TBool, TNat};
 
 du_t3::program! {
-    use zfn TNat::{Le, Lt};
+    use TNat::{Le, Lt} is zfn;
 
     /// Return `Cap` at runtime, requiring `Len <= Cap`.
     ///

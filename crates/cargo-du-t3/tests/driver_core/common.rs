@@ -55,7 +55,7 @@ use du_t3::std::TNat;
 use du_t3_corpus::Mode;
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     /// A mismatched return type: the body is a bare `TNat::Add` application.
     zfn BadAdd<A: TNat::Value, B: TNat::Value>: Mode::Value {

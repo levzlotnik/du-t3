@@ -6,9 +6,6 @@ use du_t3::std::TNat;
 use crate::event::{Event, EventList};
 
 du_t3::program! {
-    use zenum crate::event::Event as _;
-    use zenum crate::event::EventList as _;
-
     /// Pipeline states.
     zenum State {
         Idle,

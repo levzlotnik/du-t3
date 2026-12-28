@@ -131,7 +131,7 @@ use du_t3::std::{TList, TNat};
 use core::marker::PhantomData;
 
 du_t3::program! {
-    use zfn TNat::Mul;
+    use TNat::Mul is zfn;
 
     /// Product of every dimension in a type-level shape list.
     zfn Numel<S: TList::Value<TNat::AsType>>: TNat::Value {

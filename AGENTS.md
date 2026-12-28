@@ -8,8 +8,9 @@ where **rustc itself is the kernel**. The `du_t3::program!` proc-macro lowers
 surface syntax (`zenum`, `zstruct`, `decl zfn`, `zfn`, `impl zenum|zstruct Dom { zfn ... }`,
 `impl zfn Sig { ... } for Target;` Pi attachments, `:=` / `Eval<L> = R` equalities,
 regular Rust `fn`/`impl` rewriting, compute blocks
-`{ let ...; ... }`, inline struct literals, kind-tagged `[pub] use
-zfn|ctor|zenum|zstruct|(decl zfn)` imports, and named `?name` typed holes) into
+`{ let ...; ... }`, inline struct literals, kind-tagged `[pub] use <tree>;`
+imports and `extern <tree>;` declarations (`is zfn|ctor|zenum|zstruct|decl zfn`),
+and named `?name` typed holes) into
 the `Dom::{Term, Expr, Value}` NbE trait ABI arranged so that rustc's trait solver
 performs all type checking, normalization, exhaustiveness, closure/sealing, and
 determinism checks. No separate type checker exists or will be written — rustc
@@ -76,7 +77,7 @@ toolchain differs).
   never macro-emitted.
 - `crates/du-t3-macros` (lib `du_t3_macros`) — the `program!` proc-macro behind
   `du_t3::program!`. Modular compiler across `tokens.rs`, `syntax/`, `parse/`
-  (including the kind-tagged `[pub] use zfn|ctor|zenum|zstruct|(decl zfn)`
+  (including the kind-tagged `[pub] use <tree>;` and `extern <tree>;`
   parser), `analyze/` (including `analyze/recursion.rs` with
   `RecStrategy::{None, PureIh, PiMotive, BelowBRec}` and `analyze/bounds.rs`
   with the 4-mode bound translator), `ir/`, `lower/` (including
@@ -238,13 +239,21 @@ lookup sees the default-features `libdu_t3.rlib`):
   matches) lowers uniformly through `_match_k` child modules using
   `<Scrut as Dom::Elim>::Rec<Matcher<...>>` and `Arm*__CanCall` carriers
   (`Ctor<...> => !` omits `HasEval` / `Arm*__CanCall`).
-- **Kind-tagged imports inside `program!`**: `[pub] use zfn|ctor|zenum|zstruct|(decl zfn) <tree>;`
-  — `use zfn` binds `Name`, `Name__CanCall`, `Name__LocalEval`, and
-  `Name__Lambda`; `use ctor` binds `Name`, `Name__CanCall`, and `Name__Lambda`;
-  `use zenum|zstruct|decl zfn` binds the domain module itself. `as Alias`
-  re-aliases every bound name; `as _` registers the path in the
-  `DomainIndexTable` without emitting a Rust `use`. Same-block `zfn`s,
-  `decl zfn`s, and `zstruct` projections resolve automatically.
+- **Kind-tagged imports & external declarations inside `program!`**:
+  - **`[pub] use <tree>;`**: always emits Rust `use` statements, requires a
+    qualified path, forbids `as _`, and supports per-leaf `is <kind>`
+    (`zfn`, `ctor`, `zenum`, `zstruct`, `decl zfn`), group-trailing
+    `{...} is <kind>`, `self is <kind>` inside braces (e.g.
+    `use du_t3::std::TNat::{self is zenum, Zero is ctor, Succ is ctor, Add is zfn, Mul is zfn as NatMul};`),
+    and `as Alias` (before or after `is <kind>`). `is zfn` binds `Name`,
+    `Name__CanCall`, `Name__LocalEval`, and `Name__Lambda`; `is ctor` binds
+    `Name`, `Name__CanCall`, and `Name__Lambda`; `is zenum|zstruct|decl zfn`
+    binds the domain module itself. `as Alias` re-aliases every bound name.
+  - **`extern <tree>;`**: never emits Rust `use` statements; registers
+    already-in-scope `zfn`, `zstruct`, and `decl zfn` paths in
+    `DomainIndexTable` (rejecting `zenum`/`ctor`, `pub extern`, and `as ...`).
+    Same-block `zfn`s, `decl zfn`s, and `zstruct` projections resolve
+    automatically.
 - **Pi attachments**: `impl[<...>] zfn Sig { TArg = Expr, ... }
   [: <Idx = Expr, ...>] [<IArgs...>] for TargetExpr [where ...];`
   requires at least one of `Sig` (a `decl zfn`) or `Target` (a `zfn` or `zenum`

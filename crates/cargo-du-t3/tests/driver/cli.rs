@@ -322,7 +322,7 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     zenum Shape {
         Circle,
@@ -625,7 +625,7 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     /// Execution mode.
     zenum Mode {
@@ -857,8 +857,6 @@ fn cargo_du_t3_integration_test_target_with_external_zfn_no_ice() {
          use du_t3::std::TNat;\n\
          \n\
          du_t3::program! {\n\
-             use zenum TNat;\n\
-         \n\
              zfn AddOne<N: TNat::Value>: TNat::Value {\n\
                  TNat::Succ<N>\n\
              }\n\

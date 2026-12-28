@@ -6,7 +6,7 @@
 
 ## 1. Design Principles
 
-1. **Zero `syn`**: Both crates depend solely on `proc-macro2` and `quote`. A hand-rolled recursive-descent parser over `proc_macro2::TokenTree` keeps compile times fast, avoids `syn`'s Rust-expression grammar fighting DTT constructs (`?name` holes, `=> !` impossible arms, ATB `N: TNat::Value = V::N` bindings, `impl zfn Sig { ... } for Target;` attachments, kind-tagged `use zfn ...;`), and produces exact spanned `compile_error!` diagnostics.
+1. **Zero `syn`**: Both crates depend solely on `proc-macro2` and `quote`. A hand-rolled recursive-descent parser over `proc_macro2::TokenTree` keeps compile times fast, avoids `syn`'s Rust-expression grammar fighting DTT constructs (`?name` holes, `=> !` impossible arms, ATB `N: TNat::Value = V::N` bindings, `impl zfn Sig { ... } for Target;` attachments, kind-tagged `use ... is <kind>;` / `extern ... is <kind>;`), and produces exact spanned `compile_error!` diagnostics.
 2. **Untrusted translator**: `du-t3-macros` performs **no** type checking — it validates only surface syntax, scope/hole naming hygiene, and structural lowering invariants, leaving all soundness proofs to `rustc`.
 3. **Zero hard dependency on `du-t3`**: `du-t3-macros` mints tokens relying on the user's `du_t3::setup!();` (`use ::du_t3::prelude::*;`). `du-t3` is only a `dev-dependency` for doctests.
 4. **Self-contained lint allowances**: Every emitted top-level module carries `#[allow(non_snake_case, non_camel_case_types, type_alias_bounds)]` (from `emit::render::module_allow`), so user crates never need crate-level `#![allow(...)]`.
@@ -24,7 +24,7 @@ flowchart TD
     in(["Input <code>TokenStream</code>"])
     tok["<code>tokens.rs</code><br/>angle-aware comma splitting, lifetime detection,<br/>path application, group rewriting, bracket scanning"]
     parse["<code>parse/</code> (10 modules)<br/>hand-rolled <code>TokenTree</code> cursor"]
-    syntax["<code>syntax/</code> (7 modules)<br/>surface AST incl. kind-tagged <code>use</code>"]
+    syntax["<code>syntax/</code> (7 modules)<br/>surface AST incl. kind-tagged <code>use</code> / <code>extern</code>"]
     analyze["<code>analyze/</code> (11 modules)<br/>bounds, cancall, capture, ctor, inline_lit,<br/>receiver, recursion, rewrite, scrut, telescope"]
     lower["<code>lower/</code> (9 modules)<br/>body, carrier, holes, match_, match_arm,<br/>match_atb, pi_motive, ret"]
     ir["<code>ir/</code> (6 modules)<br/>carrier, cascade, common, match_, pi_motive"]
@@ -52,13 +52,13 @@ flowchart TD
 |---|---|---|
 | **Token utilities** | `tokens.rs` | Angle-bracket-aware comma splitting (`split_commas`, `split_top_level`), lifetime detection (`is_lifetime`), path application (`app`, `path_ts`, `leading_path`, `angle_end`), group walking/rewriting (`rewrite_groups`, `GroupMode`, `Step`), balanced bracket scanning, `same_tokens`, `single_ident`, `first_span` |
 | **Parser** | `parse/{mod,cursor,common,domain,zfn,body,struct_lit,impl_block,rust_fn,rust_item,use_item}.rs` | Hand-rolled cursor over `Vec<TokenTree>` emitting spanned `diagnostics::Error` on syntax errors, malformed `where` clauses, empty bounds |
-| **AST** | `syntax/{mod,domain,zfn,attached,attach,params,use_item}.rs` | Pure syntax trees for `Zenum`, `Zstruct`, `DeclZfn` (with `{ TArgs }` / `: <Indices>` / `-> Ret`), `Zfn`, `ImplBlock`, `Attach`, `Body`, `MatchArm`, `StructLit`, `Param`, `LifetimeParam`, and kind-tagged `UseItem`/`UseLeaf`/`UseKind` |
+| **AST** | `syntax/{mod,domain,zfn,attached,attach,params,use_item}.rs` | Pure syntax trees for `Zenum`, `Zstruct`, `DeclZfn` (with `{ TArgs }` / `: <Indices>` / `-> Ret`), `Zfn`, `ImplBlock`, `Attach`, `Body`, `MatchArm`, `StructLit`, `Param`, `LifetimeParam`, and kind-tagged `UseItem`/`ExternItem`/`UseLeaf`/`UseKind` |
 | **Analysis** | `analyze/{mod,bounds,cancall,capture,ctor,inline_lit,receiver,recursion,rewrite,rust_rewrite,scrut,telescope}.rs` | The 4-mode bound translator + 3-rule convention (`bounds`), canonical `__CanCall`/`__LocalEval` expression lowering for the `Dtt::Evaluator` ABI (`cancall`: `needs_eval_bridge`, `bridge_param_arg`, `lower_cancall_expr`), transitive capture closure (`capture`), `zenum` constructor view extraction (`ctor`), inline struct-literal recognition (`inline_lit`), `Self` receiver desugaring (`receiver`), `RecStrategy` classification + recursor-first rewriting (`recursion`), `let`/`Self`/index substitution (`rewrite`), regular Rust `fn`/`impl` rewriting (`rust_rewrite`), scrutinee resolution + arm-field bound mapping (`scrut`), telescope splitting (`telescope`) |
 | **Lowering** | `lower/{mod,body,carrier,holes,match_,match_arm,match_atb,pi_motive,ret}.rs` | Builds the same-block `DomainIndexTable` (`build_domain_index_table`) and lowers standalone/associated `zfn`s into `ir::CascadeSpec`: body lowering with recursor-first rewriting (`body`), `_block_k` topological-frontier `let` layering + `_struct_k` carriers (`carrier`), named `?name` holes (`holes`), `_match_k` capture modules (`match_`), per-arm lowering (`match_arm`), scrutinee ATB checks + same-block index unification (`match_atb`), `_pi_motive` synthesis (`pi_motive`), return specs / `__LocalEval` index predicates / canonical return bounds (`ret`) |
 | **IR** | `ir/{mod,carrier,cascade,common,match_,pi_motive}.rs` | Normalized intermediate specs decoupled from raw surface parsing: `BlockSpec`/`CarrierSpec`/`LetBinding` (with `layer: Option<usize>`), `CascadeSpec`/`CascadeBody`/`ChildMod`/`HoleSpec`/`RetSpec`/`RetKind`, `DomainIndexTable`/`Telescope`/`ScopeNesting`, `MatchCaptureSpec`/`ArmSpec`/`ArmBody`/`MatchKind`/`MatchAsTypeNf`/`ScrutAtbCheck`, `PiMotiveSpec`/`PiArmSpec` |
 | **Emission — domains** | `emit/domain/{mod,formation,pi}.rs`, `emit/domain/zenum/{mod,ctor,elim,below}.rs`, `emit/domain/zstruct/{mod,items,data,elim,dyn_trait}.rs` | `zenum`/`zstruct`/`decl zfn` ABIs (detailed in §7) |
 | **Emission — cascades** | `emit/cascade/{mod,carrier,match_,match_carrier,match_large,pi_motive,traits}.rs` | Bare `pub struct Fn<...>` + hidden `__du_t3_compute_<Fn>` (`mod`), `_block_k`/`_struct_k` (`carrier`), `_match_k` across all four `MatchKind`s (`match_`), `Arm*__CanCall` + nested `Match` carriers (`match_carrier`), large-elimination/`MatchAsType`/scrutinee-ATB helpers (`match_large`), `_pi_motive` + `OuterMatcher` (`pi_motive`), scope forwarding + ABI ident minting (`traits`) |
-| **Emission — top level** | `emit/{mod,attach,attached,macro_def,oblig,render}.rs` | Item dispatch + kind-tagged `use` rendering (`mod`), `impl zfn ... for Target;` with locality check (`attach`), `impl zenum\|zstruct Dom { ... }` attached items (`attached`), regular Rust `fn`/`impl` rewriting (`analyze/rust_rewrite.rs`), `[pub] macro_rules!` hidden-name lowering (`macro_def`), explicit `where` predicate validation/translation (`oblig`), shared token renderers + `module_allow` (`render`) |
+| **Emission — top level** | `emit/{mod,attach,attached,macro_def,oblig,render}.rs` | Item dispatch + kind-tagged `use` / `extern` handling (`mod`), `impl zfn ... for Target;` with locality check (`attach`), `impl zenum\|zstruct Dom { ... }` attached items (`attached`), regular Rust `fn`/`impl` rewriting (`analyze/rust_rewrite.rs`), `[pub] macro_rules!` hidden-name lowering (`macro_def`), explicit `where` predicate validation/translation (`oblig`), shared token renderers + `module_allow` (`render`) |
 | **ABI pinning** | `convention.rs` | Single source of truth for every fixed ABI identifier (`__DttExprKind`, `__NF`, `Normalizes`, `OfType`, `__CanCall`, `__LocalEval`, `__Dtt_Out`, `__Dtt_Arm_Out`, `__Dtt_Block_Out`, `__Dtt_Match_Out`, `__Lambda`, `__Arg_`, `__ApplyWhere`, `__PiInterface`, `Apply`, `App`, `Lambda`, `Term`, `Expr`, `Value`, `Intro`, `Elim`, `Gate`, `AsType`, `AsTerm`, `MatchAsType`, `ArmCheck`, `Input`, `__scope`, `__fn`, `__Self`, `__du_t3_compute_`, `__du_t3_`, `holes`, `Hole`) |
 | **Diagnostics** | `diagnostics.rs` | `Error { span, msg }` lowering to `quote_spanned! { span => compile_error!(#msg); }` |
 
@@ -68,9 +68,10 @@ flowchart TD
 
 ```ebnf
 Program       := Item*
-Item          := Attrs ( Use | Zenum | Zstruct | DeclZfn | Zfn | ImplBlock | Attach )
+Item          := Attrs ( Use | Extern | Zenum | Zstruct | DeclZfn | Zfn | ImplBlock | Attach )
 
-Use           := "pub"? "use" UseKind UseTree ";"
+Use           := "pub"? "use" UseTree ";"      (* qualified path required; `as _` forbidden *)
+Extern        := "extern" ExternTree ";"       (* `zfn`|`zstruct`|`decl zfn` only; `pub`/`as` forbidden *)
 UseKind       := "zfn" | "ctor" | "zenum" | "zstruct" | "decl" "zfn"
 
 Zenum         := "zenum" Ident Generics? IndexSpec? "{" CtorList "}"
@@ -177,25 +178,27 @@ Impossible arms (`=> !`) emit `Arm*` + `Expr` + `InferType` + `Input` with **no 
 
 ---
 
-## 8. Kind-Tagged `use` Inside `program!`
+## 8. Kind-Tagged `use` & `extern` Inside `program!`
 
 ```rust,ignore
 du_t3::program! {
-    use zfn du_t3::std::TNat::{Add, Mul as NatMul, Sub as _};
-    use decl zfn du_t3::std::TFn;
-    pub use ctor MyDom::Ctor;
-    use zenum OtherDom;
-    use zstruct MyRecord;
+    use du_t3::std::TNat::{self is zenum, Zero is ctor, Succ is ctor, Add is zfn, Mul is zfn as NatMul};
+    use TNat::{Add, Mul} is zfn;
+    pub use MyDom::Ctor is ctor;
+    extern TNat::{Add, Mul} is zfn;
+    extern { TFn, TFn2 } is decl zfn;
+    extern MyRecord is zstruct;
     ...
 }
 ```
 
-`emit::expand` renders each kind (`syntax/use_item.rs::UseKind`):
+`emit::expand` handles `UseItem` and `ExternItem` (`syntax/use_item.rs::{UseItem, ExternItem, UseLeaf, UseKind}`):
 
-- **`use zfn`** re-exports `{Name, Name__CanCall, Name__LocalEval, Name__Lambda}` (aliased together under `as Alias`);
-- **`use ctor`** re-exports `{Name, Name__CanCall, Name__Lambda}`;
-- **`use zenum` / `use zstruct` / `use decl zfn`** re-export the module itself;
-- **`as _`** registers the path in the same-block `DomainIndexTable` (`build_domain_index_table`) **without** emitting any Rust `use` — same-block `zfn`s, `decl zfn`s (`Sig::App`), and `zstruct` projections (`Dom::Field`) are resolved automatically from that table.
+- **`[pub] use <tree>;`** always emits Rust `use` statements, requires a qualified path, forbids `as _`, and supports per-leaf `is <kind>`, group-trailing `{...} is <kind>`, `self is <kind>` inside braces, and `as Alias` (before or after `is <kind>`):
+  - **`is zfn`** re-exports `{Name, Name__CanCall, Name__LocalEval, Name__Lambda}` (aliased together under `as Alias`);
+  - **`is ctor`** re-exports `{Name, Name__CanCall, Name__Lambda}`;
+  - **`is zenum` / `is zstruct` / `is decl zfn`** re-export the module itself;
+- **`extern <tree>;`** emits **no** Rust `use` statements and registers already-in-scope `zfn`, `zstruct`, and `decl zfn` paths in the same-block `DomainIndexTable` (`build_domain_index_table`), rejecting `zenum`/`ctor`, `pub extern`, and `as ...` (same-block `zfn`s, `decl zfn`s, and `zstruct` projections are resolved automatically from that table).
 
 **Why required**: `rustc` never normalizes `ParamEnv` entries while normalizing goals. Constructors satisfy `HasEval<__NF = Self>` directly; wrapping an external constructor in `<Self as Ctor__CanCall>::__Dtt_Out` creates an unnormalized projection that fails `ParamEnv` matching (`E0271`/`E0277`).
 

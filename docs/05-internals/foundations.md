@@ -224,7 +224,7 @@ pub mod __du_t3_compute_Add {
 }
 ```
 
-External computational items are imported with **kind-tagged `use`** (`use zfn ...;`, `use ctor ...;`, `use decl zfn ...;`, `use zenum ...;`, `use zstruct ...;` — full grammar in [macro-compiler.md](macro-compiler.md)); constructors keep unconditional deep-NbE `impl HasEval` plus no-op `Ctor__CanCall: Dtt::CanCompute` markers, because wrapping an external constructor in `<Self as Ctor__CanCall>::__Dtt_Out` would create an unnormalized `ParamEnv` projection that fails matching (`E0271`/`E0277`).
+External computational items are imported with **kind-tagged `use`** (`use Path::Fn is zfn;`, `use Path::Ctor is ctor;`, `use Path::Sig is decl zfn;`, `use Path::Dom is zenum;`, `use Path::Rec is zstruct;`) or registered already-in-scope via **`extern`** (`extern Path::Fn is zfn;`, `extern Rec is zstruct;`, `extern Sig is decl zfn;` — full grammar in [macro-compiler.md](macro-compiler.md)); constructors keep unconditional deep-NbE `impl HasEval` plus no-op `Ctor__CanCall: Dtt::CanCompute` markers, because wrapping an external constructor in `<Self as Ctor__CanCall>::__Dtt_Out` would create an unnormalized `ParamEnv` projection that fails matching (`E0271`/`E0277`).
 
 ---
 

@@ -9,7 +9,7 @@ Formal theorem proving (`Eq`, `Not`, `Decidable`) remains intentionally out of s
 ## `v0.2.0` Goals
 
 ### 1. Surface Ergonomics & Macro Expressiveness
-- **Kill the `as _` import wart & simplify imports inside `du_t3::program!`**: eliminate the need for `use zfn Path as _;` / `use zstruct ...` boilerplate so qualified calls and projections resolve cleanly, and add clear `[dtt]` diagnostics when an import is genuinely missing.
+- **Explore removing kind tags / `extern` via a unified call ABI & add missing-import hints**: `v0.1.1` replaced the `as _` wart with `use ... is <kind>;` and `extern ... is <kind>;`; next, explore whether a unified call ABI can remove kind tags and `extern` declarations completely, and add clear `[dtt]` diagnostics when an import or `extern` is genuinely missing.
 - **`match` inside `let` RHSs & multi-scrutinee `match (A, B)`**: allow `let X: ... = match ...;` and tuple scrutinees directly without extracting boilerplate helper `zfn`s.
 - **Convention-based `{literal}_{domain}` suffix sugar**: lower suffixed literals like `0xdeadbeef_TUint1024`, `42_TNat`, or `"hello"_TStr` by convention directly into `{domain}::lit!(literal)` — zero hardcoded stdlib knowledge in `du-t3-macros`.
 - **Inline `du_t3::eval!(...)` macro**: expand directly into `Eval<{minted expression}>` so type-level expressions can be used inline in any Rust type position.

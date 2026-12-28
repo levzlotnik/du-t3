@@ -13,8 +13,6 @@ du_t3::setup!();
 use du_t3::std::{TBool, TOption};
 
 du_t3::program! {
-    use zenum TOption;
-
     /// Physical measurement units.
     zenum Measure {
         Meter,
@@ -401,13 +399,8 @@ impl<From: Currency::Value, To: Currency::Value> FxRate<From, To> {
 }
 
 du_t3::program! {
-    use zenum TOption;
-    use zstruct UnitInfo;
-    use zstruct CurrencyInfo;
-    use zfn MulUnit;
-    use zfn TOption::{IsSome as _, UnwrapOr as _};
-    use zfn UnitInfoFor;
-    use zfn CurrencyInfoFor;
+    extern { UnitInfo, CurrencyInfo } is zstruct;
+    extern { MulUnit, TOption::{IsSome, UnwrapOr}, UnitInfoFor, CurrencyInfoFor } is zfn;
 
     impl<A: Measure::Value, B: Measure::Value> Mul<Qty<B>> for Qty<A>
     where

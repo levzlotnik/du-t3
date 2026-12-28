@@ -6,7 +6,7 @@ use crate::*;
 use crate::Expr as CorpusExpr;
 
 du_t3::program! {
-    use zfn Vec::{VHead as _, VTail as _};
+    extern Vec::{VHead, VTail} is zfn;
 
     /// Double a natural number.
     zfn Double<N: Nat::Value>: Nat::Value {

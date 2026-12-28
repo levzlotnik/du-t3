@@ -48,8 +48,8 @@ impl<'a> RowView<'a> {
 }
 
 du_t3::program! {
-    use zfn TVec::{Append as _, Index as _};
-    use zfn crate::schema::Select;
+    extern TVec::{Append, Index} is zfn;
+    use crate::schema::Select is zfn;
 
     impl<S: TVec::Value<ColSpec::AsType>> Table<S> {
         /// Build a table from runtime columns, checking the column count.

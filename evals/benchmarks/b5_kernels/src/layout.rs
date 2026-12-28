@@ -5,7 +5,7 @@ du_t3::setup!();
 use crate::dim::{Dim, USize};
 
 du_t3::program! {
-    use zfn crate::dim::Dim::{Mul as _, ToUSize as _};
+    extern crate::dim::Dim::{Mul, ToUSize} is zfn;
 
     /// Compile-time 2D row-major grid layout.
     zstruct GridLayout {

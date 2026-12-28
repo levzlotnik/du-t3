@@ -56,7 +56,7 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     /// A compute block with a reducible `let` binding.
     zfn Demo<N: TNat::Value>: TNat::Value {

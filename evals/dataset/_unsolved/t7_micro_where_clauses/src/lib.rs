@@ -5,7 +5,7 @@ du_t3::setup!();
 use du_t3::std::{TFin, TNat, TVec};
 
 du_t3::program! {
-    use zfn TVec::Append;
+    use TVec::Append is zfn;
 
     /// Reify the length of `V`.
     ///

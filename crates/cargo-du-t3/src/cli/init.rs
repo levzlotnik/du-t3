@@ -68,7 +68,7 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     /// Double a type-level natural number: `Double<n> = n + n`.
     zfn Double<N: TNat::Value>: TNat::Value {

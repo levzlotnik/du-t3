@@ -21,7 +21,7 @@ du_t3::setup!();
 use du_t3::std::{TList, TNat};
 
 du_t3::program! {
-    use zfn TNat::Mul;
+    use TNat::Mul is zfn;
 
     /// Multiply all dimensions of a type-level tensor shape.
     zfn Numel<S: TList::Value<TNat::AsType>>: TNat::Value {
@@ -44,6 +44,18 @@ du_t3::program! {
     {
         buf
     }
+}
+
+fn main() {
+    type S2x3 = TList::lit![TNat::AsType; TNat::lit!(2), TNat::lit!(3)];
+    type S3x2 = TList::lit![TNat::AsType; TNat::lit!(3), TNat::lit!(2)];
+    type S2x4 = TList::lit![TNat::AsType; TNat::lit!(2), TNat::lit!(4)];
+
+    let buf = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let reshaped = reshape::<S2x3, S3x2>(buf); // compiles: 2 * 3 == 3 * 2 == 6
+    assert_eq!(TNat::to_usize::<Numel<S3x2>>(), 6);
+
+    // let bad = reshape::<S2x3, S2x4>(reshaped); // compile error: 6 != 8
 }
 ```
 

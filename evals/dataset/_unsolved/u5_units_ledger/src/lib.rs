@@ -12,8 +12,6 @@ du_t3::setup!();
 use du_t3::std::{TBool, TOption};
 
 du_t3::program! {
-    use zenum TOption;
-
     /// Physical measurement units.
     zenum Measure {
         Meter,

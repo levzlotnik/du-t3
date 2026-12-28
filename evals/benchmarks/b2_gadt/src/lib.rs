@@ -9,11 +9,8 @@ du_t3::setup!();
 use du_t3::std::{TFin, TNat, TPair, TVec};
 
 du_t3::program! {
-    use zenum TNat;
-    use zenum TFin;
-    use zenum TVec;
-    use zstruct TPair;
-    use zfn TNat::Add;
+    extern TPair is zstruct;
+    use TNat::Add is zfn;
 
     /// Extract the head of a non-empty vector (`N = Succ<K>`), discharging
     /// `VNil` via an impossible arm (`=> !`).

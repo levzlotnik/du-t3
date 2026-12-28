@@ -161,8 +161,8 @@
 //! du_t3::setup!();
 //! use du_t3::std::{TFn2, TList, TNat};
 //! du_t3::program! {
-//!     use decl zfn TFn2;
-//!     use zfn TNat::Add as NatAdd;
+//!     extern TFn2 is decl zfn;
+//!     use TNat::Add is zfn as NatAdd;
 //!     zfn AddFn<X: TNat::Value, Y: TNat::Value>: TNat::Value {
 //!         NatAdd<X, Y>
 //!     }

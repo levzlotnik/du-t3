@@ -6,8 +6,7 @@ use du_t3_core::prelude::*;
 use super::{TFn, TFn2, TNat};
 
 du_t3_macros::program! {
-    use decl zfn TFn;
-    use decl zfn TFn2;
+    extern { TFn, TFn2 } is decl zfn;
 
     /// A polymorphic cons-list.
     zenum TList<T: Type> {

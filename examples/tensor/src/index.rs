@@ -7,8 +7,8 @@ use du_t3::std::{TBool, TNat, TVec};
 use crate::size::{Size, USize};
 
 du_t3::program! {
-    use zfn TNat::{Add as _, Le as _};
-    use zfn crate::size::{NatSuccToSize, NatToUSize};
+    extern TNat::{Add, Le} is zfn;
+    use crate::size::{NatSuccToSize, NatToUSize} is zfn;
 
     /// A 0-based index strictly below a positive dimension `S: Size` (`0 .. S`).
     zenum DimIdx: <S: Size::Value> -> Type {

@@ -19,10 +19,10 @@ use crate::span::DimSpan;
 use crate::tensor::{ContiguousTensor, Tensor};
 
 du_t3::program! {
-    use zfn crate::layout::{
+    use crate::layout::{
         LayoutToRuntime, NatVecToRuntime, RowMajorStrides, ShapeNumel, SizeVecToRuntime,
-    };
-    use zfn crate::size::Size::ToUSize as _;
+    } is zfn;
+    extern crate::size::Size::ToUSize is zfn;
 
     /// Materializes any strided, transposed, broadcast, or sliced [`Tensor`] into a
     /// freshly allocated row-major [`ContiguousTensor`].

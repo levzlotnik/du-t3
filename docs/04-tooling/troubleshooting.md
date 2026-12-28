@@ -82,7 +82,7 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
 - **Before (rejected)** — returning a `TNat` term from a `TBool::Value` function:
   ```rust,does_not_compile
   du_t3::program! {
-      use zfn TNat::Add;
+      extern TNat::Add is zfn;
       zfn BadReturn<N: TNat::Value>: TBool::Value {
           TNat::Add<N, N>
       }
@@ -126,24 +126,24 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
 - Under `cargo du-t3 check`, the driver adds the note ``[dtt] non-structural recursive call rejected by course-of-values `below` ``.
 - **Fix**: recurse on a pattern-bound sub-term (`Grow<K>`). See [Recursion Patterns & Guaranteed Termination](../02-language/recursion-and-termination.md) for multi-step recursion.
 
-### 1.9 Missing `use zfn` Import — Unthreaded External Calls
-- **Symptom**: calling an external `zfn` by qualified path (`TNat::Add<N, N>`) **without** importing it via `use zfn` produces a wall of plain-`rustc` errors:
+### 1.9 Missing `extern` / `use ... is zfn` — Unthreaded External Calls
+- **Symptom**: calling an external `zfn` by qualified path (`TNat::Add<N, N>`) **without** registering it via `extern ... is zfn` or importing it via `use ... is zfn` produces a wall of plain-`rustc` errors:
   ```text
   error[E0277]: `<N as Elim>::Rec<Matcher<N>>` does not satisfy `HasEval`: this expression has no normal form (`__NF`)
   error[E0277]: `<<N as HasEval>::__NF as Elim>::Rec<Matcher<<N as HasEval>::__NF>>` does not satisfy `HasEval`: ...
   ```
   A qualified path alone does not bring the external `zfn`'s evaluation plumbing into the current `program!` block, so `rustc` cannot normalize the call.
-- **Fix**: add the import inside the same `program!` block:
+- **Fix**: register the already-in-scope path with `extern` (or import it with `use ... is zfn`) inside the same `program!` block:
   ```rust,compiles
   du_t3::program! {
-      use zfn TNat::Add as _;   // keeps the qualified path `TNat::Add<A, B>`
+      extern TNat::Add is zfn;   // registers the already-in-scope path `TNat::Add<A, B>`
 
       zfn WithImport<N: TNat::Value>: TNat::Value {
           TNat::Add<N, N>
       }
   }
   ```
-  (Or `use zfn TNat::Add;` to also bind the short name `Add` and `Add__Lambda`.) Functions defined in the same `program!` block, `decl zfn` applications, and `zstruct` projections resolve automatically — only *external* `zfn`s need `use zfn`.
+  (Or `use TNat::Add is zfn;` to also bind the short name `Add` and `Add__Lambda`; similarly use `extern MyRecord is zstruct;` or `extern TFn is decl zfn;` for already-in-scope external records and Pi signatures.) Functions, `decl zfn` signatures, and `zstruct` projections defined in the same `program!` block resolve automatically — only *external* items need `extern` or `use ... is <kind>`.
 
 ---
 
@@ -153,10 +153,10 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
 
 | Trait / carrier | Message | Typical cause |
 |---|---|---|
-| `HasEval` | `` `{Self}` does not satisfy `HasEval`: this expression has no normal form (`__NF`) `` | Unfilled `?name` hole (the note points to `cargo du-t3 list-holes` / `fill-holes`), missing `use zfn` import (§1.9), or a stuck projection |
+| `HasEval` | `` `{Self}` does not satisfy `HasEval`: this expression has no normal form (`__NF`) `` | Unfilled `?name` hole (the note points to `cargo du-t3 list-holes` / `fill-holes`), missing `extern` / `use ... is zfn` (§1.9), or a stuck projection |
 | `IsDefEq<Rhs>` | `` `{Self}` is not definitionally equal to `{Rhs}`: `IsDefEq` failed after normalization under `HasEval` `` | A `where`-clause equality that doesn't reduce (check both sides with `cargo du-t3 eval`) |
 | `Type` | `` `{Self}` does not satisfy `Type`: this expression is not a type former `` | Passing a value/trait where `Dom::AsType` is expected |
-| `InferType` | `` `{Self}` does not satisfy `InferType`: this expression carries no inferable type `` | A hole or un-imported `zfn` call in a type position |
+| `InferType` | `` `{Self}` does not satisfy `InferType`: this expression carries no inferable type `` | A hole or unregistered external `zfn` call in a type position |
 | `Normalizes` | `` `{Self}` does not satisfy `Normalizes`: this expression does not infer a type and evaluate to a typed idempotent normal form `` | Expression that doesn't evaluate to a typed normal form |
 | `OfType<T>` | `` `{Self}` does not satisfy `OfType`: the inferred type of this expression is not the target type `` | An `OfType<T>` value used where a concrete domain was expected |
 | `Dom::Value` | `` `{Self}` does not satisfy `Dom::Value`: not a computable `Dom` term `` (`record term` for `zstruct`, `Pi term` for `decl zfn`) | Wrong domain or external Rust type passed to a `Dom::Value` bound |
@@ -173,7 +173,7 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
 
 ### Pitfall 1 — Reifying a `zfn` Call Over an Abstract Generic in Plain Rust Code
 
-Outside `du_t3::program!`, converting a computed `TNat` into a runtime `usize` needs **both** the `::Expr` call bound and the `Reify` bound (or move the `fn`/`impl` inside `du_t3::program!` with `use zfn RowWidth;` and write `RowWidth<S>: TNat::Value`, which the macro lowers automatically):
+Outside `du_t3::program!`, converting a computed `TNat` into a runtime `usize` needs **both** the `::Expr` call bound and the `Reify` bound (or move the `fn`/`impl` inside `du_t3::program!` with `extern RowWidth is zfn;` / `use crate::schema::RowWidth is zfn;` and write `RowWidth<S>: TNat::Value`, which the macro lowers automatically):
 
 ```rust,does_not_compile
 pub fn bad_width<S: TVec::Value<ColSpec::AsType>>() -> usize {
@@ -191,7 +191,7 @@ where
 }
 ```
 
-Inside `du_t3::program!` (as in `TableRegistry::row_byte_width` and `examples/tensor/src/ops.rs`), import cross-module `zfn`s with `use zfn ...;` and write plain `::Value` and `:=` bounds — the macro generates the internal evaluation bounds for you.
+Inside `du_t3::program!` (as in `TableRegistry::row_byte_width` and `examples/tensor/src/ops.rs`), import or register cross-module `zfn`s with `use ... is zfn;` / `extern ... is zfn;` and write plain `::Value` and `:=` bounds — the macro generates the internal evaluation bounds for you.
 
 ### Pitfall 2 — `E0311`: Associated Type May Not Live Long Enough on `&self` Methods
 
@@ -231,7 +231,7 @@ where
     // ...
 ```
 
-Two terms are definitionally equal iff they reduce to the same normal form. If `cargo du-t3 check-eq` reports `not equal`, one side is stuck (usually from a missing `::Expr`/`::Value` bound or a missing `use zfn` import — see §1.9 and Pitfall 1).
+Two terms are definitionally equal iff they reduce to the same normal form. If `cargo du-t3 check-eq` reports `not equal`, one side is stuck (usually from a missing `::Expr`/`::Value` bound or a missing `extern` / `use ... is zfn` — see §1.9 and Pitfall 1).
 
 ### Pitfall 5 — Bare `S::N` Inside an Inline `zstruct` Literal
 
@@ -262,7 +262,7 @@ Use one of these clean userspace forms instead:
 
 ```rust,compiles
 du_t3::program! {
-    use zfn TNat::EqNat as _;
+    extern TNat::EqNat is zfn;
 
     impl<D: TNat::Value> Tx<D> {
         /// Inside `du_t3::program!`, `:=` auto-flips `D := TNat::Zero` cleanly
@@ -295,7 +295,7 @@ on the indexed form (`impl Tx<'a, M, TNat::Succ<D>>`) — see
 | **`E0220`** | Associated type not found (bare `S::N` inside a literal, Pitfall 5) |
 | **`E0271`** | False `IsDefEq`, GADT index mismatch (forged arm index refinement), wrong arm field bound, or normalization mismatch |
 | **`E0275`** | Trait-solver recursion overflow (non-terminating recursion in plain `rustc`); `cargo-du-t3` usually reports a named `[dtt]` cycle instead (§1.4) |
-| **`E0277`** | Type mismatch, unsatisfied `where` bound, unfilled `?name` hole, non-structural recursion trap (`BelowLookup`, §1.8), missing evaluation bound / `use zfn` import, or closed-world `Sealed` violation |
+| **`E0277`** | Type mismatch, unsatisfied `where` bound, unfilled `?name` hole, non-structural recursion trap (`BelowLookup`, §1.8), missing evaluation bound / `extern` or `use ... is zfn`, or closed-world `Sealed` violation |
 | **`E0311`** | Unnormalized `zstruct` associated type missing `+ 'static` or `'a` outlives bound |
 | **`E0521`** | Borrowed `'a` `zstruct` escaping its lifetime |
 | **`E0599`** | Calling a non-dyn-compatible method through `&dyn Dom::AsDynTrait` |

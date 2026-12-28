@@ -10,9 +10,8 @@ du_t3::setup!();
 use du_t3::std::{TBool, TFin, TFn2, TList, TNat, TVec};
 
 du_t3::program! {
-    use decl zfn TFn2;
-    use zfn TNat::Add as NatAdd;
-    use zfn TNat::Sub as NatSub;
+    extern TFn2 is decl zfn;
+    use TNat::{Add as NatAdd, Sub as NatSub} is zfn;
 
     /// Binary addition wrapper attached to `TFn2`.
     zfn AddFn<X: TNat::Value, Y: TNat::Value>: TNat::Value {

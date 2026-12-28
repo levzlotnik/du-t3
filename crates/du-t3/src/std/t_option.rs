@@ -5,7 +5,7 @@ use du_t3_core::prelude::*;
 use super::{TBool, TFn};
 
 du_t3_macros::program! {
-    use decl zfn TFn;
+    extern TFn is decl zfn;
 
     /// An optional value of type `T`.
     zenum TOption<T: Type> {

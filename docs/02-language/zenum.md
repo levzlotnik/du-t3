@@ -183,7 +183,7 @@ Notice two useful things happening in that arm (taken straight from `examples/re
 
 ### Importing Constructors Inside a `zfn`
 
-Place `use Dom::intro::*;` at the top of a `zfn` body (before the body expression or `match`) to spell constructors unqualified in both patterns and expressions. Cross-crate domains can also be imported with the kind-tagged `use ctor Dom::Ctor;` form (see [Functions & Compute Blocks](zfn.md)).
+Place `use Dom::intro::*;` at the top of a `zfn` body (before the body expression or `match`) to spell constructors unqualified in both patterns and expressions. Cross-crate domains can also be imported with the kind-tagged `use Dom::Ctor is ctor;` form (see [Functions & Compute Blocks](zfn.md)).
 
 ---
 

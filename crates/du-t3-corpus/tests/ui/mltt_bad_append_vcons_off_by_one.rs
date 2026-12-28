@@ -7,7 +7,7 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    use zfn TNat::Add;
+    use TNat::Add is zfn;
     zenum Vec2<T: Type>: <N: TNat::Value> -> Type {
         VNil<T> => Vec2::Value<T, N = TNat::Zero>,
         VCons<T, Head: OfType<T>, Tail: Vec2::Value<T, N = NPrev>>

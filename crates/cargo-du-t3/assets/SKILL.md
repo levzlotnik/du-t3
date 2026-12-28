@@ -126,7 +126,7 @@ zstruct ColumnView {
   `<'a>` generics (explicit late-bound lifetimes fail turbofish forwarding
   with `E0794`). For callbacks, use `<F: FnMut(&dyn ColumnView::AsDynTrait)>`.
 
-### 3. Functions (`zfn`), `use zfn`, Domain Methods (`impl zenum|zstruct Dom`), & Regular Rust in `program!`
+### 3. Functions (`zfn`), `use` / `extern` Imports, Domain Methods (`impl zenum|zstruct Dom`), & Regular Rust in `program!`
 
 - **Top-level `zfn`** (DTT-bounded, Rust-trait-bounded, or unbounded params):
   ```rust
@@ -158,10 +158,19 @@ zstruct ColumnView {
   `Eval<L> = R`, `where ZfnCall<...>: Dom::Value<...>`, and
   `<ZfnCall<...> as Dom::Value>::item` are lowered automatically (with
   the evaluation requirements of registered `zfn` calls synthesized for you).
-- **Importing external `zfn`s inside `program!`**:
-  Bring cross-block or cross-crate `zfn`s into scope with **`use zfn Path::Fn;`**
-  (or `use zfn TNat::Add as _;` when keeping the qualified path `TNat::Add<A, B>`)
-  so the compiler threads the call's evaluation requirements automatically.
+- **Importing & registering external items inside `program!`**:
+  - **`[pub] use <tree>;`**: always emits Rust `use` statements, requires a
+    qualified path, forbids `as _`, and supports per-leaf `is <kind>` (`zfn`,
+    `ctor`, `zenum`, `zstruct`, `decl zfn`), group-trailing `{...} is <kind>`,
+    `self is <kind>` inside braces (e.g.
+    `use du_t3::std::TNat::{self is zenum, Zero is ctor, Succ is ctor, Add is zfn, Mul is zfn as NatMul};`),
+    and `as Alias` (before or after `is <kind>`).
+  - **`extern <tree>;`**: never emits Rust `use` statements; registers
+    already-in-scope `zfn`, `zstruct`, and `decl zfn` paths (e.g.
+    `extern TNat::{Add, Mul} is zfn;`, `extern { TFn, TFn2 } is decl zfn;`,
+    `extern TPair is zstruct;`) so the compiler threads their evaluation and
+    projection plumbing automatically. Rejects `zenum`/`ctor`, `pub extern`,
+    and `as ...`.
 - **Calling from DTT or Rust**:
   - Result expression is a bare application: **`MyFn<Args...>`** (or `Dom::Method<Receiver, Args...>`).
   - Project the normalized value with **`Eval<MyFn<Args...>>`** (and use quoting type aliases like `type Buf<N, T> = Buffer<Eval<N>, T>;` at runtime struct boundaries).
@@ -304,7 +313,8 @@ zstruct ColumnView {
 - **Passing & calling Pi terms**:
   `TFn::Lambda<TNat::AsType, TNat::AsType, Inc__Lambda>` implements
   `TFn::Value<TNat::AsType, TNat::AsType>` and is called via
-  `TFn::App<A, B, F, X>` (bring external `decl zfn`s in with `use decl zfn TFn;`).
+  `TFn::App<A, B, F, X>` (register already-in-scope `decl zfn`s with
+  `extern TFn is decl zfn;` or import with `use du_t3::std::TFn is decl zfn;`).
 
 ### 7. Definitional Equality & Standard Library (`du_t3::std::*`)
 

@@ -25,12 +25,6 @@ fn emit_use_item(u: &UseItem) -> TokenStream {
     };
     let mut out = TokenStream::new();
     for leaf in &u.leaves {
-        if leaf.alias.as_ref().is_some_and(|a| a == "_") {
-            continue;
-        }
-        if leaf.prefix.is_empty() && !leaf.leading_colon {
-            continue;
-        }
         let leading = if leaf.leading_colon {
             quote! { :: }
         } else {
@@ -43,8 +37,8 @@ fn emit_use_item(u: &UseItem) -> TokenStream {
             quote! { #leading #(#prefix)::* :: }
         };
         let name = &leaf.name;
-        let sp = u.span;
-        match u.kind {
+        let sp = leaf.span;
+        match leaf.kind {
             UseKind::Zfn => {
                 let cc = format_ident!("{}{}", name, abi::CAN_CALL_SUFFIX);
                 let le = format_ident!("{}{}", name, abi::LOCAL_EVAL_SUFFIX);
@@ -110,6 +104,7 @@ pub fn expand(items: &[Item]) -> TokenStream {
             Item::Use(u) => {
                 out.extend(emit_use_item(u));
             }
+            Item::Extern(_) => {}
             Item::Zenum(z) => {
                 out.extend(domain::emit_zenum(
                     z,
