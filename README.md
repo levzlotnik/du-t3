@@ -29,9 +29,20 @@ There is no custom compiler and no separate type checker. `du_t3::program!` is a
 ### What it's for (and what it isn't)
 
 - **Practical compile-time invariants**: tensor shapes, length-indexed vectors, protocol state machines, checked bytecode stacks, typed table schemas, and zero-overhead runtime structs with lifetimes (`'a`) and `dyn` dispatch.
-- **Not a theorem prover**: formal math proofs (`Eq`, `Not`, `Decidable`) are intentionally out of scope. If you've ever wished `typenum` or `const` generics let you just write an enum and a `match`, that's the itch `du-t3` scratches.
+- **Not a theorem prover or a new language**: formal math proofs (`Eq`, `Not`, `Decidable`) and runtime-logic verification are intentionally out of scope. It's a regular Rust crate for people who have wished `typenum` or `const` generics let them just write an enum and a `match`.
 - **Just one crate to depend on**: add `du-t3` to `Cargo.toml`, put `du_t3::setup!();` at the top of a file, and write `du_t3::program! { ... }` next to normal Rust code. Standard type-level types use a `T*` prefix (`TNat`, `TVec`, `TList`, `TOption`, `TResult`) so they never shadow Rust's prelude.
 - **Optional tooling (`cargo-du-t3`)**: plain `cargo build` already enforces type checking, exhaustiveness, and equality. When you want friendlier error messages, named typed holes (`?hole`), termination checking, or an editor LSP (Neovim / Helix), install `cargo-du-t3`.
+
+### Status & trade-offs
+
+`du-t3` is an early (`0.1.x`), experimental library — not production-ready infrastructure:
+
+- **Expect rough edges**: surface syntax, kind-tagged imports (`use zfn` / `use ctor`), and stdlib APIs are still evolving.
+- **Trait-solver costs apply**: everything compiles down to Rust traits, so deep type-level computation adds compile time, can hit `recursion_limit`, and produces verbose raw `rustc` errors without `cargo-du-t3`.
+- **Narrow scope by design**: `du-t3` only checks the type-level properties you model inside `du_t3::program!`; it doesn't verify arbitrary Rust function bodies or replace tools like Lean, Verus, or Kani.
+- **`cargo-du-t3` is Unix-only and version-pinned**: the library crate is 100% stable Rust (`>= 1.99.1`), while the optional CLI/LSP binary links `rustc_private` on `1.99.1` (Linux / macOS / WSL2).
+
+Issues, ergonomics feedback, and small PRs are very welcome.
 
 ---
 

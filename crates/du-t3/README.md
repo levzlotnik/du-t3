@@ -7,6 +7,8 @@ Type-level data structures, functions, and indexed types for stable Rust — che
 - **Built for real Rust code, not theorem proving**: indexed enums (`zenum`), dependent structs (`zstruct`) with lifetimes (`'a`) and auto-generated `AsDynTrait`, compile-time functions (`zfn`), and higher-order signatures (`decl zfn`).
 - **Optional tooling (`cargo-du-t3`)**: cleaner diagnostics, termination checking, named `?name` typed holes, editor LSP (Neovim / Helix), and optional MCP support.
 
+> **Status:** Early and experimental (`0.1.x`). Expect rough edges around macro syntax and compile-time trait-solver overhead; `du-t3` checks only the type-level invariants you write in `du_t3::program!` and is not a formal verification tool or a replacement for Lean/Verus.
+
 ## Quickstart
 
 ```toml
