@@ -1,6 +1,7 @@
 /* du-t3 docs pane suite. See docs/theme/lowering-panes.js for the authoring syntax. */
 
 :root {
+  --content-max-width: 85%;
   --dtt-hl-1-rgb: 13, 148, 136;
   --dtt-hl-2-rgb: 234, 88, 12;
   --dtt-hl-3-rgb: 37, 99, 235;
