@@ -83,51 +83,67 @@ Regular Rust `fn`/`impl` blocks placed inside `du_t3::program!` support two equa
 - **`L := R` (definitional equality):** checks that `L` and `R` normalize to the same value, such as `GridLayout::Cols<LA> := GridLayout::Rows<LB>` or `Size::Le<Cosize, BufLen> := TBool::True`. Even when `L` is a `Value`-bounded generic parameter (like `D := TNat::Zero`), `program!` orients the underlying `IsDefEq` bound cleanly so `rustc` never hits conflicting normal-form bounds.
 - **`Eval<L> = R` (directional unification):** pins the normalized result of `L` to `R` so `rustc` **infers** generic parameters inside `R` from `L` without turbofish at call sites:
 
-```rust,compiles
-du_t3::setup!();
-use du_t3::std::{TNat, TVec};
+<div class="dtt-flow" data-preset="interop"
+  data-titles="Inside program! where|Plain-Rust where|Call site (inferred)"
+  data-legend="1:Shape projection =|2:MakeLayout bound|3:No turbofish">
 
-du_t3::program! {
-    zstruct GridLayout {
-        type Shape: TVec::Value<TNat::AsType, N = TNat::lit!(2)>;
-    }
-
-    zfn MakeLayout<R: TNat::Value, C: TNat::Value>: GridLayout::Value {
-        GridLayout::Value {
-            type Shape = TVec::lit![TNat::AsType; R, C];
-        }
-    }
-}
-
-pub struct Grid<L: GridLayout::Value>(core::marker::PhantomData<L>);
-
+```rust,pane-surface
 du_t3::program! {
     extern GridLayout is zstruct;
     extern MakeLayout is zfn;
 
-    pub fn matmul<LA, LB, R, K, C>(_a: &Grid<LA>, _b: &Grid<LB>) -> Grid<Eval<MakeLayout<R, C>>>
+    pub fn matmul<LA, LB, R, K, C>(
+        _a: &Grid<LA>,
+        _b: &Grid<LB>,
+    ) -> Grid<Eval<MakeLayout<R, C>>>
     where
         LA: GridLayout::Value,
         LB: GridLayout::Value,
-        R: TNat::Value,
-        K: TNat::Value,
-        C: TNat::Value,
-        Eval<GridLayout::Shape<LA>> = TVec::lit![TNat::AsType; R, K],
-        Eval<GridLayout::Shape<LB>> = TVec::lit![TNat::AsType; K, C],
-        MakeLayout<R, C>: GridLayout::Value,
+        R: TNat::Value, K: TNat::Value, C: TNat::Value,
+        /*[1*/Eval<GridLayout::Shape<LA>>
+            = TVec::lit![TNat::AsType; R, K],
+        Eval<GridLayout::Shape<LB>>
+            = TVec::lit![TNat::AsType; K, C],/*]*/
+        /*[2*/MakeLayout<R, C>: GridLayout::Value,/*]*/
     {
         Grid(core::marker::PhantomData)
     }
 }
+```
 
-#[test]
-fn matmul_infers_dimensions_without_turbofish() {
-    let a: Grid<Eval<MakeLayout<TNat::lit!(2), TNat::lit!(3)>>> = Grid(core::marker::PhantomData);
-    let b: Grid<Eval<MakeLayout<TNat::lit!(3), TNat::lit!(4)>>> = Grid(core::marker::PhantomData);
-    // R = 2, K = 3, and C = 4 are inferred from `a` and `b` with no turbofish.
-    let _c: Grid<Eval<MakeLayout<TNat::lit!(2), TNat::lit!(4)>>> = matmul(&a, &b);
+```rust,pane-rust
+pub fn matmul_plain<LA, LB, R, K, C>(
+    _a: &Grid<LA>,
+    _b: &Grid<LB>,
+) -> Grid<Eval<MakeLayout<R, C>>>
+where
+    LA: GridLayout::Value,
+    LB: GridLayout::Value,
+    R: TNat::Value, K: TNat::Value, C: TNat::Value,
+    /*[1*/GridLayout::Shape<LA>:
+        HasEval<__NF = TVec::lit![TNat::AsType; R, K]>,
+    GridLayout::Shape<LB>:
+        HasEval<__NF = TVec::lit![TNat::AsType; K, C]>,/*]*/
+    /*[2*/MakeLayout<R, C>: GridLayout::Expr,
+    Dtt::Evaluator: MakeLayout__CanCall<R, C>,/*]*/
+{
+    Grid(core::marker::PhantomData)
 }
 ```
+
+```rust,pane-rust
+type G2x3 = Grid<Eval<MakeLayout<TNat::lit!(2), TNat::lit!(3)>>>;
+type G3x4 = Grid<Eval<MakeLayout<TNat::lit!(3), TNat::lit!(4)>>>;
+type G2x4 = Grid<Eval<MakeLayout<TNat::lit!(2), TNat::lit!(4)>>>;
+
+let a: G2x3 = Grid(core::marker::PhantomData);
+let b: G3x4 = Grid(core::marker::PhantomData);
+
+// R = 2, K = 3, C = 4 are inferred from `a` and `b`:
+/*[3*/let _c: G2x4 = matmul(&a, &b);/*]*/
+```
+
+</div>
 
 Use quoting type aliases (`type Buf<N, T> = Buffer<Eval<N>, T>;`) whenever a runtime struct expects an evaluated `Dom::Value` parameter from a computed `zfn` expression.
 
@@ -194,6 +210,45 @@ fn size_associated_zfns_evaluate() {
     assert_defeq::<Size::Le<Three, Two>, TBool::False>();
 }
 ```
+
+<div class="dtt-flow" data-preset="compute"
+  data-titles="Definition|How it reduces|Runtime"
+  data-legend="1:Base case (One)|2:Step (Succ)|3:Input|4:Normal form">
+
+```rust,pane-surface
+impl zenum Size {
+    zfn Add<Self, Other: Size::Value>: Size::Value {
+        use Size::intro::*;
+        match Self {
+            /*[1*/One => Succ<Other>,/*]*/
+            /*[2*/Succ<S: Size::Value> =>
+                Succ<Add<S, Other>>,/*]*/
+        }
+    }
+}
+
+/*[3*/type Two = Size::Succ<Size::One>;
+type Three = Size::Succ<Two>;/*]*/
+/*[4*/type Five = Size::Succ<Size::Succ<Three>>;/*]*/
+```
+
+```text,pane-eval
+Size::Add</*[3*/Two, Three/*]*/>
+  -- Succ(One) + Three
+  ⟶ /*[2*/⟦Succ<Size::Add<One, Three>>⟧/*]*/
+  -- One + Three => Succ<Three>
+  ⟶ /*[1*/Succ<⟦Succ<Three>⟧>/*]*/
+  ⟶ /*[4*/Five/*]*/
+```
+
+```text,pane-run
+$ cargo test -q
+assert_defeq::<Size::Add<Two, Three>, Five>();
+// compiles in 0.0s — erased to zero runtime cost
+/*[4*/test size_associated_zfns_evaluate ... ok/*]*/
+```
+
+</div>
 
 ### Parameter Order on Associated `zfn`s
 
@@ -392,58 +447,159 @@ Both `IsEven -> IsOdd -> IsEven` and `IsOdd -> IsEven -> IsOdd` strictly shrink 
 
 ### Mistake 1 — Wrong `let` Bound Inside a Compute Block
 
-```rust,does_not_compile
-// With `Mode` and `Double` as defined earlier in this chapter:
-zfn BadLetRecursive<N: TNat::Value>: TNat::Value {
+With `Mode` and `Double` as defined earlier in this chapter, plain `rustc` buries this in a cascade of `E0277` no-normal-form / sealed-domain errors; `cargo du-t3 check` pinpoints the exact `let` line.
+
+<div class="dtt-flow" data-preset="why" data-titles="Broken / Fixed|cargo du-t3 / cargo check" data-legend="1:Function name|2:let binding S|3:Declared vs actual type">
+
+```rust,pane-surface
+zfn /*[1*/BadLetRecursive/*]*/<N: TNat::Value>: TNat::Value {
     {
-        let S: Mode::Value = Double<N>;
+        let /*[2*/S/*]*/: /*[3*/Mode::Value/*]*/ = Double<N>;
         N
     }
 }
 ```
 
-`cargo du-t3 check` pinpoints the exact `let` line with a one-liner, while plain `rustc` buries the problem in a cascade of `E0277` no-normal-form / sealed-domain errors:
-
-```text
-error: [dtt] let binding `S` in `BadLetRecursive` expects `Mode::Value`, but `Double<N>` has type `du_t3::std::TNat::AsType`
-  --> src/lib.rs:14:13
-   |
-14 |             let S: Mode::Value = Double<N>;
-   |             ^^^
+```rust,pane-surface,alt
+zfn /*[1*/BadLetRecursive/*]*/<N: TNat::Value>: TNat::Value {
+    {
+        let /*[2*/S/*]*/: /*[3*/TNat::Value/*]*/ = Double<N>;
+        N
+    }
+}
 ```
+
+```text,pane-dtt
+error: [dtt] let binding `/*[2*/S/*]*/` in `/*[1*/BadLetRecursive/*]*/` expects `/*[3*/Mode::Value/*]*/`, but `Double<N>` has type `/*[3*/du_t3::std::TNat::AsType/*]*/`
+  --> src/lib.rs:15:13
+   |
+15 |             let /*[2*/S/*]*/: Mode::Value = Double<N>;
+   |             ^^^
+
+error: aborting due to 1 previous error
+```
+
+```text,pane-rustc,alt
+error[E0277]: `<Evaluator as __CanCall<N>>::__Dtt_Out` cannot implement the `Sealed` trait of the `Mode` domain: DTT domains are closed to external implementors
+  --> src/lib.rs:4:1
+   |
+ 4 | / du_t3::program! {
+...
+   = help: the trait `/*[3*/Mode::formation::seal::Sealed/*]*/` is not implemented for `<Evaluator as __CanCall<N>>::__Dtt_Out`
+   = note: `<Evaluator as __du_t3_compute_Double::__CanCall<N>>::__Dtt_Out` implements similarly named trait `/*[3*/du_t3::std::TNat::formation::seal::Sealed/*]*/`, but not `Mode::formation::seal::Sealed`
+note: required for `<Evaluator as _Let_0<N>>::/*[2*/S/*]*/` to implement `Mode::formation::Gate`
+(... 76 more lines in full rustc output ...)
+```
+
+</div>
 
 ### Mistake 2 — Non-Terminating Mutual Recursion (Rejected by the Structural Check)
 
-```rust,driver_error
-zfn Ping<N: TNat::Value>: TNat::Value {
-    Pong<N>
+<div class="dtt-flow" data-preset="why" data-titles="Broken / Fixed|cargo du-t3 / cargo check" data-legend="1:Function Ping|2:Call cycle|3:Structural decrease">
+
+```rust,pane-surface
+zfn /*[1*/Ping/*]*/<N: TNat::Value>: TNat::Value {
+    /*[2*/Pong<N>/*]*/
 }
 
 zfn Pong<N: TNat::Value>: TNat::Value {
-    Ping<N>
+    /*[2*/Ping<N>/*]*/
 }
 ```
 
-`cargo du-t3 check` rejects the cycle proactively with the exact call-graph trace:
+```rust,pane-surface,alt
+zfn /*[1*/Ping/*]*/<N: TNat::Value>: TNat::Value {
+    match N {
+        TNat::Zero => TNat::Zero,
+        TNat::Succ</*[3*/K: TNat::Value/*]*/> => /*[3*/Pong<K>/*]*/,
+    }
+}
 
-```text
-error: [dtt] potential non-termination in `Ping`: recursive call cycle has no strictly decreasing structural parameter
-  --> src/lib.rs:6:9
-   |
-6 |     zfn Ping<N: TNat::Value>: TNat::Value {
-   |         ^^^^
-   |
-   = help: ensure every recursive call passes a strictly smaller pattern-bound subterm along some parameter
-   = note: cycle: Ping -> Pong -> Ping
+zfn Pong<N: TNat::Value>: TNat::Value {
+    match N {
+        TNat::Zero => TNat::Zero,
+        TNat::Succ</*[3*/K: TNat::Value/*]*/> => /*[3*/Ping<K>/*]*/,
+    }
+}
 ```
 
-**Fix**: match on `N` and recurse on the pattern-bound predecessor `K` inside `TNat::Succ<K: TNat::Value>`.
+```text,pane-dtt
+error: [dtt] potential non-termination in `/*[1*/Ping/*]*/`: recursive call cycle has no strictly decreasing structural parameter
+ --> src/lib.rs:5:9
+  |
+5 |     zfn /*[1*/Ping/*]*/<N: TNat::Value>: TNat::Value {
+  |         ^^^^
+  |
+  = help: ensure every recursive call passes a /*[3*/strictly smaller pattern-bound subterm/*]*/ along some parameter
+  = note: cycle: /*[2*/Ping -> Pong -> Ping/*]*/
+
+error: [dtt] potential non-termination in `Pong`: recursive call cycle has no strictly decreasing structural parameter
+ --> src/lib.rs:9:9
+  |
+9 |     zfn Pong<N: TNat::Value>: TNat::Value {
+  |         ^^^^
+  |
+  = help: ensure every recursive call passes a /*[3*/strictly smaller pattern-bound subterm/*]*/ along some parameter
+  = note: cycle: /*[2*/Pong -> Ping -> Pong/*]*/
+
+error: aborting due to 2 previous errors
+```
+
+```text,pane-rustc,alt
+error[E0391]: cycle detected when computing the super clauses of `__du_t3_compute_/*[1*/Ping/*]*/::__CanCall`
+  --> src/lib.rs:4:1
+   |
+ 4 | / du_t3::program! {
+ 5 | |     zfn /*[1*/Ping/*]*/<N: TNat::Value>: TNat::Value {
+ 6 | |         /*[2*/Pong<N>/*]*/
+...  |
+note: ...which requires computing the super clauses of `__du_t3_compute_Pong::__CanCall`...
+   = note: ...which again requires computing the super clauses of `__du_t3_compute_/*[1*/Ping/*]*/::__CanCall`, completing the cycle
+(... 44 more lines in full rustc output ...)
+```
+
+</div>
 
 ### Mistake 3 — Calling a `zfn` with an Unsatisfied `where` Precondition
 
-```rust,does_not_compile
-struct NotDisplay;
+<div class="dtt-flow" data-preset="why" data-titles="Code|cargo du-t3 / cargo check" data-legend="1:Missing Display impl|2:Failing type argument">
 
-// Fails with E0277: `NotDisplay: core::fmt::Display` is not satisfied.
-type Bad = KeepDisplay<NotDisplay, TBool::True>;
+```rust,pane-surface
+/*[1*/struct NotDisplay;/*]*/
+
+type Bad = KeepDisplay</*[2*/NotDisplay/*]*/, TBool::True>;
 ```
+
+```text,pane-dtt
+error[E0277]: `/*[2*/NotDisplay/*]*/` doesn't implement `std::fmt::Display`
+  --> src/lib.rs:18:15
+   |
+18 |     trigger::<Bad>();
+   |               ^^^ unsatisfied trait bound
+   |
+help: the trait `std::fmt::Display` is not implemented for `/*[1*/NotDisplay/*]*/`
+  --> src/lib.rs:12:1
+   |
+12 | pub struct NotDisplay;
+   | ^^^^^^^^^^^^^^^^^^^^^
+note: required for `KeepDisplay</*[2*/NotDisplay/*]*/, True>` to implement `du_t3::InferType`
+(... 18 more lines in full cargo du-t3 check output ...)
+```
+
+```text,pane-rustc,alt
+error[E0277]: `/*[2*/NotDisplay/*]*/` doesn't implement `std::fmt::Display`
+  --> src/lib.rs:18:15
+   |
+18 |     trigger::<Bad>();
+   |               ^^^ unsatisfied trait bound
+   |
+help: the trait `std::fmt::Display` is not implemented for `/*[1*/NotDisplay/*]*/`
+  --> src/lib.rs:12:1
+   |
+12 | pub struct NotDisplay;
+   | ^^^^^^^^^^^^^^^^^^^^^
+note: required for `KeepDisplay</*[2*/NotDisplay/*]*/, True>` to implement `du_t3::InferType`
+(... 18 more lines in full rustc output ...)
+```
+
+</div>

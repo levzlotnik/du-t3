@@ -178,21 +178,47 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
 
 Outside `du_t3::program!`, converting a computed `TNat` into a runtime `usize` needs **both** the `::Expr` call bound and the `Reify` bound (or move the `fn`/`impl` inside `du_t3::program!` with `extern RowWidth is zfn;` / `use crate::schema::RowWidth is zfn;` and write `RowWidth<S>: TNat::Value`, which the macro lowers automatically):
 
-```rust,does_not_compile
-pub fn bad_width<S: TVec::Value<ColSpec::AsType>>() -> usize {
-    TNat::to_usize::<RowWidth<S>>() // missing `RowWidth<S>: TNat::Expr` and `Reify`
+<div class="dtt-flow" data-preset="interop" data-titles="Broken|Plain-Rust fix (::Expr + Reify)|Inside-program! fix (::Value + use ... is zfn)" data-legend="1:Missing / lowered call bound|2:Reify on Eval<...>|3:Import cross-module zfn">
+
+```rust,pane-rust
+pub fn bad_width<
+    S: TVec::Value<ColSpec::AsType>,
+>() -> usize {
+    /*[1*/TNat::to_usize::<RowWidth<S>>()/*]*/
+    // missing `RowWidth<S>: TNat::Expr`
+    // and `Eval<RowWidth<S>>: TNat::Reify`
 }
 ```
 
-```rust
-pub fn row_width<S: TVec::Value<ColSpec::AsType>>() -> usize
+```rust,pane-rust
+pub fn row_width<
+    S: TVec::Value<ColSpec::AsType>,
+>() -> usize
 where
-    RowWidth<S>: TNat::Expr,
-    Eval<RowWidth<S>>: TNat::Reify,
+    /*[1*/RowWidth<S>: TNat::Expr,/*]*/
+    /*[2*/Eval<RowWidth<S>>: TNat::Reify,/*]*/
 {
     TNat::to_usize::<RowWidth<S>>()
 }
 ```
+
+```rust,pane-surface
+du_t3::program! {
+    /*[3*/use crate::schema::RowWidth is zfn;/*]*/
+
+    pub fn row_width<
+        S: TVec::Value<ColSpec::AsType>,
+    >() -> usize
+    where
+        /*[1*/RowWidth<S>: TNat::Value,/*]*/
+        /*[2*/Eval<RowWidth<S>>: TNat::Reify,/*]*/
+    {
+        TNat::to_usize::<RowWidth<S>>()
+    }
+}
+```
+
+</div>
 
 Inside `du_t3::program!` (as in `TableRegistry::row_byte_width` and `examples/tensor/src/ops.rs`), import or register cross-module `zfn`s with `use ... is zfn;` / `extern ... is zfn;` and write plain `::Value` and `:=` bounds; the macro generates the internal evaluation bounds for you.
 
@@ -224,15 +250,43 @@ type Mat = Shape2<Two, Three>;
 
 ### Pitfall 4: `IsDefEq` Between *Evaluated* Forms in `where` Clauses
 
-`IsDefEq` already normalizes both sides under `HasEval`, so write the equality directly on the projection terms. The `examples/tensor/src/ops.rs` kernels follow this pattern:
+`IsDefEq` already normalizes both sides under `HasEval`, so write the equality directly on the projection terms. Inside `du_t3::program!` (as in `examples/tensor/src/ops.rs`), you write `:=`, which lowers to `IsDefEq` in plain Rust:
 
-```rust
-pub fn add<NDims, LA, LB, ...>(a: &Tensor<NDims, LA, ...>, b: &Tensor<NDims, LB, ...>) -> ...
-where
-    TensorLayout::Shape<NDims, LA>: IsDefEq<TensorLayout::Shape<NDims, LB>>,
-    RowExtent<LA>: IsDefEq<R>,
-    // ...
+<div class="dtt-flow" data-preset="interop" data-titles="examples/tensor/src/ops.rs (inside program!)|Plain-Rust equivalent (IsDefEq)" data-cols="1|1.05" data-legend="1:Shape equality (:= vs IsDefEq)|2:Cosize bounds">
+
+```rust,pane-surface
+du_t3::program! {
+    pub fn add<NDims, LA, LB, BufA, BufB, BA, BB>(
+        a: &Tensor<NDims, LA, BufA, BA>,
+        b: &Tensor<NDims, LB, BufB, BB>,
+    ) -> ContiguousTensor<TensorLayout::Shape<NDims, LA>>
+    where
+        /*[1*/TensorLayout::Shape<NDims, LA>
+            := TensorLayout::Shape<NDims, LB>,/*]*/
+        /*[2*/Size::Le<TensorLayout::Cosize<NDims, LA>, BufA>
+            := TBool::True,
+        Size::Le<TensorLayout::Cosize<NDims, LB>, BufB>
+            := TBool::True,/*]*/
+        // ...
+}
 ```
+
+```rust,pane-rust
+pub fn add<NDims, LA, LB, BufA, BufB, BA, BB>(
+    a: &Tensor<NDims, LA, BufA, BA>,
+    b: &Tensor<NDims, LB, BufB, BB>,
+) -> ContiguousTensor<TensorLayout::Shape<NDims, LA>>
+where
+    /*[1*/TensorLayout::Shape<NDims, LA>
+        : IsDefEq<TensorLayout::Shape<NDims, LB>>,/*]*/
+    /*[2*/Size::Le<TensorLayout::Cosize<NDims, LA>, BufA>
+        : IsDefEq<TBool::True>,
+    Size::Le<TensorLayout::Cosize<NDims, LB>, BufB>
+        : IsDefEq<TBool::True>,/*]*/
+    // plus lowered `::Expr` & `__CanCall` bounds
+```
+
+</div>
 
 Two terms are definitionally equal iff they reduce to the same normal form. If `cargo du-t3 check-eq` reports `not equal`, one side is stuck (usually from a missing `::Expr`/`::Value` bound or a missing `extern` / `use ... is zfn`; see §1.9 and Pitfall 1).
 
@@ -253,38 +307,52 @@ demands a second, conflicting equality, and `rustc` reports `E0284` on the
 `Value` bound instead of on the `IsDefEq` clause (caught by the driver's
 `value_param_def_eq` diagnostic):
 
-```rust,does_not_compile
-pub fn commit(self)
-where
-    D: IsDefEq<TNat::Zero>,
-{
-}
-```
+<div class="dtt-flow" data-preset="interop" data-titles="Inside program! (D := TNat::Zero)|Plain Rust (EqNat / specialized impl)|Rejected (D: IsDefEq<TNat::Zero>)" data-legend="1:Equality constraint on D|2:Avoids double __NF bound">
 
-Use one of these clean userspace forms instead:
-
-```rust
+```rust,pane-surface
 du_t3::program! {
     extern TNat::EqNat is zfn;
 
     impl<D: TNat::Value> Tx<D> {
-        /// Inside `du_t3::program!`, `:=` auto-flips `D := TNat::Zero` cleanly
-        /// (or gate with `TNat::EqNat<D, TNat::Zero> := TBool::True`).
+        /// Auto-flips `D := TNat::Zero` cleanly.
         pub fn commit(self)
         where
-            D := TNat::Zero,
-        {
-        }
+            /*[1*/D := TNat::Zero,/*]*/
+        {}
     }
 }
 ```
 
-Outside `du_t3::program!`, either specialize the `impl` head (`impl Tx<TNat::Zero>`),
-flip to `TNat::Zero: IsDefEq<D>` when the RHS is concrete or an expression, or gate
-with `TNat::EqNat<D, TNat::Zero>: IsDefEq<TBool::True>`. For state that *changes*
-a type-level index (savepoint depth, connection phase, etc.), write a separate `impl`
-on the indexed form (`impl Tx<'a, M, TNat::Succ<D>>`); see
-[Runtime Interop](../02-language/runtime-and-dyn.md#7-runtime-typestate-handles-indexed-impls--equality-gates).
+```rust,pane-rust
+// Option A: specialize the impl head.
+impl Tx</*[2*/TNat::Zero/*]*/> {
+    pub fn commit(self) {}
+}
+
+// Option B: gate via `EqNat` or flipped RHS.
+impl<D: TNat::Value> Tx<D> {
+    pub fn commit_eq(self)
+    where
+        /*[1*/TNat::EqNat<D, TNat::Zero>
+            : IsDefEq<TBool::True>,/*]*/
+    {}
+}
+```
+
+```rust,pane-rust
+// Rejected (E0284 / `value_param_def_eq`):
+// `D: TNat::Value` already fixes `__NF = D`.
+impl<D: TNat::Value> Tx<D> {
+    pub fn commit(self)
+    where
+        /*[1*/D: IsDefEq<TNat::Zero>,/*]*/
+    {}
+}
+```
+
+</div>
+
+For state that *changes* a type-level index (savepoint depth, connection phase, etc.), write a separate `impl` on the indexed form (`impl Tx<'a, M, TNat::Succ<D>>`); see [Runtime Interop](../02-language/runtime-and-dyn.md#7-runtime-typestate-handles-indexed-impls--equality-gates).
 
 ---
 

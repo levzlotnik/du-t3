@@ -51,14 +51,14 @@ flowchart TD
 | Stage | Directory / Files | Responsibility |
 |---|---|---|
 | **Token utilities** | `tokens.rs` | Angle-bracket-aware comma splitting (`split_commas`, `split_top_level`), lifetime detection (`is_lifetime`), path application (`app`, `path_ts`, `leading_path`, `angle_end`), group walking/rewriting (`rewrite_groups`, `GroupMode`, `Step`), balanced bracket scanning, `same_tokens`, `single_ident`, `first_span` |
-| **Parser** | `parse/{mod,cursor,common,domain,zfn,body,struct_lit,impl_block,rust_fn,rust_item,use_item}.rs` | Hand-rolled cursor over `Vec<TokenTree>` emitting spanned `diagnostics::Error` on syntax errors, malformed `where` clauses, empty bounds |
-| **AST** | `syntax/{mod,domain,zfn,attached,attach,params,use_item}.rs` | Pure syntax trees for `Zenum`, `Zstruct`, `DeclZfn` (with `{ TArgs }` / `: <Indices>` / `-> Ret`), `Zfn`, `ImplBlock`, `Attach`, `Body`, `MatchArm`, `StructLit`, `Param`, `LifetimeParam`, and kind-tagged `UseItem`/`ExternItem`/`UseLeaf`/`UseKind` |
-| **Analysis** | `analyze/{mod,bounds,cancall,capture,ctor,inline_lit,receiver,recursion,rewrite,rust_rewrite,scrut,telescope}.rs` | The 4-mode bound translator + 3-rule convention (`bounds`), canonical `__CanCall`/`__LocalEval` expression lowering for the `Dtt::Evaluator` ABI (`cancall`: `needs_eval_bridge`, `bridge_param_arg`, `lower_cancall_expr`), transitive capture closure (`capture`), `zenum` constructor view extraction (`ctor`), inline struct-literal recognition (`inline_lit`), `Self` receiver desugaring (`receiver`), `RecStrategy` classification + recursor-first rewriting (`recursion`), `let`/`Self`/index substitution (`rewrite`), regular Rust `fn`/`impl` rewriting (`rust_rewrite`), scrutinee resolution + arm-field bound mapping (`scrut`), telescope splitting (`telescope`) |
-| **Lowering** | `lower/{mod,body,carrier,holes,match_,match_arm,match_atb,pi_motive,ret}.rs` | Builds the same-block `DomainIndexTable` (`build_domain_index_table`) and lowers standalone/associated `zfn`s into `ir::CascadeSpec`: body lowering with recursor-first rewriting (`body`), `_block_k` topological-frontier `let` layering + `_struct_k` carriers (`carrier`), named `?name` holes (`holes`), `_match_k` capture modules (`match_`), per-arm lowering (`match_arm`), scrutinee ATB checks + same-block index unification (`match_atb`), `_pi_motive` synthesis (`pi_motive`), return specs / `__LocalEval` index predicates / canonical return bounds (`ret`) |
-| **IR** | `ir/{mod,carrier,cascade,common,match_,pi_motive}.rs` | Normalized intermediate specs decoupled from raw surface parsing: `BlockSpec`/`CarrierSpec`/`LetBinding` (with `layer: Option<usize>`), `CascadeSpec`/`CascadeBody`/`ChildMod`/`HoleSpec`/`RetSpec`/`RetKind`, `DomainIndexTable`/`Telescope`/`ScopeNesting`, `MatchCaptureSpec`/`ArmSpec`/`ArmBody`/`MatchKind`/`MatchAsTypeNf`/`ScrutAtbCheck`, `PiMotiveSpec`/`PiArmSpec` |
-| **Emission — domains** | `emit/domain/{mod,formation,pi}.rs`, `emit/domain/zenum/{mod,ctor,elim,below}.rs`, `emit/domain/zstruct/{mod,items,data,elim,dyn_trait}.rs` | `zenum`/`zstruct`/`decl zfn` ABIs (detailed in §7) |
-| **Emission — cascades** | `emit/cascade/{mod,carrier,match_,match_carrier,match_large,pi_motive,traits}.rs` | Bare `pub struct Fn<...>` + hidden `__du_t3_compute_<Fn>` (`mod`), `_block_k`/`_struct_k` (`carrier`), `_match_k` across all four `MatchKind`s (`match_`), `Arm*__CanCall` + nested `Match` carriers (`match_carrier`), large-elimination/`MatchAsType`/scrutinee-ATB helpers (`match_large`), `_pi_motive` + `OuterMatcher` (`pi_motive`), scope forwarding + ABI ident minting (`traits`) |
-| **Emission — top level** | `emit/{mod,attach,attached,macro_def,oblig,render}.rs` | Item dispatch + kind-tagged `use` / `extern` handling (`mod`), `impl zfn ... for Target;` with locality check (`attach`), `impl zenum\|zstruct Dom { ... }` attached items (`attached`), regular Rust `fn`/`impl` rewriting (`analyze/rust_rewrite.rs`), `[pub] macro_rules!` hidden-name lowering (`macro_def`), explicit `where` predicate validation/translation (`oblig`), shared token renderers + `module_allow` (`render`) |
+| **Parser** | `parse/`<br/>&nbsp;&nbsp;`mod.rs`, `cursor.rs`, `common.rs`,<br/>&nbsp;&nbsp;`domain.rs`, `zfn.rs`, `body.rs`,<br/>&nbsp;&nbsp;`struct_lit.rs`, `impl_block.rs`,<br/>&nbsp;&nbsp;`rust_fn.rs`, `rust_item.rs`, `use_item.rs` | Hand-rolled cursor over `Vec<TokenTree>` emitting spanned `diagnostics::Error` on syntax errors, malformed `where` clauses, empty bounds |
+| **AST** | `syntax/`<br/>&nbsp;&nbsp;`mod.rs`, `domain.rs`, `zfn.rs`,<br/>&nbsp;&nbsp;`attached.rs`, `attach.rs`,<br/>&nbsp;&nbsp;`params.rs`, `use_item.rs` | Pure syntax trees for `Zenum`, `Zstruct`, `DeclZfn` (with `{ TArgs }` / `: <Indices>` / `-> Ret`), `Zfn`, `ImplBlock`, `Attach`, `Body`, `MatchArm`, `StructLit`, `Param`, `LifetimeParam`, and kind-tagged `UseItem`/`ExternItem`/`UseLeaf`/`UseKind` |
+| **Analysis** | `analyze/`<br/>&nbsp;&nbsp;`mod.rs`, `bounds.rs`, `cancall.rs`,<br/>&nbsp;&nbsp;`capture.rs`, `ctor.rs`, `inline_lit.rs`,<br/>&nbsp;&nbsp;`receiver.rs`, `recursion.rs`, `rewrite.rs`,<br/>&nbsp;&nbsp;`rust_rewrite.rs`, `scrut.rs`, `telescope.rs` | The 4-mode bound translator + 3-rule convention (`bounds`), canonical `__CanCall`/`__LocalEval` expression lowering for the `Dtt::Evaluator` ABI (`cancall`: `needs_eval_bridge`, `bridge_param_arg`, `lower_cancall_expr`), transitive capture closure (`capture`), `zenum` constructor view extraction (`ctor`), inline struct-literal recognition (`inline_lit`), `Self` receiver desugaring (`receiver`), `RecStrategy` classification + recursor-first rewriting (`recursion`), `let`/`Self`/index substitution (`rewrite`), regular Rust `fn`/`impl` rewriting (`rust_rewrite`), scrutinee resolution + arm-field bound mapping (`scrut`), telescope splitting (`telescope`) |
+| **Lowering** | `lower/`<br/>&nbsp;&nbsp;`mod.rs`, `body.rs`, `carrier.rs`,<br/>&nbsp;&nbsp;`holes.rs`, `match_.rs`, `match_arm.rs`,<br/>&nbsp;&nbsp;`match_atb.rs`, `pi_motive.rs`, `ret.rs` | Builds the same-block `DomainIndexTable` (`build_domain_index_table`) and lowers standalone/associated `zfn`s into `ir::CascadeSpec`: body lowering with recursor-first rewriting (`body`), `_block_k` topological-frontier `let` layering + `_struct_k` carriers (`carrier`), named `?name` holes (`holes`), `_match_k` capture modules (`match_`), per-arm lowering (`match_arm`), scrutinee ATB checks + same-block index unification (`match_atb`), `_pi_motive` synthesis (`pi_motive`), return specs / `__LocalEval` index predicates / canonical return bounds (`ret`) |
+| **IR** | `ir/`<br/>&nbsp;&nbsp;`mod.rs`, `carrier.rs`, `cascade.rs`,<br/>&nbsp;&nbsp;`common.rs`, `match_.rs`, `pi_motive.rs` | Normalized intermediate specs decoupled from raw surface parsing: `BlockSpec`/`CarrierSpec`/`LetBinding` (with `layer: Option<usize>`), `CascadeSpec`/`CascadeBody`/`ChildMod`/`HoleSpec`/`RetSpec`/`RetKind`, `DomainIndexTable`/`Telescope`/`ScopeNesting`, `MatchCaptureSpec`/`ArmSpec`/`ArmBody`/`MatchKind`/`MatchAsTypeNf`/`ScrutAtbCheck`, `PiMotiveSpec`/`PiArmSpec` |
+| **Emission — domains** | `emit/domain/`<br/>&nbsp;&nbsp;`mod.rs`, `formation.rs`, `pi.rs`<br/>`emit/domain/zenum/`<br/>&nbsp;&nbsp;`mod.rs`, `ctor.rs`, `elim.rs`, `below.rs`<br/>`emit/domain/zstruct/`<br/>&nbsp;&nbsp;`mod.rs`, `items.rs`, `data.rs`, `elim.rs`, `dyn_trait.rs` | `zenum`/`zstruct`/`decl zfn` ABIs (detailed in §7) |
+| **Emission — cascades** | `emit/cascade/`<br/>&nbsp;&nbsp;`mod.rs`, `carrier.rs`, `match_.rs`,<br/>&nbsp;&nbsp;`match_carrier.rs`, `match_large.rs`,<br/>&nbsp;&nbsp;`pi_motive.rs`, `traits.rs` | Bare `pub struct Fn<...>` + hidden `__du_t3_compute_<Fn>` (`mod`), `_block_k`/`_struct_k` (`carrier`), `_match_k` across all four `MatchKind`s (`match_`), `Arm*__CanCall` + nested `Match` carriers (`match_carrier`), large-elimination/`MatchAsType`/scrutinee-ATB helpers (`match_large`), `_pi_motive` + `OuterMatcher` (`pi_motive`), scope forwarding + ABI ident minting (`traits`) |
+| **Emission — top level** | `emit/`<br/>&nbsp;&nbsp;`mod.rs`, `attach.rs`, `attached.rs`,<br/>&nbsp;&nbsp;`macro_def.rs`, `oblig.rs`, `render.rs` | Item dispatch + kind-tagged `use` / `extern` handling (`mod`), `impl zfn ... for Target;` with locality check (`attach`), `impl zenum\|zstruct Dom { ... }` attached items (`attached`), regular Rust `fn`/`impl` rewriting (`analyze/rust_rewrite.rs`), `[pub] macro_rules!` hidden-name lowering (`macro_def`), explicit `where` predicate validation/translation (`oblig`), shared token renderers + `module_allow` (`render`) |
 | **ABI pinning** | `convention.rs` | Single source of truth for every fixed ABI identifier (`__DttExprKind`, `__NF`, `Normalizes`, `OfType`, `__CanCall`, `__LocalEval`, `__Dtt_Out`, `__Dtt_Arm_Out`, `__Dtt_Block_Out`, `__Dtt_Match_Out`, `__Lambda`, `__Arg_`, `__ApplyWhere`, `__PiInterface`, `Apply`, `App`, `Lambda`, `Term`, `Expr`, `Value`, `Intro`, `Elim`, `Gate`, `AsType`, `AsTerm`, `MatchAsType`, `ArmCheck`, `Input`, `__scope`, `__fn`, `__Self`, `__du_t3_compute_`, `__du_t3_`, `holes`, `Hole`) |
 | **Diagnostics** | `diagnostics.rs` | `Error { span, msg }` lowering to `quote_spanned! { span => compile_error!(#msg); }` |
 
@@ -136,9 +136,9 @@ Hole          := "?" Ident   (* non-keyword, unique per zfn after normalizing r#
 - **`Weak`** (Rule 1 + Rule 3): `Dom::Value` → `Dom::Term`, `OfType<T>` → `InferType<Type: IsDefEq<T>>`, and plain-Rust conjuncts are stripped when paired with `OfType<...::AsType>` (`Eval<X>` need not preserve arbitrary Rust traits).
 - **`Verbatim`** (Rule 2): preserves the written judgement (`Value`/`Expr`/`Term`) and copies all non-DTT conjuncts verbatim.
 - **`Canonical`**: `Dom::Value` / `Dom::Expr` → `Dom::Value` (evaluated normal-form positions: constructors, matchers, `__CanCall`, and positional domain parameters); sibling `IsDefEq<...>` conjuncts are stripped because they collide with `Value`'s `HasEval<__NF = Self>` (`E0284`).
-- **`RawValue`**: `Dom::Value` → `Dom::Expr` (normalizable expression positions such as `zfn` `HasEval` impls); indexed `Expr` positions gain the `flip_value_eq` shape `__NF: Dom::Value<P, I: IsDefEq<E>>`.
+- **`RawValue`**: `Dom::Value` → `Dom::Expr` (normalizable expression positions such as `zfn` `HasEval` impls); indexed `Expr` positions use directional index normalization (`__NF: Dom::Value<P, I: IsDefEq<E>>`) so no type carries two `HasEval::__NF` bounds (`E0284`).
 
-`analyze/cancall.rs` then bridges each `Expr`-colored parameter to its `Value` argument (`Eval<name>` when the bound implies `HasEval`, bare `name` when already `Value`), and `lower_cancall_expr` rewrites call expressions into `Dtt::Evaluator: Fn__CanCall<...>` obligations (Axis A/D of the `#15` ABI, see [foundations.md](foundations.md)).
+`analyze/cancall.rs` then bridges each `Expr`-colored parameter to its `Value` argument (`Eval<name>` when the bound implies `HasEval`, bare `name` when already `Value`), and `lower_cancall_expr` rewrites call expressions into `Dtt::Evaluator: Fn__CanCall<...>` obligations (see [foundations.md](foundations.md)).
 
 ---
 
@@ -166,18 +166,232 @@ Hole          := "?" Ident   (* non-keyword, unique per zfn after normalizing r#
 - **`Large`**: direct `Dom::elim::large::{DefaultMotive, Matcher, SortWrap}` with `LargeInfer<SortBump>` arms (`emit/cascade/match_large.rs`), giving unconditional `impl Type` on the `zfn` expression.
 - **`LargeBelow`**: `Dom::below::BRecStep` with `Motive = large::SortBump` and `LargeInfer<SortBump>` arms (plus nested `LargeBelow` matchers).
 
-Impossible arms (`=> !`) emit `Arm*` + `Expr` + `InferType` + `Input` with **no `Normalizes` and no `ArmCheck`** (keeping the domain `Matcher` exhaustive while never evaluating the branch). Nested `match` expressions emit `_match_k::{Match, Match__CanCall, Match__LocalEval}` carriers tagged `Dtt::ExprKind::Match<__fn::AsTerm>`.
+Impossible arms (`=> !`) emit `Arm*` + `Expr` + `InferType` + `Input` with **no `Normalizes`, no `HasEval`, and no `ArmCheck`** — keeping the domain `Matcher` exhaustive while never evaluating the branch. Nested `match` expressions emit `_match_k::{Match, Match__CanCall, Match__LocalEval}` carriers tagged `Dtt::ExprKind::Match<__fn::AsTerm>`.
+
+<div class="dtt-flow" data-preset="lowering" data-legend="1:Impossible arm (=> !)|2:Real arm (VCons)|3:Exhaustive Matcher|4:Driver IR">
+
+```rust,pane-surface
+du_t3::program! {
+    zfn Head<T: Type, K: TNat::Value,
+             V: LenVec::Value<T, N = TNat::Succ<K>>>: OfType<T> {
+        match V as LenVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
+            /*[1*/LenVec::VNil<T> => !,/*]*/
+            /*[2*/LenVec::VCons<T, M: TNat::Value, H: OfType<T>,
+                          Tail: LenVec::Value<T, N = M>> => H,/*]*/
+        }
+    }
+}
+```
+
+```rust,pane-lowered
+pub mod _match_0 {
+    /*[1*/pub struct ArmVNil<T, K>(...);
+    impl<T: Type, K: TNat::Value> InferType for ArmVNil<T, K> {
+        type Type = MatchAsType<<LenVec::VNil<T> as LenVec::Intro<T>>::N>;
+    }
+    impl<T: Type, K: TNat::Value> Input for ArmVNil<T, K> { ... }
+    // No `ArmVNil__CanCall`, no `HasEval`, no `ArmCheck`!/*]*/
+
+    /*[2*/pub struct ArmVCons<T, M, H, Tail, IH_Tail>(...);
+    pub trait ArmVCons__CanCall<T: Type, M: TNat::Value, H: ..., Tail: ...>
+        : Dtt::CanCompute { type __Dtt_Arm_Out: OfType<T> + ...; }
+    impl<...> ArmVCons__CanCall<...> for Dtt::Evaluator { type __Dtt_Arm_Out = H; }
+    impl<...> HasEval for ArmVCons<...> where Dtt::Evaluator: ArmVCons__CanCall<...> { ... }
+    impl<...> ArmCheck for ArmVCons<...> where Dtt::Evaluator: ArmVCons__CanCall<...> {
+        type Result = H;
+    }/*]*/
+
+    /*[3*/impl<T: Type, K: TNat::Value> LenVec::Matcher<T> for Matcher<T, K> {
+        type Motive<N: TNat::Expr> = Motive<T, N>;
+        type VNil = ArmVNil<T, K>;
+        type VCons<M, H, Tail, IH_Tail> = ArmVCons<T, M, H, Tail, IH_Tail>;
+    }/*]*/
+}
+```
+
+```text,pane-ir
+/*[4*/MatchId(_match_0)  [scrut = V : LenVec<T, Succ<K>>]
+  ├─ /*[1*/Arm(VNil)   [impossible => !, no HasEval / ArmCheck]/*]*/
+  └─ /*[2*/Arm(VCons)  [ArmVCons__CanCall, HasEval, ArmCheck]
+       body: H/*]*/
+  matcher: /*[3*/LenVec::Matcher (exhaustive) /*]*//*]*/
+```
+
+</div>
 
 ---
 
 ## 7. Emitted Rust ABI (`emit/`)
 
-- **`zenum`** (`emit/domain/zenum/`): emits the uniform `formation` submodule (seal + blanket `Gate` + `Expr`/`HasEval`-normalizing `AsType` + `Type`), `intro::{Intro, Ctors}`, `elim::{small, large}::{Motive, Matcher, Elim}`, `conv`, and the blanket `Term`/`Expr`/`Value` NbE judgements. Constructors (`ctor.rs`) get unbounded `struct` & `Dtt::Expr`, weakened `InferType` & `Intro`, deep-NbE `HasEval` (normalizing `OfType<T>` and `Dom::Value` fields componentwise), canonical-only `seal::Sealed`, no-op `Ctor__CanCall: Dtt::CanCompute` markers, and `Ctor__Lambda` tokens. Stateful constructors with `{ field: Ty, ... }` emit named-field `pub struct`s with a plain `pub fn new(fields...) -> Self`. Recursive domains additionally emit `pub mod below` (`below.rs`).
-- **`zstruct`** (`emit/domain/zstruct/`): `intro::Interface: Dtt::Interface` weakens 0-generic `type` fields (`OfType<A>` → `InferType<Type: IsDefEq<A>>`, `Dom::Value` → `Dom::Term`) so inline struct literals need zero `where` clauses (`items.rs`); the stateful unbounded `Data` carrier (`data.rs`) implements `InferType` + `Intro` for unbounded `I`, `Elim` for weak `I: Interface`, and `HasEval`/`Sealed`/`Value` for ATB-strengthened `I: Interface<Field: ExprBound>`, with `new`/`into_inner`/accessors/`Deref`/`DerefMut`; both `elim::{small, large}` eliminators (`elim.rs`); auto-emitted object-safe `AsDynTrait` with a blanket impl for every `Value` point (`dyn_trait.rs`); nominal projection structs for DTT `::Value` fields and type-alias projections for generic / non-`Value` fields.
-- **`decl zfn`** (`emit/domain/pi.rs`): emits `formation::{AsType, Gate}`, `intro::{__Arg_k, __ApplyWhere, Interface, Intro, Lambda}`, `Value::__PiInterface`, `Term`, `Expr`, `App`, `App__CanCall`, `App__LocalEval`, and `HasEval` (the full `#10` ABI documented in [foundations.md](foundations.md)).
-- **`zfn`** (`emit/cascade/`): emits the bare `pub struct Fn<...>` plus the hidden `__du_t3_compute_<Fn>` module containing `AsTerm` (`ExprKind::Zfn`), `__CanCall: Dtt::CanCompute` + `__LocalEval` + `impl __CanCall for Dtt::Evaluator` (DirectElim) + `impl HasEval for Fn` (`Expr`→`Value` bridge), `_ReturnCheck: Dtt::ReturnCheck` with `type _Ret: OfType<T>` / domain / `Type`, and nested child modules `_match_k`, `_block_k`, `_struct_k`, `holes::<name>`. Top-level `pub use __du_t3_compute_<Fn>::{AsTerm as <Fn>__Lambda, __CanCall as <Fn>__CanCall, __LocalEval as <Fn>__LocalEval};` re-exports land beside the struct.
-- **Attachments** (`emit/attach.rs`): `impl[<...>] zfn SigPath { TArg = Expr, ... } [: <Idx = Expr, ...>] [<IArgs...>] for TargetExpr [where ...];` enforces that at least one of `SigPath` or `TargetExpr`'s head is declared in the current `program!` block and emits `impl Sig::Interface<TArgs...> for Target__Lambda` whose `Apply` GAT is bounded by `Sig::intro::__Arg_k` carriers and `Dtt::Evaluator: Sig::intro::__ApplyWhere<...>`.
-- **Attached `impl zenum|zstruct Dom { ... }`** (`emit/attached.rs` + `emit/macro_def.rs`): merges into the same-block `zenum`/`zstruct` of the matching kind (mismatched kind tags emit a spanned `compile_error!`, while untagged `impl` / `unsafe impl` blocks are regular Rust items rewritten by `analyze/rust_rewrite.rs`); associated `zfn`s desugar `Self` to `__Self: Dom::Value<...>`; `[pub] macro_rules!` defines `__du_t3_<Dom>_<name>_<hash>` (deterministic per-body hash) and re-exports it as `name` inside `pub mod Dom`, keeping `$crate`-relative calls collision-free across crates.
+### 7.1 `zenum`
+
+`emit/domain/zenum/` emits `formation` (seal, blanket `Gate`, `AsType`), `intro::{Intro, Ctors}`, `elim::{small, large}`, `conv`, and blanket `Term`/`Expr`/`Value` judgements. Stateful constructors emit named-field structs with `pub fn new(...) -> Self`; recursive domains add `pub mod below`.
+
+<div class="dtt-flow" data-preset="lowering" data-titles="du_t3::program!|Emitted Rust" data-legend="1:Formation & seal|2:Constructors & __Lambda|3:Eliminators & below">
+
+```rust,pane-surface
+du_t3::program! {
+    /*[1*/zenum TNat {
+        /*[2*/Zero,
+        Succ<Pred: TNat::Value>,/*]*/
+    }/*]*/
+}
+```
+
+```rust,pane-lowered
+pub mod TNat {
+    /*[1*/pub mod formation {
+        pub struct AsType;
+        pub trait Gate: seal::Sealed {}
+    }
+    pub trait Term:  Dtt::Term  + Intro + InferType<...> {}
+    pub trait Expr:  Dtt::Expr  + Term  + HasEval<__NF: Value> {}
+    pub trait Value: Dtt::Value + Elim  + HasEval<__NF = Self> + Gate {}/*]*/
+
+    /*[2*/pub struct Zero;              // Zero__CanCall, Zero__Lambda, seal::Sealed
+    pub struct Succ<Pred>(...);      // unbounded; HasEval normalizes Pred
+    pub mod intro { pub trait Intro: Dtt::Intro { ... } }/*]*/
+
+    /*[3*/pub mod elim {
+        pub mod small { pub trait Motive { ... } pub trait Matcher { ... } pub trait Elim { ... } }
+        pub mod large { pub trait Motive { ... } pub trait Matcher { ... } pub trait Elim { ... } }
+    }
+    pub mod below { pub struct BRecMatcher<...>(...); pub trait BRecStep { ... } }/*]*/
+}
+```
+
+</div>
+
+### 7.2 `zstruct`
+
+`emit/domain/zstruct/` emits a weakened `intro::Interface: Dtt::Interface` (so inline literals need zero `where` clauses), an unbounded `Data<..., I>` carrier with `new`/`into_inner`/`Deref`/`DerefMut`, `elim::{small, large}`, and an object-safe `AsDynTrait`. DTT `::Value` fields get nominal projection structs; generic or non-`Value` fields become type aliases.
+
+<div class="dtt-flow" data-preset="lowering" data-titles="du_t3::program!|Emitted Rust" data-legend="1:Weakened Interface|2:Data carrier & Value gate|3:AsDynTrait">
+
+```rust,pane-surface
+du_t3::program! {
+    /*[1*/zstruct Monoid<A: Type> {
+        type Empty: OfType<A>;
+        fn combine(x: A, y: A) -> A;
+    }/*]*/
+}
+```
+
+```rust,pane-lowered
+pub mod Monoid {
+    /*[1*/pub mod intro {
+        pub trait Interface<A: Type>: Dtt::Interface {
+            type Empty: InferType<Type: IsDefEq<A>>; // weakened for literals
+            fn combine(x: A, y: A) -> A;
+        }
+    }/*]*/
+    /*[2*/pub struct Data<A, I>(...);
+    impl<A: Type, I> InferType for Data<A, I> { ... }          // unbounded I
+    impl<A: Type, I: intro::Interface<A>> Elim for Data<A, I> { ... }
+    impl<A: Type, I: intro::Interface<A, Empty: OfType<A>>>
+        HasEval for Data<A, I> { ... }                        // ATB-strengthened/*]*/
+    /*[3*/pub trait AsDynTrait<A: Type> { fn combine(&self, x: A, y: A) -> A; }
+    impl<A: Type, D: Value<A>> AsDynTrait<A> for D { ... }/*]*/
+}
+```
+
+</div>
+
+### 7.3 `decl zfn`
+
+`emit/domain/pi.rs` lowers a Pi signature into `formation::{AsType, Gate}`, `intro::{__Arg_k, __ApplyWhere, Interface, Intro, Lambda}`, `Value::__PiInterface`, and `App`/`App__CanCall`/`App__LocalEval`. Callers invoke `App<F, Args...>` through `Dtt::Evaluator: App__CanCall<...>`.
+
+<div class="dtt-flow" data-preset="lowering" data-titles="du_t3::program!|Emitted Rust" data-legend="1:Pi formation|2:Interface & arg carriers|3:App dispatch">
+
+```rust,pane-surface
+du_t3::program! {
+    /*[1*/decl zfn TFn { A: Type, B: Type }
+        <X: OfType<A>> -> OfType<B>;/*]*/
+}
+```
+
+```rust,pane-lowered
+pub mod TFn {
+    /*[1*/pub mod formation { pub struct AsType<A, B>(...); pub trait Gate { ... } }
+    pub trait Value<A: Type, B: Type>: Dtt::Value + HasEval<__NF = Self> {
+        type __PiInterface: intro::Interface<A, B>;
+    }/*]*/
+    /*[2*/pub mod intro {
+        pub trait __Arg_0<A: Type, ...>: Dtt::PiArg { ... }
+        pub trait __ApplyWhere<A: Type, B: Type, X>: Dtt::PiApplyWhere {}
+        pub trait Interface<A: Type, B: Type>: Dtt::PiInterface {
+            type Apply<X: OfType<A>>: OfType<B>
+                where Dtt::Evaluator: __ApplyWhere<A, B, X>;
+        }
+    }/*]*/
+    /*[3*/pub struct App<F, X>(...);
+    pub trait App__CanCall<F, X>: Dtt::CanCompute { type __Dtt_Out: OfType<B>; }
+    impl<F, X> HasEval for App<F, X> where Dtt::Evaluator: App__CanCall<F, X> { ... }/*]*/
+}
+```
+
+</div>
+
+### 7.4 `zfn`
+
+`emit/cascade/` emits a bare `pub struct Fn<...>` alongside a hidden `__du_t3_compute_<Fn>` module holding `AsTerm`, `__CanCall`/`__LocalEval`, `HasEval`, `_ReturnCheck`, and child modules (`_match_k`, `_block_k`, `_struct_k`, `holes`). Top-level re-exports expose `<Fn>__Lambda`, `<Fn>__CanCall`, and `<Fn>__LocalEval` next to the struct.
+
+<div class="dtt-flow" data-preset="lowering" data-titles="du_t3::program!|Emitted Rust" data-legend="1:Public struct & re-exports|2:Hidden compute module|3:ReturnCheck & children">
+
+```rust,pane-surface
+du_t3::program! {
+    /*[1*/zfn Id<T: Type, X: OfType<T>>: OfType<T> {
+        X
+    }/*]*/
+}
+```
+
+```rust,pane-lowered
+/*[1*/pub struct Id<T, X>(...);
+pub use __du_t3_compute_Id::{
+    AsTerm as Id__Lambda,
+    __CanCall as Id__CanCall,
+    __LocalEval as Id__LocalEval,
+};/*]*/
+/*[2*/#[doc(hidden)]
+pub mod __du_t3_compute_Id {
+    pub struct AsTerm;                                         // ExprKind::Zfn
+    pub trait __CanCall<T: Type, X: OfType<T>>: Dtt::CanCompute {
+        type __Dtt_Out: OfType<T>;
+    }
+    impl<T: Type, X: OfType<T>> __CanCall<T, X> for Dtt::Evaluator { ... }
+    impl<T: Type, X: OfType<T>> HasEval for Id<T, X>
+        where Dtt::Evaluator: __CanCall<T, X> { ... }/*]*/
+    /*[3*/pub trait _ReturnCheck<...>: Dtt::ReturnCheck { type _Ret: OfType<T>; }
+    /* _match_k, _block_k, _struct_k, holes::<name> *//*]*/
+}
+```
+
+</div>
+
+### 7.5 Attachments (`impl zfn`)
+
+`emit/attach.rs` requires at least one of the `decl zfn` signature or the target head to be declared in the current `program!` block. It emits `impl Sig::Interface<TArgs...> for Target__Lambda` whose `Apply` GAT reuses the signature's `__Arg_k` and `__ApplyWhere` carriers.
+
+<div class="dtt-flow" data-preset="lowering" data-titles="du_t3::program!|Emitted Rust" data-legend="1:Signature & target|2:Interface impl for __Lambda|3:Apply GAT">
+
+```rust,pane-surface
+du_t3::program! {
+    /*[1*/impl<A: Type> zfn TFn { A = A, B = A }
+        <X> for Id<A>;/*]*/
+}
+```
+
+```rust,pane-lowered
+/*[2*/impl<A: Type> TFn::intro::Interface<A, A> for Id__Lambda<A> {
+    /*[3*/type Apply<X: TFn::intro::__Arg_0<A, ...>> = Eval<Id<A, X>>
+        where Dtt::Evaluator: TFn::intro::__ApplyWhere<A, A, X>;/*]*/
+}/*]*/
+```
+
+</div>
+
+> **Attached `impl zenum|zstruct Dom { ... }`** (`emit/attached.rs` + `emit/macro_def.rs`): merges into the same-block domain of the matching kind (mismatched tags emit a spanned `compile_error!`, untagged `impl` blocks stay regular Rust rewritten by `analyze/rust_rewrite.rs`). Associated `zfn`s desugar `Self` to `__Self: Dom::Value<...>`, and `[pub] macro_rules!` re-exports a deterministic hash-mangled `__du_t3_<Dom>_<name>_<hash>` inside `pub mod Dom`.
 
 ---
 

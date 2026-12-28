@@ -285,66 +285,97 @@ The `+ 'static` bound on `ColLens::Spec` (added via `Head: ColSpec::Value + 'sta
 
 ### Working With `TableRegistry<S>`
 
-These are the verbatim `lib.rs` quickstart doctests (run by `cargo test -p du-t3-example-registry`):
+<div class="dtt-flow" data-preset="interop"
+  data-titles="struct TableRegistry (outside: Expr)|impl inside program! (Value)|Call sites"
+  data-legend="1:BuildSchemaOps bound|2:Focus lens bound|3:Reify schema metrics|4:Typed column access">
 
-```rust,compiles
-use du_t3_example_registry::{row, FourColumnSchema, TableRegistry};
+```rust,pane-rust
+// Outside `du_t3::program!`, the struct bound uses `Expr`:
+pub struct TableRegistry<S: TVec::Value<ColSpec::AsType>>
+where
+    /*[1*/BuildSchemaOps<S>: SchemaOps::Expr<S>,/*]*/
+{
+    cols: SchemaCols<S>,
+}
+```
 
+```rust,pane-surface
+du_t3::program! {
+    use crate::lens::Focus is zfn;
+    use crate::schema::{NullableCount, RowWidth} is zfn;
+    use crate::storage::BuildSchemaOps is zfn;
+
+    impl<S: TVec::Value<ColSpec::AsType>> TableRegistry<S>
+    where
+        /*[1*/BuildSchemaOps<S>: SchemaOps::Value<S>,/*]*/
+    {
+        pub fn new() -> Self {
+            Self {
+                cols: <BuildSchemaOps<S> as SchemaOps::Value<S>>::new_cols(),
+            }
+        }
+
+        pub fn insert_row(&mut self, row: SchemaRow<S>) {
+            <BuildSchemaOps<S> as SchemaOps::Value<S>>::push_row(
+                &mut self.cols, row,
+            );
+        }
+
+        /*[3*/pub fn row_byte_width(&self) -> usize
+        where
+            RowWidth<S>: TNat::Value,
+            Eval<RowWidth<S>>: TNat::Reify,
+        {
+            TNat::to_usize::<RowWidth<S>>()
+        }/*]*/
+
+        /*[4*/pub fn column<Ix: TFin::Value<N = S::N>>(
+            &self,
+        ) -> &[CellOf<ColLens::Spec<S, Eval<Focus<S, Ix>>>>]
+        where
+            /*[2*/Focus<S, Ix>: ColLens::Value<S, Columns = SchemaCols<S>>,
+            ColLens::Spec<S, Eval<Focus<S, Ix>>>: ColSpec::Value,/*]*/
+        {
+            <Eval<Focus<S, Ix>> as ColLens::Value<S>>::get(&self.cols)
+                .as_inner()
+                .as_slice()
+        }/*]*/
+
+        pub fn column_view<Ix: TFin::Value<N = S::N>>(
+            &self,
+        ) -> &dyn ColumnView::AsDynTrait
+        where
+            /*[2*/Focus<S, Ix>: ColLens::Value<S, Columns = SchemaCols<S>>,
+            ColLens::Spec<S, Eval<Focus<S, Ix>>>: ColSpec::Value,/*]*/
+        {
+            <Eval<Focus<S, Ix>> as ColLens::Value<S>>::get(&self.cols)
+        }
+    }
+}
+```
+
+```rust,pane-rust
 let mut table = TableRegistry::<FourColumnSchema>::new();
-assert_eq!(table.col_count(), 4);
-assert_eq!(table.row_byte_width(), 29);   // 8 (Int) + 4 (Float) + 16 (Text) + 1 (Flag)
-assert_eq!(table.nullable_count(), 1);    // only `score` is nullable
+/*[3*/assert_eq!(table.col_count(), 4);
+assert_eq!(table.row_byte_width(), 29);
+assert_eq!(table.nullable_count(), 1);/*]*/
 
 table.insert_row(row![1_i64, None, String::from("ada"), true]);
 table.insert_row(row![2_i64, Some(9.5_f32), String::from("grace"), false]);
 
-assert_eq!(table.row_count(), 2);
-assert_eq!(
-    table.describe_schema(),
-    vec![
-        String::from("id:Int (nullable=false, rows=2)"),
-        String::from("score:Float (nullable=true, rows=2)"),
-        String::from("name:Text (nullable=false, rows=2)"),
-        String::from("active:Flag (nullable=false, rows=2)"),
-    ]
-);
-assert_eq!(
-    table.cells(),
-    vec![
-        vec![String::from("1"), String::from("2")],
-        vec![String::from("NULL"), String::from("9.5")],
-        vec![String::from("ada"), String::from("grace")],
-        vec![String::from("true"), String::from("false")],
-    ]
-);
-```
-
-```rust,compiles
-use du_t3::std::TFin;
-use du_t3_example_registry::{row, FourColumnSchema, TableRegistry};
-
-let mut table = TableRegistry::<FourColumnSchema>::new();
-table.insert_row(row![5_i64, None, String::from("ada"), true]);
-
-// 1. Infallible statically typed column slices: exact Rust types with no casts or Option.
-let ids: &[i64] = table.column::<TFin::lit!(0 below 4)>();
+// Exact typed slices via `Focus` (no casts or Option):
+/*[4*/let ids: &[i64] = table.column::<TFin::lit!(0 below 4)>();
 let scores: &[Option<f32>] = table.column::<TFin::lit!(1 below 4)>();
-assert_eq!(ids, &[5]);
-assert_eq!(scores, &[None]);
-```
+assert_eq!(ids, &[1, 2]);
+assert_eq!(scores, &[None, Some(9.5)]);/*]*/
 
-```rust,compiles
-use du_t3::std::TFin;
-use du_t3_example_registry::{row, ThreeColumnSchema, TableRegistry};
-
-let mut table = TableRegistry::<ThreeColumnSchema>::new();
-table.insert_row(row![7_i64, None, String::from("lin")]);
-
-// 2. Infallible erased `&dyn ColumnView::AsDynTrait` view & column name via the same lens:
-let score = table.column_view::<TFin::lit!(1 below 3)>();
+// Erased `&dyn ColumnView::AsDynTrait` view via the same lens:
+let score = table.column_view::<TFin::lit!(1 below 4)>();
 assert_eq!(score.format_cell(0), Some(String::from("NULL")));
-assert_eq!(table.column_name::<TFin::lit!(2 below 3)>(), "name");
+assert_eq!(table.column_name::<TFin::lit!(2 below 4)>(), "name");
 ```
+
+</div>
 
 The schema measures read compile-time `TNat` terms back into runtime `usize` through the `Reify` idiom (`col_count` is `TNat::to_usize::<S::N>()` under the bound `Eval<S::N>: TNat::Reify`).
 

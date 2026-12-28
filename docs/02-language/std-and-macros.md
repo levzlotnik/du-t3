@@ -329,7 +329,187 @@ pub mod fuel {
 
 ## Common Mistakes & Compiler Outputs
 
-- **Out-of-bounds `TFin::lit!(5 below 5)`:** rejected at macro-expansion time (`Fin literal index 5 must be strictly below bound 5`).
-- **`TNat::lit!(257)`:** exceeds the 256 Peano cap; switch to `t_uint::lit!(257 as u16)` or `TNNDec::lit!(257)` / `TNNBin::lit!(257)`.
-- **Overflowing `t_uint::lit!(0x100 as u8)`:** rejected at macro-expansion time (`literal requires 9 bits, which exceeds 8-bit target width`).
-- **`Self` outside `impl zenum|zstruct Dom`:** rejected at macro-expansion time (`Self` is only bound inside domain-attached `impl` blocks).
+### Mistake 1 — Out-of-Bounds `TFin::lit!`
+
+<div class="dtt-flow" data-preset="why"
+  data-titles="Broken / Fixed|cargo du-t3 / cargo check"
+  data-legend="1:Index|2:Bound">
+
+```rust,pane-surface
+type Bad = TFin::lit!(/*[1*/5/*]*/ below /*[2*/5/*]*/);
+```
+
+```rust,pane-surface,alt
+type Ok = TFin::lit!(/*[1*/4/*]*/ below /*[2*/5/*]*/);
+```
+
+```text,pane-dtt
+error: macro expansion ignores `;` and any tokens following
+ --> src/lib.rs:4:27
+  |
+4 | pub type Bad = TFin::lit!(/*[1*/5/*]*/ below /*[2*/5/*]*/);
+  |                -----------^--------- caused by the macro expansion here
+  |
+  = note: the usage of `::du_t3::builtin_fin_lit!` is likely invalid in type context
+
+error: du_t3::builtin_fin_lit!: Fin literal index /*[1*/5/*]*/ must be strictly below bound /*[2*/5/*]*/
+ --> src/lib.rs:4:27
+  |
+4 | pub type Bad = TFin::lit!(/*[1*/5/*]*/ below /*[2*/5/*]*/);
+  |                           ^
+```
+
+```text,pane-rustc,alt
+error: macro expansion ignores `;` and any tokens following
+ --> src/lib.rs:4:27
+  |
+4 | pub type Bad = TFin::lit!(/*[1*/5/*]*/ below /*[2*/5/*]*/);
+  |                -----------^--------- caused by the macro expansion here
+  |
+  = note: the usage of `::du_t3::builtin_fin_lit!` is likely invalid in type context
+
+error: du_t3::builtin_fin_lit!: Fin literal index /*[1*/5/*]*/ must be strictly below bound /*[2*/5/*]*/
+ --> src/lib.rs:4:27
+  |
+4 | pub type Bad = TFin::lit!(/*[1*/5/*]*/ below /*[2*/5/*]*/);
+  |                           ^
+```
+
+</div>
+
+Proc-macro `compile_error!` diagnostics fire before the `cargo-du-t3` driver runs, so both outputs match.
+
+### Mistake 2 — `TNat::lit!` Above the 256 Peano Cap
+
+<div class="dtt-flow" data-preset="why"
+  data-titles="Broken / Fixed|cargo du-t3 / cargo check"
+  data-legend="1:Literal value|2:Fixed-width or radix">
+
+```rust,pane-surface
+type TooBig = /*[1*/TNat::lit!(257)/*]*/;
+```
+
+```rust,pane-surface,alt
+type Wide = /*[2*/t_uint::lit!(257 as u16)/*]*/;
+// or: TNNDec::lit!(257) / TNNBin::lit!(257)
+```
+
+```text,pane-dtt
+error: macro expansion ignores `;` and any tokens following
+ --> src/lib.rs:4:30
+  |
+4 | pub type TooBig = /*[1*/TNat::lit!(257)/*]*/;
+  |                   -----------^^^- caused by the macro expansion here
+  |
+  = note: the usage of `::du_t3::builtin_nat_lit!` is likely invalid in type context
+
+error: du_t3::builtin_nat_lit!: the literal `/*[1*/257/*]*/` is too large; the supported maximum is `256`
+ --> src/lib.rs:4:30
+  |
+4 | pub type TooBig = /*[1*/TNat::lit!(257)/*]*/;
+  |                              ^^^
+```
+
+```text,pane-rustc,alt
+error: macro expansion ignores `;` and any tokens following
+ --> src/lib.rs:4:30
+  |
+4 | pub type TooBig = /*[1*/TNat::lit!(257)/*]*/;
+  |                   -----------^^^- caused by the macro expansion here
+  |
+  = note: the usage of `::du_t3::builtin_nat_lit!` is likely invalid in type context
+
+error: du_t3::builtin_nat_lit!: the literal `/*[1*/257/*]*/` is too large; the supported maximum is `256`
+ --> src/lib.rs:4:30
+  |
+4 | pub type TooBig = /*[1*/TNat::lit!(257)/*]*/;
+  |                              ^^^
+```
+
+</div>
+
+Proc-macro `compile_error!` diagnostics fire before the `cargo-du-t3` driver runs, so both outputs match; switch to `t_uint::lit!(257 as u16)` or `TNNDec::lit!(257)` / `TNNBin::lit!(257)`.
+
+### Mistake 3 — Overflowing `t_uint::lit!`
+
+<div class="dtt-flow" data-preset="why"
+  data-titles="Broken / Fixed|cargo du-t3 / cargo check"
+  data-legend="1:Value|2:Target width">
+
+```rust,pane-surface
+type Overflow = t_uint::lit!(/*[1*/0x100/*]*/ as /*[2*/u8/*]*/);
+```
+
+```rust,pane-surface,alt
+type Fits = t_uint::lit!(/*[1*/0x100/*]*/ as /*[2*/u16/*]*/);
+```
+
+```text,pane-dtt
+error: macro expansion ignores `;` and any tokens following
+ --> src/lib.rs:4:34
+  |
+4 | pub type Overflow = t_uint::lit!(/*[1*/0x100/*]*/ as /*[2*/u8/*]*/);
+  |                     -------------^^^^^------- caused by the macro expansion here
+  |
+  = note: the usage of `::du_t3::builtin_uint_lit!` is likely invalid in type context
+
+error: du_t3::builtin_uint_lit!: literal /*[1*/requires 9 bits/*]*/, which exceeds /*[2*/8-bit target width/*]*/
+ --> src/lib.rs:4:34
+  |
+4 | pub type Overflow = t_uint::lit!(/*[1*/0x100/*]*/ as /*[2*/u8/*]*/);
+  |                                  ^^^^^
+```
+
+```text,pane-rustc,alt
+error: macro expansion ignores `;` and any tokens following
+ --> src/lib.rs:4:34
+  |
+4 | pub type Overflow = t_uint::lit!(/*[1*/0x100/*]*/ as /*[2*/u8/*]*/);
+  |                     -------------^^^^^------- caused by the macro expansion here
+  |
+  = note: the usage of `::du_t3::builtin_uint_lit!` is likely invalid in type context
+
+error: du_t3::builtin_uint_lit!: literal /*[1*/requires 9 bits/*]*/, which exceeds /*[2*/8-bit target width/*]*/
+ --> src/lib.rs:4:34
+  |
+4 | pub type Overflow = t_uint::lit!(/*[1*/0x100/*]*/ as /*[2*/u8/*]*/);
+  |                                  ^^^^^
+```
+
+</div>
+
+Proc-macro `compile_error!` diagnostics fire before the `cargo-du-t3` driver runs, so both outputs match.
+
+### Mistake 4 — `Self` Outside `impl zenum|zstruct Dom`
+
+<div class="dtt-flow" data-preset="why"
+  data-titles="Code|cargo du-t3 / cargo check"
+  data-legend="1:Unbound Self">
+
+```rust,pane-surface
+du_t3::program! {
+    zfn Bad<N: /*[1*/Self/*]*/::Value>: TNat::Value {
+        N
+    }
+}
+```
+
+```text,pane-dtt
+error: du_t3::program!: the `/*[1*/Self/*]*/` receiver is only available in an associated `zfn` inside `impl Dom { ... }`; write the parameter's bound explicitly
+ --> src/lib.rs:5:16
+  |
+5 |     zfn Bad<N: /*[1*/Self/*]*/::Value>: TNat::Value {
+  |                ^^^^
+```
+
+```text,pane-rustc,alt
+error: du_t3::program!: the `/*[1*/Self/*]*/` receiver is only available in an associated `zfn` inside `impl Dom { ... }`; write the parameter's bound explicitly
+ --> src/lib.rs:5:16
+  |
+5 |     zfn Bad<N: /*[1*/Self/*]*/::Value>: TNat::Value {
+  |                ^^^^
+```
+
+</div>
+
+Proc-macro `compile_error!` diagnostics fire before the `cargo-du-t3` driver runs, so both outputs match.

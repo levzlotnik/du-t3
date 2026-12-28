@@ -38,3 +38,7 @@
 - [Driver & Interactive Tooling](05-internals/driver.md)
 - [Type Theory Rosetta Stone & Error Maps](05-internals/type-theory-and-errors.md)
 - [System Architecture & Testing](05-internals/architecture.md)
+
+# Appendix
+
+- [Doc Panes Gallery & Reference](appendix/doc-panes.md)

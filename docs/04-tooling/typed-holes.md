@@ -67,23 +67,101 @@ Holes also work **nested inside constructor or function arguments** (`TNat::Succ
 
 ## 3. Worked Session 1 — Step-by-Step Progressive Refinement
 
-Suppose we are writing a recursive function `Step` over `TNat` and leave two named holes (`?base` and `?lhs`):
+Suppose we are writing a recursive function `Step` over `TNat` and leave two named holes (`?base` and `?lhs`). Toggle the middle pane to compare `cargo du-t3 inspect-hole Step::lhs` with raw `rustc`:
 
-```rust,typed_hole
+<div class="dtt-flow" data-preset="holes" data-titles="Unfinished|inspect-hole / Raw rustc (455 lines)|Filled" data-legend="1:?base|2:?lhs|3:In-scope B & P|4:Indirect obligation">
+
+```rust,pane-surface
 du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
     extern TNat::Add is zfn;
 
-    zfn Step<A: TNat::Value, B: TNat::Value>: TNat::Value {
+    zfn Step<A: TNat::Value, /*[3*/B: TNat::Value/*]*/>: TNat::Value {
         match A {
-            TNat::Zero => ?base,
-            TNat::Succ<P: TNat::Value> => TNat::Add<?lhs, B>,
+            TNat::Zero => /*[1*/?base/*]*/,
+            TNat::Succ</*[3*/P: TNat::Value/*]*/> =>
+                /*[4*/TNat::Add</*[2*/?lhs/*]*/, B>/*]*/,
         }
     }
 }
 ```
+
+```text,pane-term
+$ cargo du-t3 inspect-hole Step::lhs
+/*[2*/?lhs (Step::lhs)/*]*/ at src/lib.rs:10
+  site (match_arm): /*[4*/du_t3::std::TNat::Add<?lhs, B>/*]*/
+  direct:   du_t3::std::TNat::Value
+  indirect:
+    - /*[4*/du_t3::std::TNat::Add<?lhs, B>: Normalizes/*]*/
+  context:
+    - /*[3*/B: du_t3::std::TNat::Value/*]*/
+    - /*[3*/P: du_t3::std::TNat::Value/*]*/
+  in scope: /*[3*/B, P/*]*/
+  ctors:    du_t3::std::TNat::Zero, du_t3::std::TNat::Succ<?n>
+  zfns:     Step<?a, ?b>, du_t3::std::TNat::Add<?self, ?m>, ...
+```
+
+```text,pane-rustc,alt
+error[E0277]: `base::Hole<B>` cannot implement the `Sealed` trait of the `TNat` domain: DTT domains are closed to external implementors
+   --> src/lib.rs:4:1
+    |
+  4 | / du_t3::program! {
+  5 | |     extern TNat::Add is zfn;
+  6 | |
+  7 | |     zfn Step<A: TNat::Value, B: TNat::Value>: TNat::Value {
+...   |
+ 13 | | }
+    | |_^ `Sealed` is closed to types outside the `TNat` domain
+    |
+help: the trait `du_t3::std::TNat::formation::seal::Sealed` is not implemented for `base::Hole<B>`
+   --> src/lib.rs:9:28
+    |
+  9 |             TNat::Zero => /*[1*/?base/*]*/,
+    |                            ^^^^
+    = note: only this domain's constructors are `Sealed`, preserving the DTT closed-world invariant
+help: the following other types implement trait `du_t3::std::TNat::formation::seal::Sealed`
+   --> crates/du-t3/src/std/t_nat.rs:7:1
+    |
+  7 | // du_t3_macros::program! {
+ 12 | ||     zenum TNat {
+ 13 | ||         Zero,
+    | ||____________^ `du_t3::std::TNat::Zero`
+144 | |  }
+    | |__^ `Succ<N>`
+    = note: required for `<Evaluator as ArmZero__CanCall<B>>::__Dtt_Arm_Out` to implement `du_t3::std::TNat::formation::Gate`
+    = note: required for `<Evaluator as ArmZero__CanCall<B>>::__Dtt_Arm_Out` to implement `du_t3::std::TNat::Value`
+note: required by a bound in `ArmZero__CanCall::__Dtt_Arm_Out`
+   --> src/lib.rs:7:47
+    |
+  7 |       zfn Step<A: TNat::Value, B: TNat::Value>: TNat::Value {
+    |  _______________________________________________^
+  8 | |         match A {
+  9 | |             TNat::Zero => ?base,
+    | |___________________________^ required by this bound in `ArmZero__CanCall::__Dtt_Arm_Out`
+    = note: this error originates in the macro `du_t3::program`
+(... 12 more errors in the full 455-line rustc output ...)
+```
+
+```rust,pane-surface
+du_t3::setup!();
+use du_t3::std::TNat;
+
+du_t3::program! {
+    extern TNat::Add is zfn;
+
+    zfn Step<A: TNat::Value, /*[3*/B: TNat::Value/*]*/>: TNat::Value {
+        match A {
+            TNat::Zero => /*[1*/B/*]*/,
+            TNat::Succ</*[3*/P: TNat::Value/*]*/> =>
+                /*[4*/TNat::Add</*[2*/Step<P, B>/*]*/, B>/*]*/,
+        }
+    }
+}
+```
+
+</div>
 
 ### Step 1: Check the Crate (`cargo du-t3 check`)
 
@@ -91,19 +169,19 @@ Each hole is reported at its exact span with its goal, in-scope bindings, and a 
 
 ```text
 error: [dtt] typed hole `?base` in `Step` expects `du_t3::std::TNat::Value`
-  --> src/lib.rs:11:27
-   |
-11 |             TNat::Zero => ?base,
-   |                           ^^^^^
-   |
-   = note: in scope: `B: du_t3::std::TNat::Value`
-   = note: matching in scope: B
-   = help: replace `?base` with a DTT term satisfying `du_t3::std::TNat::Value`
+ --> src/lib.rs:9:27
+  |
+9 |             TNat::Zero => ?base,
+  |                           ^^^^^
+  |
+  = note: in scope: `B: du_t3::std::TNat::Value`
+  = note: matching in scope: B
+  = help: replace `?base` with a DTT term satisfying `du_t3::std::TNat::Value`
 
 error: [dtt] typed hole `?lhs` in `Step` expects `du_t3::std::TNat::Value`
-  --> src/lib.rs:12:53
+  --> src/lib.rs:10:53
    |
-12 |             TNat::Succ<P: TNat::Value> => TNat::Add<?lhs, B>,
+10 |             TNat::Succ<P: TNat::Value> => TNat::Add<?lhs, B>,
    |                                                     ^^^^
    |
    = note: additional obligation: `du_t3::std::TNat::Add<?lhs, B>: Normalizes`
@@ -119,22 +197,7 @@ The `additional obligation` note appears because `?lhs` sits inside `TNat::Add<?
 
 ### Step 2: Inspect One Hole in Detail (`cargo du-t3 inspect-hole Step::lhs`)
 
-```bash
-$ cargo du-t3 inspect-hole Step::lhs
-?lhs (Step::lhs) at /path/to/src/lib.rs:12:53
-  site (match_arm): du_t3::std::TNat::Add<?lhs, B>
-  direct:   du_t3::std::TNat::Value
-  indirect:
-    - du_t3::std::TNat::Add<?lhs, B>: Normalizes
-  context:
-    - B: du_t3::std::TNat::Value
-    - P: du_t3::std::TNat::Value
-  in scope: B, P
-  ctors:    du_t3::std::TNat::Zero, du_t3::std::TNat::Succ<?n>
-  zfns:     Step<?a, ?b>, du_t3::std::TList::Length<?t, ?self>, du_t3::std::TNat::Add<?self, ?m>, ...
-```
-
-Passing `--json` prints the structured version (`site`, `context`, `goal`, `suggestions`, and `matchable_bindings`).
+The middle pane above shows the output of `cargo du-t3 inspect-hole Step::lhs` (pass `--json` for the structured version with `site`, `context`, `goal`, `suggestions`, and `matchable_bindings`).
 
 ### Step 3: Explore Sub-Holes in Dry-Run Mode
 
