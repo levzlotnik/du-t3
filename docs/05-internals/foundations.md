@@ -68,18 +68,20 @@ pub trait InferType: Expr {
     type Type: Type;
 }
 
-/// Tier-1 typed normal form: infers a `Type`, evaluates to an idempotent
-/// normal form, and preserves its inferred type under evaluation. Blanket.
+/// Tier-1 typed normalization: infers a `Type` and evaluates to a typed,
+/// idempotent normal form (`Eval<Eval<Self>> == Eval<Self>`). Blanket.
+/// Subject reduction (`Eval<Self>::Type == T == Self::Type`) is enforced by
+/// `OfType<T>`.
 pub trait Normalizes:
-    InferType
-    + HasEval<
-        __NF: InferType<Type: IsDefEq<<Self as InferType>::Type>> + HasEval<__NF = Eval<Self>>,
-    >
+    InferType + HasEval<__NF: InferType + HasEval<__NF = Eval<Self>>>
 {}
 
 /// The polymorphic `Value`-color checking judgement: `Self` is a normalizing
-/// term whose inferred type is definitionally equal to `T`. Blanket.
-pub trait OfType<T: Type>: Normalizes<Type: IsDefEq<T>> {}
+/// term whose syntactic type and evaluated normal form's type are both
+/// definitionally equal to `T` (subject reduction). Blanket.
+pub trait OfType<T: Type>:
+    Normalizes<Type: IsDefEq<T>, __NF: InferType<Type: IsDefEq<T>>>
+{}
 ```
 
 ### Design Invariants of the Seven Judgements
@@ -87,8 +89,8 @@ pub trait OfType<T: Type>: Normalizes<Type: IsDefEq<T>> {}
 1. **Separation of `Expr` and `HasEval`**: Classifying syntax (`<T as Expr>::__DttExprKind`) never triggers evaluation (`<T as HasEval>::__NF`). That lets `du-t3-driver` discover and classify every domain, constructor, application, match, block, struct literal, attachment, and `?name` hole in **one pass** over `tcx.all_impls(Expr)` — even when a crate contains unfinished holes or ill-typed evaluation obligations.
 2. **Acyclic Tier-0 `HasEval`**: Leaving `__NF` unbounded allows `zfn`s and `decl zfn`s to return ordinary Rust types (`u32`, `&'a str`, `Option<T>`) alongside DTT terms without fake wrappers or cyclic solver recursion.
 3. **Arity-1 `IsDefEq<Rhs>`**: Elaborating `HasEval<__NF = Eval<Rhs>>` directly as a supertrait hands `rustc`'s solver normalized equality in any `where` clause; the blanket `impl` discharges it whenever both sides agree.
-4. **Tier-1 `Normalizes` is blanket**: Any expression that infers a type, evaluates idempotently (`Eval<Eval<X>> == Eval<X>`), and preserves its type (subject reduction) *automatically* satisfies `Normalizes` — no per-domain bookkeeping.
-5. **`OfType<T>` provides one uniform surface bound**: users write only `X: OfType<T>`; the blanket `impl` reduces it to `Normalizes<Type: IsDefEq<T>>`.
+4. **Tier-1 `Normalizes` is blanket**: Any expression that infers a type and evaluates idempotently (`Eval<Eval<X>> == Eval<X>`) to a typed normal form *automatically* satisfies `Normalizes` — no per-domain bookkeeping, and no nested `<Self as InferType>::Type` projection cycle under the trait solver.
+5. **`OfType<T>` enforces subject reduction with one uniform surface bound**: users write only `X: OfType<T>`; the blanket `impl` reduces it to `Normalizes<Type: IsDefEq<T>, __NF: InferType<Type: IsDefEq<T>>>`, checking that both the syntactic type and the normal form's type are definitionally equal to `T`.
 6. **Every judgement carries `#[diagnostic::on_unimplemented]`** with a surface-framed message, label, and a note pointing unfinished `?name` holes at `cargo du-t3 list-holes` / `cargo du-t3 fill-holes` — pure `rustc`, no driver required.
 
 ### The Sealed Computation Singleton (`Dtt::Evaluator` / `Dtt::CanCompute`)

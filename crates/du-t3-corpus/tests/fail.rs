@@ -27,27 +27,60 @@ fn anchor_workspace_crates() {
     let _ = core::mem::size_of::<du_t3_corpus::Nat::Zero>();
 }
 
-/// Find the most recently modified file in `dir` whose filename starts with
-/// `prefix` and ends with `suffix`.
-fn find_artifact(dir: &Path, prefix: &str, suffix: &str) -> PathBuf {
-    let mut best: Option<(SystemTime, PathBuf)> = None;
-    for entry in fs::read_dir(dir).expect("read deps dir") {
-        let entry = entry.expect("dir entry");
-        let name = entry.file_name();
-        let Some(name_str) = name.to_str() else {
-            continue;
-        };
-        if name_str.starts_with(prefix) && name_str.ends_with(suffix) {
-            let mtime = entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .unwrap_or(SystemTime::UNIX_EPOCH);
-            if best.as_ref().is_none_or(|(t, _)| mtime >= *t) {
-                best = Some((mtime, entry.path()));
+/// Collect all directories that may hold compiled crate artifacts: either
+/// `deps_dir` alone (Cargo <= 1.101 `target/<profile>/deps`) or every
+/// `<profile>/build/<pkg>/<hash>/out` directory (Cargo 1.102+ new layout).
+fn collect_artifact_dirs(deps_dir: &Path) -> Vec<PathBuf> {
+    if deps_dir.file_name().is_some_and(|n| n == "deps") {
+        return vec![deps_dir.to_path_buf()];
+    }
+    let mut dirs = vec![deps_dir.to_path_buf()];
+    if let Some(build_dir) = deps_dir
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+    {
+        if build_dir.file_name().is_some_and(|n| n == "build") {
+            if let Ok(pkgs) = fs::read_dir(build_dir) {
+                for pkg in pkgs.flatten() {
+                    if let Ok(hashes) = fs::read_dir(pkg.path()) {
+                        for hash in hashes.flatten() {
+                            let out = hash.path().join("out");
+                            if out.is_dir() {
+                                dirs.push(out);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
-    best.unwrap_or_else(|| panic!("missing artifact {prefix}*{suffix} in {}", dir.display()))
+    dirs
+}
+
+/// Find the most recently modified file across `dirs` whose filename starts
+/// with `prefix` and ends with `suffix`.
+fn find_artifact(dirs: &[PathBuf], prefix: &str, suffix: &str) -> PathBuf {
+    let mut best: Option<(SystemTime, PathBuf)> = None;
+    for dir in dirs {
+        for entry in fs::read_dir(dir).expect("read artifact dir") {
+            let entry = entry.expect("dir entry");
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            if name_str.starts_with(prefix) && name_str.ends_with(suffix) {
+                let mtime = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+                if best.as_ref().is_none_or(|(t, _)| mtime >= *t) {
+                    best = Some((mtime, entry.path()));
+                }
+            }
+        }
+    }
+    best.unwrap_or_else(|| panic!("missing artifact {prefix}*{suffix} in {dirs:?}"))
         .1
 }
 
@@ -94,7 +127,12 @@ fn failing_corpus() {
         .parent()
         .expect("deps dir containing integration test binary");
 
-    let kernel_rlib = find_artifact(deps_dir, "libdu_t3-", ".rlib");
+    let artifact_dirs = collect_artifact_dirs(deps_dir);
+    let prefer_rmeta = |rlib: PathBuf| {
+        let rmeta = rlib.with_extension("rmeta");
+        if rmeta.is_file() { rmeta } else { rlib }
+    };
+    let kernel_rlib = prefer_rmeta(find_artifact(&artifact_dirs, "libdu_t3-", ".rlib"));
     let macros_ext = if cfg!(target_os = "macos") {
         ".dylib"
     } else if cfg!(target_os = "windows") {
@@ -102,8 +140,8 @@ fn failing_corpus() {
     } else {
         ".so"
     };
-    let macros_lib = find_artifact(deps_dir, "libdu_t3_macros-", macros_ext);
-    let corpus_rlib = find_artifact(deps_dir, "libdu_t3_corpus-", ".rlib");
+    let macros_lib = find_artifact(&artifact_dirs, "libdu_t3_macros-", macros_ext);
+    let corpus_rlib = prefer_rmeta(find_artifact(&artifact_dirs, "libdu_t3_corpus-", ".rlib"));
 
     let ui_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ui");
     let mut fixtures: Vec<PathBuf> = fs::read_dir(&ui_dir)
@@ -146,15 +184,16 @@ fn failing_corpus() {
         {
             cmd.arg("-Znext-solver");
         }
-        let output = cmd
-            .arg("--edition=2024")
+        cmd.arg("--edition=2024")
             .arg("--crate-type=lib")
             .arg(format!("--crate-name=ui_{stem}"))
             .arg("--emit=metadata")
             .arg("-o")
-            .arg(&out_file)
-            .arg("-L")
-            .arg(format!("dependency={}", deps_dir.display()))
+            .arg(&out_file);
+        for d in &artifact_dirs {
+            cmd.arg("-L").arg(format!("dependency={}", d.display()));
+        }
+        let output = cmd
             .arg("--extern")
             .arg(format!("du_t3={}", kernel_rlib.display()))
             .arg("--extern")

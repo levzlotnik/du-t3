@@ -1,6 +1,6 @@
 # Your First `du_t3::program!`
 
-This walkthrough takes you from a tiny Peano-number example to an indexed vector GADT and a zero-overhead runtime record — testing both **passing** invariants and **compile-time rejections** along the way.
+This walkthrough goes from a small Peano-number example to a length-indexed vector and a zero-overhead runtime buffer — checking both **passing** invariants and **compile-time rejections** along the way.
 
 ---
 
@@ -61,15 +61,15 @@ fn peano_arithmetic_holds_at_compile_time() {
 
 ### What Just Happened?
 
-1. **`zenum Nat`** emitted `pub mod Nat` containing the reflected type former `Nat::AsType`, the three NbE judgements `Nat::Term` / `Nat::Expr` / `Nat::Value`, the constructors `Nat::Zero` and `Nat::Succ<N>`, and the structural eliminator lowered by `match`.
-2. **`impl zenum Nat { ... }`** attached `Nat::lit!`, `Nat::Add`, and `Nat::Mul` directly inside `pub mod Nat` (the `zenum` kind tag distinguishes domain attachments from regular Rust `impl` blocks). Inside `Add` and `Mul`, `Self` is sugar for the receiver parameter `__Self: Nat::Value`; sibling clause-functions are called through their domain path (`Nat::Add<...>`).
-3. **`Nat::Add<Two, Three>`** is the direct call: an unevaluated expression that `HasEval` normalizes on demand. **`assert_defeq`** asked `rustc`'s trait solver to normalize both sides via `Eval` and verify they reduce to the exact same Rust type.
+1. **`zenum Nat`** generates `pub mod Nat` containing the type marker `Nat::AsType`, the `Nat::Value` bound, the constructors `Nat::Zero` and `Nat::Succ<N>`, and the pattern-matching traits used by `match` (see [Kernel & Trait-Solver Foundations](../05-internals/foundations.md) if you want to see the generated trait ABI).
+2. **`impl zenum Nat { ... }`** places `Nat::lit!`, `Nat::Add`, and `Nat::Mul` directly inside `pub mod Nat` (the `zenum` keyword distinguishes domain attachments from regular Rust `impl` blocks). Inside `Add` and `Mul`, `Self` stands for the receiver parameter `__Self: Nat::Value`, and sibling `zfn`s are called via their domain path (`Nat::Add<...>`).
+3. **`Nat::Add<Two, Three>`** is a type-level application that `HasEval` reduces on demand. **`assert_defeq`** asks `rustc`'s trait solver to evaluate both sides via `Eval` and confirm they reduce to the exact same Rust type.
 
 ---
 
 ## Example 2 — Adding a Length-Indexed Vector & Safe `Head`
 
-In practice, you rarely need to redefine `Nat` — `du_t3::std` already provides `TNat`, `TBool`, `TFin`, `TVec`, `TList`, `TOption`, `TResult`, `TPair`, `TOrdering`, and `TFn`. Let's use `TNat` and `TVec` to write a **total, panic-free `Head`** and **`Repeat`** function:
+In practice, you rarely need to redefine `Nat` — `du_t3::std` already provides `TNat`, `TBool`, `TFin`, `TVec`, `TList`, `TOption`, `TResult`, `TPair`, `TOrdering`, and `TFn`. Here is a **total, panic-free `Head`** and **`Repeat`** using `TNat` and `TVec`:
 
 ```rust,compiles
 du_t3::setup!();
@@ -111,19 +111,19 @@ fn indexed_vectors_check_length_at_compile_time() {
 }
 ```
 
-Watch what happens if you try to call `SafeHead` on an empty vector `TVec::VNil<TNat::AsType>`:
+Trying to call `SafeHead` on an empty vector `TVec::VNil<TNat::AsType>` fails to compile:
 
 ```rust,does_not_compile
 type Impossible = SafeHead<TNat::AsType, TNat::Zero, TVec::VNil<TNat::AsType>>;
 ```
 
-`rustc` rejects it immediately with **`E0271`**: `VNil` fixes `N = TNat::Zero`, which cannot unify with `TNat::Succ<TNat::Zero>`. The `VNil<T> => !` arm never needs a dummy value or runtime panic!
+`rustc` rejects it with **`E0271`**: `VNil` fixes `N = TNat::Zero`, which cannot unify with `TNat::Succ<TNat::Zero>`. The `VNil<T> => !` arm never needs a dummy value or runtime panic.
 
 ---
 
 ## Example 3 — Bridging Type-Level Invariants Into Zero-Cost Runtime Rust
 
-Now let's connect a compile-time `TList<TNat>` tensor shape to a real runtime `Vec<f32>` buffer so reshaping `2 × 3` into `3 × 2` is a zero-cost move while reshaping `2 × 3` into `2 × 4` fails to compile:
+Now let's attach a compile-time `TList<TNat>` shape to a real runtime `Vec<f32>` buffer so reshaping `2 × 3` into `3 × 2` is a zero-cost move while reshaping `2 × 3` into `2 × 4` is rejected at compile time:
 
 ```rust,compiles
 du_t3::setup!();
@@ -198,7 +198,7 @@ fn zero_copy_reshape_checked_at_compile_time() {
 }
 ```
 
-And trying to reshape `2 × 3` into `2 × 4` never compiles:
+Reshaping `2 × 3` into `2 × 4` never compiles:
 
 ```rust,does_not_compile
 type Four = TNat::lit!(4);
@@ -207,13 +207,13 @@ type S2x4 = TList::lit![TNat::AsType; Two, Four];
 let bad = ShapedBuf::<S2x3>::zeros().reshape::<S2x4>(); // E0271: 6 != 8!
 ```
 
-Plain Rust generic functions reach clause-functions through their return bound: `Numel<S>: TNat::Value` makes the application a first-class `TNat` value, and `Eval<Numel<S>>` is the evaluated normal form.
+In plain Rust outside `du_t3::program!`, generic functions call a `zfn` by bounding it with `::Expr` (here `Numel<S>: TNat::Expr`), and use `Eval<Numel<S>>` when they need the evaluated result (for instance `Eval<Numel<S>>: TNat::Reify`). Inside `du_t3::program!`, you can just write `::Value` and the macro lowers it for you.
 
 ---
 
 ## 4. Iterating with `cargo du-t3`
 
-Run verification, tests, and ad-hoc expression evaluation from your terminal:
+Run checks, tests, and ad-hoc type-level evaluation from your terminal:
 
 ```bash
 $ cargo du-t3 check
@@ -222,7 +222,7 @@ $ cargo du-t3 eval "Numel<TList::lit![TNat::AsType; TNat::lit!(2), TNat::lit!(3)
 du_t3::std::TNat::lit!(6) : du_t3::std::TNat::AsType
 ```
 
-You can even evaluate full `{ let ...; ... }` surface blocks on the fly:
+`eval` also accepts full `{ let ...; ... }` blocks:
 
 ```bash
 $ cargo du-t3 eval "{ let A: TNat::Value = TNat::lit!(2); TNat::Add<A, TNat::lit!(3)> }"
@@ -238,7 +238,7 @@ du_t3::setup!();
 assert_defeq::<TNat::Add<TNat::lit!(2), TNat::lit!(3)>, TNat::lit!(4)>();
 ```
 
-Under `cargo du-t3 check`, Phase 2B normalizes both sides and folds `TNat` chains into readable literals:
+Under `cargo du-t3 check`, the driver normalizes both sides and folds `TNat` chains back into readable literals:
 
 ```text
 error: [dtt] definitional equality failed: expected `du_t3::std::TNat::lit!(4)`, found `du_t3::std::TNat::lit!(5)`
@@ -258,4 +258,4 @@ error: aborting due to 1 previous error
 
 - **[Mental Model: Traits as Dependent Types](mental-model.md)** — five concrete rules that prevent 95% of beginner mistakes.
 - **[Part II — The `du_t3::program!` Language](../02-language/zenum.md)** — complete guide to `zenum`, `zstruct`, `zfn`, `decl zfn`, runtime interop, and `du_t3::std`.
-- **[Part III — Practical Patterns & Flagship Showcases](../03-patterns-and-examples/patterns.md)** — see how `examples/tensor` and `examples/registry` scale these exact techniques to multi-file crates.
+- **[Part III — Practical Patterns & Flagship Showcases](../03-patterns-and-examples/patterns.md)** — see how `examples/tensor` and `examples/registry` scale these techniques to multi-file crates.

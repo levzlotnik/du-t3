@@ -84,7 +84,7 @@ du_t3::program! {
 }
 ```
 
-Note the new-syntax recursion idiom: the `let Prev: USize::Value = NatToUSize<K>;` binding in the `Succ` arm is the *inductive hypothesis* — it normalizes one step ahead and is read back as `<Prev as USize::Value>::SIZE` inside the inline struct literal.
+Notice how clean the `Succ` arm is: `let Prev: USize::Value = NatToUSize<K>;` computes the recursive step once, and the inline struct literal reads `<Prev as USize::Value>::SIZE` directly.
 
 `size.rs` also attaches `$crate`-relative `Size::lit!(1..=24)` (rejecting `Size::lit!(0)` at macro expansion time via `compile_error!`), plus `Size::Add`, `Size::Mul`, `Size::Compare`, `Size::EqSize`, `Size::Le`, and the saturating `Size::SubLe` that powers the out-of-bounds rejection in §4.
 
@@ -124,7 +124,7 @@ du_t3::program! {
 }
 ```
 
-That constructive `FromOffsetAndSlack` function is a classic DTT gem: given any flat offset $f$ and slack $s = \text{BufLen} - 1 - f \ge 0$, it synthesizes a real `DimIdx` of bound `BufLen` — no casts, no runtime checks! It recurses strictly on `Off`, so Size-Change Termination is immediate, and the bound is a by-product of the value rather than a separately checked constraint.
+`FromOffsetAndSlack` is a clean constructive trick: given any flat offset $f$ and slack $s = \text{BufLen} - 1 - f \ge 0$, it builds a genuine `DimIdx` of bound `BufLen` — no casts, no runtime checks. Because it recurses strictly on `Off`, termination is automatic, and the bound falls straight out of the construction instead of needing a separate runtime check.
 
 ---
 
@@ -165,7 +165,7 @@ du_t3::program! {
 }
 ```
 
-The canonical zero-offset contiguous layout is a **type alias over the inline-literal carrier** — `Contiguous<S>` is `TensorLayout::Data<N, ContiguousCarrier<S, RowMajorStrides<S>>>`, where the hand-written `ContiguousCarrier` witness implements `TensorLayout::Interface<N>` for any `N` definitionally equal to `S`'s length:
+The canonical zero-offset contiguous layout wraps a zero-sized witness struct `ContiguousCarrier` implementing `TensorLayout::Interface<N>` for any `N` matching `S`'s length:
 
 ```rust,compiles
 /// Witness carrier for `Contiguous` implementing `TensorLayout::Interface<N>`.
@@ -204,7 +204,7 @@ The transforms are `zfn`s attached to `impl<NDims: TNat::Value> zstruct TensorLa
 `layout.rs` computes:
 - **`MaxSpan<Shape, Strides>`** = $\sum_i (\text{shape}_i - 1) \cdot \text{stride}_i$ (maximum relative offset reachable by any in-bounds coordinate).
 - **`TensorLayout::Cosize<NDims, L>`** = `NatSuccToSize<Offset + MaxSpan>` = $1 + \text{Offset} + \text{MaxSpan}$ (minimum storage capacity required to safely address every coordinate of `L`).
-- **`Size::Le<TensorLayout::Cosize<NDims, L>, BufLen>: IsDefEq<TBool::True>`** — the single `rustc`-checked obligation gating every span iterator and kernel!
+- **`Size::Le<TensorLayout::Cosize<NDims, L>, BufLen>: IsDefEq<TBool::True>`** — the single compile-time check gating every span iterator and kernel.
 - **`LayoutToRuntime<NDims, L>`** — projects `Shape`, `Strides`, and `Offset` into a `zstruct RuntimeLayout` (`fn shape() -> Vec<usize>`, `fn strides() -> Vec<usize>`, `fn offset() -> usize`) via the `SizeVecToRuntime` / `NatVecToRuntime` / `NatToUSize` projections, so runtime span iterators can step over strided memory.
 
 The out-of-bounds defense is the type alias **`CoordToFlatIdx<NDims, L, BufLen, C>`**: `DimIdx::FromOffsetAndSlack<CoordToFlat<...>, Size::SubLe<BufLen, NatSuccToSize<CoordToFlat<...>>>>`. Since `SubLe` saturates to `0` the moment the offset passes `BufLen`, an out-of-bounds coordinate normalizes to a *larger* bound and simply fails to satisfy `DimIdx::Value<S: IsDefEq<BufLen>>` — a type error instead of a panic.

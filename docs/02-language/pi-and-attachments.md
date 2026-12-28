@@ -32,9 +32,9 @@ flowchart LR
     fn --> a3 --> s2
 ```
 
-- One standalone `zfn` (`Double`) can be attached to **multiple different Pi signatures** (`NatOp`, `TFn`, a downstream crate's custom signature) without ever modifying `Double`.
+- One standalone `zfn` (`Double`) can be attached to **multiple different Pi signatures** (`NatOp`, `TFn`, or a downstream crate's custom signature) without ever modifying `Double`.
 - Any **upstream crate's `zfn`** (like `du_t3::std::TVec::Append` or `TBool::Not`) can be attached directly to your local `decl zfn` signature, or wrapped in a 1-line local `zfn` (`AddOne`, `FlipBool`) for partial application or attaching to an upstream signature like `TFn`.
-- Every attachment requires at least one of the signature or the target to be declared in the current `du_t3::program!` block, and emits `impl Sig::Interface<TArgs...> for Target__Lambda` whose `Apply` GAT is bounded by the `Sig::intro::__Arg_k` argument carriers and `Dtt::Evaluator: Sig::intro::__ApplyWhere<...>` — checking the return bound (including dependent codomains) immediately at definition time.
+- Every attachment requires at least one of the signature or the target to be declared in the current `du_t3::program!` block, and checks the return bound (including dependent return types) immediately at definition time.
 
 ---
 
@@ -44,9 +44,9 @@ flowchart LR
 decl zfn Name { ['a...,] TArgs... } [: <Indices...>] <IArgs...> -> Ret [where ...];
 ```
 
-- The `{ TArgs... }` telescope binds the signature's **uniform parameters** (`: Type` type parameters become `Sig::AsType<...>` / `Sig::Value<...>` arguments).
-- The optional `: <Indices...>` clause (mirroring `zenum`) declares **varying indices** as associated types on `Sig::Interface` / `Sig::Intro`.
-- The `<IArgs...>` telescope binds the **term inputs** supplied at every application.
+- `{ TArgs... }` declares the signature's **uniform parameters** (`: Type` parameters become `Sig::AsType<...>` / `Sig::Value<...>` arguments).
+- Optional `: <Indices...>` (mirroring `zenum`) declares **varying indices** as associated types on the signature.
+- `<IArgs...>` declares the **value arguments** supplied at every call site.
 - `Ret` is the (possibly dependent) return bound.
 
 ```rust,compiles
@@ -290,7 +290,7 @@ fn dependent_and_indexed_pi() {
 
 ### Cross-Crate Attachments Without Repeated Bounds
 
-Every non-indexed `decl zfn` emits blanket argument-bound carriers `intro::__Arg_k` (`Dtt::PiArg`) and a precondition carrier `intro::__ApplyWhere` (`Dtt::PiApplyWhere`) inside its module. That is why `impl<T: Type> zfn AppendSig { T = T } <V1, V2> for TVec::Append<T, V1, V2>;` (attaching the cross-crate `TVec::Append` directly to a local signature) typechecks with **zero repeated bounds**, zero leaked `Dtt::Evaluator: ...__CanCall` constraints, and zero `macro_rules!`.
+Non-indexed `decl zfn` signatures carry their own argument and precondition bounds internally, so attaching an upstream `zfn` directly to a local signature — like `impl<T: Type> zfn AppendSig { T = T } <V1, V2> for TVec::Append<T, V1, V2>;` — typechecks with **zero repeated bounds** and zero helper macros. *(For the generated carrier traits behind this, see [Part V — Macro & Builtins Compiler](../05-internals/macro-compiler.md).)*
 
 ---
 
@@ -298,7 +298,7 @@ Every non-indexed `decl zfn` emits blanket argument-bound carriers `intro::__Arg
 
 ### Mistake 1 — Attaching a `zfn` with an Incompatible Return Type
 
-Even with **zero call sites**, attaching a `Mode`-returning function to `NatOp` fails immediately on the attachment's `ReturnCheck`:
+Even with **zero call sites**, attaching a `Mode`-returning function to `NatOp` fails immediately at the attachment site:
 
 ```rust,does_not_compile
 zfn AlwaysFast<N: TNat::Value>: Mode::Value {

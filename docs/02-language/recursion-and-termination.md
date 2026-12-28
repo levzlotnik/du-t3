@@ -7,7 +7,7 @@ What makes `du-t3` different from raw Rust trait-level recursion is **guaranteed
 - **Every structural recursion pattern terminates automatically** without risking runaway trait-solver loops.
 - **If you accidentally write a non-terminating or non-structural recursive call**, **`rustc`'s type checker itself rejects the function immediately at its definition site (`E0277`)** — with no caller required, without ever hitting `E0275` recursion-limit overflow, and even without running `cargo-du-t3` (which additionally surfaces a dedicated `[dtt] non-termination` diagnostic).
 
-*(Want the exact trait-ABI deep dive? Part V covers all three layers: [Kernel ABI (`Dtt::Below*` & `pub mod below`)](../05-internals/foundations.md#7-course-of-values-primitives-dttbelow), [Macro Compiler (`RecStrategy`, `PureIh`/`PiMotive`/`BelowBRec`)](../05-internals/macro-compiler.md#5-recursor-first-recursion-analyzerecursionrs), and [Driver (`termination.rs` SCT & `BelowLookup` classification)](../05-internals/driver.md#terminationrs--recursor-first--sct).)*
+*(Curious how `du_t3::program!` lowers these recursion patterns onto Rust traits and how `cargo-du-t3` checks mutual cycles? Part V covers the internals in [Kernel Foundations](../05-internals/foundations.md#7-course-of-values-primitives-dttbelow), [Macro & Builtins Compiler](../05-internals/macro-compiler.md#5-recursor-first-recursion-analyzerecursionrs), and [Driver](../05-internals/driver.md#terminationrs--recursor-first--sct).)*
 
 ---
 
@@ -43,7 +43,7 @@ du_t3::program! {
 }
 ```
 
-At a high level, `du_t3::program!` lowers 1-step structural recursion directly onto the domain's structural eliminator (`Dom::Elim`), which walks strictly down the finite constructor tree of the scrutinee — there is no self-referential loop left for `rustc` to chase.
+Under the hood, `du_t3::program!` lowers 1-step structural recursion onto the domain's structural eliminator, which walks strictly down the finite constructor tree of the scrutinee — leaving no self-referential loop for `rustc` to chase.
 
 ---
 
@@ -199,6 +199,6 @@ Even when a function provably terminates, `rustc` enforces a default trait-solve
 | **Peano `TNat` / `TFin`** | Linear in value `O(V)` | `0 .. ~30–60` (literals up to `256`) | Ranks, vector lengths, protocol credits, small bounded indices |
 | **Cons-list `TList` / `TVec` / `TStr`** | Linear in length `O(L)` | `0 .. ~30–60` elements / bytes | Table schemas, field lists, compile-time identifiers & short strings |
 | **Positional binary `TBin` / `TNNBin`** | Linear in bit-width `O(W)` | Arithmetic up to ~24–32 bits; literals up to `u128`+ | Variable-width signed/unsigned integers |
-| **`zstruct` doubling tower `TUint8`..`TUint4096`** | **Logarithmic `O(log W)`** | **Up to 2048×2048 → 4096-bit Karatsuba multiplication** | Cryptography, wide fixed-width integers, checksums |
+| **Balanced `zstruct` tree `TUint8`..`TUint4096`** | **Logarithmic `O(log W)`** | **Up to 2048×2048 → 4096-bit widening multiplication** | Cryptography, wide fixed-width integers, checksums |
 
-Whenever you need compile-time computation over **wide data** (hundreds or thousands of bits), a balanced **`zstruct` doubling tower** compresses recursion depth from `O(W)` to `O(log W)` — see [Standard Library (`du_t3::std`) & Domain Macros](std-and-macros.md#3-zstruct-based-computation--large-arithmetic-du_t3stdt_uint) for the full design and benchmark numbers.
+Whenever you need compile-time computation over **wide data** (hundreds or thousands of bits), a balanced **`zstruct` tree** compresses recursion depth from `O(W)` to `O(log W)` — see [Standard Library (`du_t3::std`) & Domain Macros](std-and-macros.md#3-zstruct-based-computation--large-arithmetic-du_t3stdt_uint) for the design and benchmark numbers.

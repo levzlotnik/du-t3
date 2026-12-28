@@ -118,8 +118,8 @@ Every kernel judgement and emitted computation trait carries a stock-rustc diagn
 | `IsDefEq` | `` `{Self}` is not definitionally equal to `{Rhs}`: `IsDefEq` failed after normalization under `HasEval` `` | Both sides must reduce to the same normal form; hole guidance |
 | `Type` | `` `{Self}` does not satisfy `Type`: this expression is not a type former `` | Types come from `AsType` formers, signatures, `Type`-bounded generics |
 | `InferType` | `` `{Self}` does not satisfy `InferType`: this expression carries no inferable type `` | Hole guidance |
-| `Normalizes` | `` `{Self}` does not satisfy `Normalizes`: this expression does not infer a type stable under evaluation `` | Idempotent + subject-reducing definition |
-| `OfType` | `` `{Self}` does not satisfy `OfType`: the inferred type of this expression is not the target type `` | Check that the inferred type reduces to the target |
+| `Normalizes` | `` `{Self}` does not satisfy `Normalizes`: this expression does not infer a type and evaluate to a typed idempotent normal form `` | Typed, idempotent normal form definition |
+| `OfType` | `` `{Self}` does not satisfy `OfType`: the inferred type of this expression is not the target type `` | Check that the inferred type and normal form's type both reduce to the target (subject reduction) |
 | `Dtt::BelowLookup` | `` `{Target}` is not a structurally smaller sub-term available in `{Self}` `` | Course-of-values `below` stores answers only for strict sub-terms |
 | `formation::seal::Sealed` | `` `{Self}` cannot implement the `Sealed` trait of the `Dtt::ExprKind` meta-domain `` | Closed-world invariant |
 | Emitted `Fn__CanCall` | `` cannot evaluate `{Fn}<...>` `` (per-`zfn` message) | Axis A of the `#15` ABI |

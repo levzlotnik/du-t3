@@ -2,7 +2,7 @@
 
 A **`zstruct`** declares a dependent record (analogous to Lean 4's `structure`) combining **type-level fields** (`type` — including unbounded Rust types and GATs), **compile-time constants** (`const` — with optional defaults), and **runtime functions or methods** (`fn` — with optional default bodies).
 
-Idiomatic `du-t3` code uses `zstruct` in place of plain hand-written Rust `trait`s whenever an interface interacts with DTT domains or needs runtime witnesses / object-safe `dyn` dispatch.
+Reach for `zstruct` instead of a plain hand-written Rust `trait` whenever an interface carries type-level fields, interacts with `zfn`s, or needs runtime witnesses and object-safe `dyn` dispatch.
 
 ---
 
@@ -68,19 +68,21 @@ du_t3::program! {
 
 ## 2. What `zstruct Dom<Params...>` Exports
 
-Inside `pub mod Dom`, `du_t3::program!` emits:
-- **`Dom::AsType<Params...>`** — reflected type former (`impl Type`).
-- **`Dom::Interface<Params...>`** — open trait you implement on any concrete Rust witness struct `I` (stateful or zero-sized), with the declared `type` fields weakened to their `Expr`-color bounds (`OfType<A>` → `InferType<Type: IsDefEq<A>>`, `Dom::Value` → `Dom::Term`).
-- **`Dom::Data<Params..., I>(pub I)`** — sealed transparent wrapper newtype implementing the full `Dom::Value<Params...>` judgement, with `Data::new(inner)`, `Data::into_inner(self)`, `as_inner`, `as_inner_mut`, `Deref`, and `DerefMut`.
-- **`Dom::Term` / `Dom::Expr` / `Dom::Value`** — the three NbE judgements: `Data<..., I>` implements `InferType` + `Intro` for unbounded `I`, `Elim` for weak `I: Interface<...>`, and `HasEval` / `Sealed` / `Value` for fully bounded `I` (deep-normalizing `Dom::Value` fields).
-- **`Dom::AsDynTrait<Params...>`** — automatically emitted object-safe trait collecting every dyn-compatible `&self` / `&mut self` method on `Dom`, with a blanket `impl<..., T: Value<...>> AsDynTrait<...> for T` (see [Runtime Interop & `AsDynTrait`](runtime-and-dyn.md)).
-- **Top-level field projection aliases**: for every non-GAT `type Field`, `Dom::Field<Params..., C>` projects `<C as Dom::Value<Params...>>::Field` (for instance `ColSpec::Repr<Head>` or `NullableType::Ty<NullTy>`). Record items (`const` / `fn`) are also reachable through the judgement itself: `<C as Dom::Value<...>>::KIND_TAG`.
+Inside `pub mod Dom`, `du_t3::program!` generates:
+- **`Dom::AsType<Params...>`** — the type-level name passed to `: Type` parameters (for example `TVec::Value<ColSpec::AsType>`).
+- **`Dom::Interface<Params...>`** — the open trait you implement on any concrete Rust struct `I` (stateful or zero-sized).
+- **`Dom::Data<Params..., I>(pub I)`** — a transparent wrapper newtype turning `I: Dom::Interface<Params...>` into a `Dom::Value<Params...>`, with `Data::new(inner)`, `Data::into_inner(self)`, `as_inner`, `as_inner_mut`, `Deref`, and `DerefMut`.
+- **`Dom::Value<Params...>`** — the sealed trait bound you write on `zfn` parameters, fields, and return types (use `Dom::Expr<Params...>` only when calling a `zfn` returning `Dom` from plain Rust outside `du_t3::program!`).
+- **`Dom::AsDynTrait<Params...>`** — an automatically generated object-safe trait collecting every dyn-compatible `&self` / `&mut self` method on `Dom`, with a blanket impl for every `Dom::Value<Params...>` (see [Runtime Interop & `AsDynTrait`](runtime-and-dyn.md)).
+- **Top-level field projection aliases** — for every non-GAT `type Field`, `Dom::Field<Params..., C>` projects `<C as Dom::Value<Params...>>::Field` (for instance `ColSpec::Repr<Head>` or `NullableType::Ty<NullTy>`). Constants and functions are accessed directly through `Dom::Value`: `<C as Dom::Value<...>>::KIND_TAG`.
+
+*(For the full generated trait ABI behind `Interface`, `Data`, and `Value`, see [Part V — Macro & Builtins Compiler](../05-internals/macro-compiler.md).)*
 
 ---
 
 ## 3. Constructing `zstruct` Values
 
-You can construct a `zstruct` point in **two ways**:
+You can construct a `zstruct` value in **two ways**:
 
 ### A. Inline Struct Literals Inside `du_t3::program!`
 
@@ -119,7 +121,7 @@ du_t3::program! {
 }
 ```
 
-Omitting any required (non-defaulted) item fails in `rustc` (`E0046`) and is preempted cleanly by `cargo-du-t3` (`incomplete_struct_literal`). Type-level fields in inline literals may also contain named typed holes (`type Tag = ?tag;`).
+Omitting any required (non-defaulted) item fails in `rustc` (`E0046`) and produces a clear diagnostic in `cargo-du-t3`. Type-level fields in inline literals may also contain named typed holes (`type Tag = ?tag;`).
 
 ### B. Concrete Rust Witnesses via `Dom::Interface` + `Dom::Data`
 

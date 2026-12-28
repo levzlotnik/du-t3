@@ -81,7 +81,7 @@ du_t3::program! {
 }
 ```
 
-Inside `impl zenum ColKind`, `ByteWidth` maps each kind to its fixed byte width (`Int -> 8`, `Float -> 4`, `Text -> 16`, `Flag -> 1`), and `Repr<Self, Nullable>` uses a single `let` binding per arm (no compute-block braces needed for one binding!) in just **4 clean arms**:
+Inside `impl zenum ColKind`, `ByteWidth` maps each kind to its fixed byte width (`Int -> 8`, `Float -> 4`, `Text -> 16`, `Flag -> 1`), and `Repr<Self, Nullable>` calls `WrapType` once per arm in just **4 clean arms**:
 
 ```rust,compiles
 ColKind::Float => {
@@ -145,7 +145,7 @@ du_t3::program! {
 }
 ```
 
-Each concrete column is just four declarative lines (the `ColKind::Repr` projection is a **direct call**, no `::Call` suffix):
+Each concrete column takes just four lines:
 
 ```rust,compiles
 pub struct IdCol;
@@ -276,9 +276,9 @@ du_t3::program! {
 }
 ```
 
-The head and tail witnesses are hand-written `zstruct`s implementing `ColLens::Interface<TVec::VCons<ColSpec::AsType, Head, Tail>>`: `HeadLens::get` borrows `&cols.col` directly, and `TailLens::get` recurses with `<Inner as ColLens::Value<Tail>>::get(&cols.rest)`.
+The head and tail witnesses are plain zero-sized Rust structs implementing `ColLens::Interface<TVec::VCons<ColSpec::AsType, Head, Tail>>`: `HeadLens::get` borrows `&cols.col` directly, and `TailLens::get` recurses with `<Inner as ColLens::Value<Tail>>::get(&cols.rest)`.
 
-Notice the `+ 'static` on `ColLens::Spec` (narrowed via compound arm-field bound `Head: ColSpec::Value + 'static` in `FocusHead`): because `ColSpec` witnesses are pure compile-time metadata ZSTs, adding `+ 'static` eliminates any `E0311` borrow-lifetime noise on `TableRegistry::column(&self)` and `column_view(&self)`!
+Notice the `+ 'static` on `ColLens::Spec` (added via `Head: ColSpec::Value + 'static` in `FocusHead`): because `ColSpec` witnesses are zero-sized compile-time metadata, adding `+ 'static` avoids `E0311` borrow-lifetime errors on `TableRegistry::column(&self)` and `column_view(&self)`.
 
 ---
 

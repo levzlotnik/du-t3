@@ -1,11 +1,11 @@
 # `du-t3`
 
-**Dependent Uniform Type Theory in Traits** — practical MLTT + NbE dependent types directly in stable Rust, where **`rustc`'s own trait solver is the sole kernel**.
+Type-level data structures, functions, and indexed types for stable Rust — checked and evaluated by **`rustc`'s own trait solver** with zero runtime overhead.
 
-- **100% stable `#![no_std]` library crate** (always `#![no_std]`, even with the default `std` feature enabling `du_t3::std::{TBool, TOrdering, TNat, TFin, TOption, TResult, TPair, TList, TVec, TFn, TFn2, TNibble, TUint8..TUint4096, TByte, TStr, t_radix}`).
-- **One dependency (`du-t3`)**: open files with `du_t3::setup!();` and write `du_t3::program! { ... }` alongside ordinary Rust code — no crate-level `#![allow(...)]` required.
-- **Full Rust interop**: indexed GADTs (`zenum`), dependent records (`zstruct`) with GATs, default `const`s, borrowed `'a` lifetimes, and auto-emitted object-safe `AsDynTrait`.
-- **Interactive DX companion (`cargo-du-t3`)**: proactive `[dtt]` diagnostics, Size-Change Termination, named `?name` typed holes, LSP, and a 13-tool MCP server.
+- **100% stable `#![no_std]` library crate** (always `#![no_std]`, even with the default `std` feature enabling `du_t3::std`: `TBool`, `TOrdering`, `TNat`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn`, `TFn2`, `TNibble`, `TUint8..TUint4096`, `TByte`, `TStr`, and `t_radix`).
+- **One dependency (`du-t3`)**: put `du_t3::setup!();` at the top of a file and write `du_t3::program! { ... }` next to ordinary Rust code — no crate-level `#![allow(...)]` needed.
+- **Built for real Rust code, not theorem proving**: indexed enums (`zenum`), dependent structs (`zstruct`) with lifetimes (`'a`) and auto-generated `AsDynTrait`, compile-time functions (`zfn`), and higher-order signatures (`decl zfn`).
+- **Optional tooling (`cargo-du-t3`)**: cleaner diagnostics, termination checking, named `?name` typed holes, editor LSP (Neovim / Helix), and optional MCP support.
 
 ## Quickstart
 
@@ -21,7 +21,7 @@ use du_t3::std::{TList, TNat};
 du_t3::program! {
     use zfn TNat::Mul;
 
-    /// Multiply all dimensions of a type-level tensor shape `S: TList<TNat>`.
+    /// Multiply all dimensions of a type-level tensor shape.
     zfn Numel<S: TList::Value<TNat::AsType>>: TNat::Value {
         use TList::intro::*;
         match S {
@@ -31,7 +31,7 @@ du_t3::program! {
         }
     }
 
-    /// Zero-copy reshape: only compiles when `Numel<S>` equals `Numel<S2>`.
+    /// Zero-copy reshape: compiles only when `Numel<S>` equals `Numel<S2>`.
     pub fn reshape<S, S2>(buf: Vec<f32>) -> Vec<f32>
     where
         S: TList::Value<TNat::AsType>,
@@ -45,7 +45,7 @@ du_t3::program! {
 }
 ```
 
-## Companion Driver CLI (`cargo-du-t3`, Unix / `rustc 1.99.1`)
+## Optional Companion CLI & LSP (`cargo-du-t3`, Linux / macOS)
 
 ```bash
 rustup toolchain install 1.99.1 --component rustc-dev --component rust-src
@@ -56,8 +56,8 @@ cargo du-t3 check
 
 ## Links
 
-- **Book & Documentation:** <https://levzlotnik.github.io/du-t3/>
-- **Repository & Showcases (`tensor`, `protocol`, `bytecode`, `registry`):** <https://github.com/levzlotnik/du-t3>
+- **Book & Guide:** <https://levzlotnik.github.io/du-t3/>
+- **Repository & Examples (`tensor`, `protocol`, `bytecode`, `registry`):** <https://github.com/levzlotnik/du-t3>
 - **API Docs:** <https://docs.rs/du-t3>
 
 ## License

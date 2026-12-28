@@ -1,6 +1,6 @@
 # Inductive Types, GADTs & Stateful `zenum`
 
-A **`zenum`** declares a closed inductive type — ranging from simple enums and recursive ADTs to **ATB-indexed GADTs** and **stateful runtime inductive structures** whose constructors carry real Rust fields alongside compile-time indices.
+A **`zenum`** declares a closed inductive type — ranging from simple enums and recursive ADTs to **indexed GADTs** and **stateful runtime inductive structures** whose constructors carry real Rust fields alongside compile-time indices.
 
 ---
 
@@ -38,14 +38,13 @@ du_t3::program! {
 
 ### What `zenum Dom<Params...>` Exports
 
-Inside `pub mod Dom`, `du_t3::program!` emits:
-- **`Dom::AsType<Params...>`** — the reflected type former (`impl Type`).
-- **`Dom::Term<Params...>`** — the lazy syntactic term judgement: `Intro + InferType<Type: IsDefEq<AsType<...>>>`, zero evaluation (internal).
-- **`Dom::Expr<Params...>`** — the normalizable expression judgement (`Term + HasEval<__NF: Dom::Value<...>>`, satisfied by `zfn` calls and `Dom::Value`s; handled automatically inside `du_t3::program!`).
-- **`Dom::Value<Params...>`** — the sealed, evaluated normal-form judgement you write in user code (`Elim + HasEval<__NF = Self> + Gate`, mono-safe, implemented by the domain's constructors).
-- **`Dom::Ctor<...>`** (also under `Dom::intro::Ctor`) — every constructor as a `struct` implementing the full `Term` / `Expr` / `Value` stack, plus no-op `Ctor__CanCall` markers and `Ctor__Lambda` tokens.
-- **`Dom::elim::{small, large}::{Motive, Matcher, Elim}`** (also re-exported as `Dom::{Motive, Matcher, Elim}`) — the structural eliminators lowered automatically by `match`: `small` for value-indexed domains, `large` for type-indexed domains (`MatchKind::Large`).
-- **`Dom::below`** (recursive domains only) — the course-of-values recursion module backing multi-step structural recursion (see [Recursion Patterns & Guaranteed Termination](recursion-and-termination.md)).
+Inside `pub mod Dom`, `du_t3::program!` generates the items you use in day-to-day code:
+- **`Dom::AsType<Params...>`** — the type-level name passed to `: Type` parameters (for example `TVec::Value<TNat::AsType>`).
+- **`Dom::Value<Params...>`** — the sealed trait bound you write on parameters, fields, and return types inside `du_t3::program!` (for example `N: TNat::Value`).
+- **`Dom::Ctor<...>`** (also re-exported under `Dom::intro::Ctor`) — one `struct` per constructor, implementing `Dom::Value<Params...>`.
+- **`Dom::Expr<Params...>`** — the expression bound used when calling a `zfn` returning `Dom` from plain Rust outside `du_t3::program!` (inside `program!`, write `Dom::Value<Params...>` everywhere).
+
+*(Recursive `zenum`s also emit internal eliminator and course-of-values traits backing `match` and multi-step recursion — see [Recursion Patterns & Guaranteed Termination](recursion-and-termination.md) for how recursion behaves, and [Part V — Macro & Builtins Compiler](../05-internals/macro-compiler.md) for the full generated trait ABI.)*
 
 ---
 
@@ -73,7 +72,7 @@ du_t3::program! {
 }
 ```
 
-Every index declared in `: <Indices...> -> Type` becomes an associated type on `Dom::Intro` (and therefore on `Dom::Term` / `Dom::Value`), so callers can:
+Every index declared in `: <Indices...> -> Type` becomes an associated type on `Dom::Value`, so callers can:
 - Constrain an index at a signature boundary: `V: Vec::Value<T, N = TNat::Succ<K>>`.
 - Project an index from an abstract value: `V::N`.
 - Declare multi-index GADTs, such as `Coord: <N: TNat::Value, Shape: TVec::Value<Size::AsType, N = N>> -> Type` in `examples/tensor`.
@@ -104,9 +103,9 @@ du_t3::program! {
 }
 ```
 
-For every stateful constructor `{ field: Ty, ... }`, `du_t3::program!` emits:
-- A named-field `pub struct` with each declared field `pub` plus a private `_dtt_phantom: PhantomData<...>` marker.
-- A plain **`pub fn new(value: CellOf<Head>, rest: Rest) -> Self`** constructor so runtime callers never touch `_dtt_phantom`.
+For every stateful constructor `{ field: Ty, ... }`, `du_t3::program!` generates:
+- A named-field `pub struct` with each declared field `pub` (plus a private `PhantomData` field).
+- A plain **`pub fn new(value: CellOf<Head>, rest: Rest) -> Self`** constructor so runtime callers never touch the phantom field.
 
 Because the constructor's GADT index `S` is computed from the `Head`/`Tail` parameters (not inferable from the cell values alone), row construction is anchored by the expected row type — exactly what `examples/registry` does with its `row![]` builder macro and `TableRegistry::insert_row(row: SchemaRow<S>)`:
 
@@ -149,7 +148,7 @@ zfn IsEmpty<T: Type, V: TVec::Value<T>>: TBool::Value {
 }
 ```
 
-> **Indexed GADT rule:** Always bind every index ATB on an indexed `match` (`N: TNat::Value = V::N` or `N: TNat::Value = TNat::Succ<K>`). Both `rustc` and `cargo-du-t3` (`missing_atb`) enforce this so constructor index refinements stay sound.
+> **Indexed GADT rule:** Always bind every index on an indexed `match` (`N: TNat::Value = V::N` or `N: TNat::Value = TNat::Succ<K>`). Both `rustc` and `cargo-du-t3` enforce this so constructor index refinements stay sound.
 
 ### Exhaustiveness, Determinism & Impossible Arms (`=> !`)
 
@@ -178,9 +177,9 @@ zfn FocusStep<
 }
 ```
 
-Notice two powerful things happening in that arm (taken straight from `examples/registry/src/lens.rs`):
-1. **Cross-crate GADT arm-field ATB refinement**: Even though `TVec` comes from `du_t3::std`, the `VCons` arm can refine `Tail: TVec::Value<ColSpec::AsType, N = K>` against the ambient capture `K`, allowing `Focus<Tail, Prev>` to typecheck directly with `Prev: TFin::Value<N = K>`.
-2. **Compound arm-field narrowing**: Arm fields can also add extra Rust trait or lifetime bounds alongside the narrowed domain bound — for example `Head: ColSpec::Value + 'static` (used in `FocusHead` in `examples/registry/src/lens.rs`).
+Notice two useful things happening in that arm (taken straight from `examples/registry/src/lens.rs`):
+1. **Cross-crate index refinement in match arms**: Even though `TVec` comes from `du_t3::std`, the `VCons` arm refines `Tail: TVec::Value<ColSpec::AsType, N = K>` against the outer parameter `K`, so `Focus<Tail, Prev>` typechecks directly with `Prev: TFin::Value<N = K>`.
+2. **Extra Rust bounds on arm fields**: Arm fields can also attach ordinary Rust trait or lifetime bounds alongside the domain bound — for example `Head: ColSpec::Value + 'static` (used in `FocusHead` in `examples/registry/src/lens.rs`).
 
 ### Importing Constructors Inside a `zfn`
 
@@ -216,7 +215,7 @@ error: [dtt] non-exhaustive match on `du_t3::std::TVec` in `BadVec`: missing `VN
 error: aborting due to 1 previous error
 ```
 
-### Mistake 2 — Omitting the ATB Index Binding on an Indexed GADT
+### Mistake 2 — Omitting the Index Binding on an Indexed GADT
 
 ```rust,driver_error
 zfn MissingIndexAtb<T: Type, V: TVec::Value<T>>: TNat::Value {

@@ -1,6 +1,6 @@
-# Practical DTT Design Patterns
+# Practical Design Patterns
 
-Because `du-t3` compiles straight into stable Rust traits, its sweet spot is pairing **sealed compile-time invariants** with **plain, zero-overhead runtime Rust data**. This cookbook distills six battle-tested design patterns taken directly from the workspace's two flagship multi-file crates: **[`examples/tensor`](example-tensor.md)** and **[`examples/registry`](example-registry.md)**.
+Because `du-t3` compiles straight into stable Rust traits, it shines when you pair **compile-time invariants** with **plain, zero-overhead runtime Rust data**. Here are six patterns drawn directly from the workspace's two multi-file showcases: **[`examples/tensor`](example-tensor.md)** and **[`examples/registry`](example-registry.md)**.
 
 ---
 
@@ -29,7 +29,7 @@ du_t3::program! {
 
 ### Why This Beats Runtime Validation
 - **Allocation without positivity checks**: `alloc_raw<N: Size::Value, T>()` in `examples/tensor/src/buffer.rs` never has to guard against `len == 0` because `Size` has no `Zero` constructor.
-- **Indexing without bounds checks**: `Buffer::get<I>(&self) -> &T` requires `I: DimIdx::Value<S: IsDefEq<N>>` (or `I: DimIdx::Value<S := N>` inside `du_t3::program!`) — the index's bound must be *definitionally* the buffer's capacity `N`, which `rustc`'s solver discharges for every `DimIdx::lit!(i below n)` with `i < n`.
+- **Indexing without bounds checks**: `Buffer::get<I>(&self) -> &T` requires `I: DimIdx::Value<S: IsDefEq<N>>` (or `I: DimIdx::Value<S := N>` inside `du_t3::program!`) — the index's bound must match the buffer's capacity `N`, which `rustc` checks at compile time for every `DimIdx::lit!(i below n)` with `i < n`.
 - **Impossible arms become `=> !`**: whenever a function accepts a non-empty schema `S: TVec::Value<ColSpec::AsType, N = TNat::Succ<K>>`, the `VNil<ColSpec::AsType>` arm is written `VNil<ColSpec::AsType> => !` — no `unreachable!()` and no dummy default value.
 
 ```rust,does_not_compile
@@ -117,7 +117,7 @@ du_t3::program! {
 }
 ```
 
-Then `ColKind::Repr<Self, Nullable>` needs only 4 arms (one per `ColKind`), each binding `let NullTy: NullableType::Value = WrapType<i64, Nullable>;` directly in the arm body (no compute-block braces needed for a single `let`)! Every downstream buffer (`ColumnBuf<C>`), row (`Row`), and lens (`ColLens`) uses the resolved `CellTy` and **never branches on nullability again**.
+Then `ColKind::Repr<Self, Nullable>` needs only 4 arms (one per `ColKind`), each calling `WrapType<..., Nullable>` once in a `let` binding. Every downstream buffer (`ColumnBuf<C>`), row (`Row`), and lens (`ColLens`) uses the resolved `CellTy` and **never branches on nullability again**.
 
 ---
 
@@ -171,7 +171,7 @@ pub struct HeadLens<Head, Tail, TailOps>(core::marker::PhantomData<(Head, Tail, 
 pub struct TailLens<Head, Tail, Inner>(core::marker::PhantomData<(Head, Tail, Inner)>);
 ```
 
-`Focus<S, Ix>` matches on `Ix as TFin::Value<N: TNat::Value = Ix::N>`, choosing `FocusHead<K, S>` on `FZero<K>` and `FocusStep<Prev::N, Prev, S>` on `FSucc<Prev>`; both heads discharge the `VNil<ColSpec::AsType> => !` arm as impossible, and `FocusStep` returns the inline lens carrier `ColLens::Data<TVec::VCons<ColSpec::AsType, Head, Tail>, TailLens<Head, Tail, Focus<Tail, Prev>>>`. At runtime, `table.column::<TFin::lit!(1 below 4)>()` compiles straight to `<TailLens<Head, Tail, HeadLens<...>>>::get(&self.cols)` = `&self.cols.rest.col` (`&[Option<f32>]`, exactly the `scores` column of the `table.rs` doctest).
+`Focus<S, Ix>` matches on `Ix` (`FZero` vs. `FSucc`), marking the empty-schema `VNil` arm impossible with `=> !` and chaining `TailLens` around the recursive `Focus<Tail, Prev>` call. At runtime, `table.column::<TFin::lit!(1 below 4)>()` compiles straight down to `&self.cols.rest.col` (`&[Option<f32>]`, the `score` column in `examples/registry`).
 
 ---
 
@@ -191,4 +191,4 @@ Keeping every interface inside `du_t3::program!` means `zfn`s, `TVec`s, inline l
 - **[Showcase: Zero-Overhead Strided Tensors (`examples/tensor`)](example-tensor.md)** — full 7-module walkthrough of `Size`, `DimIdx`/`Coord`, `TensorLayout`, `SafeIndex` spans, quarantined 1D `Buffer`, pointer-sized `Tensor`, and safe strided `ops`.
 - **[Showcase: Statically Typed Columnar Table (`examples/registry`)](example-registry.md)** — full 6-module `#![forbid(unsafe_code)]` walkthrough of `ColKind`/`WrapType`, `ColSpec`/`RowWidth`/`Select`, stateful `Row`/`Columns` + `row![]`, `SchemaOps`, static `ColLens`, and `TableRegistry`.
 
-*(The workspace also includes `examples/protocol` and `examples/bytecode` — both now ported single-file showcases exercising `decl zfn` Pi attachments, `below` course-of-values recursion, and the full `[dtt]` diagnostic surface.)*
+*(The workspace also includes `examples/protocol` and `examples/bytecode` — two single-file showcases demonstrating higher-order `decl zfn` attachments, multi-step recursion, and `cargo-du-t3` diagnostics.)*

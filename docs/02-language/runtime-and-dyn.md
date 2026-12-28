@@ -18,7 +18,7 @@ pub struct Data<Params..., I: Interface<Params...>>(pub I, PhantomData<...>);
 
 ### Calling `zstruct` Methods
 
-Record methods are declared on `Dom::Interface` (with defaults kept) and forwarded bodylessly onto `Dom::Value` / `Dom::Expr` / `Dom::AsDynTrait`, with a forwarding `impl Value for Data`. Three call styles cover everything:
+Methods declared on a `zstruct` (including defaults) work on `Dom::Data` values and through `&dyn Dom::AsDynTrait`. Three call styles cover everything:
 
 ```rust,compiles
 du_t3::setup!();
@@ -69,7 +69,7 @@ fn data_derefs_to_inner_and_traits_resolve() {
 Three rules to remember:
 
 1. **`&self` / `&mut self` methods on `Data`**: bring `Dom::AsDynTrait` into scope (`use Dom::AsDynTrait as _;`) — method resolution then resolves every dyn-compatible method (including default methods) through `Data`'s blanket `AsDynTrait` impl. For non-dyn-compatible generic or by-value `self` methods (`h.consume()`, `h.tagged::<u8>()`), bring `Dom::Value` into scope (`use Dom::Value as _;`).
-2. **Receiverless methods**: call through the judgement — `<H as Handler::Value>::kind()`.
+2. **Receiverless methods**: call through `Dom::Value` — `<H as Handler::Value>::kind()`.
 3. **Plain field access** works through `Deref` (`h.hits += 1`) because `Data` derefs to `I`.
 
 Because `SliceView::Data<'a, N, BorrowedPacket<'a>>` is an ordinary Rust struct carrying `'a`, `rustc`'s borrow checker enforces all lifetime rules verbatim.
@@ -112,7 +112,7 @@ fn stateful_zenum_fields_and_new() {
 }
 ```
 
-Every stateful constructor gets a generated **`pub fn new(...) -> Self`** that hides `_dtt_phantom`, and all declared fields are `pub` for direct zero-cost struct field access (`cells.value`, `cells.rest`). This is exactly how `Row` and `Columns` are built in [`examples/registry`](../03-patterns-and-examples/example-registry.md) (via its `row![]` builder macro).
+Every stateful constructor gets a generated **`pub fn new(...) -> Self`** that handles its private `PhantomData` field, and all declared fields are `pub` for direct zero-cost field access (`cells.value`, `cells.rest`). This is exactly how `Row` and `Columns` are built in [`examples/registry`](../03-patterns-and-examples/example-registry.md) (via its `row![]` builder macro).
 
 ---
 
@@ -196,7 +196,7 @@ Lifetimes are first-class parameters across `zenum`, `zstruct`, `decl zfn`, `zfn
 
 ### Option B — Zero-Plain-Trait Reification via `zstruct` + `zfn` (`examples/tensor`)
 
-You can project *any* custom DTT type into runtime constants without writing a single plain Rust `trait` — just define a tiny `zstruct` carrier and a `zfn` returning inline struct literals (this is the real `examples/tensor/src/size.rs` `USize` bridge):
+You can project *any* custom type-level value into runtime constants without writing a single plain Rust `trait` — just define a tiny `zstruct` carrier and a `zfn` returning inline struct literals (this is the real `examples/tensor/src/size.rs` `USize` bridge):
 
 ```rust,compiles
 du_t3::setup!();
@@ -298,10 +298,9 @@ Two rules keep the typestate sound:
 
 2. **Never write `D: IsDefEq<T>` directly on a `Value`-typed parameter in plain
    Rust.** `D: TNat::Value` already pins the canonical normal form of `D`;
-   adding `D: IsDefEq<TNat::Zero>` demands a second, conflicting normal-form
-   equality and rustc reports `E0284` on the `TNat::Value` bound (preempted by
-   the driver's `value_param_def_eq` diagnostic). Use one of three clean
-   encodings instead:
+   adding `D: IsDefEq<TNat::Zero>` demands a second, conflicting equality and
+   `rustc` reports `E0284` on the `TNat::Value` bound (caught clearly by
+   `cargo-du-t3`). Use one of three clean encodings instead:
 
    - **Inside `du_t3::program!`:** write `where D := TNat::Zero` (auto-flipped
      when the RHS is concrete or an expression) or `where TNat::EqNat<D, TNat::Zero> := TBool::True`.
