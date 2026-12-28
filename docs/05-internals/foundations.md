@@ -448,6 +448,10 @@ du_t3::program! {
     {
         type L: TNat::Value;
         type R: TNat::Value;
+    }
+    impl<A: TNat::Value, B: TNat::Value> _Let_0<A, B> for Dtt::Evaluator {
+        type L = <Self as TNat::Add__CanCall<A, B>>::__Dtt_Out;
+        type R = <Self as TNat::Mul__CanCall<A, B>>::__Dtt_Out;
     }/*]*/
     /*[3*/pub trait _Let_1<A: TNat::Value, B: TNat::Value>
         : Dtt::ComputeBlockLayer
@@ -455,6 +459,12 @@ du_t3::program! {
         + TNat::Add__CanCall<<Self as _Let_0<A, B>>::L, <Self as _Let_0<A, B>>::R>
     {
         type S: TNat::Value;
+    }
+    impl<A: TNat::Value, B: TNat::Value> _Let_1<A, B> for Dtt::Evaluator {
+        type S = <Self as TNat::Add__CanCall<
+            <Self as _Let_0<A, B>>::L,
+            <Self as _Let_0<A, B>>::R,
+        >>::__Dtt_Out;
     }/*]*/
     /*[4*/pub trait Block__CanCall<A: TNat::Value, B: TNat::Value>
         : _Let_1<A, B>
@@ -462,6 +472,12 @@ du_t3::program! {
         + TNat::Mul__CanCall<<Self as _Let_1<A, B>>::S, <Self as _Let_1<A, B>>::S>
     {
         type __Dtt_Block_Out: TNat::Value;
+    }
+    impl<A: TNat::Value, B: TNat::Value> Block__CanCall<A, B> for Dtt::Evaluator {
+        type __Dtt_Block_Out = <Self as TNat::Mul__CanCall<
+            <Self as _Let_1<A, B>>::S,
+            <Self as _Let_1<A, B>>::S,
+        >>::__Dtt_Out;
     }/*]*/
 }
 ```
@@ -513,6 +529,9 @@ pub mod __du_t3_compute_Step {
     pub trait __CanCall<N: TNat::Value, M: TNat::Value>: Dtt::CanCompute {
         type __Dtt_Out: Config::Value;
     }
+    impl<N: TNat::Value, M: TNat::Value> __CanCall<N, M> for Dtt::Evaluator {
+        type __Dtt_Out = <Self as _match_0::Match__CanCall<N, M>>::__Dtt_Out;
+    }
 /*]*/
     /*[2*/pub mod _match_0 {
         use super::__fn::*;
@@ -532,7 +551,9 @@ pub mod __du_t3_compute_Step {
             pub trait _Let_0<M, P, IH>: Dtt::ComputeBlockLayer {
                 type Twice: TNat::Value;
             }
+            impl<M, P, IH> _Let_0<M, P, IH> for Dtt::Evaluator { ... }
             pub trait Block__CanCall<M, P, IH>: Dtt::CanCompute { ... }
+            impl<M, P, IH> Block__CanCall<M, P, IH> for Dtt::Evaluator { ... }
 
             /*[5*/pub mod _match_1 {
                 use super::__fn::*;
@@ -598,6 +619,12 @@ du_t3::program! {
     pub struct App<F, N>(...);
     pub trait App__CanCall<F: Value, N: TNat::Value>: Dtt::CanCompute {
         type __Dtt_Out: TNat::Value;
+    }
+    impl<F: Value, N: TNat::Value> App__CanCall<F, N> for Dtt::Evaluator
+    where
+        F::__PiInterface: Interface,
+    {
+        type __Dtt_Out = Eval<<F::__PiInterface as Interface>::Apply<N>>;
     }
 }/*]*/
 
