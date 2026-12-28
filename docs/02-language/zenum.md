@@ -377,23 +377,20 @@ type Bad = TVec::Head<
 ```
 
 ```text,pane-dtt
-error[E0277]: `ArmVNil<AsType, Zero>` does not satisfy `HasEval`: this expression has no normal form (`__NF`)
-  --> src/lib.rs:12:15
+error: [dtt] call to `du_t3::std::TVec::Head` expects `/*[1*/N = du_t3::std::TNat::Succ<du_t3::std::TNat::Zero>/*]*/`, found `/*[2*/du_t3::std::TNat::Zero/*]*/` from `du_t3::std::TVec::VNil<du_t3::std::TNat::AsType>`
+  --> src/lib.rs:2:12
    |
-12 |     trigger::<Bad>();
-   |               ^^^ `ArmVNil<AsType, Zero>` is not evaluable (`HasEval`)
-   = note: required for `du_t3::Dtt::Evaluator` to implement `Head__CanCall<AsType, Zero, /*[2*/VNil<AsType>/*]*/>`
-   = note: [dtt] DTT call/signature mismatch: check argument domain bounds and signature types
-
-error[E0271]: type mismatch resolving `<Succ<Zero> as HasEval>::__NF == Zero`
-  --> src/lib.rs:12:15
+ 2 |   type Bad = TVec::Head<
+   |  ____________^
+ 3 | |     TNat::AsType,
+ 4 | |     /*[1*/TNat::Zero/*]*/,
+ 5 | |     /*[2*/TVec::VNil<TNat::AsType>/*]*/,
+ 6 | | >;
+   | |_^
    |
-12 |     trigger::<Bad>();
-   |               ^^^ expected `/*[1*/Zero/*]*/`, found `/*[2*/Succ<Zero>/*]*/`
-   = note: [dtt] definitional equality failed: the normalized LHS and RHS are not equal
+   = note: definitional equality failed: the normalized terms are not equal
 
-error: aborting due to 2 previous errors
-(... 30 more lines in full cargo du-t3 check output ...)
+error: aborting due to 1 previous error
 ```
 
 ```text,pane-rustc,alt

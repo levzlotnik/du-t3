@@ -120,14 +120,16 @@ toolchain differs).
     `HoleInfo<'tcx>` into `HoleInfoView` (`site`, `context`, `goal: { direct, indirect }`,
     `suggestions`) using rustc's own trait solver for meet-semilattice reduction
     and GADT-filtered suggestions.
-  - **Phase 2A/2B (`checks/`) & Phase 3 (`emitter.rs`)**: exhaustiveness, arm
-    bounds, struct lits, closed-world, structural termination (recursor-first
-    `PureIh` / `PiMotive` / `BelowBRec` bodies emit zero self-calls; kept
-    self-calls and mutual-recursion cycles are verified by Lee–Jones–Ben-Amram
-    Size-Change Termination, skipping hole edges), targeted `InfCx` solver +
-    proof-tree crawler checks (`solver.rs`, `solver_crawl.rs`), real `tcx`-level
-    `IsDefEq` checks (`def_eq.rs`), named typed holes (`holes.rs`), and direct
-    `Value`-param `IsDefEq` detection (`value_param_eq.rs` → `ValueParamDefEq`).
+  - **Phase 2A/2B (`checks/`) & buffered output (`output.rs`)**: exhaustiveness,
+    arm bounds, struct lits, closed-world and seal privacy via `DefId` checks,
+    structural termination (recursor-first `PureIh` / `PiMotive` / `BelowBRec`
+    bodies emit zero self-calls; kept self-calls and mutual-recursion cycles are
+    verified by Lee–Jones–Ben-Amram Size-Change Termination, skipping hole
+    edges), external DTT site and Pi-attachment validation (`sites.rs`), targeted
+    `InfCx` solver + proof-tree crawler checks (`solver.rs`, `solver_crawl.rs`,
+    `solver_return.rs`), real `tcx`-level `IsDefEq` checks (`def_eq.rs`), named
+    typed holes (`holes.rs`), and direct `Value`-param `IsDefEq` detection
+    (`value_param_eq.rs` → `ValueParamDefEq`).
   - **In-process service (`service/`), LSP (`lsp/`), MCP (`mcp/`), & CLI (`cli/`, `assets/SKILL.md`)**:
     `WorkspaceService` runs collector/checks/queries on 16 MB worker threads
     under `COMPILER_LOCK` with in-memory `FileLoader` overlays; `lsp` serves
@@ -227,8 +229,8 @@ lookup sees the default-features `libdu_t3.rlib`):
 - **`Dtt` is the kernel meta-domain name**: `du_t3::Dtt` (`Dtt::ExprKind`,
   `IsDomainKind`, `IsMotiveKind`, `IsMatcherKind`, `IsHoleEnclosingKind`,
   `Dtt::Evaluator`), `__DttExprKind` / `__NF`, the
-  `[dtt]` diagnostic prefix, and `DttEmitter` / `DttCallbacks` keep their names —
-  only crate, package, and macro names carry the `du-t3` / `du_t3` brand.
+  `[dtt]` diagnostic prefix, and `DttCallbacks` keep their names — only crate,
+  package, and macro names carry the `du-t3` / `du_t3` brand.
 - **Named typed holes (`?name`)**: anonymous `?` and Rust keywords (`?type`, etc.)
   are rejected at macro-expansion time; names must be unique per `zfn` (with
   `r#` normalized) and may be reused across separate `zfn`s. Each hole lowers to

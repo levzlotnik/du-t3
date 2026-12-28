@@ -8,7 +8,7 @@
 //! Advertised capabilities: full-text document sync (open/change/save/close),
 //! hover, inlay hints, and quick-fix code actions. Diagnostics are published
 //! from the same structured [`crate::diag::DttDiagnostic`] model the MCP
-//! server and the driver emitter use.
+//! server and the buffered driver output use.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

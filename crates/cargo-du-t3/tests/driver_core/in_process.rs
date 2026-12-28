@@ -526,7 +526,7 @@ pub fn trigger_all() {
     assert_eq!(
         diags.len(),
         3,
-        "Phase 2B must preempt Phase 3 rustc cascade on all 3 calls: {diags:#?}"
+        "Phase 2B must preempt downstream rustc cascade on all 3 calls: {diags:#?}"
     );
 
     let gated_src = r#"

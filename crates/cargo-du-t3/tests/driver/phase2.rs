@@ -1,4 +1,4 @@
-//! Phase 2A/2B proactive verification and Phase 3 `DttEmitter` enrichment tests.
+//! Phase 2A/2B proactive verification and clean surface diagnostic tests.
 
 use crate::common::{Env, workspace_root};
 
@@ -103,6 +103,106 @@ fn proactive_phase2_preempts_ui_fixtures() {
             );
         }
     }
+}
+
+#[test]
+fn external_sites_and_attachments_emit_surface_diagnostics() {
+    let env = Env::new();
+    let leaks = ["ArmVNil", "Head__CanCall", "HasEval::__NF", "__du_t3_compute_"];
+
+    let bad_head = r#"
+du_t3::setup!();
+use du_t3::std::{TNat, TVec};
+
+type Bad = TVec::Head<
+    TNat::AsType,
+    TNat::Zero,
+    TVec::VNil<TNat::AsType>,
+>;
+"#;
+    let out = env.compile_inline("site_bad_head", bad_head, true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        stderr.contains("[dtt] call to `du_t3::std::TVec::Head`")
+            && stderr.contains("expects `N = du_t3::std::TNat::Succ")
+            && stderr.contains("from `du_t3::std::TVec::VNil"),
+        "expected surface call mismatch:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("error[E0")
+            && leaks.iter().all(|needle| !stderr.contains(needle)),
+        "unexpected raw rustc or lowered-name leak:\n{stderr}"
+    );
+
+    let bad_attachment = r#"
+du_t3::setup!();
+use du_t3::std::{TNat, TVec};
+
+du_t3::program! {
+    extern TNat::Add is zfn;
+
+    decl zfn AppendSig { T: Type } <V1: TVec::Value<T>, V2: TVec::Value<T>>
+        -> TVec::Value<T, N = TNat::Add<V1::N, V2::N>>;
+
+    zfn NatVecAppend<
+        V1: TVec::Value<TNat::AsType>,
+        V2: TVec::Value<TNat::AsType>,
+    >: TVec::Value<TNat::AsType, N = TNat::Add<V1::N, V2::N>> {
+        use TVec::intro::*;
+        match V1 as TVec::Value<TNat::AsType, N: TNat::Value = V1::N> {
+            VNil<TNat::AsType> => V2,
+            VCons<TNat::AsType, H: TNat::Value, Tail: TVec::Value<TNat::AsType>> =>
+                VCons<TNat::AsType, H, NatVecAppend<Tail, V2>>,
+        }
+    }
+
+    impl zfn AppendSig { T = TNat::AsType } for NatVecAppend<V1, V2>;
+
+    zfn OneTooLong<
+        V1: TVec::Value<TNat::AsType>,
+        V2: TVec::Value<TNat::AsType>,
+    >: TVec::Value<TNat::AsType, N = TNat::Succ<TNat::Add<V1::N, V2::N>>> {
+        TVec::VCons<TNat::AsType, TNat::Zero, NatVecAppend<V1, V2>>
+    }
+
+    impl zfn AppendSig { T = TNat::AsType } for OneTooLong<V1, V2>;
+}
+"#;
+    let out = env.compile_inline("site_bad_attachment", bad_attachment, true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        stderr.contains("[dtt] attachment `AppendSig` for `OneTooLong`")
+            && stderr.contains("expects `N = du_t3::std::TNat::Add<V1::N, V2::N>`")
+            && stderr.contains("found `N = du_t3::std::TNat::Succ"),
+        "expected surface attachment mismatch:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("error[E0")
+            && leaks.iter().all(|needle| !stderr.contains(needle)),
+        "unexpected raw rustc or lowered-name leak in attachment diagnostic:\n{stderr}"
+    );
+
+    let ui_dir = workspace_root().join("crates/du-t3-corpus/tests/ui");
+    let out = env.compile(
+        "site_bad_append_vcons",
+        &ui_dir.join("mltt_bad_append_vcons.rs"),
+        true,
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        stderr.contains("[dtt] return expression")
+            && stderr.contains("has index")
+            && stderr.contains("expected `N ="),
+        "expected surface return-index mismatch:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("error[E0")
+            && leaks.iter().all(|needle| !stderr.contains(needle)),
+        "unexpected raw rustc or lowered-name leak in return-index diagnostic:\n{stderr}"
+    );
 }
 
 #[test]
@@ -279,7 +379,7 @@ du_t3::program! {
 }
 
 #[test]
-fn phase3_emitter_enriches_userspace_errors() {
+fn phase2_preempts_userspace_dtt_errors() {
     let env = Env::new();
     let ui_dir = workspace_root().join("crates/du-t3-corpus/tests/ui");
 
@@ -301,7 +401,9 @@ fn phase3_emitter_enriches_userspace_errors() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success());
     assert!(
-        stderr.contains("error[E0603]") && stderr.contains("[dtt] domain seal privacy"),
-        "unexpected stderr:\n{stderr}"
+        stderr.contains("[dtt] domain seal privacy")
+            && !stderr.contains("error[E0603]")
+            && !stderr.contains(".long-type-"),
+        "expected Phase 2 seal-privacy preemption without E0603 or .long-type-:\n{stderr}"
     );
 }

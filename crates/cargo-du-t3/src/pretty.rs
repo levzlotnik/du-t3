@@ -51,11 +51,29 @@ pub fn clean_def_path(tcx: TyCtxt<'_>, def_id: DefId) -> String {
     strip_abi_segments(&tcx.def_path_str(def_id))
 }
 
+/// Rendering options controlling surface folding behavior.
+#[derive(Copy, Clone)]
+struct RenderOpts {
+    /// Whether closed `du_t3::std` chains fold into `lit!` forms.
+    fold_literals: bool,
+}
+
+/// Default folding render options.
+const FOLD_OPTS: RenderOpts = RenderOpts {
+    fold_literals: true,
+};
+
+/// Structural render options preserving constructor chains like `Succ<Zero>`.
+const STRUCTURAL_OPTS: RenderOpts = RenderOpts {
+    fold_literals: false,
+};
+
 /// Format a slice of `GenericArg<'tcx>`, preserving lifetimes first and
 /// skipping erased regions.
 fn render_args<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
+    opts: RenderOpts,
     args: &[GenericArg<'tcx>],
 ) -> Vec<String> {
     let mut out = Vec::new();
@@ -69,7 +87,7 @@ fn render_args<'tcx>(
                     }
                 }
             }
-            GenericArgKind::Type(t) => out.push(pretty_ty(tcx, prog, t)),
+            GenericArgKind::Type(t) => out.push(pretty_ty_with(tcx, prog, t, opts)),
             GenericArgKind::Const(c) => out.push(c.to_string()),
         }
     }
@@ -115,6 +133,7 @@ fn tfin_value<'tcx>(std: &StdDefs, ty: Ty<'tcx>) -> Option<(usize, usize)> {
 fn tlist_chain<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
+    opts: RenderOpts,
     std: &StdDefs,
     ty: Ty<'tcx>,
 ) -> Option<(Ty<'tcx>, Vec<String>)> {
@@ -130,11 +149,11 @@ fn tlist_chain<'tcx>(
         let elem = types.next()?;
         let head = types.next()?;
         let tail = types.next()?;
-        let (base, mut elems) = tlist_chain(tcx, prog, std, tail)?;
+        let (base, mut elems) = tlist_chain(tcx, prog, opts, std, tail)?;
         if base != elem {
             return None;
         }
-        elems.insert(0, pretty_ty(tcx, prog, head));
+        elems.insert(0, pretty_ty_with(tcx, prog, head, opts));
         Some((elem, elems))
     } else {
         None
@@ -145,6 +164,7 @@ fn tlist_chain<'tcx>(
 fn tvec_chain<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
+    opts: RenderOpts,
     std: &StdDefs,
     ty: Ty<'tcx>,
 ) -> Option<(Ty<'tcx>, Vec<String>)> {
@@ -160,11 +180,11 @@ fn tvec_chain<'tcx>(
         let elem = types.next()?;
         let head = types.next()?;
         let tail = types.next()?;
-        let (base, mut elems) = tvec_chain(tcx, prog, std, tail)?;
+        let (base, mut elems) = tvec_chain(tcx, prog, opts, std, tail)?;
         if base != elem {
             return None;
         }
-        elems.insert(0, pretty_ty(tcx, prog, head));
+        elems.insert(0, pretty_ty_with(tcx, prog, head, opts));
         Some((elem, elems))
     } else {
         None
@@ -175,10 +195,11 @@ fn tvec_chain<'tcx>(
 fn generic_path<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
+    opts: RenderOpts,
     path: &str,
     args: &[GenericArg<'tcx>],
 ) -> String {
-    let rendered = render_args(tcx, prog, args);
+    let rendered = render_args(tcx, prog, opts, args);
     if rendered.is_empty() {
         path.to_string()
     } else {
@@ -190,6 +211,7 @@ fn generic_path<'tcx>(
 fn pretty_alias<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
+    opts: RenderOpts,
     alias: &ty::AliasTy<'tcx>,
 ) -> String {
     match alias.kind {
@@ -203,6 +225,7 @@ fn pretty_alias<'tcx>(
                         return generic_path(
                             tcx,
                             prog,
+                            opts,
                             &clean_def_path(tcx, prog.zfn_display_def_id(zid)),
                             self_args.as_slice(),
                         );
@@ -210,10 +233,11 @@ fn pretty_alias<'tcx>(
                     if let Some(entry) = prog.exprs.get(&self_adt.did()) {
                         if let ExprKind::PiApp(app) = &entry.kind {
                             let fn_path = clean_def_path(tcx, app.sig.mod_id.0);
-                            return generic_path(tcx, prog, &fn_path, self_args.as_slice());
+                            return generic_path(tcx, prog, opts, &fn_path, self_args.as_slice());
                         }
                     }
                 }
+                return pretty_ty_with(tcx, prog, alias.self_ty(), opts);
             }
 
             if matches!(
@@ -225,6 +249,7 @@ fn pretty_alias<'tcx>(
                         return generic_path(
                             tcx,
                             prog,
+                            opts,
                             &clean_def_path(tcx, zfn.display_def_id()),
                             &alias.args.as_slice()[1..],
                         );
@@ -235,7 +260,11 @@ fn pretty_alias<'tcx>(
             if prog.intro_to_domain.contains_key(&trait_id)
                 || prog.elim_to_domain.contains_key(&trait_id)
             {
-                return format!("{}::{}", pretty_ty(tcx, prog, alias.self_ty()), assoc);
+                return format!(
+                    "{}::{}",
+                    pretty_ty_with(tcx, prog, alias.self_ty(), opts),
+                    assoc
+                );
             }
 
             if let Some(&bid) = prog.compute_block_to_block.get(&trait_id) {
@@ -259,85 +288,95 @@ fn pretty_alias<'tcx>(
             let trait_ref = ty::TraitRef::new_from_args(tcx, trait_id, alias.args);
             format!(
                 "<{} as {}>::{}",
-                pretty_ty(tcx, prog, alias.self_ty()),
-                pretty_trait_ref(tcx, prog, trait_ref),
+                pretty_ty_with(tcx, prog, alias.self_ty(), opts),
+                pretty_trait_ref_with(tcx, prog, opts, trait_ref),
                 assoc
             )
         }
         ty::AliasTyKind::Inherent { def_id }
         | ty::AliasTyKind::Free { def_id }
         | ty::AliasTyKind::Opaque { def_id } => {
-            generic_path(tcx, prog, &clean_def_path(tcx, def_id), alias.args.as_slice())
+            generic_path(tcx, prog, opts, &clean_def_path(tcx, def_id), alias.args.as_slice())
         }
     }
 }
 
-/// Render one `Ty<'tcx>` structurally in clean surface DTT syntax.
-pub fn pretty_ty<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, ty: Ty<'tcx>) -> String {
+/// Render one `Ty<'tcx>` structurally in clean surface DTT syntax using `opts`.
+fn pretty_ty_with<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    ty: Ty<'tcx>,
+    opts: RenderOpts,
+) -> String {
     match ty.kind() {
         TyKind::Adt(adt, args) => {
             let did = adt.did();
             if let Some(ExprKind::Hole(h)) = prog.exprs.get(&did).map(|e| &e.kind) {
                 return format!("?{}", h.name.as_str());
             }
-            if let Some(std) = &prog.std_defs {
-                if did == std.tnat_zero {
-                    return format!("{}::Zero", clean_def_path(tcx, std.tnat.0));
-                }
-                if did == std.tnat_succ {
-                    let prefix = clean_def_path(tcx, std.tnat.0);
-                    if let Some(depth) = tnat_depth(std, ty) {
-                        return format!("{prefix}::lit!({depth})");
+            if opts.fold_literals {
+                if let Some(std) = &prog.std_defs {
+                    if did == std.tnat_zero {
+                        return format!("{}::Zero", clean_def_path(tcx, std.tnat.0));
                     }
-                    if let Some(inner) = args.types().next() {
-                        return format!("{prefix}::Succ<{}>", pretty_ty(tcx, prog, inner));
-                    }
-                }
-                if did == std.tfin_fzero || did == std.tfin_fsucc {
-                    let prefix = clean_def_path(tcx, std.tfin.0);
-                    if let Some((index, bound)) = tfin_value(std, ty) {
-                        return format!("{prefix}::lit!({index} below {bound})");
-                    }
-                }
-                if did == std.tlist_nil {
-                    if let Some(elem) = args.types().next() {
-                        return format!(
-                            "{}::Nil<{}>",
-                            clean_def_path(tcx, std.tlist.0),
-                            pretty_ty(tcx, prog, elem)
-                        );
-                    }
-                }
-                if did == std.tlist_cons {
-                    if let Some((elem, elems)) = tlist_chain(tcx, prog, std, ty) {
-                        if !elems.is_empty() {
+                    if did == std.tnat_succ {
+                        let prefix = clean_def_path(tcx, std.tnat.0);
+                        if let Some(depth) = tnat_depth(std, ty) {
+                            return format!("{prefix}::lit!({depth})");
+                        }
+                        if let Some(inner) = args.types().next() {
                             return format!(
-                                "{}::lit![{}; {}]",
-                                clean_def_path(tcx, std.tlist.0),
-                                pretty_ty(tcx, prog, elem),
-                                elems.join(", ")
+                                "{prefix}::Succ<{}>",
+                                pretty_ty_with(tcx, prog, inner, opts)
                             );
                         }
                     }
-                }
-                if did == std.tvec_vnil {
-                    if let Some(elem) = args.types().next() {
-                        return format!(
-                            "{}::VNil<{}>",
-                            clean_def_path(tcx, std.tvec.0),
-                            pretty_ty(tcx, prog, elem)
-                        );
+                    if did == std.tfin_fzero || did == std.tfin_fsucc {
+                        let prefix = clean_def_path(tcx, std.tfin.0);
+                        if let Some((index, bound)) = tfin_value(std, ty) {
+                            return format!("{prefix}::lit!({index} below {bound})");
+                        }
                     }
-                }
-                if did == std.tvec_vcons {
-                    if let Some((elem, elems)) = tvec_chain(tcx, prog, std, ty) {
-                        if !elems.is_empty() {
+                    if did == std.tlist_nil {
+                        if let Some(elem) = args.types().next() {
                             return format!(
-                                "{}::lit![{}; {}]",
-                                clean_def_path(tcx, std.tvec.0),
-                                pretty_ty(tcx, prog, elem),
-                                elems.join(", ")
+                                "{}::Nil<{}>",
+                                clean_def_path(tcx, std.tlist.0),
+                                pretty_ty_with(tcx, prog, elem, opts)
                             );
+                        }
+                    }
+                    if did == std.tlist_cons {
+                        if let Some((elem, elems)) = tlist_chain(tcx, prog, opts, std, ty) {
+                            if !elems.is_empty() {
+                                return format!(
+                                    "{}::lit![{}; {}]",
+                                    clean_def_path(tcx, std.tlist.0),
+                                    pretty_ty_with(tcx, prog, elem, opts),
+                                    elems.join(", ")
+                                );
+                            }
+                        }
+                    }
+                    if did == std.tvec_vnil {
+                        if let Some(elem) = args.types().next() {
+                            return format!(
+                                "{}::VNil<{}>",
+                                clean_def_path(tcx, std.tvec.0),
+                                pretty_ty_with(tcx, prog, elem, opts)
+                            );
+                        }
+                    }
+                    if did == std.tvec_vcons {
+                        if let Some((elem, elems)) = tvec_chain(tcx, prog, opts, std, ty) {
+                            if !elems.is_empty() {
+                                return format!(
+                                    "{}::lit![{}; {}]",
+                                    clean_def_path(tcx, std.tvec.0),
+                                    pretty_ty_with(tcx, prog, elem, opts),
+                                    elems.join(", ")
+                                );
+                            }
                         }
                     }
                 }
@@ -347,9 +386,15 @@ pub fn pretty_ty<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, ty: Ty<'tcx>) ->
                 .get(&did)
                 .map(|&zid| prog.zfn_display_def_id(zid))
                 .unwrap_or(did);
-            generic_path(tcx, prog, &clean_def_path(tcx, display_did), args.as_slice())
+            generic_path(
+                tcx,
+                prog,
+                opts,
+                &clean_def_path(tcx, display_did),
+                args.as_slice(),
+            )
         }
-        TyKind::Alias(_, alias) => pretty_alias(tcx, prog, alias),
+        TyKind::Alias(_, alias) => pretty_alias(tcx, prog, opts, alias),
         TyKind::Param(p) => {
             if p.name.as_str() == "__Self" {
                 "Self".to_string()
@@ -368,17 +413,19 @@ pub fn pretty_ty<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, ty: Ty<'tcx>) ->
             if elems.is_empty() {
                 "()".to_string()
             } else if elems.len() == 1 {
-                format!("({},)", pretty_ty(tcx, prog, elems[0]))
+                format!("({},)", pretty_ty_with(tcx, prog, elems[0], opts))
             } else {
                 let parts: Vec<String> = elems
                     .iter()
-                    .map(|e| pretty_ty(tcx, prog, e))
+                    .map(|e| pretty_ty_with(tcx, prog, e, opts))
                     .collect();
                 format!("({})", parts.join(", "))
             }
         }
-        TyKind::Slice(elem) => format!("[{}]", pretty_ty(tcx, prog, *elem)),
-        TyKind::Array(elem, len) => format!("[{}; {}]", pretty_ty(tcx, prog, *elem), len),
+        TyKind::Slice(elem) => format!("[{}]", pretty_ty_with(tcx, prog, *elem, opts)),
+        TyKind::Array(elem, len) => {
+            format!("[{}; {}]", pretty_ty_with(tcx, prog, *elem, opts), len)
+        }
         TyKind::Ref(region, inner, mutbl) => {
             let r = if region.is_erased() {
                 String::new()
@@ -391,18 +438,18 @@ pub fn pretty_ty<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, ty: Ty<'tcx>) ->
                 }
             };
             let m = if mutbl.is_mut() { "mut " } else { "" };
-            format!("&{r}{m}{}", pretty_ty(tcx, prog, *inner))
+            format!("&{r}{m}{}", pretty_ty_with(tcx, prog, *inner, opts))
         }
         TyKind::RawPtr(inner, mutbl) => {
             let kw = if mutbl.is_mut() { "mut" } else { "const" };
-            format!("*{kw} {}", pretty_ty(tcx, prog, *inner))
+            format!("*{kw} {}", pretty_ty_with(tcx, prog, *inner, opts))
         }
         TyKind::FnPtr(sig_tys, hdr) => {
             let sig = sig_tys.skip_binder();
             let inputs: Vec<String> = sig
                 .inputs()
                 .iter()
-                .map(|&t| pretty_ty(tcx, prog, t))
+                .map(|&t| pretty_ty_with(tcx, prog, t, opts))
                 .collect();
             let prefix = if hdr.safety().is_unsafe() {
                 "unsafe fn"
@@ -413,7 +460,11 @@ pub fn pretty_ty<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, ty: Ty<'tcx>) ->
             if out.is_unit() {
                 format!("{prefix}({})", inputs.join(", "))
             } else {
-                format!("{prefix}({}) -> {}", inputs.join(", "), pretty_ty(tcx, prog, out))
+                format!(
+                    "{prefix}({}) -> {}",
+                    inputs.join(", "),
+                    pretty_ty_with(tcx, prog, out, opts)
+                )
             }
         }
         TyKind::Foreign(did) => clean_def_path(tcx, *did),
@@ -421,6 +472,7 @@ pub fn pretty_ty<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, ty: Ty<'tcx>) ->
             generic_path(
                 tcx,
                 prog,
+                opts,
                 &clean_def_path(tcx, *did),
                 args.skip_binder().as_slice(),
             )
@@ -431,12 +483,14 @@ pub fn pretty_ty<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, ty: Ty<'tcx>) ->
                 .map(|p| match p.skip_binder() {
                     ty::ExistentialPredicate::Trait(et) => {
                         let path = clean_def_path(tcx, et.def_id);
-                        generic_path(tcx, prog, &path, et.args.as_slice())
+                        generic_path(tcx, prog, opts, &path, et.args.as_slice())
                     }
                     ty::ExistentialPredicate::Projection(ep) => {
                         let assoc = tcx.item_name(ep.def_id);
                         match ep.term.as_type() {
-                            Some(t) => format!("{assoc} = {}", pretty_ty(tcx, prog, t)),
+                            Some(t) => {
+                                format!("{assoc} = {}", pretty_ty_with(tcx, prog, t, opts))
+                            }
                             None => format!("{assoc} = {}", ep.term),
                         }
                     }
@@ -462,6 +516,21 @@ pub fn pretty_ty<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, ty: Ty<'tcx>) ->
         | TyKind::Pat(_, _)
         | TyKind::UnsafeBinder(_) => ty.to_string(),
     }
+}
+
+/// Render one `Ty<'tcx>` structurally in clean surface DTT syntax.
+pub fn pretty_ty<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, ty: Ty<'tcx>) -> String {
+    pretty_ty_with(tcx, prog, ty, FOLD_OPTS)
+}
+
+/// Render one `Ty<'tcx>` structurally without folding closed constructor
+/// chains into `lit!` forms.
+pub fn pretty_ty_structural<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    ty: Ty<'tcx>,
+) -> String {
+    pretty_ty_with(tcx, prog, ty, STRUCTURAL_OPTS)
 }
 
 /// Maximum recursive `zstruct` unfolding depth before falling back to plain
@@ -495,7 +564,7 @@ fn pretty_normal_ty_at<'tcx>(
             return unfolded;
         }
     }
-    pretty_ty(tcx, prog, normalized)
+    pretty_ty_with(tcx, prog, normalized, FOLD_OPTS)
 }
 
 /// Unfold a `zstruct` `Dom::Data<..., I>` carrier into `Dom { Field = Value }`.
@@ -579,6 +648,23 @@ fn unfold_zstruct_data<'tcx>(
     }
 }
 
+/// Render a `TraitRef<'tcx>` using `opts`, excluding `Self` and preserving
+/// leading lifetimes.
+fn pretty_trait_ref_with<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    opts: RenderOpts,
+    tr: ty::TraitRef<'tcx>,
+) -> String {
+    let path = clean_def_path(tcx, tr.def_id);
+    let args = render_args(tcx, prog, opts, &tr.args.as_slice()[1..]);
+    if args.is_empty() {
+        path
+    } else {
+        format!("{path}<{}>", args.join(", "))
+    }
+}
+
 /// Render a `TraitRef<'tcx>` as `Path<Args...>`, excluding `Self` and
 /// preserving leading lifetimes.
 pub fn pretty_trait_ref<'tcx>(
@@ -586,13 +672,16 @@ pub fn pretty_trait_ref<'tcx>(
     prog: &Program<'tcx>,
     tr: ty::TraitRef<'tcx>,
 ) -> String {
-    let path = clean_def_path(tcx, tr.def_id);
-    let args = render_args(tcx, prog, &tr.args.as_slice()[1..]);
-    if args.is_empty() {
-        path
-    } else {
-        format!("{path}<{}>", args.join(", "))
-    }
+    pretty_trait_ref_with(tcx, prog, FOLD_OPTS, tr)
+}
+
+/// Render a `TraitRef<'tcx>` structurally without literal folding.
+pub fn pretty_trait_ref_structural<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    prog: &Program<'tcx>,
+    tr: ty::TraitRef<'tcx>,
+) -> String {
+    pretty_trait_ref_with(tcx, prog, STRUCTURAL_OPTS, tr)
 }
 
 /// Render a domain's `AsType` former as the surface `<Domain>::Value<...>`
@@ -622,6 +711,7 @@ pub fn pretty_domain_value_of_as_type<'tcx>(
     Some(generic_path(
         tcx,
         prog,
+        FOLD_OPTS,
         &clean_def_path(tcx, value_trait),
         prefix,
     ))

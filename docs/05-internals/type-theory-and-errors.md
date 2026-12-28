@@ -319,23 +319,13 @@ in the application
 
 ```text,pane-dtt
 $ cargo du-t3 check
-error[E0271]: type mismatch resolving `<Succ<Zero> as HasEval>::__NF == Zero`
+error: [dtt] call to `Head` expects `N = du_t3::std::TNat::Succ<du_t3::std::TNat::Zero>`, found `/*[2*/du_t3::std::TNat::Zero/*]*/` from `LenVec::VNil<du_t3::std::TNat::AsType>`
   --> vec_head_nil/src/lib.rs:24:13
    |
-24 |     force::<Head<TNat::AsType, TNat::Zero, LenVec::VNil<TNat::AsType>>>();
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ /*[2*/expected `Zero`, found `Succ<Zero>`/*]*/
+24 |     force::<Head<TNat::AsType, /*[1*/TNat::Zero/*]*/, LenVec::VNil<TNat::AsType>>>();
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = note: required for `du_t3::std::TNat::Zero` to implement `IsDefEq<Succ<Zero>>`
-   = note: [dtt] definitional equality failed: the normalized LHS and RHS are not equal
-
-error[E0277]: `ArmVNil<AsType, Zero>` does not satisfy `HasEval`: this expression has no normal form (`__NF`)
-  --> vec_head_nil/src/lib.rs:24:13
-   |
-24 |     force::<Head<TNat::AsType, TNat::Zero, LenVec::VNil<TNat::AsType>>>();
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ArmVNil<AsType, Zero>` is not evaluable (`HasEval`)
-   |
-   = note: [dtt] DTT call/signature mismatch: check argument domain bounds and signature types
-(... secondary notes trimmed ...)
+   = note: definitional equality failed: the normalized terms are not equal
 ```
 
 ```text,pane-rustc,alt
@@ -409,7 +399,7 @@ Cannot use parameter #1:
 
 ```text,pane-dtt
 $ cargo du-t3 check
-error: [dtt] return expression `<__Below as du_t3::Dtt::BelowLookup</*[2*/du_t3::std::TNat::Succ<du_t3::std::TNat::Succ<K>>/*]*/>>::Ans` in `Grow` does not satisfy `du_t3::std::TNat::Expr`
+error: [dtt] return expression `non-structural recursive call` in `Grow` does not satisfy `du_t3::std::TNat::Value`
  --> non_term/src/lib.rs:8:43
   |
 8 |             TNat::Succ<K: TNat::Value> => Grow<TNat::Succ<TNat::Succ<K>>>,
@@ -628,18 +618,18 @@ Every kernel judgement and emitted computation trait carries a stock-rustc diagn
 | `arm_bound_mismatch` | 2A (`arm_bounds`) | `E0271` / `E0284` / `E0277` on `impl Matcher` | `expected` constructor bound vs `found` pattern bound |
 | `incomplete_struct_literal` | 2A (`struct_lits`) | `E0046` on `_struct_k::Carrier` | Lists every missing non-defaulted `type`/`const`/`fn` |
 | `closed_world_violation` | 2A (`closed_world`) | Rogue `InferType` forgery / `E0277` | Rejects unauthorized `InferType`, `Gate`, or `Sealed` impls across all 30 expression kinds |
-| `seal_privacy` | 3 (`emitter`) | `E0603` private `seal` module | Clean explanation of domain closure |
-| `non_termination` | 2A (`termination`) & 3 (`emitter` — `BelowLookup` trap) | `E0275` solver overflow / `E0277` `BelowLookup` | SCT cycle trace in `notes` (skips `?hole` edges); HIR direct supertraits keep mutual `__CanCall` cycles query-safe |
+| `seal_privacy` | 2A (`closed_world`) | `E0603` private `seal` module | Clean explanation of domain closure; buffered output filters resolution-time diagnostics by primary-span containment |
+| `non_termination` | 2A (`termination`) & 2B (`solver` — `BelowLookup` trap) | `E0275` solver overflow / `E0277` `BelowLookup` | SCT cycle trace in `notes` (skips `?hole` edges); HIR direct supertraits keep mutual `__CanCall` cycles query-safe |
 | `typed_hole` | Post-2B (`holes`) | `E0277: Hole: HasEval` | Full `HoleInfoView` + LSP quick-fixes + `fill-holes` |
 | `let_bound_mismatch` | 2B (`solver`) | `E0277` / `E0271` on `_Let_d` / `Block__CanCall` | Pretty `expected` bound vs `found` `let` RHS type |
 | `scrutinee_type_mismatch` | 2B (`solver`) | `E0277` (`Elim` unsatisfied) | Pretty `expected` domain `Value` vs `found` scrutinee type |
 | `struct_field_type_mismatch` | 2B (`solver`) | `E0277` / `E0271` on `Interface` | Pretty `expected` field bound vs `found` RHS type |
 | `return_type_mismatch` | 2B (`solver`) | `E0277` / `E0271` on `HasEval` / `ArmCheck` / `_ReturnCheck` | Pretty `expected` return bound vs `found` body/arm result |
 | `value_param_def_eq` | Post-2B (`value_param_eq`) | `E0284` on `Value`-typed param `where D: IsDefEq<Rhs>` | Directs to `:=` inside `du_t3::program!`, flipped `Rhs: IsDefEq<D>`, boolean `zfn` gate (`EqNat`), or specialized `impl` |
-| `assert_eq_mismatch` | 2B (`def_eq`) & 3 (`emitter`) | `E0271` on `IsDefEq` | Pretty normalized `expected` vs `found` terms under `HasEval::__NF` |
-| `call_mismatch` | 2B (`solver`) & 3 (`emitter`) | `E0277` / `E0271` on `__CanCall` / `HasEval` / `ReturnCheck` / `ArmCheck` | Pretty-printed failing call or attachment obligation |
-| `infer_type_mismatch` | 3 (`emitter`) | `E0271` on `InferType::Type` | Pretty-printed `AsType` mismatch |
-| `solver_overflow` | 2B (`solver`) & 3 (`emitter`) | `E0275` recursion limit | Surfaces which DTT term overflowed evaluation |
+| `assert_eq_mismatch` | 2B (`def_eq`, `sites`, `solver`) | `E0271` on `IsDefEq` | Pretty normalized `expected` vs `found` terms under `HasEval::__NF`; attachment index mismatches report expected/found indices |
+| `call_mismatch` | 2B (`solver`, `sites`) | `E0277` / `E0271` on `__CanCall` / `HasEval` / `ReturnCheck` / `ArmCheck` | Pretty-printed failing call, external site, or attachment obligation |
+| `infer_type_mismatch` | 2B (`solver`, `sites`) | `E0271` on `InferType::Type` | Pretty-printed `AsType` or attachment return-type mismatch |
+| `solver_overflow` | 2B (`solver`, `sites`) | `E0275` recursion limit | Surfaces which DTT term overflowed evaluation |
 
 ### The Five Snapshot Files (`crates/cargo-du-t3/tests/snapshots/`)
 

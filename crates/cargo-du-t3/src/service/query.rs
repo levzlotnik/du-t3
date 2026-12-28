@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rustc_driver::Compilation;
+use rustc_errors::annotate_snippet_emitter_writer::AnnotateSnippetEmitter;
 use rustc_errors::emitter::Emitter;
 use rustc_errors::{DiagInner, Level};
 use rustc_hir::def_id::{DefId, LOCAL_CRATE};
@@ -20,7 +21,8 @@ use rustc_span::source_map::{FileLoader, RealFileLoader, SourceMap};
 
 use crate::compat;
 use crate::diag::{DiagKind, DiagSink, DttDiagnostic, Severity, SpanInfo};
-use crate::emitter::DttEmitter;
+use crate::output::{self, BufferState};
+use crate::program::Program;
 
 mod analyze;
 mod probe;
@@ -211,15 +213,15 @@ impl FileLoader for OverlayFileLoader {
 
 /// A silent emitter that records rendered error text for clean error returns.
 struct TextCaptureEmitter {
-    inner: DttEmitter,
+    inner: AnnotateSnippetEmitter,
     buf: Arc<Mutex<Vec<u8>>>,
     texts: Arc<Mutex<Vec<String>>>,
 }
 
 impl TextCaptureEmitter {
-    /// Wrap a capturing `DttEmitter` and share `buf` and `texts`.
+    /// Wrap a capturing snippet emitter and share `buf` and `texts`.
     fn new(
-        inner: DttEmitter,
+        inner: AnnotateSnippetEmitter,
         buf: Arc<Mutex<Vec<u8>>>,
         texts: Arc<Mutex<Vec<String>>>,
     ) -> Self {
@@ -331,6 +333,7 @@ pub(crate) struct QueryCallbacks {
     output: Arc<Mutex<Option<QueryOutput>>>,
     panicked: Arc<Mutex<Option<String>>>,
     fatal: Arc<AtomicBool>,
+    buffer: Arc<Mutex<BufferState>>,
 }
 
 /// Extract a printable message from a caught panic payload.
@@ -350,16 +353,15 @@ impl rustc_driver::Callbacks for QueryCallbacks {
             self.overlays.clone(),
             self.project_dir.clone(),
         )));
-        let sink = self.sink.clone();
         let texts = self.texts.clone();
+        let state = self.buffer.clone();
         config.psess_created = Some(Box::new(move |psess| {
             let sm = psess.clone_source_map();
             let buf = Arc::new(Mutex::new(Vec::new()));
-            let inner = compat::make_capturing_snippet_emitter(sm, buf.clone());
-            let dtt = DttEmitter::new(inner, sink.clone());
-            psess
-                .dcx()
-                .set_emitter(Box::new(TextCaptureEmitter::new(dtt, buf, texts.clone())));
+            let inner = compat::make_capturing_snippet_emitter(sm.clone(), buf.clone());
+            let capture = TextCaptureEmitter::new(inner, buf, texts.clone());
+            let emitter = output::install_emitter(&state, Box::new(capture), Some(sm));
+            psess.dcx().set_emitter(Box::new(emitter));
         }));
     }
 
@@ -368,10 +370,21 @@ impl rustc_driver::Callbacks for QueryCallbacks {
         _compiler: &interface::Compiler,
         tcx: TyCtxt<'tcx>,
     ) -> Compilation {
+        if tcx.dcx().has_errors().is_some() {
+            if let Some(prog) = Program::collect(tcx) {
+                let spans = crate::checks::seal_privacy_spans(tcx, &prog);
+                if !spans.is_empty() {
+                    let dropped = output::drop_diagnostics_in_spans(&self.buffer, &spans);
+                    if dropped > 0 && tcx.dcx().err_count() == dropped {
+                        tcx.dcx().reset_err_count();
+                    }
+                }
+            }
+        }
         let mode = self.mode.clone();
         let sink = self.sink.clone();
         let computed = std::panic::catch_unwind(AssertUnwindSafe(|| compute(&mode, tcx, &sink)));
-        match computed {
+        let compilation = match computed {
             Ok(Some(output)) => {
                 let run_analysis = match &output {
                     QueryOutput::Analyze(a) => a.ok,
@@ -385,10 +398,12 @@ impl rustc_driver::Callbacks for QueryCallbacks {
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 *slot = Some(output);
                 if run_analysis {
-                    return Compilation::Continue;
+                    Compilation::Continue
+                } else {
+                    Compilation::Stop
                 }
             }
-            Ok(None) => {}
+            Ok(None) => Compilation::Stop,
             Err(payload) => {
                 if payload.is::<rustc_errors::FatalErrorMarker>() {
                     self.fatal.store(true, Ordering::SeqCst);
@@ -402,9 +417,11 @@ impl rustc_driver::Callbacks for QueryCallbacks {
                 if slot.is_none() {
                     *slot = Some(msg);
                 }
+                Compilation::Stop
             }
-        }
-        Compilation::Stop
+        };
+        output::flush_all(&self.buffer, tcx.dcx());
+        compilation
     }
 
     fn after_analysis<'tcx>(
@@ -601,6 +618,7 @@ pub(crate) fn make_callbacks(
         output: output.clone(),
         panicked: Arc::new(Mutex::new(None)),
         fatal: Arc::new(AtomicBool::new(false)),
+        buffer: Arc::new(Mutex::new(BufferState::default())),
     };
     (callbacks, texts, output)
 }
