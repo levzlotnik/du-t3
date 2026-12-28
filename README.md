@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/du-t3-mascot.png" alt="du-t3 mascot — a vacationing crustacean clearing compile-time customs with a DU-T³ duty-free bag" width="220" />
+<img src="docs/assets/mascot-winter.png" alt="du-t3 mascot (winter edition) — a vacationing crustacean in a knit beanie and scarf clearing compile-time customs with a DU-T³ duty-free bag" width="220" />
 
 # `du-t3`
 
