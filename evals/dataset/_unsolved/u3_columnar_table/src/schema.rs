@@ -4,7 +4,7 @@ du_t3::setup!();
 use du_t3::std::{TFin, TNat, TVec};
 
 du_t3::program! {
-    use zfn TVec::Index as _;
+    extern TVec::Index is zfn;
 
     /// Runtime column kinds.
     zenum ColKind {

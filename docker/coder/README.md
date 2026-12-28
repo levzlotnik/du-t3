@@ -84,13 +84,13 @@ Each workflow is its own OpenCode agent Markdown file with dedicated instruction
 
 Unless `--log-dir none` is passed, `run.sh` records a complete lossless artifact bundle under `semantics_probes/coder_logs/<crate>-<timestamp>/`:
 
-- `meta.json` — crate name/dir, image digest, host `git HEAD`, workflow, start timestamp, and OpenCode args
-- `transcript.txt` — live OpenCode stdout/stderr
-- `session-*.json` — exported OpenCode sessions including **full verbatim model reasoning (`type: "reasoning"`)**, every tool call's inputs & outputs, and per-turn + total token counts (`input`, `output`, `reasoning`, `cache`) — exported cleanly on `EXIT`, `SIGTERM`, and `SIGINT`
-- `opencode.db*` & `opencode-serve.log` — raw OpenCode SQLite database and server log
-- `changes.diff` — unified before/after diff of `/work/src` and `/work/tests`
-- `gates.json` — post-run verification gate results (`cargo du-t3 check --json`, `cargo test`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, and `<1000` LoC check; skipped for read-only runs or `--no-gates`)
-- `summary.json` — completion timestamp, agent exit code, gate status, and exported trajectory count
+- `meta.json`: crate name/dir, image digest, host `git HEAD`, workflow, start timestamp, and OpenCode args
+- `transcript.txt`: live OpenCode stdout/stderr
+- `session-*.json`: exported OpenCode sessions including **full verbatim model reasoning (`type: "reasoning"`)**, every tool call's inputs & outputs, and per-turn + total token counts (`input`, `output`, `reasoning`, `cache`), exported cleanly on `EXIT`, `SIGTERM`, and `SIGINT`
+- `opencode.db*` & `opencode-serve.log`: raw OpenCode SQLite database and server log
+- `changes.diff`: unified before/after diff of `/work/src` and `/work/tests`
+- `gates.json`: post-run verification gate results (`cargo du-t3 check --json`, `cargo test`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`, and `<1000` LoC check; skipped for read-only runs or `--no-gates`)
+- `summary.json`: completion timestamp, agent exit code, gate status, and exported trajectory count
 
 Inspect any run directory or `session-*.json` on the host (with full reasoning, tool payloads, gates, and diff) via the scripts in `evals/scripts/` (see [`evals/README.md`](https://github.com/levzlotnik/du-t3/blob/main/evals/README.md)):
 

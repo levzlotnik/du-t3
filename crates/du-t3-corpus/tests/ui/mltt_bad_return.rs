@@ -7,7 +7,7 @@ du_t3::setup!();
 use du_t3::std::{TBool, TNat};
 
 du_t3::program! {
-    use zfn TNat::Add;
+    use TNat::Add is zfn;
     zfn BadReturn<N: TNat::Value>: TBool::Value {
         TNat::Add<N, N>
     }

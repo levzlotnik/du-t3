@@ -10,13 +10,9 @@ du_t3::setup!();
 use du_t3::std::{TBool, TFn, TList, TNat, TVec};
 
 du_t3::program! {
-    use zenum TBool;
-    use zenum TNat;
-    use zenum TList;
-    use zenum TVec;
-    use decl zfn TFn;
-    use zfn TNat::{Add, EqNat};
-    use zfn TVec::Reverse;
+    extern TFn is decl zfn;
+    use TNat::{Add, EqNat} is zfn;
+    use TVec::Reverse is zfn;
 
     /// Binary first-class type-level function signature `(A, B) -> C`.
     decl zfn TFn2 { A: Type, B: Type, C: Type } <X: OfType<A>, Y: OfType<B>> -> OfType<C>;

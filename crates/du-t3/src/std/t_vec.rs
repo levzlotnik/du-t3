@@ -6,9 +6,8 @@ use du_t3_core::prelude::*;
 use super::{TFin, TFn, TFn2, TNat, TPair};
 
 du_t3_macros::program! {
-    use decl zfn TFn;
-    use decl zfn TFn2;
-    use zfn TNat::Add;
+    extern { TFn, TFn2 } is decl zfn;
+    use TNat::Add is zfn;
 
     /// A vector of exactly `N` elements of type `T`.
     zenum TVec<T: Type>: <N: TNat::Value> -> Type {

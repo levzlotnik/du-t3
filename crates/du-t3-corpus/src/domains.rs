@@ -4,7 +4,7 @@
 du_t3::setup!();
 
 du_t3::program! {
-    use zfn crate::Add;
+    use crate::Add is zfn;
 
     /// Peano natural numbers.
     zenum Nat {

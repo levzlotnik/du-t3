@@ -55,7 +55,7 @@ du_t3::setup!();
 use du_t3::std::*;
 
 du_t3::program! {
-    use zfn TNat::Add;
+    use TNat::Add is zfn;
 
     /// The four phases of the protocol lifecycle.
     zenum Phase {
@@ -282,7 +282,7 @@ impl<'a, S: State::Value> Conn<'a, S> {
 }
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     impl<'a, C: TNat::Value> Conn<'a, State::Ready<C>> {
         /// Records a ping without spending a credit.

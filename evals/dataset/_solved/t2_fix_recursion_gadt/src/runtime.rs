@@ -4,8 +4,8 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    use zfn crate::recursion::DoubleNat;
-    use zfn TNat::Add as _;
+    use crate::recursion::DoubleNat is zfn;
+    extern TNat::Add is zfn;
 
     /// Stateful runtime counter record with both dyn-compatible and by-value methods.
     zstruct Meter {

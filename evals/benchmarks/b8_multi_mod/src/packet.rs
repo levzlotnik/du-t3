@@ -1,7 +1,7 @@
 //! Exact-length packet buffer and runtime codec helpers.
 //!
 //! Task: implement `packet_byte_len`, `check_buf_for_schema`, and
-//! `alignment_of` using `du_t3::program!` with `use zfn` imports and pure
+//! `alignment_of` using `du_t3::program!` with `use ... is zfn` / `extern ... is zfn` and pure
 //! `::Value` / `:=` bounds.
 
 use core::marker::PhantomData;

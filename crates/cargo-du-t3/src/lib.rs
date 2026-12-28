@@ -97,9 +97,24 @@ pub fn built_cargo() -> Option<std::path::PathBuf> {
     candidate.is_file().then_some(candidate)
 }
 
+/// Path to [`BUILT_SYSROOT`]'s shared-library directory (`<sysroot>/lib`),
+/// where `libLLVM` and `librustc_driver` live side by side.
+pub fn built_lib_dir() -> Option<std::path::PathBuf> {
+    if BUILT_SYSROOT.is_empty() {
+        return None;
+    }
+    let candidate = std::path::Path::new(BUILT_SYSROOT).join("lib");
+    candidate.is_dir().then_some(candidate)
+}
+
 /// Pin `cmd` to run Cargo against [`BUILT_SYSROOT`]'s `cargo`, `rustc`, and
 /// `rustdoc` so `cargo-du-t3` and `WorkspaceService` stay decoupled from the
 /// user project's active Rust toolchain.
+///
+/// Also includes `<BUILT_SYSROOT>/lib` in the dynamic loader search path so
+/// build scripts (`libc`, `cargo-du-t3`, etc.) that invoke `$RUSTC` under
+/// Cargo's `LD_LIBRARY_PATH=<sysroot>/lib/rustlib/<host>/lib` can still load
+/// `libLLVM` when `rustc-dev` is installed.
 pub fn pin_built_toolchain(cmd: &mut std::process::Command) {
     if let Some(cargo) = built_cargo() {
         cmd.env("CARGO", cargo);
@@ -110,6 +125,25 @@ pub fn pin_built_toolchain(cmd: &mut std::process::Command) {
     }
     if let Some(rustdoc) = built_rustdoc() {
         cmd.env("RUSTDOC", rustdoc);
+    }
+    if let Some(lib_dir) = built_lib_dir() {
+        #[cfg(target_os = "macos")]
+        const LIB_PATH_VAR: &str = "DYLD_FALLBACK_LIBRARY_PATH";
+        #[cfg(not(target_os = "macos"))]
+        const LIB_PATH_VAR: &str = "LD_LIBRARY_PATH";
+
+        let mut paths = Vec::new();
+        paths.push(lib_dir.clone());
+        if let Some(existing) = std::env::var_os(LIB_PATH_VAR) {
+            for entry in std::env::split_paths(&existing) {
+                if entry != lib_dir {
+                    paths.push(entry);
+                }
+            }
+        }
+        if let Ok(joined) = std::env::join_paths(paths) {
+            cmd.env(LIB_PATH_VAR, joined);
+        }
     }
 }
 
@@ -320,4 +354,33 @@ pub fn run_passthrough(args: &[String]) -> std::process::ExitCode {
         let mut cb = NoopCallbacks;
         rustc_driver::run_compiler(args, &mut cb);
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pin_built_toolchain_sets_loader_lib_path() {
+        let lib_dir = built_lib_dir().expect("BUILT_SYSROOT/lib must exist");
+        #[cfg(target_os = "macos")]
+        const LIB_PATH_VAR: &str = "DYLD_FALLBACK_LIBRARY_PATH";
+        #[cfg(not(target_os = "macos"))]
+        const LIB_PATH_VAR: &str = "LD_LIBRARY_PATH";
+
+        let mut cmd = std::process::Command::new("rustc");
+        pin_built_toolchain(&mut cmd);
+
+        let val = cmd
+            .get_envs()
+            .find_map(|(k, v)| (k == LIB_PATH_VAR).then_some(v))
+            .flatten()
+            .expect("pin_built_toolchain must set dynamic loader library path");
+        let entries: Vec<_> = std::env::split_paths(val).collect();
+        assert_eq!(
+            entries.first(),
+            Some(&lib_dir),
+            "expected built_lib_dir() first in {LIB_PATH_VAR}: {entries:?}"
+        );
+    }
 }

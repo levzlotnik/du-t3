@@ -1,10 +1,10 @@
 # Showcase: Zero-Overhead Strided Tensors (`examples/tensor`)
 
-[`examples/tensor`](https://github.com/levzlotnik/du-t3/tree/main/examples/tensor) demonstrates how `du-t3` wraps a raw, pointer-sized C-style heap allocation (`NonNull<f32>`, **8 bytes** on 64-bit targets) in compile-time layout and index algebra — giving you O(1) strided views (**transpose**, **broadcast**, **axis-0 slice**) and full numeric kernels (**`to_contiguous`**, **`add`**, **`matmul`**) with:
+[`examples/tensor`](https://github.com/levzlotnik/du-t3/tree/main/examples/tensor) demonstrates how `du-t3` wraps a raw, pointer-sized C-style heap allocation (`NonNull<f32>`, **8 bytes** on 64-bit targets) in compile-time layout and index algebra, giving you O(1) strided views (**transpose**, **broadcast**, **axis-0 slice**) and full numeric kernels (**`to_contiguous`**, **`add`**, **`matmul`**) with four core properties:
 
-- **Zero stored dimensions or strides at runtime** (`size_of::<ContiguousTensor<...>>() == size_of::<*mut f32>()`).
-- **Zero runtime bounds, length, or shape checks** (no code under `src/` performs one).
-- **Zero plain Rust `trait`s** (every abstraction is a `zenum` or `zstruct`).
+- **Pointer-sized runtime representation**: dimensions and strides live purely in types (`size_of::<ContiguousTensor<...>>() == size_of::<*mut f32>()`).
+- **Zero runtime bounds, length, or shape checks during indexing, views, and kernels** (`from_vec`/`from_slice` validate length once at the runtime boundary).
+- **No hand-written plain Rust `trait`s**: every abstraction is a `zenum` or `zstruct`.
 - **All `unsafe` quarantined to a single file (`src/buffer.rs`)** that knows nothing about shapes, layouts, or strides.
 
 ---
@@ -34,7 +34,7 @@ flowchart TD
 
 ## 2. Positive Dimensions & Pure-`zstruct` Reification (`src/size.rs`)
 
-Standard `TNat` includes `Zero`, which would force every buffer allocator and shape check to worry about zero-sized axes. `size.rs` defines a strictly positive Peano type `Size` (`>= 1`) and projects both `TNat` and `Size` into runtime `usize` via `zstruct USize` — with zero plain Rust traits:
+Standard `TNat` includes `Zero`, which would force every buffer allocator and shape check to worry about zero-sized axes. `size.rs` defines a strictly positive Peano type `Size` (`>= 1`) and projects both `TNat` and `Size` into runtime `usize` via `zstruct USize`, without plain Rust traits:
 
 ```rust,compiles
 du_t3::setup!();
@@ -84,7 +84,7 @@ du_t3::program! {
 }
 ```
 
-Note the new-syntax recursion idiom: the `let Prev: USize::Value = NatToUSize<K>;` binding in the `Succ` arm is the *inductive hypothesis* — it normalizes one step ahead and is read back as `<Prev as USize::Value>::SIZE` inside the inline struct literal.
+In the `Succ` arm, `let Prev: USize::Value = NatToUSize<K>;` evaluates the recursive step once, and the inline struct literal reads `<Prev as USize::Value>::SIZE` directly.
 
 `size.rs` also attaches `$crate`-relative `Size::lit!(1..=24)` (rejecting `Size::lit!(0)` at macro expansion time via `compile_error!`), plus `Size::Add`, `Size::Mul`, `Size::Compare`, `Size::EqSize`, `Size::Le`, and the saturating `Size::SubLe` that powers the out-of-bounds rejection in §4.
 
@@ -93,12 +93,12 @@ Note the new-syntax recursion idiom: the `let Prev: USize::Value = NatToUSize<K>
 ## 3. Bounded Indices & Multi-Dimensional Coordinates (`src/index.rs`)
 
 `index.rs` builds two GADTs on top of `Size`:
-1. **`DimIdx: <S: Size::Value> -> Type`** — a 0-based index strictly below `S` (`IZero<S>`, `ISucc<K, I>`), with `$crate`-relative `DimIdx::lit!(i below s)` and the crate-root `safe_idx!(i below s)` literal macro.
-2. **`Coord: <N: TNat::Value, Shape: TVec::Value<Size::AsType>> -> Type`** — a multi-dimensional coordinate whose rank `N` and per-axis bounds match `Shape` axis-for-axis, with `Coord::lit![]` / `Coord::lit![0 below 2, 1 below 3]` literals.
+1. **`DimIdx: <S: Size::Value> -> Type`**: a 0-based index strictly below `S` (`IZero<S>`, `ISucc<K, I>`), with `$crate`-relative `DimIdx::lit!(i below s)` and the crate-root `safe_idx!(i below s)` literal macro.
+2. **`Coord: <N: TNat::Value, Shape: TVec::Value<Size::AsType>> -> Type`**: a multi-dimensional coordinate whose rank `N` and per-axis bounds match `Shape` axis-for-axis, with `Coord::lit![]` / `Coord::lit![0 below 2, 1 below 3]` literals.
 
-```rust,compiles
+```rust
 du_t3::program! {
-    use zfn crate::size::{NatSuccToSize, NatToUSize};
+    use crate::size::{NatSuccToSize, NatToUSize} is zfn;
 
     /// A 0-based index strictly below a positive dimension `S: Size` (`0 .. S`).
     zenum DimIdx: <S: Size::Value> -> Type {
@@ -108,7 +108,7 @@ du_t3::program! {
     }
 
     /// Constructively builds a `DimIdx<S = NatSuccToSize<Off + Slack>>` at value `Off`.
-    /// Used by `CoordToFlatIdx` to turn any in-bounds flat offset into a genuine `DimIdx<S = BufLen>`!
+    /// Used by `CoordToFlatIdx` to turn any in-bounds flat offset into a genuine `DimIdx<S = BufLen>`.
     zfn FromOffsetAndSlack<Off: TNat::Value, Slack: TNat::Value>:
         DimIdx::Value<S = NatSuccToSize<TNat::Add<Off, Slack>>>
     {
@@ -124,7 +124,7 @@ du_t3::program! {
 }
 ```
 
-That constructive `FromOffsetAndSlack` function is a classic DTT gem: given any flat offset $f$ and slack $s = \text{BufLen} - 1 - f \ge 0$, it synthesizes a real `DimIdx` of bound `BufLen` — no casts, no runtime checks! It recurses strictly on `Off`, so Size-Change Termination is immediate, and the bound is a by-product of the value rather than a separately checked constraint.
+`FromOffsetAndSlack` is a constructive witness: given any flat offset $f$ and slack $s = \text{BufLen} - 1 - f \ge 0$, it builds a genuine `DimIdx` of bound `BufLen` with no casts and no runtime checks. Because it recurses strictly on `Off`, termination is automatic, and the bound falls straight out of the construction.
 
 ---
 
@@ -132,12 +132,12 @@ That constructive `FromOffsetAndSlack` function is a classic DTT gem: given any 
 
 Every tensor's memory mapping is captured in one `zstruct`:
 
-```rust,compiles
+```rust
 du_t3::program! {
-    use zfn TVec::{Tail as _, Reverse as _};
-    use zfn Size::{Pred as _, Mul as _, ToNat as _, ToUSize as _, SubLe as _};
-    use zfn DimIdx::ToNat as _;
-    use zfn crate::size::{NatSuccToSize, NatToUSize};
+    extern TVec::{Tail, Reverse} is zfn;
+    extern Size::{Pred, Mul, ToNat, ToUSize, SubLe} is zfn;
+    extern DimIdx::ToNat is zfn;
+    use crate::size::{NatSuccToSize, NatToUSize} is zfn;
 
     /// A compile-time strided layout for a rank-`NDims` tensor:
     /// `flat_offset(c) = Offset + Σ c_i * Strides_i`.
@@ -165,9 +165,9 @@ du_t3::program! {
 }
 ```
 
-The canonical zero-offset contiguous layout is a **type alias over the inline-literal carrier** — `Contiguous<S>` is `TensorLayout::Data<N, ContiguousCarrier<S, RowMajorStrides<S>>>`, where the hand-written `ContiguousCarrier` witness implements `TensorLayout::Interface<N>` for any `N` definitionally equal to `S`'s length:
+The canonical zero-offset contiguous layout wraps a zero-sized witness struct `ContiguousCarrier` implementing `TensorLayout::Interface<N>` for any `N` matching `S`'s length:
 
-```rust,compiles
+```rust
 /// Witness carrier for `Contiguous` implementing `TensorLayout::Interface<N>`.
 pub struct ContiguousCarrier<S, Strides>(core::marker::PhantomData<fn() -> (S, Strides)>);
 
@@ -204,10 +204,10 @@ The transforms are `zfn`s attached to `impl<NDims: TNat::Value> zstruct TensorLa
 `layout.rs` computes:
 - **`MaxSpan<Shape, Strides>`** = $\sum_i (\text{shape}_i - 1) \cdot \text{stride}_i$ (maximum relative offset reachable by any in-bounds coordinate).
 - **`TensorLayout::Cosize<NDims, L>`** = `NatSuccToSize<Offset + MaxSpan>` = $1 + \text{Offset} + \text{MaxSpan}$ (minimum storage capacity required to safely address every coordinate of `L`).
-- **`Size::Le<TensorLayout::Cosize<NDims, L>, BufLen>: IsDefEq<TBool::True>`** — the single `rustc`-checked obligation gating every span iterator and kernel!
-- **`LayoutToRuntime<NDims, L>`** — projects `Shape`, `Strides`, and `Offset` into a `zstruct RuntimeLayout` (`fn shape() -> Vec<usize>`, `fn strides() -> Vec<usize>`, `fn offset() -> usize`) via the `SizeVecToRuntime` / `NatVecToRuntime` / `NatToUSize` projections, so runtime span iterators can step over strided memory.
+- **`Size::Le<TensorLayout::Cosize<NDims, L>, BufLen>: IsDefEq<TBool::True>`**: the single compile-time check gating every span iterator and kernel.
+- **`LayoutToRuntime<NDims, L>`**: projects `Shape`, `Strides`, and `Offset` into a `zstruct RuntimeLayout` (`fn shape() -> Vec<usize>`, `fn strides() -> Vec<usize>`, `fn offset() -> usize`) via the `SizeVecToRuntime` / `NatVecToRuntime` / `NatToUSize` projections, so runtime span iterators can step over strided memory.
 
-The out-of-bounds defense is the type alias **`CoordToFlatIdx<NDims, L, BufLen, C>`**: `DimIdx::FromOffsetAndSlack<CoordToFlat<...>, Size::SubLe<BufLen, NatSuccToSize<CoordToFlat<...>>>>`. Since `SubLe` saturates to `0` the moment the offset passes `BufLen`, an out-of-bounds coordinate normalizes to a *larger* bound and simply fails to satisfy `DimIdx::Value<S: IsDefEq<BufLen>>` — a type error instead of a panic.
+The out-of-bounds defense is the type alias **`CoordToFlatIdx<NDims, L, BufLen, C>`**: `DimIdx::FromOffsetAndSlack<CoordToFlat<...>, Size::SubLe<BufLen, NatSuccToSize<CoordToFlat<...>>>>`. Since `SubLe` saturates to `0` the moment the offset passes `BufLen`, an out-of-bounds coordinate normalizes to a *larger* bound and fails to satisfy `DimIdx::Value<S: IsDefEq<BufLen>>` (a type error instead of a panic).
 
 ---
 
@@ -217,14 +217,14 @@ The out-of-bounds defense is the type alias **`CoordToFlatIdx<NDims, L, BufLen, 
 
 `SafeIndex<N>` stores one private `usize` and has **no public or `pub(crate)` constructors**:
 
-```rust,compiles
+```rust
 pub struct SafeIndex<N: Size::Value> {
     raw: usize,
     _cap: PhantomData<N>,
 }
 ```
 
-Trying to construct one manually fails with `E0451` (fields `raw` and `_cap` are private) — the `compile_fail` doctest in `span.rs` proves it:
+Trying to construct one manually fails with `E0451` (fields `raw` and `_cap` are private), as verified by the `compile_fail` doctest in `span.rs`:
 
 ```rust,does_not_compile
 use du_t3_example_tensor::size::Size;
@@ -235,7 +235,7 @@ let forged = SafeIndex::<Size::lit!(6)> { raw: 0, _cap: core::marker::PhantomDat
 
 Only `span.rs` can mint `SafeIndex<N>`:
 - From a compile-time `DimIdx<S = N>` (`SafeIndex::from_dim_idx::<I>()` or `safe_idx!(2 below 6)`), OR
-- From verified span iterators — `Span<Start, End, BufLen>` (requires `DimIdx::InOrder<Start, End, BufLen>: IsDefEq<TBool::True>`), `LayoutSpan<NDims, L, BufLen>`, `DimSpan<D>`, and `AxisSpan<BufLen>` / `SafeAxisIdx<D>` (all requiring `Size::Le<TensorLayout::Cosize<NDims, L>, BufLen>: IsDefEq<TBool::True>`).
+- From verified span iterators: `Span<Start, End, BufLen>` (requires `DimIdx::InOrder<Start, End, BufLen>: IsDefEq<TBool::True>`), `LayoutSpan<NDims, L, BufLen>`, `DimSpan<D>`, and `AxisSpan<BufLen>` / `SafeAxisIdx<D>` (all requiring `Size::Le<TensorLayout::Cosize<NDims, L>, BufLen>: IsDefEq<TBool::True>`).
 
 ### `buffer.rs`: The Only `unsafe` File in the Crate
 
@@ -255,8 +255,8 @@ Only `span.rs` can mint `SafeIndex<N>`:
 - Owned tensors additionally get `filled` / `zeros` / `from_fn` / `from_vec` / `from_slice` (the last two validate `len == BufLen` at the runtime boundary and return `Result<Self, String>`), `get_mut`, `into_transposed`, and `reshape::<NewNDims, NewShape>()` (statically requires `IsContiguous<L> == True`, `Numel<L> == ShapeNumel<NewShape>`, and `ShapeNumel<NewShape> <= BufLen`).
 - Every kernel in `src/ops.rs` (`to_contiguous`, `add`, `matmul`) is **100% safe Rust** looping over `LayoutSpan` / `AxisSpan` / `DimSpan`:
 
-```rust,compiles
-// Inside `examples/tensor/src/ops.rs` — 100% safe Rust, zero bounds checks!
+```rust
+// Inside `examples/tensor/src/ops.rs`: 100% safe Rust, no bounds checks.
 let mut out = ContiguousTensor::<TensorLayout::Shape<NDims, L>>::zeros();
 for (dst, src) in out.layout_span().zip(tensor.layout_span()) {
     out[dst] = tensor[src];

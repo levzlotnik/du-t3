@@ -1,8 +1,8 @@
 # Dependent Records (`zstruct`)
 
-A **`zstruct`** declares a dependent record (analogous to Lean 4's `structure`) combining **type-level fields** (`type` — including unbounded Rust types and GATs), **compile-time constants** (`const` — with optional defaults), and **runtime functions or methods** (`fn` — with optional default bodies).
+A **`zstruct`** declares a dependent record (analogous to Lean 4's `structure`) combining **type-level fields** (`type`, including unbounded Rust types and GATs), **compile-time constants** (`const`, with optional defaults), and **runtime functions or methods** (`fn`, with optional default bodies).
 
-Idiomatic `du-t3` code uses `zstruct` in place of plain hand-written Rust `trait`s whenever an interface interacts with DTT domains or needs runtime witnesses / object-safe `dyn` dispatch.
+Reach for `zstruct` instead of a plain hand-written Rust `trait` whenever an interface carries type-level fields, interacts with `zfn`s, or needs runtime witnesses and object-safe `dyn` dispatch.
 
 ---
 
@@ -15,12 +15,14 @@ du_t3::setup!();
 use du_t3::std::{TBool, TNat, TVec};
 
 du_t3::program! {
-    /// Length-tagged vector record (Sigma type: `Items` is a `TVec` of exactly
-    /// length `N` — the field bound references the record's own parameter,
-    /// exactly like `TensorLayout::Shape` in `examples/tensor`).
+    /// Length-tagged vector record (Sigma type: `Items` is a `TVec` of exact
+    /// length `N`, referencing the record's own parameter, just like
+    /// `TensorLayout::Shape` in `examples/tensor`).
     zstruct SizedVec<T: Type, N: TNat::Value> {
         type Items: TVec::Value<T, N = N>;
     }
+
+    zenum ColKind { Int, Float, Text, Flag }
 
     /// Hybrid DTT + runtime record (from `examples/registry/src/kind.rs`).
     zstruct ColRepr {
@@ -28,7 +30,7 @@ du_t3::program! {
         type Kind: ColKind::Value;
         type Nullable: TBool::Value;
 
-        /// Unbounded ordinary Rust type — no `: Bound` required!
+        /// Unbounded ordinary Rust type (no `: Bound` required).
         type CellTy;
 
         /// Compile-time constants (required or with a default value).
@@ -60,6 +62,34 @@ du_t3::program! {
         }
     }
 }
+
+struct TwoNats;
+impl SizedVec::Interface<TNat::AsType, TNat::lit!(2)> for TwoNats {
+    type Items = TVec::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2)];
+}
+
+struct VecFunctor;
+impl Functor::Interface for VecFunctor {
+    type Obj<X> = Vec<X>;
+    fn fmap<X, Y, F: Fn(&X) -> Y>(fx: Vec<X>, f: F) -> Vec<Y> {
+        fx.iter().map(f).collect()
+    }
+}
+
+#[test]
+fn sized_vec_and_functor_implementations_work() {
+    use Functor::Value as _;
+
+    type S = SizedVec::Data<TNat::AsType, TNat::lit!(2), TwoNats>;
+    assert_defeq::<
+        SizedVec::Items<TNat::AsType, TNat::lit!(2), S>,
+        TVec::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2)],
+    >();
+
+    type VF = Functor::Data<VecFunctor>;
+    let nums: Functor::Obj<VF, i32> = vec![1, 2, 3];
+    assert_eq!(VF::fmap(nums, |n| n * 2), vec![2, 4, 6]);
+}
 ```
 
 > **Parameters vs. indices:** `zstruct` takes uniform `<'a..., Params...>` parameters (including lifetimes and optional Rust trait bounds) plus optional trailing `where` clauses. Following Lean 4's discipline, varying `: <Indices...> -> Type` indices belong exclusively to `zenum`.
@@ -68,25 +98,30 @@ du_t3::program! {
 
 ## 2. What `zstruct Dom<Params...>` Exports
 
-Inside `pub mod Dom`, `du_t3::program!` emits:
-- **`Dom::AsType<Params...>`** — reflected type former (`impl Type`).
-- **`Dom::Interface<Params...>`** — open trait you implement on any concrete Rust witness struct `I` (stateful or zero-sized), with the declared `type` fields weakened to their `Expr`-color bounds (`OfType<A>` → `InferType<Type: IsDefEq<A>>`, `Dom::Value` → `Dom::Term`).
-- **`Dom::Data<Params..., I>(pub I)`** — sealed transparent wrapper newtype implementing the full `Dom::Value<Params...>` judgement, with `Data::new(inner)`, `Data::into_inner(self)`, `as_inner`, `as_inner_mut`, `Deref`, and `DerefMut`.
-- **`Dom::Term` / `Dom::Expr` / `Dom::Value`** — the three NbE judgements: `Data<..., I>` implements `InferType` + `Intro` for unbounded `I`, `Elim` for weak `I: Interface<...>`, and `HasEval` / `Sealed` / `Value` for fully bounded `I` (deep-normalizing `Dom::Value` fields).
-- **`Dom::AsDynTrait<Params...>`** — automatically emitted object-safe trait collecting every dyn-compatible `&self` / `&mut self` method on `Dom`, with a blanket `impl<..., T: Value<...>> AsDynTrait<...> for T` (see [Runtime Interop & `AsDynTrait`](runtime-and-dyn.md)).
-- **Top-level field projection aliases**: for every non-GAT `type Field`, `Dom::Field<Params..., C>` projects `<C as Dom::Value<Params...>>::Field` (for instance `ColSpec::Repr<Head>` or `NullableType::Ty<NullTy>`). Record items (`const` / `fn`) are also reachable through the judgement itself: `<C as Dom::Value<...>>::KIND_TAG`.
+Inside `pub mod Dom`, `du_t3::program!` generates:
+- **`Dom::AsType<Params...>`**: the type-level name passed to `: Type` parameters (for example `TVec::Value<ColSpec::AsType>`).
+- **`Dom::Interface<Params...>`**: the open trait you implement on any concrete Rust struct `I` (stateful or zero-sized).
+- **`Dom::Data<Params..., I>(pub I)`**: a transparent wrapper newtype turning `I: Dom::Interface<Params...>` into a `Dom::Value<Params...>`, with `Data::new(inner)`, `Data::into_inner(self)`, `as_inner`, `as_inner_mut`, `Deref`, and `DerefMut`.
+- **`Dom::Value<Params...>`**: the sealed trait bound you write on `zfn` parameters, fields, and return types (use `Dom::Expr<Params...>` only when calling a `zfn` returning `Dom` from plain Rust outside `du_t3::program!`).
+- **`Dom::AsDynTrait<Params...>`**: an automatically generated object-safe trait collecting every dyn-compatible `&self` / `&mut self` method on `Dom`, with a blanket impl for every `Dom::Value<Params...>` (see [Runtime Interop & `AsDynTrait`](runtime-and-dyn.md)).
+- **Top-level field projection aliases**: for every non-GAT `type Field`, `Dom::Field<Params..., C>` projects `<C as Dom::Value<Params...>>::Field` (for instance `ColSpec::Repr<Head>` or `NullableType::Ty<NullTy>`). Constants and functions are accessed directly through `Dom::Value`: `<C as Dom::Value<...>>::KIND_TAG`.
+
+*(For the full generated trait ABI behind `Interface`, `Data`, and `Value`, see [Part V — Macro & Builtins Compiler](../05-internals/macro-compiler.md).)*
 
 ---
 
 ## 3. Constructing `zstruct` Values
 
-You can construct a `zstruct` point in **two ways**:
+You can construct a `zstruct` value in **two ways**:
 
 ### A. Inline Struct Literals Inside `du_t3::program!`
 
 Inside any `zfn` body, match arm, `let` binding, or call argument, write `Dom::Value<Args...> { ... }`:
 
 ```rust,compiles
+du_t3::setup!();
+use du_t3::std::TBool;
+
 du_t3::program! {
     zstruct NullableType {
         type Ty;
@@ -117,15 +152,25 @@ du_t3::program! {
         }
     }
 }
+
+#[test]
+fn wrap_type_projects_and_formats() {
+    // Outside `du_t3::program!`, wrap the `zfn` call in `Eval<...>` before
+    // projecting a `zstruct` field (`let` bindings inside `program!` already hold `Value`s).
+    type OptI64 = WrapType<i64, TBool::True>;
+    let cell: NullableType::Ty<Eval<OptI64>> = Some(42);
+    assert_eq!(<OptI64 as NullableType::Expr>::format_value(&cell), "42");
+    assert_eq!(<OptI64 as NullableType::Expr>::format_value(&None), "NULL");
+}
 ```
 
-Omitting any required (non-defaulted) item fails in `rustc` (`E0046`) and is preempted cleanly by `cargo-du-t3` (`incomplete_struct_literal`). Type-level fields in inline literals may also contain named typed holes (`type Tag = ?tag;`).
+Omitting any required (non-defaulted) item fails in `rustc` (`E0046`) and produces a clear diagnostic in `cargo-du-t3`. Type-level fields in inline literals may also contain named typed holes (`type Tag = ?tag;`).
 
 ### B. Concrete Rust Witnesses via `Dom::Interface` + `Dom::Data`
 
 For stateful runtime values (buffers, column storage, lens witnesses, connections), implement `Dom::Interface` on an ordinary Rust `struct` and wrap it in `Dom::Data::new(val)`:
 
-```rust,compiles
+```rust
 pub struct IdCol;
 
 impl ColSpec::Interface for IdCol {
@@ -139,7 +184,7 @@ type IdSpec = ColSpec::Data<IdCol>;
 
 Or with runtime state (from `examples/registry/src/column.rs`):
 
-```rust,compiles
+```rust
 pub struct ColumnBuf<C: ColSpec::Value> {
     cells: Vec<CellOf<C>>,
 }
@@ -166,6 +211,7 @@ For reading type fields, top-level projection aliases (`ColSpec::Repr<C>`, `Tens
 
 ```rust,compiles
 du_t3::setup!();
+use du_t3::std::{TBool, TNat};
 
 du_t3::program! {
     /// Polymorphic dependent pair record.
@@ -186,10 +232,25 @@ du_t3::program! {
             }
         }
     }
+
+    zfn MakePair<N: TNat::Value, B: TBool::Value>: Pair::Value<TNat::AsType, TBool::AsType> {
+        Pair::Value<TNat::AsType, TBool::AsType> {
+            type Fst = N;
+            type Snd = B;
+        }
+    }
+}
+
+#[test]
+fn pair_swap_match_evaluates() {
+    type P = MakePair<TNat::lit!(3), TBool::True>;
+    type Swapped = Pair::SwapMatch<TNat::AsType, TBool::AsType, P>;
+    assert_defeq::<Pair::Fst<TBool::AsType, TNat::AsType, Swapped>, TBool::True>();
+    assert_defeq::<Pair::Snd<TBool::AsType, TNat::AsType, Swapped>, TNat::lit!(3)>();
 }
 ```
 
-The arm pattern `Pair::Data<A, B, I: Pair::Interface<A, B>>` binds the matched witness `I`; its fields are then projected through fully-qualified `<I as Pair::Interface<A, B>>::...` paths (or, inside `impl zstruct Dom`, via `Self::Field` on the receiver).
+The arm pattern `Pair::Data<A, B, I: Pair::Interface<A, B>>` binds the matched witness `I`. Its fields are then projected through fully-qualified `<I as Pair::Interface<A, B>>::...` paths (or, inside `impl zstruct Dom`, via `Self::Field` on the receiver).
 
 ---
 

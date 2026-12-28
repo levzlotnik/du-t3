@@ -2,7 +2,7 @@
 //!
 //! Task: implement all 7 generic Rust kernels below with clean userspace
 //! `Value`-color signatures and `where` clauses (move them into
-//! `du_t3::program!` with `use zfn` imports so you can write `::Value`, `:=`,
+//! `du_t3::program!` with `use ... is zfn` / `extern ... is zfn` so you can write `::Value`, `:=`,
 //! `Eval<L> = R`, and `<ZfnApp as Dom::Value>::ITEM` with zero `::Expr`,
 //! `HasEval`, `__NF`, `IsDefEq`, `Dtt::Evaluator`, or `__CanCall` leaks).
 

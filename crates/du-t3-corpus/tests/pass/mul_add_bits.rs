@@ -23,7 +23,7 @@ macro_rules! tnibble {
 }
 
 du_t3::program! {
-    use zfn TBool::{And, Not, Or};
+    use TBool::{And, Not, Or} is zfn;
 
     /// A 4-bit nibble, LSB-first: value = `B0 + 2*B1 + 4*B2 + 8*B3`.
     zenum TNibble {

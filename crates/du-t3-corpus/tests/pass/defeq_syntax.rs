@@ -48,9 +48,8 @@ fn defeq_syntax_lowers() {
 }
 
 du_t3::program! {
-    use zfn du_t3::std::TVec::Append;
-    use zfn FortyTwo as _;
-    use zfn Nat::Add as _;
+    use du_t3::std::TVec::Append is zfn;
+    extern { FortyTwo, Nat::Add } is zfn;
 
     /// A cross-crate `match` scrutinee whose index binding carries both an
     /// explicit `: Nat::Value` bound and the `:=` marker.
@@ -172,7 +171,7 @@ pub unsafe trait ArrLens {
 }
 
 du_t3::program! {
-    use zfn KeepClone as _;
+    extern KeepClone is zfn;
 
     /// Regular Rust `impl` with a `const` generic and a `:=` `where` predicate.
     impl<const N: usize> FixedArr<N>

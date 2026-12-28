@@ -13,7 +13,7 @@
 //!   preventing duplicate `HasEval::__NF` bounds).
 //! - `where Eval<L> = R` predicates desugar to `L: HasEval<__NF = R>`.
 //! - `where <ZfnApp><Args...>: Dom::Value<...>` predicates whose leading path
-//!   is a registered `zfn` (same-block or `use zfn`-imported) lower `Dom::Value`
+//!   is a registered `zfn` (same-block, `use ... is zfn`, or `extern ... is zfn`) lower `Dom::Value`
 //!   to `Dom::Expr` (placing index constraints on `__NF: Dom::Value<...>`) and
 //!   synthesize the callability obligation
 //!   `Dtt::Evaluator: <ZfnPath>__CanCall<...>`.
@@ -452,7 +452,7 @@ fn is_zfn_app_toks(toks: &[TokenTree], table: &DomainIndexTable) -> bool {
 }
 
 /// For a `where`-predicate subject `<ZfnPath><Args...>` whose leading path is
-/// a registered `zfn` (same-block or `use zfn`-imported), synthesize the
+/// a registered `zfn` (same-block, `use ... is zfn`, or `extern ... is zfn`), synthesize the
 /// callability obligation `<ZfnPath>__CanCall<Arg_0', ...>` (returned without
 /// the leading `Dtt::Evaluator:` prefix).
 fn zfn_cancall_for_subject(

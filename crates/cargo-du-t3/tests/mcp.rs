@@ -595,7 +595,7 @@ du_t3::setup!();
 use du_t3::std::{TBool, TNat, TPair};
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     zfn Direct<N: TNat::Value>: TNat::Value {
         ?rhs
@@ -800,7 +800,7 @@ du_t3::program! {
     assert!(
         def["imports"]
             .as_array()
-            .is_some_and(|imports| imports.iter().any(|i| i == "use zfn TNat::Add as _;")),
+            .is_some_and(|imports| imports.iter().any(|i| i == "extern TNat::Add is zfn;")),
         "show_definition must include enclosing program imports: {def:#?}"
     );
 

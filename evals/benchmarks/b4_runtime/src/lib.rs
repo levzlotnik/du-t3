@@ -19,10 +19,7 @@ du_t3::setup!();
 use du_t3::std::{TBool, TList, TNat};
 
 du_t3::program! {
-    use zenum TBool;
-    use zenum TNat;
-    use zenum TList;
-    use zfn TNat::Add;
+    use TNat::Add is zfn;
 
     /// Connection typestate.
     zenum ConnState {

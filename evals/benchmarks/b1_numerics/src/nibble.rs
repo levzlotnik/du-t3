@@ -10,7 +10,7 @@ use du_t3::std::{TBool, TOrdering};
 use crate::reify::{Reify, ReifyHex, hex_char};
 
 du_t3::program! {
-    use zfn TBool::{And, Not, Or};
+    use TBool::{And, Not, Or} is zfn;
 
     /// A 4-bit unsigned nibble, LSB-first: `B0 + 2*B1 + 4*B2 + 8*B3`.
     zenum TNibble {

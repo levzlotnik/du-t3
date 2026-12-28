@@ -8,7 +8,7 @@ du_t3::setup!();
 use du_t3::std::{TBool, TFn, TNat};
 
 du_t3::program! {
-    use decl zfn TFn;
+    extern TFn is decl zfn;
 
     zfn AlwaysTrue<N: TNat::Value>: TBool::Value {
         TBool::True

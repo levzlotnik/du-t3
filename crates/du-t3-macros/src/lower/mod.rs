@@ -52,8 +52,8 @@ impl Amb {
     }
 }
 
-/// Build the same-block `DomainIndexTable` from every `zenum`, `zfn`, `impl`,
-/// and `use zfn` item in `items`.
+/// Build the same-block `DomainIndexTable` from every `zenum`, `zstruct`,
+/// `zfn`, `impl`, `use`, and `extern` item in `items`.
 pub fn build_domain_index_table(items: &[Item]) -> DomainIndexTable {
     let mut table = DomainIndexTable::default();
     for item in items {
@@ -147,44 +147,14 @@ pub fn build_domain_index_table(items: &[Item]) -> DomainIndexTable {
                     });
                 }
             }
-            Item::Use(u) if u.kind == crate::syntax::UseKind::Zstruct => {
+            Item::Use(u) => {
                 for leaf in &u.leaves {
-                    let local = leaf.alias.as_ref().unwrap_or(&leaf.name);
-                    if local != "_" {
-                        table.register_external_zstruct(local.to_string());
-                    } else if leaf.prefix.is_empty() {
-                        table.register_external_zstruct(leaf.name.to_string());
-                    }
-                    if let Some(prev) = leaf.prefix.last() {
-                        table.register_external_zstruct(format!("{prev}::{}", leaf.name));
-                    }
-                    if !leaf.prefix.is_empty() {
-                        let mut parts: Vec<String> =
-                            leaf.prefix.iter().map(ToString::to_string).collect();
-                        parts.push(leaf.name.to_string());
-                        table.register_external_zstruct(parts.join("::"));
-                    }
+                    register_use_leaf(&mut table, leaf, true);
                 }
             }
-            Item::Use(u) if u.kind == crate::syntax::UseKind::DeclZfn => {
-                let app_seg = crate::convention::names::PI_APP;
-                for leaf in &u.leaves {
-                    let local = leaf.alias.as_ref().unwrap_or(&leaf.name);
-                    if local != "_" {
-                        table.register_zfn(format!("{local}::{app_seg}"));
-                    } else if leaf.prefix.is_empty() {
-                        table.register_zfn(format!("{}::{app_seg}", leaf.name));
-                    }
-                    if let Some(prev) = leaf.prefix.last() {
-                        table.register_zfn(format!("{prev}::{}::{app_seg}", leaf.name));
-                    }
-                    if !leaf.prefix.is_empty() {
-                        let mut parts: Vec<String> =
-                            leaf.prefix.iter().map(ToString::to_string).collect();
-                        parts.push(leaf.name.to_string());
-                        parts.push(app_seg.to_string());
-                        table.register_zfn(parts.join("::"));
-                    }
+            Item::Extern(e) => {
+                for leaf in &e.leaves {
+                    register_use_leaf(&mut table, leaf, false);
                 }
             }
             Item::Zfn(f) => {
@@ -197,29 +167,70 @@ pub fn build_domain_index_table(items: &[Item]) -> DomainIndexTable {
                     }
                 }
             }
-            Item::Use(u) if u.kind == crate::syntax::UseKind::Zfn => {
-                for leaf in &u.leaves {
-                    let local = leaf.alias.as_ref().unwrap_or(&leaf.name);
-                    if local != "_" {
-                        table.register_zfn(local.to_string());
-                    } else if leaf.prefix.is_empty() {
-                        table.register_zfn(leaf.name.to_string());
-                    }
-                    if let Some(prev) = leaf.prefix.last() {
-                        table.register_zfn(format!("{prev}::{}", leaf.name));
-                    }
-                    if !leaf.prefix.is_empty() {
-                        let mut parts: Vec<String> =
-                            leaf.prefix.iter().map(ToString::to_string).collect();
-                        parts.push(leaf.name.to_string());
-                        table.register_zfn(parts.join("::"));
-                    }
-                }
-            }
             _ => {}
         }
     }
     table
+}
+
+/// Register one flattened `use` or `extern` leaf in [`DomainIndexTable`].
+///
+/// When `bind_local` is `true` (`use`), the imported local name (or `as` alias)
+/// is registered alongside qualified paths; when `false` (`extern`), only the
+/// written qualified path (or bare name when unprefixed) is registered.
+fn register_use_leaf(
+    table: &mut DomainIndexTable,
+    leaf: &crate::syntax::UseLeaf,
+    bind_local: bool,
+) {
+    let local = leaf.alias.as_ref().unwrap_or(&leaf.name);
+    match leaf.kind {
+        crate::syntax::UseKind::Zstruct => {
+            if bind_local || leaf.prefix.is_empty() {
+                table.register_external_zstruct(local.to_string());
+            }
+            if let Some(prev) = leaf.prefix.last() {
+                table.register_external_zstruct(format!("{prev}::{}", leaf.name));
+            }
+            if !leaf.prefix.is_empty() {
+                let mut parts: Vec<String> =
+                    leaf.prefix.iter().map(ToString::to_string).collect();
+                parts.push(leaf.name.to_string());
+                table.register_external_zstruct(parts.join("::"));
+            }
+        }
+        crate::syntax::UseKind::DeclZfn => {
+            let app_seg = crate::convention::names::PI_APP;
+            if bind_local || leaf.prefix.is_empty() {
+                table.register_zfn(format!("{local}::{app_seg}"));
+            }
+            if let Some(prev) = leaf.prefix.last() {
+                table.register_zfn(format!("{prev}::{}::{app_seg}", leaf.name));
+            }
+            if !leaf.prefix.is_empty() {
+                let mut parts: Vec<String> =
+                    leaf.prefix.iter().map(ToString::to_string).collect();
+                parts.push(leaf.name.to_string());
+                parts.push(app_seg.to_string());
+                table.register_zfn(parts.join("::"));
+            }
+        }
+        crate::syntax::UseKind::Zfn => {
+            if bind_local || leaf.prefix.is_empty() {
+                table.register_zfn(local.to_string());
+            }
+            if let Some(prev) = leaf.prefix.last() {
+                table.register_zfn(format!("{prev}::{}", leaf.name));
+            }
+            if !leaf.prefix.is_empty() {
+                let mut parts: Vec<String> =
+                    leaf.prefix.iter().map(ToString::to_string).collect();
+                parts.push(leaf.name.to_string());
+                table.register_zfn(parts.join("::"));
+            }
+        }
+        crate::syntax::UseKind::Zenum | crate::syntax::UseKind::Ctor => {}
+    }
 }
 
 /// Signature information of the enclosing top-level `zfn` for emitting

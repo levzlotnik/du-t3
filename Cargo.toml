@@ -11,21 +11,19 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.99.1"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/levzlotnik/du-t3"
 homepage = "https://levzlotnik.github.io/du-t3/"
-documentation = "https://docs.rs/du-t3"
 keywords = ["dependent-types", "type-level", "gadt", "typestate", "proc-macro"]
 categories = ["rust-patterns", "development-tools", "no-std"]
 
 [workspace.dependencies]
-du-t3-core = { version = "=0.1.0", path = "crates/du-t3-core" }
-du-t3-builtins = { version = "=0.1.0", path = "crates/du-t3-builtins" }
-du-t3-macros = { version = "=0.1.0", path = "crates/du-t3-macros" }
-du-t3 = { version = "=0.1.0", path = "crates/du-t3" }
+du-t3-core = { version = "=0.1.1", path = "crates/du-t3-core" }
+du-t3-builtins = { version = "=0.1.1", path = "crates/du-t3-builtins" }
+du-t3-macros = { version = "=0.1.1", path = "crates/du-t3-macros" }
 proc-macro2 = "1"
 quote = "1"
 serde = { version = "1", features = ["derive"] }

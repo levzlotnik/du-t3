@@ -9,9 +9,8 @@ use super::t_uint::Reify;
 use super::{TBool, TNat, TNibble};
 
 du_t3_macros::program! {
-    use zenum TNibble;
-    use zfn TBool::And;
-    use zfn TNibble::Eq as NibbleEq;
+    use TBool::And is zfn;
+    use TNibble::Eq is zfn as NibbleEq;
 
     /// An 8-bit byte stored canonically as high and low 4-bit nibbles.
     zenum TByte {

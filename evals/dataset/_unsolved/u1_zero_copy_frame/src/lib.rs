@@ -10,8 +10,7 @@ du_t3::setup!();
 use du_t3::std::{TBool, TNat, TList};
 
 du_t3::program! {
-    use zfn TNat::Add as _;
-    use zfn Field::Width as _;
+    extern TNat::Add is zfn;
 
     /// Fixed-width binary field descriptors.
     zenum Field {

@@ -43,7 +43,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cargo-du-t3"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "du-t3",
  "du-t3-corpus",
@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "du-t3"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "du-t3-builtins",
  "du-t3-core",
@@ -164,7 +164,7 @@ dependencies = [
 
 [[package]]
 name = "du-t3-builtins"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -172,46 +172,46 @@ dependencies = [
 
 [[package]]
 name = "du-t3-core"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "du-t3-corpus"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "du-t3",
 ]
 
 [[package]]
 name = "du-t3-example-bytecode"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "du-t3",
 ]
 
 [[package]]
 name = "du-t3-example-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "du-t3",
 ]
 
 [[package]]
 name = "du-t3-example-registry"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "du-t3",
 ]
 
 [[package]]
 name = "du-t3-example-tensor"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "du-t3",
 ]
 
 [[package]]
 name = "du-t3-macros"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "du-t3",
  "proc-macro2",

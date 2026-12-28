@@ -8,8 +8,8 @@ use du_t3_corpus::*;
 use crate::common::*;
 
 du_t3::program! {
-    use decl zfn TFn;
-    use zfn du_t3_corpus::{Add, DepFn, Double, Fam, VecAppend, VecId, VecReverse};
+    extern TFn is decl zfn;
+    use du_t3_corpus::{Add, DepFn, Double, Fam, VecAppend, VecId, VecReverse} is zfn;
 
     /// Unary natural operator Pi signature.
     decl zfn NatOp {} <N: Nat::Value> -> Nat::Value;

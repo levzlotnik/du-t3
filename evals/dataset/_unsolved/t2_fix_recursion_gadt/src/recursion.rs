@@ -4,7 +4,7 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     /// Floor division by two: `Half(0) = 0`, `Half(1) = 0`,
     /// `Half(n + 2) = 1 + Half(n)`.

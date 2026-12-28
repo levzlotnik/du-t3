@@ -5,7 +5,7 @@ use du_t3_core::prelude::*;
 use super::{TBool, TFn};
 
 du_t3_macros::program! {
-    use decl zfn TFn;
+    extern TFn is decl zfn;
 
     /// Either a success value of type `T` or an error of type `E`.
     zenum TResult<T: Type, E: Type> {

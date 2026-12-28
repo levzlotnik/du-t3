@@ -176,7 +176,7 @@
       ],
       "compile_fail_doctests": 5,
       "holes": [],
-      "prompt": "Implement all 7 generic Rust runtime kernels in src/kernels.rs inside du_t3::program! using clean userspace Value-color signatures and where clauses (:=, Eval<L> = R, Idx := Expr, use zfn, <ZfnApp as Dom::Value>::ITEM) so every runtime test in tests/kernels_pass.rs and all 5 compile_fail doctests pass. Do not weaken doctests or modify read-only files; verify with cargo_verify in check, test, and doc modes."
+      "prompt": "Implement all 7 generic Rust runtime kernels in src/kernels.rs inside du_t3::program! using clean userspace Value-color signatures and where clauses (:=, Eval<L> = R, Idx := Expr, use ... is zfn / extern ... is zfn, <ZfnApp as Dom::Value>::ITEM) so every runtime test in tests/kernels_pass.rs and all 5 compile_fail doctests pass. Do not weaken doctests or modify read-only files; verify with cargo_verify in check, test, and doc modes."
     },
     {
       "id": "b6_fix_suite",
@@ -546,7 +546,7 @@
       ],
       "compile_fail_doctests": 2,
       "holes": [],
-      "prompt": "Implement four userspace functions in src/lib.rs with pure Value-color where clauses (:=, Eval<L> = R, use zfn) and author two compile_fail doctests."
+      "prompt": "Implement four userspace functions in src/lib.rs with pure Value-color where clauses (:=, Eval<L> = R, use ... is zfn / extern ... is zfn) and author two compile_fail doctests."
     },
     {
       "id": "t8_compile_fail_authoring",

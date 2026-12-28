@@ -1,6 +1,6 @@
 # Inductive Types, GADTs & Stateful `zenum`
 
-A **`zenum`** declares a closed inductive type — ranging from simple enums and recursive ADTs to **ATB-indexed GADTs** and **stateful runtime inductive structures** whose constructors carry real Rust fields alongside compile-time indices.
+A **`zenum`** declares a closed inductive type, ranging from simple enums and recursive ADTs to **indexed GADTs** and **stateful runtime inductive structures** whose constructors carry real Rust fields alongside compile-time indices.
 
 ---
 
@@ -34,24 +34,36 @@ du_t3::program! {
         Wrap<K, Inner: Tagged::Value<K>>,
     }
 }
+
+#[test]
+fn constructors_inhabit_their_domains() {
+    type Two = Nat::Succ<Nat::Succ<Nat::Zero>>;
+    type Modes = List::Cons<Mode::AsType, Mode::Fast, List::Nil<Mode::AsType>>;
+    type Tag = Tagged::Wrap<u32, Tagged::Plain<u32>>;
+
+    assert_defeq::<Two, Nat::Succ<Nat::Succ<Nat::Zero>>>();
+    fn require_list<L: List::Value<Mode::AsType>>() {}
+    fn require_tagged<X: Tagged::Value<u32>>() {}
+    require_list::<Modes>();
+    require_tagged::<Tag>();
+}
 ```
 
 ### What `zenum Dom<Params...>` Exports
 
-Inside `pub mod Dom`, `du_t3::program!` emits:
-- **`Dom::AsType<Params...>`** — the reflected type former (`impl Type`).
-- **`Dom::Term<Params...>`** — the lazy syntactic term judgement: `Intro + InferType<Type: IsDefEq<AsType<...>>>`, zero evaluation (internal).
-- **`Dom::Expr<Params...>`** — the normalizable expression judgement (`Term + HasEval<__NF: Dom::Value<...>>`, satisfied by `zfn` calls and `Dom::Value`s; handled automatically inside `du_t3::program!`).
-- **`Dom::Value<Params...>`** — the sealed, evaluated normal-form judgement you write in user code (`Elim + HasEval<__NF = Self> + Gate`, mono-safe, implemented by the domain's constructors).
-- **`Dom::Ctor<...>`** (also under `Dom::intro::Ctor`) — every constructor as a `struct` implementing the full `Term` / `Expr` / `Value` stack, plus no-op `Ctor__CanCall` markers and `Ctor__Lambda` tokens.
-- **`Dom::elim::{small, large}::{Motive, Matcher, Elim}`** (also re-exported as `Dom::{Motive, Matcher, Elim}`) — the structural eliminators lowered automatically by `match`: `small` for value-indexed domains, `large` for type-indexed domains (`MatchKind::Large`).
-- **`Dom::below`** (recursive domains only) — the course-of-values recursion module backing multi-step structural recursion (see [Recursion Patterns & Guaranteed Termination](recursion-and-termination.md)).
+Inside `pub mod Dom`, `du_t3::program!` generates the items you use in day-to-day code:
+- **`Dom::AsType<Params...>`**: the type-level name passed to `: Type` parameters (for example `TVec::Value<TNat::AsType>`).
+- **`Dom::Value<Params...>`**: the sealed trait bound you write on parameters, fields, and return types inside `du_t3::program!` (for example `N: TNat::Value`).
+- **`Dom::Ctor<...>`** (also re-exported under `Dom::intro::Ctor`): one `struct` per constructor, implementing `Dom::Value<Params...>`.
+- **`Dom::Expr<Params...>`**: the expression bound used when calling a `zfn` returning `Dom` from plain Rust outside `du_t3::program!` (inside `program!`, write `Dom::Value<Params...>` everywhere).
+
+*(Recursive `zenum`s also emit internal eliminator and course-of-values traits backing `match` and multi-step recursion. See [Recursion Patterns & Guaranteed Termination](recursion-and-termination.md) for how recursion behaves, and [Part V — Macro & Builtins Compiler](../05-internals/macro-compiler.md) for the full generated trait ABI.)*
 
 ---
 
 ## 2. Indexed Families (GADTs) via Associated Type Bounds
 
-To declare indices that vary by constructor, add `: <Indices...> -> Type` after the uniform parameters and annotate each constructor with `=> Dom::Value<Params..., Idx = Expr, ...>`:
+To declare indices that vary by constructor, add `: <Indices...> -> Type` after the uniform parameters and annotate each constructor with an **associated type bound (ATB)** of the form `=> Dom::Value<Params..., Idx = Expr, ...>` (for example `N = TNat::Succ<K>`):
 
 ```rust,compiles
 du_t3::setup!();
@@ -59,10 +71,10 @@ use du_t3::std::TNat;
 
 du_t3::program! {
     /// Length-indexed vectors: uniform element type `T`, varying length index `N`.
-    zenum Vec<T: Type>: <N: TNat::Value> -> Type {
-        VNil<T> => Vec::Value<T, N = TNat::Zero>,
-        VCons<T, K: TNat::Value, Head: OfType<T>, Tail: Vec::Value<T, N = K>>
-            => Vec::Value<T, N = TNat::Succ<K>>,
+    zenum LenVec<T: Type>: <N: TNat::Value> -> Type {
+        VNil<T> => LenVec::Value<T, N = TNat::Zero>,
+        VCons<T, K: TNat::Value, Head: OfType<T>, Tail: LenVec::Value<T, N = K>>
+            => LenVec::Value<T, N = TNat::Succ<K>>,
     }
 
     /// Bounded natural numbers strictly below `N` (`0 <= i < N`).
@@ -71,10 +83,29 @@ du_t3::program! {
         FSucc<K: TNat::Value, Prev: Fin::Value<N = K>> => Fin::Value<N = TNat::Succ<K>>,
     }
 }
+
+#[test]
+fn indexed_gadts_track_lengths_and_bounds() {
+    type PairVec = LenVec::VCons<
+        TNat::AsType,
+        TNat::lit!(1),
+        TNat::lit!(10),
+        LenVec::VCons<TNat::AsType, TNat::Zero, TNat::lit!(20), LenVec::VNil<TNat::AsType>>,
+    >;
+    type OneBelowTwo = Fin::FSucc<TNat::lit!(1), Fin::FZero<TNat::Zero>>;
+
+    fn require_len2<V: LenVec::Value<TNat::AsType, N = TNat::lit!(2)>>() {}
+    fn require_below2<I: Fin::Value<N = TNat::lit!(2)>>() {}
+    require_len2::<PairVec>();
+    require_below2::<OneBelowTwo>();
+
+    // Passing a length-1 vector fails with E0271 (N = Succ<Zero> != Succ<Succ<Zero>>):
+    // require_len2::<LenVec::VCons<TNat::AsType, TNat::Zero, TNat::Zero, LenVec::VNil<TNat::AsType>>>();
+}
 ```
 
-Every index declared in `: <Indices...> -> Type` becomes an associated type on `Dom::Intro` (and therefore on `Dom::Term` / `Dom::Value`), so callers can:
-- Constrain an index at a signature boundary: `V: Vec::Value<T, N = TNat::Succ<K>>`.
+Every index declared in `: <Indices...> -> Type` becomes an associated type on `Dom::Value`, so callers can:
+- Constrain an index at a signature boundary: `V: LenVec::Value<T, N = TNat::Succ<K>>`.
 - Project an index from an abstract value: `V::N`.
 - Declare multi-index GADTs, such as `Coord: <N: TNat::Value, Shape: TVec::Value<Size::AsType, N = N>> -> Type` in `examples/tensor`.
 
@@ -82,9 +113,9 @@ Every index declared in `: <Indices...> -> Type` becomes an associated type on `
 
 ## 3. Stateful `zenum` Constructors (Runtime Fields + Compile-Time Indices)
 
-Any `zenum` constructor — plain, parameterized, or indexed GADT — may carry **named runtime fields** inside `{ field: Ty, ... }`:
+Any `zenum` constructor (plain, parameterized, or indexed GADT) may carry **named runtime fields** inside `{ field: Ty, ... }`:
 
-```rust,compiles
+```rust
 du_t3::program! {
     /// A runtime table row whose GADT index is the exact schema `S` it belongs to.
     zenum Row: <S: TVec::Value<ColSpec::AsType>> -> Type {
@@ -104,15 +135,15 @@ du_t3::program! {
 }
 ```
 
-For every stateful constructor `{ field: Ty, ... }`, `du_t3::program!` emits:
-- A named-field `pub struct` with each declared field `pub` plus a private `_dtt_phantom: PhantomData<...>` marker.
-- A plain **`pub fn new(value: CellOf<Head>, rest: Rest) -> Self`** constructor so runtime callers never touch `_dtt_phantom`.
+For every stateful constructor `{ field: Ty, ... }`, `du_t3::program!` generates:
+- A named-field `pub struct` with each declared field `pub` (plus a private `PhantomData` field).
+- A plain **`pub fn new(value: CellOf<Head>, rest: Rest) -> Self`** constructor so runtime callers never touch the phantom field.
 
-Because the constructor's GADT index `S` is computed from the `Head`/`Tail` parameters (not inferable from the cell values alone), row construction is anchored by the expected row type — exactly what `examples/registry` does with its `row![]` builder macro and `TableRegistry::insert_row(row: SchemaRow<S>)`:
+Because the constructor's GADT index `S` is computed from the `Head`/`Tail` parameters (not inferable from the cell values alone), row construction is anchored by the expected row type. `examples/registry` does this with its `row![]` builder macro and `TableRegistry::insert_row(row: SchemaRow<S>)`:
 
-```rust,compiles
-// From examples/registry/tests/registry_pass.rs — the expected row type
-// (`SchemaRow<S>`) pins every constructor parameter:
+```rust
+// From examples/registry/tests/registry_pass.rs: the expected row type
+// (`SchemaRow<S>`) pins every constructor parameter.
 table.insert_row(row![1_i64, None, String::from("ada"), true]);
 ```
 
@@ -129,27 +160,51 @@ Constructors without `{ ... }` remain zero-sized unit or tuple structs (`Row::Em
 When matching a bare in-scope variable whose ambient bound is already a non-indexed `Dom::Value<...>`, `as Dom::Value<...>` is optional:
 
 ```rust,compiles
-zfn Flip<M: Mode::Value>: Mode::Value {
-    match M {
-        Mode::Fast => Mode::Safe,
-        Mode::Safe => Mode::Fast,
+du_t3::setup!();
+
+du_t3::program! {
+    zenum Mode { Fast, Safe }
+
+    zfn Flip<M: Mode::Value>: Mode::Value {
+        match M {
+            Mode::Fast => Mode::Safe,
+            Mode::Safe => Mode::Fast,
+        }
     }
+}
+
+#[test]
+fn flip_toggles_mode() {
+    assert_defeq::<Flip<Mode::Fast>, Mode::Safe>();
+    assert_defeq::<Flip<Mode::Safe>, Mode::Fast>();
 }
 ```
 
 For compound expression scrutinees (function calls, projections, constructor applications) or **indexed GADTs** where you must bind the scrutinee's index explicitly, write `match <expr> as Dom::Value<...>`:
 
 ```rust,compiles
-zfn IsEmpty<T: Type, V: TVec::Value<T>>: TBool::Value {
-    use TVec::intro::*;
-    match V as TVec::Value<T, N: TNat::Value = V::N> {
-        VNil<T> => TBool::True,
-        VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> => TBool::False,
+du_t3::setup!();
+use du_t3::std::{TBool, TNat, TVec};
+
+du_t3::program! {
+    zfn IsEmpty<T: Type, V: TVec::Value<T>>: TBool::Value {
+        use TVec::intro::*;
+        match V as TVec::Value<T, N: TNat::Value = V::N> {
+            VNil<T> => TBool::True,
+            VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> => TBool::False,
+        }
     }
+}
+
+#[test]
+fn is_empty_checks_vector_shape() {
+    assert_defeq::<IsEmpty<TNat::AsType, TVec::VNil<TNat::AsType>>, TBool::True>();
+    type V = TVec::lit![TNat::AsType; TNat::lit!(3), TNat::lit!(4)];
+    assert_defeq::<IsEmpty<TNat::AsType, V>, TBool::False>();
 }
 ```
 
-> **Indexed GADT rule:** Always bind every index ATB on an indexed `match` (`N: TNat::Value = V::N` or `N: TNat::Value = TNat::Succ<K>`). Both `rustc` and `cargo-du-t3` (`missing_atb`) enforce this so constructor index refinements stay sound.
+> **Indexed GADT rule:** Always bind every index on an indexed `match` using an ATB (`N: TNat::Value = V::N` or `N: TNat::Value = TNat::Succ<K>`). Both `rustc` and `cargo-du-t3` enforce this so constructor index refinements stay sound.
 
 ### Exhaustiveness, Determinism & Impossible Arms (`=> !`)
 
@@ -158,6 +213,29 @@ zfn IsEmpty<T: Type, V: TVec::Value<T>>: TBool::Value {
 - **Impossible arms (`=> !`)**: When a scrutinee's index rules out a constructor (for instance `VNil` when `N = TNat::Succ<K>`), mark that arm `=> !`:
 
 ```rust,compiles
+du_t3::setup!();
+use du_t3::std::{TNat, TVec};
+
+du_t3::program! {
+    zfn NonEmptyHead<T: Type, K: TNat::Value, V: TVec::Value<T, N = TNat::Succ<K>>>: OfType<T> {
+        use TVec::intro::*;
+        match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
+            VNil<T> => !,
+            VCons<T, Head: OfType<T>, Tail: TVec::Value<T, N = K>> => Head,
+        }
+    }
+}
+
+#[test]
+fn non_empty_head_extracts_first_element() {
+    type V = TVec::lit![TNat::AsType; TNat::lit!(3), TNat::lit!(4)];
+    assert_defeq::<NonEmptyHead<TNat::AsType, TNat::lit!(1), V>, TNat::lit!(3)>();
+}
+```
+
+Here is the same `=> !` pattern at full scale in `examples/registry/src/lens.rs`, stepping past the head column of a non-empty schema:
+
+```rust
 zfn FocusStep<
     K: TNat::Value,
     Prev: TFin::Value<N = K>,
@@ -178,13 +256,13 @@ zfn FocusStep<
 }
 ```
 
-Notice two powerful things happening in that arm (taken straight from `examples/registry/src/lens.rs`):
-1. **Cross-crate GADT arm-field ATB refinement**: Even though `TVec` comes from `du_t3::std`, the `VCons` arm can refine `Tail: TVec::Value<ColSpec::AsType, N = K>` against the ambient capture `K`, allowing `Focus<Tail, Prev>` to typecheck directly with `Prev: TFin::Value<N = K>`.
-2. **Compound arm-field narrowing**: Arm fields can also add extra Rust trait or lifetime bounds alongside the narrowed domain bound — for example `Head: ColSpec::Value + 'static` (used in `FocusHead` in `examples/registry/src/lens.rs`).
+Two details make that arm work cleanly across crates:
+1. **Cross-crate index refinement in match arms**: Even though `TVec` comes from `du_t3::std`, the `VCons` arm refines `Tail: TVec::Value<ColSpec::AsType, N = K>` against the outer parameter `K`, so `Focus<Tail, Prev>` typechecks directly with `Prev: TFin::Value<N = K>`.
+2. **Extra Rust bounds on arm fields**: Arm fields can also attach ordinary Rust trait or lifetime bounds alongside the domain bound, such as `Head: ColSpec::Value + 'static` (used in `FocusHead` in `examples/registry/src/lens.rs`).
 
-### Importing Constructors Inside a `zfn`
+### Importing Constructors Inside a `zfn` (`use Dom::intro::*;`)
 
-Place `use Dom::intro::*;` at the top of a `zfn` body (before the body expression or `match`) to spell constructors unqualified in both patterns and expressions. Cross-crate domains can also be imported with the kind-tagged `use ctor Dom::Ctor;` form (see [Functions & Compute Blocks](zfn.md)).
+Every `zenum Dom` re-exports all of its constructors inside the submodule `Dom::intro`. Placing `use Dom::intro::*;` at the top of a `zfn` body (before the body expression or `match`) brings those constructors into scope unqualified for both match patterns and return expressions. Cross-crate constructors can also be imported individually with the kind-tagged `use Dom::Ctor is ctor;` form (see [Functions & Compute Blocks](zfn.md)).
 
 ---
 
@@ -216,7 +294,7 @@ error: [dtt] non-exhaustive match on `du_t3::std::TVec` in `BadVec`: missing `VN
 error: aborting due to 1 previous error
 ```
 
-### Mistake 2 — Omitting the ATB Index Binding on an Indexed GADT
+### Mistake 2 — Omitting the Index Binding on an Indexed GADT
 
 ```rust,driver_error
 zfn MissingIndexAtb<T: Type, V: TVec::Value<T>>: TNat::Value {
@@ -228,7 +306,7 @@ zfn MissingIndexAtb<T: Type, V: TVec::Value<T>>: TNat::Value {
 }
 ```
 
-`cargo du-t3 check` adds a precise `[dtt]` diagnostic alongside `rustc`'s `E0107` (the indexed `Value` judgement needs its `N` argument):
+Although `V: TVec::Value<T>` in a signature takes only 1 generic argument (leaving `N` unconstrained as an associated type), `match ... as ...` lowers to an internal matcher trait that takes both uniform parameters and every index as explicit generic arguments, which triggers `E0107` when `N` is omitted. `cargo du-t3 check` pairs `rustc`'s `E0107` with a direct `[dtt]` diagnostic:
 
 ```text
 error[E0107]: trait takes 2 generic arguments but 1 generic argument was supplied

@@ -12,7 +12,7 @@ du_t3::setup!();
 use du_t3_corpus::{Config, Mode, Nat};
 
 du_t3::program! {
-    use zfn du_t3_corpus::{Add, IsDoubleZero};
+    use du_t3_corpus::{Add, IsDoubleZero} is zfn;
 
     zenum Boxed<T: Type> {
         Empty<T>,
@@ -83,7 +83,7 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    use zfn du_t3_corpus::Double;
+    use du_t3_corpus::Double is zfn;
 
     zfn BadLetBlockMatch<N: Nat::Value>: Mode::Value {
         {
@@ -117,7 +117,7 @@ du_t3::setup!();
 use du_t3_corpus::*;
 
 du_t3::program! {
-    use zfn du_t3_corpus::Double;
+    use du_t3_corpus::Double is zfn;
 
     zfn BadTailScrutinee<N: Nat::Value>: Mode::Value {
         {

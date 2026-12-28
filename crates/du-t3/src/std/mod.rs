@@ -77,6 +77,104 @@
 //!     assert_eq!(to_hex::<Prod>(), "00000000000000030000000a00000008");
 //! }
 //! ```
+//!
+//! # `OfType<T>` non-vacuity checks
+//!
+//! Returning a bare parameter of wrong type `OfType<U>` from a direct `OfType<T>`
+//! `zfn` is rejected at definition time:
+//!
+//! ```compile_fail
+//! du_t3::setup!();
+//! du_t3::program! {
+//!     zfn BadDirectBare<T: Type, U: Type, X: OfType<U>>: OfType<T> {
+//!         X
+//!     }
+//! }
+//! ```
+//!
+//! Returning a call to an `OfType<U>` `zfn` from a direct `OfType<T>` `zfn` is
+//! rejected at definition time:
+//!
+//! ```compile_fail
+//! du_t3::setup!();
+//! du_t3::program! {
+//!     zfn Id<T: Type, X: OfType<T>>: OfType<T> { X }
+//!     zfn BadDirectCall<T: Type, U: Type, X: OfType<U>>: OfType<T> {
+//!         Id<U, X>
+//!     }
+//! }
+//! ```
+//!
+//! Returning a wrong `OfType<U>` call from a `match` arm is rejected at
+//! definition time:
+//!
+//! ```compile_fail
+//! du_t3::setup!();
+//! use du_t3::std::TBool;
+//! du_t3::program! {
+//!     zfn Id<T: Type, X: OfType<T>>: OfType<T> { X }
+//!     zfn BadMatch<T: Type, U: Type, B: TBool::Value, X: OfType<T>, Y: OfType<U>>: OfType<T> {
+//!         use TBool::intro::*;
+//!         match B {
+//!             True => Id<T, X>,
+//!             False => Id<U, Y>,
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! Returning a wrong `OfType<U>` call from a compute block `{ let ...; ... }`
+//! is rejected at definition time:
+//!
+//! ```compile_fail
+//! du_t3::setup!();
+//! du_t3::program! {
+//!     zfn Id<T: Type, X: OfType<T>>: OfType<T> { X }
+//!     zfn BadBlock<T: Type, U: Type, X: OfType<U>>: OfType<T> {
+//!         let Res: OfType<U> = Id<U, X>;
+//!         Id<U, Res>
+//!     }
+//! }
+//! ```
+//!
+//! Returning a wrong `OfType<U>` call from a `PiMotive` recursive `zfn` is
+//! rejected at definition time:
+//!
+//! ```compile_fail
+//! du_t3::setup!();
+//! use du_t3::std::TNat;
+//! du_t3::program! {
+//!     zfn Id<T: Type, X: OfType<T>>: OfType<T> { X }
+//!     zfn BadPiMotive<N: TNat::Value, T: Type, U: Type, Acc: OfType<U>>: OfType<T> {
+//!         use TNat::intro::*;
+//!         match N {
+//!             Zero => Id<U, Acc>,
+//!             Succ<K: TNat::Value> => BadPiMotive<K, T, U, Id<U, Acc>>,
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! Concrete false equality on `TList::Foldr` is rejected:
+//!
+//! ```compile_fail
+//! du_t3::setup!();
+//! use du_t3::std::{TFn2, TList, TNat};
+//! du_t3::program! {
+//!     extern TFn2 is decl zfn;
+//!     use TNat::Add is zfn as NatAdd;
+//!     zfn AddFn<X: TNat::Value, Y: TNat::Value>: TNat::Value {
+//!         NatAdd<X, Y>
+//!     }
+//!     impl zfn TFn2 { A = TNat::AsType, B = TNat::AsType, C = TNat::AsType } for AddFn<X, Y>;
+//! }
+//! type AddLam = TFn2::Lambda<TNat::AsType, TNat::AsType, TNat::AsType, AddFn__Lambda>;
+//! fn main() {
+//!     type Nums = TList::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2)];
+//!     type Sum = TList::Foldr<TNat::AsType, Nums, TNat::AsType, AddLam, TNat::lit!(0)>;
+//!     assert_defeq::<Sum, TNat::lit!(99)>();
+//! }
+//! ```
 
 mod t_bool;
 mod t_fin;

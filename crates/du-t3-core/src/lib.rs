@@ -117,44 +117,84 @@ pub trait InferType: Expr {
     type Type: Type;
 }
 
-/// Tier-1 typed normalization: `Self` infers a `Type`, evaluates under `HasEval`
-/// to an idempotent normal form (`Eval<Eval<Self>> == Eval<Self>`), and
-/// preserves its inferred type under evaluation (subject reduction).
+/// Tier-1 typed normalization: `Self` infers a `Type` and evaluates under
+/// `HasEval` to a typed, idempotent normal form (`Eval<Eval<Self>> == Eval<Self>`).
+/// Subject reduction (`Eval<Self>::Type == T == Self::Type`) is enforced by
+/// [`OfType<T>`].
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` does not satisfy `Normalizes`: this expression does not infer a type stable under evaluation",
+    message = "`{Self}` does not satisfy `Normalizes`: this expression does not infer a type and evaluate to a typed idempotent normal form",
     label = "`{Self}` does not normalize cleanly (`Normalizes`)",
-    note = "a normalizing expression infers a type, evaluates to an idempotent normal form, and preserves its inferred type under evaluation"
+    note = "a normalizing expression infers a type and evaluates to a typed idempotent normal form"
 )]
 pub trait Normalizes:
-    InferType
-    + HasEval<
-        __NF: InferType<Type: IsDefEq<<Self as InferType>::Type>> + HasEval<__NF = Eval<Self>>,
-    >
+    InferType + HasEval<__NF: InferType + HasEval<__NF = Eval<Self>>>
 {
 }
 
 /// Blanket witness for `Normalizes`.
-impl<X> Normalizes for X
-where
-    X: InferType
-        + HasEval<
-            __NF: InferType<Type: IsDefEq<<X as InferType>::Type>> + HasEval<__NF = Eval<X>>,
-        >,
+impl<X> Normalizes for X where
+    X: InferType + HasEval<__NF: InferType + HasEval<__NF = Eval<X>>>
 {
 }
 
-/// The polymorphic value judgement: `Self` is a normalizing term whose type is
-/// definitionally equal to `T`.
+/// The polymorphic value judgement: `Self` is a normalizing term whose
+/// syntactic type and evaluated normal form's type are both definitionally
+/// equal to `T` (subject reduction).
+///
+/// # Subject-reduction non-vacuity
+///
+/// A hand-written [`Expr`] whose syntactic [`InferType::Type`] is
+/// `Unit::AsType` but whose [`HasEval::__NF`] has type `Void::AsType` must NOT
+/// satisfy `OfType<Unit::AsType>`:
+///
+/// ```compile_fail
+/// use du_t3_core::prelude::*;
+///
+/// struct BadNf;
+/// impl Expr for BadNf {
+///     type __DttExprKind = Dtt::ExprKind::InternalType;
+/// }
+/// impl HasEval for BadNf {
+///     type __NF = Self;
+/// }
+/// impl InferType for BadNf {
+///     type Type = Void::AsType;
+/// }
+///
+/// struct BadTerm;
+/// impl Expr for BadTerm {
+///     type __DttExprKind = Dtt::ExprKind::InternalType;
+/// }
+/// impl HasEval for BadTerm {
+///     type __NF = BadNf;
+/// }
+/// impl InferType for BadTerm {
+///     type Type = Unit::AsType;
+/// }
+///
+/// fn require<X: OfType<Unit::AsType>>() {}
+/// fn main() {
+///     require::<BadTerm>();
+/// }
+/// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not satisfy `OfType`: the inferred type of this expression is not the target type",
     label = "`{Self}` does not inhabit the target type (`OfType`)",
-    note = "check that the inferred type of the term reduces to the same normal form as the target type"
+    note = "check that the inferred type of the term and its normal form both reduce to the same normal form as the target type"
 )]
-pub trait OfType<T: Type>: Normalizes<Type: IsDefEq<T>> {}
+pub trait OfType<T: Type>:
+    Normalizes<Type: IsDefEq<T>, __NF: InferType<Type: IsDefEq<T>>>
+{
+}
 
-/// Every normalizing term whose inferred type is definitionally equal to `T`
-/// satisfies `OfType<T>`.
-impl<X: Normalizes, T: Type> OfType<T> for X where X::Type: IsDefEq<T> {}
+/// Every normalizing term whose inferred type and normal form's inferred type
+/// are both definitionally equal to `T` satisfies `OfType<T>`.
+impl<X: Normalizes, T: Type> OfType<T> for X
+where
+    X::Type: IsDefEq<T>,
+    <X::__NF as InferType>::Type: IsDefEq<T>,
+{
+}
 
 /// The unit domain: the motive of match-exhaustiveness witnesses, carried
 /// through the full expanded `zenum Unit { Tt }` MLTT ABI so the kernel itself

@@ -6,8 +6,7 @@ use du_t3::std::{TBool, TNat, TVec};
 use crate::codec::FieldTag;
 
 du_t3::program! {
-    use zenum crate::codec::FieldTag as _;
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     /// First-class predicate over a `FieldTag`.
     decl zfn TagPred {} <K: FieldTag::Value> -> TBool::Value;

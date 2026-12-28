@@ -8,9 +8,8 @@ use du_t3::std::{TNat, TVec};
 use crate::codec::FieldTag;
 
 du_t3::program! {
-    use zenum crate::codec::FieldTag as _;
-    use zfn crate::codec::CodecFor;
-    use zfn TNat::Add as _;
+    use crate::codec::CodecFor is zfn;
+    extern TNat::Add is zfn;
 
     /// Total encoded byte width of schema `S`.
     zfn PacketBytes<S: TVec::Value<FieldTag::AsType>>: TNat::Value {

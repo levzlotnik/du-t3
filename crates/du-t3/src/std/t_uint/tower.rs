@@ -28,21 +28,22 @@ macro_rules! define_uint_tower {
         lit($top_bits:literal => [$($TopLitData:ident, $TopLitPair:ident),+]);
     ) => {
         du_t3_macros::program! {
-            use zenum TNibble;
-            use zstruct TBitSum;
-            use zstruct TBitDiff;
-            use zstruct TAddNibble;
-            use zstruct TSubNibble;
-            use zstruct TMulNibble;
-            use zfn TBool::And;
-            use zfn TNibble::{
+            extern {
+                TBitSum,
+                TBitDiff,
+                TAddNibble,
+                TSubNibble,
+                TMulNibble,
+            } is zstruct;
+            use TBool::And is zfn;
+            use TNibble::{
                 Add as NibbleAdd,
                 AddBit,
                 Cmp as NibbleCmp,
                 Mul as NibbleMul,
                 Sub as NibbleSub,
                 SubBit,
-            };
+            } is zfn;
 
             /// 8-bit unsigned integer (`16 * Hi + Lo`).
             zstruct TUint8 {

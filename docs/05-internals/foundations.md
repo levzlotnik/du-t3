@@ -19,11 +19,11 @@ In `du-t3`:
   - the uniform **`Unit`** domain, the empty **`Void`** domain (`Void::Absurd`), and the `prelude`.
   It is never macro-emitted.
 - **`crates/du-t3-macros`** is an untrusted syntax translator: even if the proc-macro emitted malformed code, `rustc` itself rejects every ill-typed term, non-exhaustive match, duplicate arm, rogue constructor, broken equality witness, and non-structural recursive call.
-- **`crates/du-t3-driver`** (`cargo-du-t3`) is a proactive reflection, termination, typed-hole, and UX pass that sits *above* the kernel: it gives crisp `[dtt]` errors and IDE/MCP interactivity without ever weakening `rustc`'s soundness guarantees.
+- **`crates/cargo-du-t3`** (`cargo-du-t3`) is a proactive reflection, termination, typed-hole, and UX pass that sits *above* the kernel: it gives crisp `[dtt]` errors and IDE/MCP interactivity without ever weakening `rustc`'s soundness guarantees.
 
 ### Plain Stable `rustc` vs. `cargo-du-t3`
 
-| Guarantee | Plain Stable `rustc` (`du-t3-core` + `du-t3-macros`) | Added by `cargo-du-t3` (`du-t3-driver`) |
+| Guarantee | Plain Stable `rustc` (`du-t3-core` + `du-t3-macros`) | Added by `cargo-du-t3` |
 |---|---|---|
 | Type checking & conversion (`OfType` / `IsDefEq`) | **Enforced** (`E0277`, `E0271`) | Preempted with pretty `[dtt]` diffs + `eval` / `check-eq` |
 | Match exhaustiveness & determinism | **Enforced** (`E0046`, `E0119`) | Paste-ready arm synthesis (`suggest-arms`, LSP quick-fixes) |
@@ -68,27 +68,29 @@ pub trait InferType: Expr {
     type Type: Type;
 }
 
-/// Tier-1 typed normal form: infers a `Type`, evaluates to an idempotent
-/// normal form, and preserves its inferred type under evaluation. Blanket.
+/// Tier-1 typed normalization: infers a `Type` and evaluates to a typed,
+/// idempotent normal form (`Eval<Eval<Self>> == Eval<Self>`). Blanket.
+/// Subject reduction (`Eval<Self>::Type == T == Self::Type`) is enforced by
+/// `OfType<T>`.
 pub trait Normalizes:
-    InferType
-    + HasEval<
-        __NF: InferType<Type: IsDefEq<<Self as InferType>::Type>> + HasEval<__NF = Eval<Self>>,
-    >
+    InferType + HasEval<__NF: InferType + HasEval<__NF = Eval<Self>>>
 {}
 
 /// The polymorphic `Value`-color checking judgement: `Self` is a normalizing
-/// term whose inferred type is definitionally equal to `T`. Blanket.
-pub trait OfType<T: Type>: Normalizes<Type: IsDefEq<T>> {}
+/// term whose syntactic type and evaluated normal form's type are both
+/// definitionally equal to `T` (subject reduction). Blanket.
+pub trait OfType<T: Type>:
+    Normalizes<Type: IsDefEq<T>, __NF: InferType<Type: IsDefEq<T>>>
+{}
 ```
 
 ### Design Invariants of the Seven Judgements
 
-1. **Separation of `Expr` and `HasEval`**: Classifying syntax (`<T as Expr>::__DttExprKind`) never triggers evaluation (`<T as HasEval>::__NF`). That lets `du-t3-driver` discover and classify every domain, constructor, application, match, block, struct literal, attachment, and `?name` hole in **one pass** over `tcx.all_impls(Expr)` — even when a crate contains unfinished holes or ill-typed evaluation obligations.
+1. **Separation of `Expr` and `HasEval`**: Classifying syntax (`<T as Expr>::__DttExprKind`) never triggers evaluation (`<T as HasEval>::__NF`). That lets `cargo-du-t3` discover and classify every domain, constructor, application, match, block, struct literal, attachment, and `?name` hole in **one pass** over `tcx.all_impls(Expr)` — even when a crate contains unfinished holes or ill-typed evaluation obligations.
 2. **Acyclic Tier-0 `HasEval`**: Leaving `__NF` unbounded allows `zfn`s and `decl zfn`s to return ordinary Rust types (`u32`, `&'a str`, `Option<T>`) alongside DTT terms without fake wrappers or cyclic solver recursion.
 3. **Arity-1 `IsDefEq<Rhs>`**: Elaborating `HasEval<__NF = Eval<Rhs>>` directly as a supertrait hands `rustc`'s solver normalized equality in any `where` clause; the blanket `impl` discharges it whenever both sides agree.
-4. **Tier-1 `Normalizes` is blanket**: Any expression that infers a type, evaluates idempotently (`Eval<Eval<X>> == Eval<X>`), and preserves its type (subject reduction) *automatically* satisfies `Normalizes` — no per-domain bookkeeping.
-5. **`OfType<T>` provides one uniform surface bound**: users write only `X: OfType<T>`; the blanket `impl` reduces it to `Normalizes<Type: IsDefEq<T>>`.
+4. **Tier-1 `Normalizes` is blanket**: Any expression that infers a type and evaluates idempotently (`Eval<Eval<X>> == Eval<X>`) to a typed normal form *automatically* satisfies `Normalizes` — no per-domain bookkeeping, and no nested `<Self as InferType>::Type` projection cycle under the trait solver.
+5. **`OfType<T>` enforces subject reduction with one uniform surface bound**: users write only `X: OfType<T>`; the blanket `impl` reduces it to `Normalizes<Type: IsDefEq<T>, __NF: InferType<Type: IsDefEq<T>>>`, checking that both the syntactic type and the normal form's type are definitionally equal to `T`.
 6. **Every judgement carries `#[diagnostic::on_unimplemented]`** with a surface-framed message, label, and a note pointing unfinished `?name` holes at `cargo du-t3 list-holes` / `cargo du-t3 fill-holes` — pure `rustc`, no driver required.
 
 ### The Sealed Computation Singleton (`Dtt::Evaluator` / `Dtt::CanCompute`)
@@ -115,7 +117,7 @@ pub trait PiApplyWhere: CanCompute {}
 impl PiApplyWhere for Evaluator {}
 ```
 
-Every computation judgement (`Fn__CanCall`, `Arm*__CanCall`, `Block__CanCall`, `_Let_d`, `Match__CanCall`, `App__CanCall`, `__ApplyWhere` carriers, no-op `Ctor__CanCall` markers) is a subtrait of `Dtt::CanCompute` (while `decl zfn` argument carriers `__Arg_k` inherit the blanket `Dtt::PiArg` marker), and **only `Dtt::Evaluator` implements `Dtt::CanCompute`**. Evaluation therefore never escapes the kernel: a user crate cannot forge an evaluator, and `du-t3-driver` can identify every computation trait by one `DefId`.
+Every computation judgement (`Fn__CanCall`, `Arm*__CanCall`, `Block__CanCall`, `_Let_d`, `Match__CanCall`, `App__CanCall`, `__ApplyWhere` carriers, no-op `Ctor__CanCall` markers) is a subtrait of `Dtt::CanCompute` (while `decl zfn` argument carriers `__Arg_k` inherit the blanket `Dtt::PiArg` marker), and **only `Dtt::Evaluator` implements `Dtt::CanCompute`**. Evaluation therefore never escapes the kernel: a user crate cannot forge an evaluator, and `cargo-du-t3` can identify every computation trait by one `DefId`.
 
 ---
 
@@ -222,7 +224,7 @@ pub mod __du_t3_compute_Add {
 }
 ```
 
-External computational items are imported with **kind-tagged `use`** (`use zfn ...;`, `use ctor ...;`, `use decl zfn ...;`, `use zenum ...;`, `use zstruct ...;` — full grammar in [macro-compiler.md](macro-compiler.md)); constructors keep unconditional deep-NbE `impl HasEval` plus no-op `Ctor__CanCall: Dtt::CanCompute` markers, because wrapping an external constructor in `<Self as Ctor__CanCall>::__Dtt_Out` would create an unnormalized `ParamEnv` projection that fails matching (`E0271`/`E0277`).
+External computational items are imported with **kind-tagged `use`** (`use Path::Fn is zfn;`, `use Path::Ctor is ctor;`, `use Path::Sig is decl zfn;`, `use Path::Dom is zenum;`, `use Path::Rec is zstruct;`) or registered already-in-scope via **`extern`** (`extern Path::Fn is zfn;`, `extern Rec is zstruct;`, `extern Sig is decl zfn;` — full grammar in [macro-compiler.md](macro-compiler.md)); constructors keep unconditional deep-NbE `impl HasEval` plus no-op `Ctor__CanCall: Dtt::CanCompute` markers, because wrapping an external constructor in `<Self as Ctor__CanCall>::__Dtt_Out` would create an unnormalized `ParamEnv` projection that fails matching (`E0271`/`E0277`).
 
 ---
 
@@ -312,7 +314,7 @@ flowchart TD
 
 ## 6. Self-Hosted Reflection: 30 `ExprKind`s, 4 Sealed Predicates, 27 Markers
 
-`du-t3-driver` discovers every DTT struct and trait across an entire Cargo dependency graph **strictly through `rustc`'s trait system — never by string-matching item, trait, or module names**.
+`cargo-du-t3` discovers every DTT struct and trait across an entire Cargo dependency graph **strictly through `rustc`'s trait system — never by string-matching item, trait, or module names**.
 
 ### The 30 Relational Constructors of `Dtt::ExprKind` (`crates/du-t3-core/src/dtt/expr_kind/intro.rs`)
 
@@ -360,7 +362,7 @@ flowchart TD
 
 **3 sealed** (implemented only for `Dtt::Evaluator`, via the private `compute_seal`): `CanCompute`, `ComputeBlockLayer`, `PiApplyWhere`.
 
-**23 blanket** (`impl<T: ?Sized> Dtt::* for T {}` — zero burden on user code, while letting `du-t3-driver` classify every DTT trait via `explicit_supertrait_def_ids`):
+**23 blanket** (`impl<T: ?Sized> Dtt::* for T {}` — zero burden on user code, while letting `cargo-du-t3` classify every DTT trait via `explicit_supertrait_def_ids`):
 
 | # | Marker | Subtraits Carrying This Supertrait | Owning Module |
 |---|---|---|---|
@@ -489,7 +491,7 @@ pub trait Value<T: Type>: Dtt::Value + Intro<T> + HasEval<__NF = Self> + Gate {
 }
 ```
 
-Application reuses the `#15` mechanism (rigid `F`, same as `DirectElim`): `App__CanCall<T, F, V1, V2>: Dtt::CanCompute` with `__Dtt_Out` bounded by the codomain, `impl ... for Dtt::Evaluator` requiring `<<F as Value<T>>::__PiInterface as Interface<T>>::Apply<V1, V2>: HasEval<__NF: ...>`, and the `App__LocalEval<...>` projection alias. Attachments (`impl zfn Sig { ... } for Target;`) require at least one of `Sig` or `Target` to be local to the `program!` block and emit `impl Sig::Interface<...> for Target__Lambda`; the standard library ships `TFn`, `TList::Map`, `TVec::Map`, `TOption::Map`, `TResult::Map`, and `TResult::MapErr`.
+Application reuses the `#15` mechanism (rigid `F`, same as `DirectElim`): `App__CanCall<T, F, V1, V2>: Dtt::CanCompute` with `__Dtt_Out` bounded by the codomain, `impl ... for Dtt::Evaluator` requiring `<<F as Value<T>>::__PiInterface as Interface<T>>::Apply<V1, V2>: HasEval<__NF: ...>`, and the `App__LocalEval<...>` projection alias. Attachments (`impl zfn Sig { ... } for Target;`) require at least one of `Sig` or `Target` to be local to the `program!` block and emit `impl Sig::Interface<...> for Target__Lambda`; the standard library ships `TFn`, `TFn2`, `TList::{Map, Foldl, Foldr}`, `TVec::{Map, Foldl, Foldr}`, `TOption::Map`, and `TResult::{Map, MapErr}`.
 
 **Pi-valued motives**: every 1-step changing-argument recursive `zfn` (`TNat::{Sub, Cmp, Min, Max}`, `TVec::{Zip, Index}`) lowers through `RecStrategy::PiMotive` into a synthesized `_pi_motive` signature whose `App` replaces every recursive self-call (`OuterMotive` → `Step_<Ctor>` + `Lam_<Ctor>` → `OuterMatcher`) — **zero self-calls** by construction.
 

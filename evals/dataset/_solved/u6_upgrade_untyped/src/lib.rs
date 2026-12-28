@@ -19,7 +19,7 @@ pub struct Ring<T, Cap: TNat::Value, Len: TNat::Value> {
 }
 
 du_t3::program! {
-    use zfn TNat::Lt as _;
+    extern TNat::Lt is zfn;
 
     impl<T, Cap: TNat::Value> Ring<T, Cap, TNat::Zero> {
         /// Create an empty ring with capacity `Cap`.

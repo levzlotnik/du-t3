@@ -329,7 +329,10 @@ pub(crate) fn enclosing_program_imports(source: &str, span: &SpanInfo) -> Vec<St
     let mut i = start;
     while i <= end {
         let trimmed = lines[i].trim();
-        if trimmed.starts_with("use ") || trimmed.starts_with("pub use ") {
+        if trimmed.starts_with("use ")
+            || trimmed.starts_with("pub use ")
+            || trimmed.starts_with("extern ")
+        {
             let mut statement = trimmed.to_string();
             while !statement.ends_with(';') && i < end {
                 i += 1;

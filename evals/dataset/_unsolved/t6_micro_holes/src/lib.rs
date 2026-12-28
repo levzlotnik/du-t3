@@ -5,8 +5,8 @@ du_t3::setup!();
 use du_t3::std::{TFn, TNat};
 
 du_t3::program! {
-    use decl zfn TFn;
-    use zfn TNat::Add;
+    extern TFn is decl zfn;
+    use TNat::Add is zfn;
 
     /// A dependent pair of natural numbers.
     zstruct NatPair {

@@ -23,7 +23,7 @@ du_t3::setup!();
 use du_t3::std::{TBool, TNat, TPair};
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     /// 1. Direct `zfn` body hole (`?rhs`).
     zfn DirectHole<N: TNat::Value>: TNat::Value {
@@ -304,7 +304,7 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     zfn Mul<N: TNat::Value, M: TNat::Value>: TNat::Value {
         match N {

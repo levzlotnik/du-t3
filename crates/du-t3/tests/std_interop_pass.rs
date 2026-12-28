@@ -10,12 +10,12 @@ du_t3::setup!();
 use du_t3::std::{TBool, TFin, TList, TNat, TOption, TOrdering, TPair, TResult, TVec};
 
 du_t3::program! {
-    use zfn TBool::{If, Not, Or};
-    use zfn TNat::{Add, Cmp};
-    use zfn TOrdering::Reverse;
-    use zfn TPair::Swap;
-    use zfn TResult::IsOk;
-    use zfn TVec::Index;
+    use TBool::{If, Not, Or} is zfn;
+    use TNat::{Add, Cmp} is zfn;
+    use TOrdering::Reverse is zfn;
+    use TPair::Swap is zfn;
+    use TResult::IsOk is zfn;
+    use TVec::Index is zfn;
 
     /// The sum of a list of natural numbers.
     zfn Sum<L: TList::Value<TNat::AsType>>: TNat::Value {

@@ -9,14 +9,14 @@ To pass type-level functions as arguments to higher-order `zfn`s like `TList::Ma
 If you come from Lean 4, Agda, Idris, or Haskell, your first question is probably:
 > *"Why can't I pass `Double` straight into `TList::Map` without declaring a `decl zfn` signature and writing an attachment?"*
 
-There are **two structural reasons** baked into running a dependent type theory on **stable Rust with zero custom type checker**:
+There are **two structural reasons** baked into running a dependent type theory on **stable Rust with no custom type checker**:
 
-1. **Localized single-block proc-macro translation**: `du_t3::program!` is a normal Rust proc-macro. When expanding `TList::Map`, it sees **only the tokens inside that `program! { ... }` block** — it cannot inspect `Double`'s signature in another file or upstream crate, nor can it run a global structural unification pass over all `zfn`s.
+1. **Localized single-block proc-macro translation**: `du_t3::program!` is a normal Rust proc-macro. When expanding `TList::Map`, it sees **only the tokens inside that `program! { ... }` block**. It cannot inspect `Double`'s signature in another file or upstream crate, nor can it run a global structural unification pass over all `zfn`s.
 2. **Rust's nominal trait system**: In Rust, you cannot bound a generic parameter `F` by a structural function arrow `(x: A) -> B`. Every bound on `F` must name a **concrete nominal trait** (such as `TFn::Value<A, B>` or `NatOp::Value`).
 
-### Why Decoupling (`zfn` + `decl zfn` + `impl zfn ... for ...;`) Is Actually Better
+### Why Signatures Are Separate from Functions
 
-Instead of forcing you to pick one signature when you define a `zfn`, `du-t3` **completely decouples function definitions from Pi signatures**:
+The trade-off is straightforward: you write one extra attachment line (`impl zfn ... for ...;`) to pass a `zfn` into a higher-order combinator, rather than passing the `zfn` by name directly. In return, function definitions stay decoupled from Pi signatures:
 
 ```mermaid
 flowchart LR
@@ -32,9 +32,9 @@ flowchart LR
     fn --> a3 --> s2
 ```
 
-- One standalone `zfn` (`Double`) can be attached to **multiple different Pi signatures** (`NatOp`, `TFn`, a downstream crate's custom signature) without ever modifying `Double`.
+- One standalone `zfn` (`Double`) can be attached to **multiple different Pi signatures** (`NatOp`, `TFn`, or a downstream crate's custom signature) without modifying `Double`.
 - Any **upstream crate's `zfn`** (like `du_t3::std::TVec::Append` or `TBool::Not`) can be attached directly to your local `decl zfn` signature, or wrapped in a 1-line local `zfn` (`AddOne`, `FlipBool`) for partial application or attaching to an upstream signature like `TFn`.
-- Every attachment requires at least one of the signature or the target to be declared in the current `du_t3::program!` block, and emits `impl Sig::Interface<TArgs...> for Target__Lambda` whose `Apply` GAT is bounded by the `Sig::intro::__Arg_k` argument carriers and `Dtt::Evaluator: Sig::intro::__ApplyWhere<...>` — checking the return bound (including dependent codomains) immediately at definition time.
+- Every attachment requires at least one of the signature or the target to be declared in the current `du_t3::program!` block, and checks the return bound (including dependent return types) immediately at definition time.
 
 ---
 
@@ -44,16 +44,25 @@ flowchart LR
 decl zfn Name { ['a...,] TArgs... } [: <Indices...>] <IArgs...> -> Ret [where ...];
 ```
 
-- The `{ TArgs... }` telescope binds the signature's **uniform parameters** (`: Type` type parameters become `Sig::AsType<...>` / `Sig::Value<...>` arguments).
-- The optional `: <Indices...>` clause (mirroring `zenum`) declares **varying indices** as associated types on `Sig::Interface` / `Sig::Intro`.
-- The `<IArgs...>` telescope binds the **term inputs** supplied at every application.
+- `{ TArgs... }` declares the signature's **uniform parameters** (`: Type` parameters become `Sig::AsType<...>` / `Sig::Value<...>` arguments).
+- Optional `: <Indices...>` (mirroring `zenum`) declares **varying indices** as associated types on the signature.
+- `<IArgs...>` declares the **value arguments** supplied at every call site.
 - `Ret` is the (possibly dependent) return bound.
 
 ```rust,compiles
 du_t3::setup!();
-use du_t3::std::{TNat, TPair, TVec};
+use du_t3::std::{TBool, TNat, TPair, TVec};
 
 du_t3::program! {
+    extern { TNat::Add, TVec::Zip } is zfn;
+
+    zfn Fam<N: TNat::Value>: Type {
+        match N {
+            TNat::Zero => TNat::AsType,
+            TNat::Succ<K: TNat::Value> => TBool::AsType,
+        }
+    }
+
     /// 1. Monomorphic unary endomorphism on `TNat` (0 `: Type` params, 1 term param).
     decl zfn NatOp {} <N: TNat::Value> -> TNat::Value;
 
@@ -70,10 +79,39 @@ du_t3::program! {
     /// 5. Indexed Pi signature (optional `: <Indices...>`, mirroring `zenum`).
     decl zfn ZipPi { T: Type, U: Type }: <N: TNat::Value> <V2: TVec::Value<U, N = N>>
         -> TVec::Value<TPair::AsType<T, U>, N = N>;
+
+    /// Local 2-element zip function to witness `ZipPi` at `N = 2`.
+    zfn ZipTwo<V2: TVec::Value<TNat::AsType, N = TNat::lit!(2)>>:
+        TVec::Value<TPair::AsType<TNat::AsType, TNat::AsType>, N = TNat::lit!(2)>
+    {
+        TVec::Zip<
+            TNat::AsType,
+            TNat::AsType,
+            V2,
+            TVec::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2)],
+        >
+    }
+}
+
+/// Indexed `decl zfn` signatures (`: <Indices...>`) attach by implementing
+/// `Sig::Interface` directly on `Target__Lambda` (non-indexed signatures use `impl zfn`).
+impl ZipPi::Interface<TNat::AsType, TNat::AsType> for ZipTwo__Lambda {
+    type N = TNat::lit!(2);
+    type Apply<V2: TVec::Value<TNat::AsType, N: IsDefEq<Self::N>>> = ZipTwo<V2>;
+}
+
+#[test]
+fn indexed_zip_pi_evaluates() {
+    type V2 = TVec::lit![TNat::AsType; TNat::lit!(10), TNat::lit!(20)];
+    type F = ZipPi::Lambda<TNat::AsType, TNat::AsType, ZipTwo__Lambda>;
+    type Zipped = ZipPi::App<TNat::AsType, TNat::AsType, F, V2>;
+    type First = TVec::Head<TPair::AsType<TNat::AsType, TNat::AsType>, TNat::lit!(1), Zipped>;
+    assert_defeq::<TPair::Fst<TNat::AsType, TNat::AsType, First>, TNat::lit!(1)>();
+    assert_defeq::<TPair::Snd<TNat::AsType, TNat::AsType, First>, TNat::lit!(10)>();
 }
 ```
 
-(`Fam<N>` in example 3 is any large-eliminating `zfn ...: Type`; see [Functions & Compute Blocks](zfn.md#4-large-elimination-computing-types).)
+(`Fam<N>` in example 3 is a large-eliminating `zfn ...: Type`; see [Functions & Compute Blocks](zfn.md#4-large-elimination-computing-types).)
 
 Calling a first-class function uses three handles:
 
@@ -89,12 +127,11 @@ Calling a first-class function uses three handles:
 
 ```text
 impl [<Lifetimes..., Params...>] zfn SigPath { TArg = Expr, ... }
-    [: <Idx = Expr, ...>] [<IArgs...>] for TargetExpr [where ...];
+    [<IArgs...>] for TargetExpr [where ...];
 ```
 
 - **`{ TArg = Expr, ... }`** fixes each signature parameter (leading lifetimes allowed).
-- **`[: <Idx = Expr, ...>]`** fixes declared indices, if any.
-- **`<IArgs...>`** names the signature's term parameters explicitly (required for polymorphic attachments; optional otherwise — names are then inferred from the target expression).
+- **`<IArgs...>`** names the signature's term parameters explicitly (required for polymorphic attachments; optional otherwise, when names are inferred from the target expression).
 - **`for TargetExpr`** is the `zfn` application being attached (attaching to `Target__Lambda`).
 - **Locality rule**: at least one of `SigPath` (a `decl zfn`) or `TargetExpr`'s head (a `zfn` or `zenum` constructor) must be declared in the current `du_t3::program!` block. For partial application or attaching an upstream `zfn` to an upstream signature, write a 1-line local `zfn` in the current block and attach it.
 
@@ -105,7 +142,7 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    use zfn TNat::Add;
+    use TNat::Add is zfn;
 
     decl zfn NatOp {} <N: TNat::Value> -> TNat::Value;
 
@@ -138,9 +175,8 @@ du_t3::setup!();
 use du_t3::std::{TBool, TFn, TList, TNat, TOption, TResult, TVec};
 
 du_t3::program! {
-    use decl zfn TFn;
-    use zfn TNat::Add;
-    use zfn TBool::Not;
+    extern TFn is decl zfn;
+    extern { TNat::Add, TBool::Not } is zfn;
 
     /// Polymorphic identity `zfn`.
     zfn PolyId<T: Type, X: OfType<T>>: OfType<T> {
@@ -198,6 +234,16 @@ fn map_double_over_every_container() {
     >();
 
     assert_defeq::<
+        TVec::Map<
+            TNat::AsType,
+            TVec::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2)],
+            TNat::AsType,
+            Inc,
+        >,
+        TVec::lit![TNat::AsType; TNat::lit!(2), TNat::lit!(3)],
+    >();
+
+    assert_defeq::<
         TOption::Map<
             TNat::AsType,
             TOption::Some<TNat::AsType, TNat::lit!(3)>,
@@ -220,7 +266,7 @@ fn map_double_over_every_container() {
 }
 ```
 
-Every attached `zfn` exposes a zero-generic `Name__Lambda` handle (re-exported by `use zfn` imports) that is passed directly to `TFn::Lambda<A, B, Name__Lambda>`.
+Every attached `zfn` exposes a zero-generic `Name__Lambda` handle (re-exported by `use ... is zfn` imports) that is passed directly to `TFn::Lambda<A, B, Name__Lambda>`.
 
 ### Example 3 — Dependent & Indexed Codomains
 
@@ -231,7 +277,7 @@ du_t3::setup!();
 use du_t3::std::{TNat, TVec};
 
 du_t3::program! {
-    use zfn TNat::Add;
+    extern TNat::Add is zfn;
 
     zfn Fam<N: TNat::Value>: Type {
         match N {
@@ -290,7 +336,7 @@ fn dependent_and_indexed_pi() {
 
 ### Cross-Crate Attachments Without Repeated Bounds
 
-Every non-indexed `decl zfn` emits blanket argument-bound carriers `intro::__Arg_k` (`Dtt::PiArg`) and a precondition carrier `intro::__ApplyWhere` (`Dtt::PiApplyWhere`) inside its module. That is why `impl<T: Type> zfn AppendSig { T = T } <V1, V2> for TVec::Append<T, V1, V2>;` (attaching the cross-crate `TVec::Append` directly to a local signature) typechecks with **zero repeated bounds**, zero leaked `Dtt::Evaluator: ...__CanCall` constraints, and zero `macro_rules!`.
+Non-indexed `decl zfn` signatures carry their own argument and precondition bounds internally, so attaching an upstream `zfn` directly to a local signature (like `impl<T: Type> zfn AppendSig { T = T } <V1, V2> for TVec::Append<T, V1, V2>;`) typechecks without repeating bounds or writing helper macros. *(For the generated carrier traits behind this, see [Part V — Macro & Builtins Compiler](../05-internals/macro-compiler.md).)*
 
 ---
 
@@ -298,7 +344,7 @@ Every non-indexed `decl zfn` emits blanket argument-bound carriers `intro::__Arg
 
 ### Mistake 1 — Attaching a `zfn` with an Incompatible Return Type
 
-Even with **zero call sites**, attaching a `Mode`-returning function to `NatOp` fails immediately on the attachment's `ReturnCheck`:
+Even without any call sites, attaching a `Mode`-returning function to `NatOp` fails immediately at the attachment site:
 
 ```rust,does_not_compile
 zfn AlwaysFast<N: TNat::Value>: Mode::Value {
@@ -308,7 +354,7 @@ zfn AlwaysFast<N: TNat::Value>: Mode::Value {
 impl zfn NatOp {} for AlwaysFast<N>;
 ```
 
-- Under **plain `rustc`**: **`E0277`** (`the trait bound ... is not satisfied` — the attachment's return bound `Mode::Value` cannot unify with `NatOp`'s declared `TNat::Value` codomain).
+- Under **plain `rustc`**: **`E0277`** (`the trait bound ... is not satisfied`: the attachment's return bound `Mode::Value` cannot unify with `NatOp`'s declared `TNat::Value` codomain).
 - Under **`cargo du-t3 check`**: reports `call_mismatch` naming `NatOp` and `AlwaysFast`.
 
 ### Mistake 2 — Dependent Codomain Index Mismatch
@@ -323,5 +369,5 @@ zfn OneTooLong<
     TVec::VCons<TNat::AsType, TNat::Zero, NatVecAppend<V1, V2>>
 }
 
-impl zfn AppendSig { T = TNat::AsType } for OneTooLong<V1, V2>; // E0271: N != Succ<Add<N1, N2>>!
+impl zfn AppendSig { T = TNat::AsType } for OneTooLong<V1, V2>; // E0271: N != Succ<Add<N1, N2>>.
 ```

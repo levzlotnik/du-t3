@@ -9,8 +9,6 @@ use du_t3::std::{TBool, TNat, TVec};
 use crate::wire::FieldTag;
 
 du_t3::program! {
-    use zenum crate::wire::FieldTag as _;
-
     /// First-class predicate over a `FieldTag`.
     decl zfn TagPred {} <K: FieldTag::Value> -> TBool::Value;
 

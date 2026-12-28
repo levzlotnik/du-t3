@@ -17,12 +17,14 @@ use crate::index::{Coord, DimIdx};
 use crate::size::{Size, USize};
 
 du_t3::program! {
-    use zfn TNat::{Add as _, Mul as _, EqNat as _};
-    use zfn TBool::And as _;
-    use zfn TVec::{Tail as _, Reverse as _};
-    use zfn Size::{Pred as _, Mul as _, ToNat as _, ToUSize as _, SubLe as _};
-    use zfn DimIdx::ToNat as _;
-    use zfn crate::size::{NatSuccToSize, NatToUSize};
+    extern {
+        TNat::{Add, Mul, EqNat},
+        TBool::And,
+        TVec::{Tail, Reverse},
+        Size::{Pred, Mul, ToNat, ToUSize, SubLe},
+        DimIdx::ToNat,
+    } is zfn;
+    use crate::size::{NatSuccToSize, NatToUSize} is zfn;
 
     /// A compile-time strided layout for a rank-`NDims` tensor:
     /// `flat_offset(c) = Offset + Σ c_i * Strides_i`.

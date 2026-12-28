@@ -6,7 +6,7 @@ du_t3::setup!();
 use crate::*;
 
 du_t3::program! {
-    use zfn crate::{Add, Double, Inc, InvertConfigMode, IsDoubleZero, VecAppend};
+    use crate::{Add, Double, Inc, InvertConfigMode, IsDoubleZero, VecAppend} is zfn;
 
     /// Triple a natural number, matching `N` without restating its type.
     zfn Triple<N: Nat::Value>: Nat::Value {

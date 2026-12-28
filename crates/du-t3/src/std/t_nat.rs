@@ -5,8 +5,8 @@ use du_t3_core::prelude::*;
 use super::{TBool, TOrdering};
 
 du_t3_macros::program! {
-    use zfn TBool::Not;
-    use zfn TOrdering::{IsEqual, IsGreater, IsLess};
+    use TBool::Not is zfn;
+    use TOrdering::{IsEqual, IsGreater, IsLess} is zfn;
 
     /// Peano natural numbers.
     zenum TNat {

@@ -1,7 +1,9 @@
-//! Cross-module and cross-crate `use zstruct` field projections passed directly
-//! into `zfn` calls and compute-block `let` chains across all `UseTree` shapes:
-//! plain `use zstruct Dom;`, qualified `use zstruct m::Dom;`, grouped + aliased
-//! `use zstruct m::{X, Y as Z};`, and `use zstruct m::Dom as _;`.
+//! Cross-module and cross-crate `use ... is <kind>` and `extern ... is <kind>`
+//! imports passed directly into `zfn` calls and compute-block `let` chains
+//! across all tree shapes: bare `extern Dom is zstruct;`, qualified
+//! `extern m::Dom is zstruct;`, nested `extern { ... } is zfn;`, grouped +
+//! aliased `use m::{X as A, Y as B} is zstruct;`, and mixed-kind
+//! `use m::Flag::{self is zenum, On is ctor, Off is ctor, Flip is zfn as FlipFlag};`.
 
 du_t3::setup!();
 
@@ -13,8 +15,25 @@ pub mod inner {
     use du_t3::std::{TBool, TNat};
 
     du_t3::program! {
-        use zfn TBool::{And, Not, Or};
-        use zfn TNat::Add;
+        use TBool::{And, Not, Or} is zfn;
+        use TNat::Add is zfn;
+
+        /// Two-state flag for mixed-kind `use ...::{self is zenum, ...}` tests.
+        zenum Flag {
+            On,
+            Off,
+        }
+
+        impl zenum Flag {
+            /// Invert a flag.
+            zfn Flip<Self>: Flag::Value {
+                use Flag::intro::*;
+                match Self {
+                    On => Off,
+                    Off => On,
+                }
+            }
+        }
 
         /// 1-bit full adder output record (`2 * Carry + Sum`).
         zstruct BitSum {
@@ -58,15 +77,15 @@ pub mod inner {
 use inner::BitSum;
 
 du_t3::program! {
-    use decl zfn TFn;
-    use zstruct TPair;
-    use zfn TPair::Swap;
-    use zstruct BitSum;
-    use zstruct inner::{BitSum as BS, NatCarry as NC};
-    use zstruct inner::NatCarry as _;
-    use zfn inner::{AddBit, AddWithFlag};
-    use zfn TBool::{And, Or};
-    use zfn TNat::Add;
+    extern TFn is decl zfn;
+    extern { TPair, BitSum, inner::NatCarry } is zstruct;
+    extern { TBool::Not, TNat::Mul } is zfn;
+    use TPair::Swap is zfn;
+    use inner::{BitSum as BS, NatCarry as NC} is zstruct;
+    use inner::{AddBit, AddWithFlag} is zfn;
+    use inner::Flag::{self is zenum, On is ctor, Off is ctor, Flip is zfn as FlipFlag};
+    use TBool::{And, Or} is zfn;
+    use TNat::Add is zfn;
 
     /// Apply a `TFn<A, C>` to the `Fst` field of a cross-crate `TPair<A, B>`.
     zfn MapPairFst<
@@ -79,7 +98,7 @@ du_t3::program! {
         TFn::App<A, C, F, TPair::Fst<A, B, P>>
     }
 
-    /// Cross-crate `use zfn TPair::Swap` alongside `use zstruct TPair` projections.
+    /// Cross-crate `use TPair::Swap is zfn` alongside `extern TPair is zstruct` projections.
     zfn MapSwappedFst<
         A: Type,
         B: Type,
@@ -109,12 +128,24 @@ du_t3::program! {
         Or<BS::Carry<Hi>, And<BitSum::Sum<Lo>, BS::Sum<Hi>>>
     }
 
-    /// Qualified `inner::NatCarry::Val` (via `as _`) and aliased `NC::Carry`.
+    /// Qualified `inner::NatCarry::Val` (via `extern`) and aliased `NC::Carry`.
     zfn ChainNatCarry<A: TNat::Value, B: TNat::Value>: TNat::Value {
         let Step: NC::Value = AddWithFlag<A, B, TBool::True>;
         match NC::Carry<Step> as TBool::Value {
             TBool::True => Add<inner::NatCarry::Val<Step>, TNat::lit!(1)>,
             TBool::False => inner::NatCarry::Val<Step>,
+        }
+    }
+
+    /// Mixed-kind `use inner::Flag::{self is zenum, On is ctor, Off is ctor, Flip is zfn as FlipFlag}`
+    /// combined with nested `extern { TBool::Not, TNat::Mul } is zfn;`.
+    zfn FlagScaled<F: Flag::Value, B: TBool::Value, N: TNat::Value>: TNat::Value {
+        match FlipFlag<F> as Flag::Value {
+            On => TNat::Mul<N, TNat::lit!(2)>,
+            Off => match TBool::Not<B> as TBool::Value {
+                TBool::True => N,
+                TBool::False => TNat::Zero,
+            },
         }
     }
 }
@@ -143,4 +174,7 @@ fn cross_module_and_cross_crate_zstruct_projections() {
         TBool::False,
     >();
     assert_defeq::<ChainNatCarry<TNat::lit!(2), TNat::lit!(3)>, TNat::lit!(6)>();
+    assert_defeq::<FlagScaled<Off, TBool::False, TNat::lit!(3)>, TNat::lit!(6)>();
+    assert_defeq::<FlagScaled<On, TBool::False, TNat::lit!(3)>, TNat::lit!(3)>();
+    assert_defeq::<FlagScaled<On, TBool::True, TNat::lit!(3)>, TNat::Zero>();
 }

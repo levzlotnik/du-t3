@@ -25,9 +25,9 @@ du_t3::setup!();
 use du_t3::std::{TBool, TList, TNat, TPair, TVec};
 
 du_t3::program! {
-    use zfn TNat::{Add as _, EqNat as _};
-    use zfn TBool::And as _;
-    use zfn TVec::{Head as _, Tail as _};
+    extern TNat::{Add, EqNat} is zfn;
+    extern TBool::And is zfn;
+    extern TVec::{Head, Tail} is zfn;
 
     /// 1. Modeled on `examples/tensor::ShapeEq` (double-nested calls in nested match).
     zfn ShapeEqHoles<

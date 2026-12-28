@@ -27,7 +27,7 @@ use du_t3::std::{TList, TNat, TPair};
 use du_t3_corpus::{Mode, Nat};
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     zenum Tree<T: Type> {
         Leaf<T>,

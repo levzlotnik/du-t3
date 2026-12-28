@@ -8,7 +8,7 @@ du_t3::setup!();
 use du_t3::std::{TList, TNat, TVec};
 
 du_t3::program! {
-    use zfn TNat::{Add as _, Mul as _};
+    extern TNat::{Add, Mul} is zfn;
 
     /// Increment every list element.
     zfn IncList<L: TList::Value<TNat::AsType>>: TList::Value<TNat::AsType> {

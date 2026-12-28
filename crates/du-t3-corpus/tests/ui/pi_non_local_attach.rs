@@ -7,8 +7,8 @@ du_t3::setup!();
 use du_t3::std::{TBool, TFn};
 
 du_t3::program! {
-    use decl zfn TFn;
-    use zfn TBool::Not;
+    extern TFn is decl zfn;
+    use TBool::Not is zfn;
 
     impl zfn TFn { A = TBool::AsType, B = TBool::AsType } for TBool::Not<B>;
 }

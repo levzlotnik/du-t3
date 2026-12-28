@@ -10,9 +10,9 @@ du_t3::setup!();
 use du_t3::std::{TBool, TFn, TList, TNat, TOption, TResult, TVec};
 
 du_t3::program! {
-    use decl zfn TFn;
-    use zfn TNat::Add;
-    use zfn TBool::Not;
+    extern TFn is decl zfn;
+    use TNat::Add is zfn;
+    use TBool::Not is zfn;
 
     /// Polymorphic identity `zfn`.
     zfn PolyId<T: Type, X: OfType<T>>: OfType<T> {

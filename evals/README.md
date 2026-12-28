@@ -39,8 +39,8 @@ evals/
 
 | Short | ID | Path | Workflow | `compile_fail` | Core Skill Tested |
 |---|---|---|---|---:|---|
-| **B5** | `b5_kernels` | `evals/benchmarks/b5_kernels` | `new_feature` | 5 | Userspace generic `where` clauses (`:=`, `Eval<L> = R`, `Idx := Expr`, `use zfn`, `<Zfn as Dom::Value>::ITEM`) & `NbE -> Mono` quoting aliases |
-| **B6** | `b6_fix_suite` | `evals/benchmarks/b6_fix_suite` | `fix` | 0 | Diagnosing & repairing 7 broken DTT anti-patterns (`BelowLookup` trap, missing ATB/`=> !`, missing `use zfn`, kind-tag mismatch, `=` vs `:=`, `AsDynTrait` vs `Value`, off-by-one compute block) |
+| **B5** | `b5_kernels` | `evals/benchmarks/b5_kernels` | `new_feature` | 5 | Userspace generic `where` clauses (`:=`, `Eval<L> = R`, `Idx := Expr`, `use ... is zfn` / `extern ... is zfn`, `<Zfn as Dom::Value>::ITEM`) & `NbE -> Mono` quoting aliases |
+| **B6** | `b6_fix_suite` | `evals/benchmarks/b6_fix_suite` | `fix` | 0 | Diagnosing & repairing 7 broken DTT anti-patterns (`BelowLookup` trap, missing ATB/`=> !`, missing `use ... is zfn` / `extern ... is zfn`, kind-tag mismatch, `=` vs `:=`, `AsDynTrait` vs `Value`, off-by-one compute block) |
 | **B7** | `b7_typestate` | `evals/benchmarks/b7_typestate` | `new_feature` | 3 | Greenfield `#![forbid(unsafe_code)]` transactional typestate (`TxMode`, `AuditEntry::AsDynTrait`, borrowed `'a` `Tx<'a, M, Depth>`, `$crate` `macro_rules!`) |
 | **B8** | `b8_multi_mod` | `evals/benchmarks/b8_multi_mod` | `new_feature` | 1 | 4-module composition: kind-tagged cross-module `use`, `zstruct` GATs + default `const`, cross-module `impl zfn`, large elim `TagSort<K>: Type`, exact-length `WireBuf` |
 

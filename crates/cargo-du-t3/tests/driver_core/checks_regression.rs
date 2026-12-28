@@ -48,7 +48,7 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     zenum Small {
         S0,
@@ -132,7 +132,7 @@ du_t3::setup!();
 use du_t3::std::TNat;
 
 du_t3::program! {
-    use zfn TNat::Add as _;
+    extern TNat::Add is zfn;
 
     zenum Small {
         S0,
@@ -412,9 +412,7 @@ du_t3::setup!();
 use du_t3::std::{TNat, TVec};
 
 du_t3::program! {
-    use zenum TNat;
-    use zenum TVec;
-    use zfn TNat::Add;
+    use TNat::Add is zfn;
 
     zfn PairSum<V: TVec::Value<TNat::AsType>>: TNat::Value {
         match V as TVec::Value<TNat::AsType, N: TNat::Value = V::N> {
@@ -458,10 +456,6 @@ du_t3::setup!();
 use du_t3::std::{TBool, TFin, TNat, TVec};
 
 du_t3::program! {
-    use zenum TNat;
-    use zenum TFin;
-    use zenum TVec;
-
     zfn PairSum<V: TVec::Value<TNat::AsType>>: TNat::Value {
         ?vec_pair_sum
     }

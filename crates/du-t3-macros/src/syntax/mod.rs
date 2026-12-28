@@ -13,14 +13,16 @@ pub use attach::Attach;
 pub use attached::{ImplBlock, ImplItem, ImplKind, MacroDef, RustFn, RustImpl, RustItem};
 pub use domain::{Ctor, CtorField, DeclZfn, StructItem, Zenum, Zstruct};
 pub use params::{Arg, LifetimeParam, Param};
-pub use use_item::{UseItem, UseKind, UseLeaf};
+pub use use_item::{ExternItem, UseItem, UseKind, UseLeaf};
 pub use zfn::{Arm, Body, Let, LitItem, Match, StructLit, Zfn};
 
 /// A top-level item inside a `program! { ... }` block.
 #[derive(Clone)]
 pub enum Item {
-    /// A kind-tagged import: `[pub] use zfn|ctor|zenum|zstruct|(decl zfn) ...;`.
+    /// A kind-tagged import: `[pub] use <tree>;` with `is zfn|ctor|zenum|zstruct|decl zfn`.
     Use(UseItem),
+    /// A kind-tagged external declaration: `extern <tree>;` with `is zfn|zstruct|decl zfn`.
+    Extern(ExternItem),
     /// An inductive domain: `zenum Name<T: Type> { Ctors }`.
     Zenum(Zenum),
     /// A record domain: `zstruct Name<T: Type> { items }`.

@@ -6,7 +6,7 @@ use du_t3_core::prelude::*;
 use crate::std::{TBool, TOrdering};
 
 du_t3_macros::program! {
-    use zfn TBool::{And, EqBool, Not, Or, Xor};
+    use TBool::{And, EqBool, Not, Or, Xor} is zfn;
 
     /// A 4-bit unsigned nibble, LSB-first: `B0 + 2*B1 + 4*B2 + 8*B3`.
     zenum TNibble {
