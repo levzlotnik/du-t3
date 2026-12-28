@@ -1,6 +1,6 @@
 # Typed-Hole Driven Development (`?name`)
 
-Writing type-level functions — especially recursive functions over indexed GADTs like `TVec`, `TFin`, `Coord`, or `TensorLayout` — is much easier when the compiler tells you **what type each subexpression needs** and **which variables, constructors, or functions already fit**.
+Writing type-level functions (especially recursive functions over indexed GADTs like `TVec`, `TFin`, `Coord`, or `TensorLayout`) is much easier when the compiler tells you **what type each subexpression needs** and **which variables, constructors, or functions already fit**.
 
 In `du-t3`, **named typed holes (`?name`)** are first-class expressions understood by both `du_t3::program!` and `cargo-du-t3`.
 
@@ -115,7 +115,7 @@ error: [dtt] typed hole `?lhs` in `Step` expects `du_t3::std::TNat::Value`
 error: aborting due to 2 previous errors
 ```
 
-Notice the `additional obligation` note: because `?lhs` sits inside `TNat::Add<?lhs, B>`, the solver also checks that the surrounding call normalizes.
+The `additional obligation` note appears because `?lhs` sits inside `TNat::Add<?lhs, B>`, so the solver also checks that the surrounding call normalizes.
 
 ### Step 2: Inspect One Hole in Detail (`cargo du-t3 inspect-hole Step::lhs`)
 
@@ -173,10 +173,10 @@ remaining holes in touched files (1):
 $ cargo du-t3 fill-holes --fill Step::base="du_t3::std::TBool::True"
 [dtt] fill-holes failed typechecking (1 error(s)):
   - [dtt] return expression `du_t3::std::TBool::True` in `Step` does not satisfy `du_t3::std::TNat::Value` (found `du_t3::std::TBool::AsType`)
-# exit code 1; src/lib.rs is completely untouched!
+# exit code 1; src/lib.rs is untouched
 ```
 
-> **Hole-taint scoping**: `cargo-du-t3` skips solver and `IsDefEq` checks only for obligations that touch a `zfn` containing (or calling) a hole, so an unfinished hole in `Step` never hides a real error in an unrelated `zfn`. Within `Step` itself, other bound errors stay quiet while `?base` remains — finish all holes and run `cargo du-t3 check` to confirm everything is clean.
+> **Hole-taint scoping**: `cargo-du-t3` skips solver and `IsDefEq` checks only for obligations that touch a `zfn` containing (or calling) a hole, so an unfinished hole in `Step` never hides a real error in an unrelated `zfn`. Within `Step` itself, other bound errors stay quiet while `?base` remains. Finish all holes and run `cargo du-t3 check` to confirm everything is clean.
 
 ### Step 5: Apply Verified Fills to Disk
 
@@ -306,7 +306,7 @@ $ cargo du-t3 inspect-hole BlockHoles::first
   ...
 ```
 
-Notice that `?tail`'s context includes `First` (unbounded until `?first` is filled), and `?fst` expects `OfType<TNat::AsType>`. Filling all three (`TNat::Zero`, `N`, `TNat::Zero`) leaves the crate clean.
+Here, `?tail`'s context includes `First` (unbounded until `?first` is filled), and `?fst` expects `OfType<TNat::AsType>`. Filling all three (`TNat::Zero`, `N`, `TNat::Zero`) leaves the crate clean.
 
 > **Indexed-`zstruct` tip**: when a literal's index comes from a `TVec`-bounded parameter (`S::N`), bind the index as an explicit parameter instead (`MakeSummary<NDims: TNat::Value, S: TVec::Value<TNat::AsType, N = NDims>>`). Bare `S::N` inside a literal's type argument can hit `E0220: associated type N not found`, while the fully-qualified `<S as TVec::Intro<TNat::AsType>>::N` form (used by `Contiguous<S>` and `SchemaLen<S>`) always resolves.
 

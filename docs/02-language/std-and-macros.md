@@ -1,6 +1,6 @@
 # Standard Library (`du_t3::std`) & Domain Macros
 
-`du-t3` ships a practical, `#![no_std]`, zero-dependency standard library (`du_t3::std`) written entirely in `du_t3::program!` — spanning booleans, naturals, bounded indices, containers, higher-order Pi signatures, compile-time UTF-8 strings, arbitrary-precision radix integers, and fixed-width unsigned integers built as balanced `zstruct` trees that scale up to **4096-bit multiplication** at `rustc`'s default `recursion_limit = 128`.
+`du-t3` ships a practical, `#![no_std]`, zero-dependency standard library (`du_t3::std`) written entirely in `du_t3::program!`. It spans booleans, naturals, bounded indices, containers, higher-order Pi signatures, compile-time UTF-8 strings, arbitrary-precision radix integers, and fixed-width unsigned integers built as balanced `zstruct` trees that scale up to **4096-bit multiplication** at `rustc`'s default `recursion_limit = 128`.
 
 ---
 
@@ -24,7 +24,7 @@ Enabled by default via the `std` feature on `du-t3` (disable with `default-featu
 | **`TByte` & `TStr`** | `t_str` | `TByte::Byte<Hi, Lo>`, `TStr::{Empty, Cons<Head, Tail>}` | `TStr::lit!("...")`, `IsEmpty`, `Len`, `Concat`, `Snoc`, `Reverse`, `Eq`, `StartsWith`, `ReifyStr`, `to_str`, `to_bytes`, `TByte::to_u8` |
 | **`TBin` / `TNNBin` / `TOct` / `TDec` / `THex`** | `t_radix` | Canonical LSB-first positive/unsigned/signed radix trees | `lit!(...)` wired to all 8 radix builtins; `TPosBin`/`TNNBin`/`TBin` `Succ`, `Add`, `Sub`, `Mul`, `Negate`, `Abs`, `Cmp`; `to_u128`/`to_i128` |
 
-All stdlib `lit!` macros are `$crate`-relative: `du_t3::std::TNat::lit!(4)`, `du_t3::std::TFin::lit!(2 below 5)`, `du_t3::std::t_uint::lit!(0xCAFE as u16)`, `du_t3::std::TStr::lit!("hello")`, `du_t3::std::TList::lit![...]`, and `du_t3::std::TVec::lit![...]` work from any downstream crate with zero constructor imports.
+All stdlib `lit!` macros are `$crate`-relative: `du_t3::std::TNat::lit!(4)`, `du_t3::std::TFin::lit!(2 below 5)`, `du_t3::std::t_uint::lit!(0xCAFE as u16)`, `du_t3::std::TStr::lit!("hello")`, `du_t3::std::TList::lit![...]`, and `du_t3::std::TVec::lit![...]` work from any downstream crate with no constructor imports.
 
 ---
 
@@ -151,7 +151,7 @@ flowchart BT
 Four design choices keep this fast and well within `rustc`'s default recursion limit:
 
 1. **`zstruct` field projection instead of `match`:** Each width `TUint<2W>` is a two-field record (`type Hi: TUint<W>::Value; type Lo: TUint<W>::Value;`). Reading `TUint256::Hi<A>` or `TUint256::Lo<A>` projects straight through the record without running a `match`, keeping total solver depth logarithmic (`O(log W)`).
-2. **Sharing Karatsuba intermediates with `let`:** In `TUint<2W>::Mul<A, B>`, each intermediate (`Z0 = Lo(A)*Lo(B)`, `Z2 = Hi(A)*Hi(B)`, `SA = Hi(A)+Lo(A)`, `SB = Hi(B)+Lo(B)`, `Pmid = SA*SB`, `Mid = Pmid - Z0 - Z2`) is bound once in a compute block. Because `du_t3::program!` evaluates each `let` once and shares the result across all downstream references, 4 sub-multiplications drop to 3 (`3^k` instead of `4^k` — roughly 10× fewer nibble multiplications at 1024–2048 bits). *(See [Part V — Macro & Builtins Compiler](../05-internals/macro-compiler.md) for how compute-block layers are lowered.)*
+2. **Sharing Karatsuba intermediates with `let`:** In `TUint<2W>::Mul<A, B>`, each intermediate (`Z0 = Lo(A)*Lo(B)`, `Z2 = Hi(A)*Hi(B)`, `SA = Hi(A)+Lo(A)`, `SB = Hi(B)+Lo(B)`, `Pmid = SA*SB`, `Mid = Pmid - Z0 - Z2`) is bound once in a compute block. Because `du_t3::program!` evaluates each `let` once and shares the result across all downstream references, 4 sub-multiplications drop to 3 (`3^k` instead of `4^k`, roughly 10× fewer nibble multiplications at 1024–2048 bits). *(See [Part V — Macro & Builtins Compiler](../05-internals/macro-compiler.md) for how compute-block layers are lowered.)*
 3. **Pre-evaluated literals (`t_uint::lit!`):** Invoking **`t_uint::lit!(0x... as u2048)`** expands directly into a balanced tree of canonical `Data<Pair<Hi, Lo>>` values, costing zero evaluation steps and zero recursion-limit frames to construct operands.
 4. **Schoolbook base (`TUint8`, `TUint16`) + Karatsuba (`TUint32`..`TUint2048`):** Keeping the smallest two widths schoolbook trims an extra layer of intermediate `let` bindings from the bottom of the recursion stack, keeping **`TUint2048::Mul<A, B> -> TUint4096`** strictly under `rustc`'s default `recursion_limit = 128` with **zero warnings**.
 
@@ -185,7 +185,7 @@ fn wide_compile_time_arithmetic() {
 
 ### Empirical Scaling at Default `recursion_limit = 128` (Cross-Checked vs `num_bigint::BigUint`)
 
-Measured with `cargo-du-t3 test` on **100% dense, non-degenerate** operands (every nibble non-zero and distinct, zero shared sub-blocks), comparing compile-time reified `[u64; N]` limbs and `to_hex` directly against `num_bigint::BigUint`:
+The table below is a compile-time stress test of balanced `zstruct` trees on dense 512- to 4096-bit products, not typical build-time overhead for ordinary `du-t3` programs (such as small indices, schemas, or tensor layouts). Measured with `cargo-du-t3 test` on **100% dense, non-degenerate** operands (every nibble non-zero and distinct, no shared sub-blocks), comparing compile-time reified `[u64; N]` limbs and `to_hex` directly against `num_bigint::BigUint`:
 
 | Widening Product (`W × W → 2W`, 100% dense) | Classic Trait Solver | `-Znext-solver` | Default `recursion_limit = 128` |
 |---|---|---|---|
@@ -201,7 +201,7 @@ Measured with `cargo-du-t3 test` on **100% dense, non-degenerate** operands (eve
 
 ## 4. Compile-Time UTF-8 Strings (`TStr` & `TByte`)
 
-`TStr` represents compile-time UTF-8 byte strings as cons-lists of `TByte::Byte<Hi, Lo>` nibble pairs, with zero-overhead `$crate`-relative string literals (`TStr::lit!("...")`, supporting standard Rust escapes and raw strings) and `const &'static str` reification:
+`TStr` represents compile-time UTF-8 byte strings as cons-lists of `TByte::Byte<Hi, Lo>` nibble pairs, with `$crate`-relative string literals (`TStr::lit!("...")`, supporting standard Rust escapes and raw strings) and `const &'static str` reification:
 
 ```rust,compiles
 du_t3::setup!();
@@ -259,7 +259,7 @@ fn radix_literals_and_signed_binary() {
 
 ## 6. Authoring Custom Domain Macros (`impl zenum|zstruct Dom { pub macro_rules! ... }`)
 
-Any `zenum` or `zstruct` can attach custom `macro_rules!` helpers inside `impl zenum Dom { ... }` / `impl zstruct Dom { ... }` in the same `du_t3::program!` block. Always use **`$crate::...` paths** so downstream crates can invoke `your_crate::Dom::lit!(...)` with zero imports!
+Any `zenum` or `zstruct` can attach custom `macro_rules!` helpers inside `impl zenum Dom { ... }` / `impl zstruct Dom { ... }` in the same `du_t3::program!` block. Always use **`$crate::...` paths** so downstream crates can invoke `your_crate::Dom::lit!(...)` with no extra imports.
 
 ```rust,compiles
 pub mod fuel {
@@ -308,7 +308,7 @@ pub mod fuel {
 
 ### How `pub macro_rules!` Works Cross-Crate
 
-- `du_t3::program!` exports the macro under a collision-free internal name and re-exports it inside `pub mod Dom`, so multiple domains in one crate can each expose `Dom::lit!` with zero name conflicts.
+- `du_t3::program!` exports the macro under a collision-free internal name and re-exports it inside `pub mod Dom`, so multiple domains in one crate can each expose `Dom::lit!` with no name conflicts.
 - **Outside `du_t3::program!`:** attached macros expand anywhere in Rust type positions.
 - **Inside `du_t3::program!`:** macros work anywhere a closed type expression is expected (`let` right-hand sides, call arguments, index equations, inline `zstruct` fields). Match-arm patterns are parsed directly by `program!`, so write constructor patterns explicitly rather than via macros.
 
@@ -316,7 +316,7 @@ pub mod fuel {
 
 ## 7. Builtin Literal Proc-Macros (`du_t3::builtin_*`)
 
-`du-t3` re-exports **twelve** purely syntactic literal proc-macros from `du-t3-builtins` (zero `syn`, no dependency on `du-t3`):
+`du-t3` re-exports **twelve** purely syntactic literal proc-macros from `du-t3-builtins` (no `syn`, no dependency on `du-t3`):
 
 | Family | Macros | Notes |
 |---|---|---|
@@ -330,6 +330,6 @@ pub mod fuel {
 ## Common Mistakes & Compiler Outputs
 
 - **Out-of-bounds `TFin::lit!(5 below 5)`:** rejected at macro-expansion time (`Fin literal index 5 must be strictly below bound 5`).
-- **`TNat::lit!(257)`:** exceeds the 256 Peano cap — switch to `t_uint::lit!(257 as u16)` or `TNNDec::lit!(257)` / `TNNBin::lit!(257)`.
+- **`TNat::lit!(257)`:** exceeds the 256 Peano cap; switch to `t_uint::lit!(257 as u16)` or `TNNDec::lit!(257)` / `TNNBin::lit!(257)`.
 - **Overflowing `t_uint::lit!(0x100 as u8)`:** rejected at macro-expansion time (`literal requires 9 bits, which exceeds 8-bit target width`).
 - **`Self` outside `impl zenum|zstruct Dom`:** rejected at macro-expansion time (`Self` is only bound inside domain-attached `impl` blocks).

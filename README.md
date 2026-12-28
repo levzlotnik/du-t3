@@ -22,20 +22,20 @@
 
 ---
 
-`du-t3` lets you write dependent type-level enums, structs, pattern matches, and recursive functions directly inside ordinary Rust code — and have **`rustc` itself check and evaluate them at compile time**.
+`du-t3` lets you write dependent type-level enums, structs, pattern matches, and recursive functions directly inside ordinary Rust code, and have **`rustc` itself check and evaluate them at compile time**.
 
 There is no custom compiler and no separate type checker. `du_t3::program!` is a proc-macro that lowers your definitions into standard Rust traits, so everything compiles on stable Rust (`>= 1.99.1`) and erases away to zero runtime overhead.
 
 ### What it's for (and what it isn't)
 
 - **Practical compile-time invariants**: tensor shapes, length-indexed vectors, protocol state machines, checked bytecode stacks, typed table schemas, and zero-overhead runtime structs with lifetimes (`'a`) and `dyn` dispatch.
-- **Not a theorem prover or a new language**: formal math proofs (`Eq`, `Not`, `Decidable`) and runtime-logic verification are intentionally out of scope. It's a regular Rust crate for people who have wished `typenum` or `const` generics let them just write an enum and a `match`.
-- **Just one crate to depend on**: add `du-t3` to `Cargo.toml`, put `du_t3::setup!();` at the top of a file, and write `du_t3::program! { ... }` next to normal Rust code. Standard type-level types use a `T*` prefix (`TNat`, `TVec`, `TList`, `TOption`, `TResult`) so they never shadow Rust's prelude.
-- **Optional tooling (`cargo-du-t3`)**: plain `cargo build` already enforces type checking, exhaustiveness, and equality. When you want friendlier error messages, named typed holes (`?hole`), termination checking, or an editor LSP (Neovim / Helix), install `cargo-du-t3`.
+- **Not a theorem prover or a new language**: formal math proofs (`Eq`, `Not`, `Decidable`) and runtime-logic verification are intentionally out of scope. It is a regular Rust crate for cases where `typenum` or `const` generics run out of steam and you just want an enum and a `match`.
+- **Single crate dependency**: add `du-t3` to `Cargo.toml`, put `du_t3::setup!();` at the top of a file, and write `du_t3::program! { ... }` next to normal Rust code. Standard type-level types use a `T*` prefix (`TNat`, `TVec`, `TList`, `TOption`, `TResult`) so they never shadow Rust's prelude.
+- **Optional tooling (`cargo-du-t3`)**: plain `cargo build` already enforces type checking, exhaustiveness, and equality. When you want cleaner error messages, named typed holes (`?hole`), termination checking, or an editor LSP (Neovim / Helix), install `cargo-du-t3`.
 
 ### Status & trade-offs
 
-`du-t3` is an early (`0.1.x`), experimental library — not production-ready infrastructure:
+`du-t3` is an early (`0.1.x`), experimental library (not production-ready infrastructure):
 
 - **Expect rough edges**: surface syntax, kind-tagged imports (`use ... is zfn` / `extern ... is zfn`), and stdlib APIs are still evolving.
 - **Trait-solver costs apply**: everything compiles down to Rust traits, so deep type-level computation adds compile time, can hit `recursion_limit`, and produces verbose raw `rustc` errors without `cargo-du-t3`.
@@ -55,10 +55,13 @@ du_t3::setup!();
 use du_t3::std::{TList, TNat};
 
 du_t3::program! {
-    use TNat::Mul is zfn;
+    // Tell `program!` that the qualified path `TNat::Mul` is a type-level function.
+    extern TNat::Mul is zfn;
 
     /// Multiply all dimensions of a type-level tensor shape.
+    /// `TNat::AsType` names the element type; `::Value` constrains a normalized value.
     zfn Numel<S: TList::Value<TNat::AsType>>: TNat::Value {
+        // Import just the list constructors (`Nil`, `Cons`), not `TList::Value`/`AsType`.
         use TList::intro::*;
         match S {
             Nil<TNat::AsType> => TNat::lit!(1),
@@ -72,6 +75,7 @@ du_t3::program! {
     where
         S: TList::Value<TNat::AsType>,
         S2: TList::Value<TNat::AsType>,
+        // Bounding `Numel<S>` and `Numel<S2>` triggers compile-time evaluation.
         Numel<S>: TNat::Value,
         Numel<S2>: TNat::Value,
         Numel<S> := Numel<S2>,
@@ -109,17 +113,19 @@ use du_t3::std::{TBool, TNat};
 
 du_t3::program! {
     /// Length-indexed vector: `VNil` has length `Zero`, `VCons` has length `Succ<K>`.
-    zenum Vec<T: Type>: <N: TNat::Value> -> Type {
-        VNil<T> => Vec::Value<T, N = TNat::Zero>,
-        VCons<T, K: TNat::Value, Head: OfType<T>, Tail: Vec::Value<T, N = K>>
-            => Vec::Value<T, N = TNat::Succ<K>>,
+    /// `OfType<T>` constrains a value whose type is the generic parameter `T`.
+    zenum LenVec<T: Type>: <N: TNat::Value> -> Type {
+        VNil<T> => LenVec::Value<T, N = TNat::Zero>,
+        VCons<T, K: TNat::Value, Head: OfType<T>, Tail: LenVec::Value<T, N = K>>
+            => LenVec::Value<T, N = TNat::Succ<K>>,
     }
 
-    /// Total `Head` — calling on `VNil` fails to compile; the `VNil` arm is `!`.
-    zfn Head<T: Type, K: TNat::Value, V: Vec::Value<T, N = TNat::Succ<K>>>: OfType<T> {
-        match V as Vec::Value<T, N: TNat::Value = TNat::Succ<K>> {
-            Vec::VNil<T> => !,
-            Vec::VCons<T, M: TNat::Value, H: OfType<T>, Tail: Vec::Value<T, N = M>> => H,
+    /// Total `Head`: calling on `VNil` fails to compile; the `VNil` arm is `!`.
+    zfn Head<T: Type, K: TNat::Value, V: LenVec::Value<T, N = TNat::Succ<K>>>: OfType<T> {
+        // Indexed matches ascribe `as ...` so the compiler knows the index `N` for each arm.
+        match V as LenVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
+            LenVec::VNil<T> => !,
+            LenVec::VCons<T, M: TNat::Value, H: OfType<T>, Tail: LenVec::Value<T, N = M>> => H,
         }
     }
 
@@ -142,15 +148,16 @@ du_t3::program! {
 
 fn main() {
     // Construct `[7, 3]` (length 2) and extract its head at compile time:
-    type V1 = Vec::VCons<TNat::AsType, TNat::lit!(0), TNat::lit!(3), Vec::VNil<TNat::AsType>>;
-    type V2 = Vec::VCons<TNat::AsType, TNat::lit!(1), TNat::lit!(7), V1>;
+    type V1 = LenVec::VCons<TNat::AsType, TNat::lit!(0), TNat::lit!(3), LenVec::VNil<TNat::AsType>>;
+    type V2 = LenVec::VCons<TNat::AsType, TNat::lit!(1), TNat::lit!(7), V1>;
 
     type First = Head<TNat::AsType, TNat::lit!(1), V2>;
+    // `assert_defeq` checks at compile time that both sides normalize to the same type.
     assert_defeq::<First, TNat::lit!(7)>();
     assert_eq!(TNat::to_usize::<First>(), 7);
 
     // Calling `Head` on `VNil` fails to compile (`Zero != Succ<_>`):
-    // type Bad = Eval<Head<TNat::AsType, TNat::lit!(0), Vec::VNil<TNat::AsType>>>;
+    // type Bad = Eval<Head<TNat::AsType, TNat::lit!(0), LenVec::VNil<TNat::AsType>>>;
 
     // Call the dependent-return-type function and reify both branches to Rust values:
     assert_eq!(TNat::to_usize::<DefaultFor<TBool::True>>(), 42);
@@ -170,10 +177,11 @@ du_t3::setup!();
 use du_t3::std::{TFn, TList, TNat};
 
 du_t3::program! {
+    // Register the stdlib higher-order function signature `TFn` for `impl zfn`.
     extern TFn is decl zfn;
     use TNat::Add is zfn;
 
-    /// Ordinary type-level function — doesn't need to know about `TFn` or `NatOp`.
+    /// Ordinary type-level function; does not need to know about `TFn` or `NatOp`.
     zfn Double<N: TNat::Value>: TNat::Value {
         Add<N, N>
     }
@@ -198,7 +206,7 @@ du_t3::program! {
 }
 
 fn main() {
-    // Pass `Double` and `AddOne` into `Twice`:
+    // Each `zfn` generates a zero-generic `Name__Lambda` handle for higher-order calls.
     type QuadFive = Twice<NatOp::Lambda<Double__Lambda>, TNat::lit!(5)>;
     type PlusTwo = Twice<NatOp::Lambda<AddOne__Lambda>, TNat::lit!(5)>;
     assert_eq!(TNat::to_usize::<QuadFive>(), 20);
@@ -267,6 +275,7 @@ fn inspect<'a, S: State::Value>(items: &[&dyn Transport::AsDynTrait<'a, S>]) -> 
 }
 
 fn main() {
+    // Bring the generated trait's methods (`push_frame`, `peer`, `status`) into scope.
     use Transport::AsDynTrait as _;
     type OpenTwo = State::Ready<TNat::lit!(2)>;
 
@@ -306,6 +315,23 @@ du_t3::program! {
 ```bash
 cargo du-t3 list-holes
 cargo du-t3 inspect-hole Step::lhs
+```
+
+```text
+?lhs (Step::lhs) at src/lib.rs:9
+  site (match_arm): du_t3::std::TNat::Add<?lhs, B>
+  direct:   du_t3::std::TNat::Value
+  indirect:
+    - du_t3::std::TNat::Add<?lhs, B>: Normalizes
+  context:
+    - B: du_t3::std::TNat::Value
+    - P: du_t3::std::TNat::Value
+  in scope: B, P
+  ctors:    du_t3::std::TNat::Zero, du_t3::std::TNat::Succ<?n>
+  zfns:     Step<?a, ?b>, du_t3::std::TNat::Add<?self, ?m>, ...
+```
+
+```bash
 cargo du-t3 fill-holes --fill Step::lhs=P --apply
 ```
 
@@ -395,7 +421,7 @@ cargo du-t3 eval "TNat::Add<TNat::lit!(2), TNat::lit!(3)>"
 cargo du-t3 lsp                                 # Language Server (hover, inlay hints, hole & match quick-fixes)
 ```
 
-*(There is also an optional MCP server — `cargo du-t3 mcp` / `cargo du-t3 init --with-mcp` — documented in the tooling chapter.)*
+*(There is also an optional MCP server, `cargo du-t3 mcp` / `cargo du-t3 init --with-mcp`, documented in the tooling chapter.)*
 
 ---
 
@@ -403,11 +429,11 @@ cargo du-t3 lsp                                 # Language Server (hover, inlay 
 
 Read the book online at **[https://levzlotnik.github.io/du-t3/](https://levzlotnik.github.io/du-t3/)**, or browse [`docs/`](docs/README.md) directly:
 
-- **[Getting Started](https://levzlotnik.github.io/du-t3/01-getting-started/installation.html)** — installation, first `du_t3::program!`, and the core mental model (`AsType` vs `Value`, `OfType<T>`, calling `zfn`s).
-- **[Language Guide](https://levzlotnik.github.io/du-t3/02-language/zenum.html)** — `zenum` (including indexed enums & runtime fields), recursion & termination, `zstruct`, `zfn` & `let` blocks, `decl zfn`, runtime interop, and `du_t3::std`.
-- **[Patterns & Examples](https://levzlotnik.github.io/du-t3/03-patterns-and-examples/patterns.html)** — practical idioms and walkthroughs of `examples/tensor` and `examples/registry`.
-- **[Tooling](https://levzlotnik.github.io/du-t3/04-tooling/cli.html)** — `cargo-du-t3` CLI, typed-hole workflow, Neovim/Helix LSP setup (see [`editors/nvim/lsp/du_t3.lua`](editors/nvim/lsp/du_t3.lua)), MCP, and troubleshooting.
-- **[Internals](https://levzlotnik.github.io/du-t3/05-internals/foundations.html)** — for curious contributors and type-theory folks: how `du-t3` lowers to Rust traits (MLTT + NbE), the macro compiler, the `rustc_private` driver, and the Lean/Agda comparison.
+- **[Getting Started](https://levzlotnik.github.io/du-t3/01-getting-started/installation.html)**: installation, first `du_t3::program!`, and the core mental model (`AsType` vs `Value`, `OfType<T>`, calling `zfn`s).
+- **[Language Guide](https://levzlotnik.github.io/du-t3/02-language/zenum.html)**: `zenum` (including indexed enums & runtime fields), recursion & termination, `zstruct`, `zfn` & `let` blocks, `decl zfn`, runtime interop, and `du_t3::std`.
+- **[Patterns & Examples](https://levzlotnik.github.io/du-t3/03-patterns-and-examples/patterns.html)**: practical idioms and walkthroughs of `examples/tensor` and `examples/registry`.
+- **[Tooling](https://levzlotnik.github.io/du-t3/04-tooling/cli.html)**: `cargo-du-t3` CLI, typed-hole workflow, Neovim/Helix LSP setup (see [`editors/nvim/lsp/du_t3.lua`](editors/nvim/lsp/du_t3.lua)), MCP, and troubleshooting.
+- **[Internals](https://levzlotnik.github.io/du-t3/05-internals/foundations.html)**: for contributors and type-theory readers; how `du-t3` lowers to Rust traits (MLTT + NbE), the macro compiler, the `rustc_private` driver, and the Lean/Agda comparison.
 
 ---
 

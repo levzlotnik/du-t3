@@ -1,9 +1,9 @@
 # `du-t3`
 
-Type-level data structures, functions, and indexed types for stable Rust — checked and evaluated by **`rustc`'s own trait solver** with zero runtime overhead.
+Type-level data structures, functions, and indexed types for stable Rust, checked and evaluated by **`rustc`'s own trait solver** with zero runtime overhead.
 
 - **100% stable `#![no_std]` library crate** (always `#![no_std]`, even with the default `std` feature enabling `du_t3::std`: `TBool`, `TOrdering`, `TNat`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn`, `TFn2`, `TNibble`, `TUint8..TUint4096`, `TByte`, `TStr`, and `t_radix`).
-- **One dependency (`du-t3`)**: put `du_t3::setup!();` at the top of a file and write `du_t3::program! { ... }` next to ordinary Rust code — no crate-level `#![allow(...)]` needed.
+- **One dependency (`du-t3`)**: put `du_t3::setup!();` at the top of a file and write `du_t3::program! { ... }` next to ordinary Rust code (no crate-level `#![allow(...)]` needed).
 - **Built for real Rust code, not theorem proving**: indexed enums (`zenum`), dependent structs (`zstruct`) with lifetimes (`'a`) and auto-generated `AsDynTrait`, compile-time functions (`zfn`), and higher-order signatures (`decl zfn`).
 - **Optional tooling (`cargo-du-t3`)**: cleaner diagnostics, termination checking, named `?name` typed holes, editor LSP (Neovim / Helix), and optional MCP support.
 
@@ -21,10 +21,13 @@ du_t3::setup!();
 use du_t3::std::{TList, TNat};
 
 du_t3::program! {
-    use TNat::Mul is zfn;
+    // Tell `program!` that the qualified path `TNat::Mul` is a type-level function.
+    extern TNat::Mul is zfn;
 
     /// Multiply all dimensions of a type-level tensor shape.
+    /// `TNat::AsType` names the element type; `::Value` constrains a normalized value.
     zfn Numel<S: TList::Value<TNat::AsType>>: TNat::Value {
+        // Import just the list constructors (`Nil`, `Cons`), not `TList::Value`/`AsType`.
         use TList::intro::*;
         match S {
             Nil<TNat::AsType> => TNat::lit!(1),
@@ -38,6 +41,7 @@ du_t3::program! {
     where
         S: TList::Value<TNat::AsType>,
         S2: TList::Value<TNat::AsType>,
+        // Bounding `Numel<S>` and `Numel<S2>` triggers compile-time evaluation.
         Numel<S>: TNat::Value,
         Numel<S2>: TNat::Value,
         Numel<S> := Numel<S2>,

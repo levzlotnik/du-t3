@@ -3,10 +3,10 @@
 While `du-t3`'s library crates compile on 100% stable Rust, **`cargo-du-t3`** (Linux and macOS) is the optional companion binary that adds readable `[dtt]` diagnostics, termination checking, interactive queries, and editor integration on top of `rustc`.
 
 One executable covers four jobs:
-1. **Cargo wrapper (`RUSTC_WORKSPACE_WRAPPER`)** — runs extra checks alongside `rustc` for `check`, `test`, `build`, `clippy`, `doc`, and `run`.
-2. **Direct query CLI** — evaluates type-level expressions and compute blocks, checks definitional equality, generates exhaustive match arms, inspects cursor goals, prints original definitions, and refines named `?name` typed holes.
-3. **Project setup & diagnostics** — `init` and `doctor`.
-4. **Editor & tool servers** — `lsp` for editors (Neovim, Helix, etc.), plus an optional `mcp` server.
+1. **Cargo wrapper (`RUSTC_WORKSPACE_WRAPPER`)**: runs extra checks alongside `rustc` for `check`, `test`, `build`, `clippy`, `doc`, and `run`.
+2. **Direct query CLI**: evaluates type-level expressions and compute blocks, checks definitional equality, generates exhaustive match arms, inspects cursor goals, prints original definitions, and refines named `?name` typed holes.
+3. **Project setup & diagnostics**: `init` and `doctor`.
+4. **Editor & tool servers**: `lsp` for editors (Neovim, Helix, etc.), plus an optional `mcp` server.
 
 `cargo-du-t3 --help` prints the full subcommand list:
 
@@ -134,8 +134,8 @@ cargo du-t3 init my-app --name my-app --du-t3-path /path/to/du-t3 --force
 ```
 
 What `init` changes (and leaves untouched):
-- Never creates `rust-toolchain.toml` or modifies `.cargo/config.toml` — your crate stays on any stable Rust `>= 1.99.1`.
-- In an empty directory, creates a starter `Cargo.toml` (edition 2024, `du-t3 = "0.1.1"` or `--du-t3-path`) and a starter `src/lib.rs` with `zfn Double<N>` + `assert_defeq` that passes both `cargo test` and `cargo du-t3 test`.
+- Never creates `rust-toolchain.toml` or modifies `.cargo/config.toml`; your crate stays on any stable Rust `>= 1.99.1`.
+- In an empty directory, creates a starter `Cargo.toml` (edition 2024, `du-t3 = "0.1"` or `--du-t3-path`) and a starter `src/lib.rs` with `zfn Double<N>` + `assert_defeq` that passes both `cargo test` and `cargo du-t3 test`.
 - In an existing crate, adds `du-t3` to `[dependencies]` if missing and leaves existing source files alone.
 - Skips existing files unless `--force` is passed.
 - Writes `.mcp.json` and `.agents/skills/du-t3/SKILL.md` only when `--with-mcp` / `--with-skill` is requested:
@@ -180,9 +180,9 @@ All query subcommands run in-process against your crate (caching dependencies un
 
 ---
 
-## 4. Leading Worked CLI Examples
+## 4. Worked CLI Examples
 
-### Example 1 — Listing & Reading Definitions in `examples/registry`
+### Example 1: Listing & Reading Definitions in `examples/registry`
 
 ```bash
 $ cargo du-t3 list-program -p du-t3-example-registry
@@ -218,7 +218,7 @@ zfn `kind::ColKind::ByteWidth` (/path/to/examples/registry/src/kind.rs:81-89):
         }
 ```
 
-### Example 2 — Evaluating Plain Expressions AND Full Surface Blocks (`eval`)
+### Example 2: Evaluating Plain Expressions and Full Surface Blocks (`eval`)
 
 `eval` prints `{normalized} : {inferred_type}`:
 
@@ -247,7 +247,7 @@ $ cargo du-t3 eval "RowWidth<FourColumnSchema>" \
 du_t3::std::TNat::lit!(29) : du_t3::std::TNat::AsType
 ```
 
-### Example 3 — Checking Definitional Equality (`check-eq`)
+### Example 3: Checking Definitional Equality (`check-eq`)
 
 Verify whether two expressions normalize to the same type before committing them into a `where` clause:
 
@@ -272,7 +272,7 @@ not equal:
   rhs: du_t3::std::TNat::lit!(6)
 ```
 
-### Example 4 — Synthesizing Exhaustive GADT Match Arms (`suggest-arms`)
+### Example 4: Synthesizing Exhaustive GADT Match Arms (`suggest-arms`)
 
 Instead of typing indexed GADT match boilerplate by hand, ask `suggest-arms`. Without `--json` it prints the complete `match` snippet; with `--json` it also returns the domain, index parameter names, and scrutinee ascription hint:
 
@@ -295,9 +295,9 @@ $ cargo du-t3 suggest-arms TVec --json -p du-t3-example-registry
 }
 ```
 
-Paste the `snippet` into your `zfn`, fill the `...` bodies (or drop `?name` typed holes in them and continue with `list-holes` / `inspect-hole` / `fill-holes` — see [Typed-Hole Driven Development](typed-holes.md)).
+Paste the `snippet` into your `zfn`, fill the `...` bodies (or drop `?name` typed holes in them and continue with `list-holes` / `inspect-hole` / `fill-holes`; see [Typed-Hole Driven Development](typed-holes.md)).
 
-### Example 5 — Machine-Readable CI Verification (`check --json`)
+### Example 5: Machine-Readable CI Verification (`check --json`)
 
 In scripts or CI pipelines, `cargo du-t3 check --json` runs both `du-t3`'s checks and full `rustc` analysis. Clean crates print an empty `diagnostics` array; any plain Rust errors (such as `E0308` or `E0311`) appear under `rustc_errors` when `ok` is `false`:
 

@@ -1,10 +1,10 @@
 # Your First `du_t3::program!`
 
-This walkthrough goes from a small Peano-number example to a length-indexed vector and a zero-overhead runtime buffer — checking both **passing** invariants and **compile-time rejections** along the way.
+This walkthrough goes from a small Peano-number example to a length-indexed vector and a zero-overhead runtime buffer, checking both **passing** invariants and **compile-time rejections** along the way.
 
 ---
 
-## Example 1 — An Inductive Domain, a Literal Macro, and Structural Recursion
+## Example 1: An Inductive Domain and Structural Recursion
 
 Drop this into `src/lib.rs`:
 
@@ -18,15 +18,8 @@ du_t3::program! {
         Succ<N: Nat::Value>,
     }
 
-    /// Operations and a custom literal macro attached directly to `Nat`.
+    /// Operations attached directly to `Nat`.
     impl zenum Nat {
-        /// Expands `Nat::lit!(3)` into `Nat::Succ<Nat::Succ<Nat::Succ<Nat::Zero>>>`.
-        pub macro_rules! lit {
-            ($n:literal) => {
-                ::du_t3::builtin_nat_lit!($n, $crate::Nat::Zero, $crate::Nat::Succ)
-            };
-        }
-
         /// Add `Self` and `M` by structural recursion on `Self`.
         zfn Add<Self, M: Nat::Value>: Nat::Value {
             use Nat::intro::*;
@@ -49,10 +42,10 @@ du_t3::program! {
 
 #[test]
 fn peano_arithmetic_holds_at_compile_time() {
-    type Two = Nat::lit!(2);
-    type Three = Nat::lit!(3);
-    type Five = Nat::lit!(5);
-    type Six = Nat::lit!(6);
+    type Two = Nat::Succ<Nat::Succ<Nat::Zero>>;
+    type Three = Nat::Succ<Two>;
+    type Five = Nat::Succ<Nat::Succ<Three>>;
+    type Six = Nat::Succ<Five>;
 
     assert_defeq::<Nat::Add<Two, Three>, Five>();
     assert_defeq::<Nat::Mul<Two, Three>, Six>();
@@ -62,14 +55,17 @@ fn peano_arithmetic_holds_at_compile_time() {
 ### What Just Happened?
 
 1. **`zenum Nat`** generates `pub mod Nat` containing the type marker `Nat::AsType`, the `Nat::Value` bound, the constructors `Nat::Zero` and `Nat::Succ<N>`, and the pattern-matching traits used by `match` (see [Kernel & Trait-Solver Foundations](../05-internals/foundations.md) if you want to see the generated trait ABI).
-2. **`impl zenum Nat { ... }`** places `Nat::lit!`, `Nat::Add`, and `Nat::Mul` directly inside `pub mod Nat` (the `zenum` keyword distinguishes domain attachments from regular Rust `impl` blocks). Inside `Add` and `Mul`, `Self` stands for the receiver parameter `__Self: Nat::Value`, and sibling `zfn`s are called via their domain path (`Nat::Add<...>`).
-3. **`Nat::Add<Two, Three>`** is a type-level application that `HasEval` reduces on demand. **`assert_defeq`** asks `rustc`'s trait solver to evaluate both sides via `Eval` and confirm they reduce to the exact same Rust type.
+2. **`impl zenum Nat { ... }`** places `Nat::Add` and `Nat::Mul` directly inside `pub mod Nat` (the `zenum` keyword distinguishes domain attachments from regular Rust `impl` blocks). Inside `Add` and `Mul`, `Self` stands for the receiver parameter `__Self: Nat::Value`, and sibling `zfn`s are called via their domain path (`Nat::Add<...>`).
+3. **`use Nat::intro::*;`** imports just the constructors (`Zero`, `Succ`) without pulling `Nat::Value` or `Nat::AsType` into scope.
+4. **`Nat::Add<Two, Three>`** is a type-level application that `HasEval` reduces on demand. **`assert_defeq`** asks `rustc`'s trait solver to evaluate both sides via `Eval` and confirm they reduce to the exact same Rust type.
+
+For numeric literals like `TNat::lit!(3)` (or attaching a custom `lit!` macro to your own domain), see [Standard Library & Domain Macros](../02-language/std-and-macros.md).
 
 ---
 
-## Example 2 — Adding a Length-Indexed Vector & Safe `Head`
+## Example 2: Adding a Length-Indexed Vector & Safe `Head`
 
-In practice, you rarely need to redefine `Nat` — `du_t3::std` already provides `TNat`, `TBool`, `TFin`, `TVec`, `TList`, `TOption`, `TResult`, `TPair`, `TOrdering`, and `TFn`. Here is a **total, panic-free `Head`** and **`Repeat`** using `TNat` and `TVec`:
+In practice, you rarely need to redefine `Nat`: `du_t3::std` already provides `TNat`, `TBool`, `TFin`, `TVec`, `TList`, `TOption`, `TResult`, `TPair`, `TOrdering`, and `TFn`. Here is a **total, panic-free `Head`** and **`Repeat`** using `TNat` and `TVec`:
 
 ```rust,compiles
 du_t3::setup!();
@@ -77,7 +73,7 @@ use du_t3::std::{TNat, TVec};
 
 du_t3::program! {
     /// Extract the first element of a non-empty vector (`N = Succ<K>`).
-    /// Calling `SafeHead` on `VNil` is a compile-time error!
+    /// Calling `SafeHead` on `VNil` is a compile-time error.
     zfn SafeHead<
         T: Type,
         K: TNat::Value,
@@ -121,28 +117,14 @@ type Impossible = SafeHead<TNat::AsType, TNat::Zero, TVec::VNil<TNat::AsType>>;
 
 ---
 
-## Example 3 — Bridging Type-Level Invariants Into Zero-Cost Runtime Rust
+## Example 3: Bridging Type-Level Invariants Into Zero-Cost Runtime Rust
 
 Now let's attach a compile-time `TList<TNat>` shape to a real runtime `Vec<f32>` buffer so reshaping `2 × 3` into `3 × 2` is a zero-cost move while reshaping `2 × 3` into `2 × 4` is rejected at compile time:
 
 ```rust,compiles
 du_t3::setup!();
-use du_t3::std::{TList, TNat};
 use core::marker::PhantomData;
-
-du_t3::program! {
-    use TNat::Mul is zfn;
-
-    /// Product of every dimension in a type-level shape list.
-    zfn Numel<S: TList::Value<TNat::AsType>>: TNat::Value {
-        use du_t3::std::TList::intro::*;
-        match S {
-            Nil<TNat::AsType> => TNat::lit!(1),
-            Cons<TNat::AsType, Head: TNat::Value, Tail: TList::Value<TNat::AsType>> =>
-                TNat::Mul<Head, Numel<Tail>>,
-        }
-    }
-}
+use du_t3::std::{TList, TNat};
 
 /// Runtime buffer carrying its shape `S` solely in the type system.
 pub struct ShapedBuf<S: TList::Value<TNat::AsType>> {
@@ -150,35 +132,49 @@ pub struct ShapedBuf<S: TList::Value<TNat::AsType>> {
     _shape: PhantomData<S>,
 }
 
-impl<S: TList::Value<TNat::AsType>> ShapedBuf<S> {
-    /// Allocate a zero-filled buffer of exact length `Numel<S>`.
-    pub fn zeros() -> Self
-    where
-        Numel<S>: TNat::Expr,
-        Eval<Numel<S>>: TNat::Reify,
-    {
-        Self {
-            data: vec![0.0; TNat::to_usize::<Numel<S>>()],
-            _shape: PhantomData,
+du_t3::program! {
+    extern TNat::Mul is zfn;
+
+    /// Product of every dimension in a type-level shape list.
+    zfn Numel<S: TList::Value<TNat::AsType>>: TNat::Value {
+        use TList::intro::*;
+        match S {
+            Nil<TNat::AsType> => TNat::lit!(1),
+            Cons<TNat::AsType, Head: TNat::Value, Tail: TList::Value<TNat::AsType>> =>
+                TNat::Mul<Head, Numel<Tail>>,
         }
     }
 
-    /// Zero-copy reshape: compiles ONLY when `Numel<S> == Numel<S2>` definitionally!
-    pub fn reshape<S2>(self) -> ShapedBuf<S2>
-    where
-        S2: TList::Value<TNat::AsType>,
-        Numel<S>: TNat::Expr,
-        Numel<S2>: TNat::Expr,
-        Numel<S>: IsDefEq<Numel<S2>>,
-    {
-        ShapedBuf {
-            data: self.data,
-            _shape: PhantomData,
+    impl<S: TList::Value<TNat::AsType>> ShapedBuf<S> {
+        /// Allocate a zero-filled buffer of exact length `Numel<S>`.
+        pub fn zeros() -> Self
+        where
+            Numel<S>: TNat::Value,
+            Eval<Numel<S>>: TNat::Reify,
+        {
+            Self {
+                data: vec![0.0; TNat::to_usize::<Numel<S>>()],
+                _shape: PhantomData,
+            }
         }
-    }
 
-    pub fn len(&self) -> usize {
-        self.data.len()
+        /// Zero-copy reshape: compiles only when `Numel<S>` equals `Numel<S2>`.
+        pub fn reshape<S2>(self) -> ShapedBuf<S2>
+        where
+            S2: TList::Value<TNat::AsType>,
+            Numel<S>: TNat::Value,
+            Numel<S2>: TNat::Value,
+            Numel<S> := Numel<S2>,
+        {
+            ShapedBuf {
+                data: self.data,
+                _shape: PhantomData,
+            }
+        }
+
+        pub fn len(&self) -> usize {
+            self.data.len()
+        }
     }
 }
 
@@ -192,7 +188,7 @@ fn zero_copy_reshape_checked_at_compile_time() {
     let buf = ShapedBuf::<S2x3>::zeros();
     assert_eq!(buf.len(), 6);
 
-    // Compiles to a zero-cost move — zero runtime shape checks!
+    // Compiles to a zero-cost move with no runtime shape checks.
     let reshaped: ShapedBuf<S3x2> = buf.reshape::<S3x2>();
     assert_eq!(reshaped.len(), 6);
 }
@@ -204,10 +200,10 @@ Reshaping `2 × 3` into `2 × 4` never compiles:
 type Four = TNat::lit!(4);
 type S2x4 = TList::lit![TNat::AsType; Two, Four];
 
-let bad = ShapedBuf::<S2x3>::zeros().reshape::<S2x4>(); // E0271: 6 != 8!
+let bad = ShapedBuf::<S2x3>::zeros().reshape::<S2x4>(); // E0271: 6 != 8
 ```
 
-In plain Rust outside `du_t3::program!`, generic functions call a `zfn` by bounding it with `::Expr` (here `Numel<S>: TNat::Expr`), and use `Eval<Numel<S>>` when they need the evaluated result (for instance `Eval<Numel<S>>: TNat::Reify`). Inside `du_t3::program!`, you can just write `::Value` and the macro lowers it for you.
+Putting the `impl` block inside `du_t3::program!` lets you write plain `Numel<S>: TNat::Value` and `Numel<S> := Numel<S2>` bounds, which the macro lowers automatically. If you write a generic `fn` or `impl` in plain Rust outside `du_t3::program!`, spell out the lowered traits directly: `Numel<S>: TNat::Expr`, `Numel<S2>: TNat::Expr`, `Numel<S>: IsDefEq<Numel<S2>>`, and `Eval<Numel<S>>: TNat::Reify`.
 
 ---
 
@@ -256,6 +252,6 @@ error: aborting due to 1 previous error
 
 ## Where to Go Next
 
-- **[Mental Model: Traits as Dependent Types](mental-model.md)** — five concrete rules that prevent 95% of beginner mistakes.
-- **[Part II — The `du_t3::program!` Language](../02-language/zenum.md)** — complete guide to `zenum`, `zstruct`, `zfn`, `decl zfn`, runtime interop, and `du_t3::std`.
-- **[Part III — Practical Patterns & Flagship Showcases](../03-patterns-and-examples/patterns.md)** — see how `examples/tensor` and `examples/registry` scale these techniques to multi-file crates.
+- **[Mental Model: Traits as Dependent Types](mental-model.md)**: five concrete rules that prevent 95% of beginner mistakes.
+- **[Part II — The `du_t3::program!` Language](../02-language/zenum.md)**: complete guide to `zenum`, `zstruct`, `zfn`, `decl zfn`, runtime interop, and `du_t3::std`.
+- **[Part III — Patterns & Examples](../03-patterns-and-examples/patterns.md)**: see how `examples/tensor` and `examples/registry` scale these techniques to multi-file crates.

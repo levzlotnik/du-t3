@@ -1,6 +1,6 @@
 # Runtime Interop, Lifetimes & `AsDynTrait`
 
-`du-t3` is engineered so compile-time type-level invariants vanish at runtime (**zero runtime baggage**) while giving you full access to owned state, borrowed `'a` references, dynamic dispatch (`dyn`), and ordinary Rust types and traits.
+Compile-time type-level invariants in `du-t3` erase at runtime, while still letting you hold owned state, borrowed `'a` references, dynamic dispatch (`dyn`), and ordinary Rust types and traits.
 
 ---
 
@@ -8,7 +8,7 @@
 
 Every `zstruct Dom<Params...>` emits a transparent wrapper newtype:
 
-```rust,compiles
+```rust
 pub struct Data<Params..., I: Interface<Params...>>(pub I, PhantomData<...>);
 ```
 
@@ -68,8 +68,8 @@ fn data_derefs_to_inner_and_traits_resolve() {
 
 Three rules to remember:
 
-1. **`&self` / `&mut self` methods on `Data`**: bring `Dom::AsDynTrait` into scope (`use Dom::AsDynTrait as _;`) — method resolution then resolves every dyn-compatible method (including default methods) through `Data`'s blanket `AsDynTrait` impl. For non-dyn-compatible generic or by-value `self` methods (`h.consume()`, `h.tagged::<u8>()`), bring `Dom::Value` into scope (`use Dom::Value as _;`).
-2. **Receiverless methods**: call through `Dom::Value` — `<H as Handler::Value>::kind()`.
+1. **`&self` / `&mut self` methods on `Data`**: bring `Dom::AsDynTrait` into scope (`use Dom::AsDynTrait as _;`). Method resolution then resolves every dyn-compatible method (including default methods) through `Data`'s blanket `AsDynTrait` impl. For non-dyn-compatible generic or by-value `self` methods (`h.consume()`, `h.tagged::<u8>()`), bring `Dom::Value` into scope (`use Dom::Value as _;`).
+2. **Receiverless methods**: call through `Dom::Value`, e.g. `<H as Handler::Value>::kind()`.
 3. **Plain field access** works through `Deref` (`h.hits += 1`) because `Data` derefs to `I`.
 
 Because `SliceView::Data<'a, N, BorrowedPacket<'a>>` is an ordinary Rust struct carrying `'a`, `rustc`'s borrow checker enforces all lifetime rules verbatim.
@@ -78,7 +78,7 @@ Because `SliceView::Data<'a, N, BorrowedPacket<'a>>` is an ordinary Rust struct 
 
 ## 2. Stateful `zenum` Values (Inductive Runtime Structures)
 
-When a runtime container's shape itself is inductive — such as a schema-indexed database row or a length-indexed cell chain — put runtime fields directly on `zenum` constructors instead of boxing elements into `Vec<Box<dyn ...>>`:
+When a runtime container's shape itself is inductive (such as a schema-indexed database row or a length-indexed cell chain), put runtime fields directly on `zenum` constructors instead of boxing elements into `Vec<Box<dyn ...>>`:
 
 ```rust,compiles
 du_t3::setup!();
@@ -100,7 +100,7 @@ du_t3::program! {
 
 #[test]
 fn stateful_zenum_fields_and_new() {
-    // Constructing a 2-cell chain with zero heap indirection (the index `K`
+    // Constructing a 2-cell chain inline on the stack (the index `K`
     // is pinned by turbofish; container builders like the registry's `row!`
     // macro pin it from the expected row type instead):
     let cells = Cells::More::<TNat::Succ<TNat::Zero>, _>::new(
@@ -112,7 +112,7 @@ fn stateful_zenum_fields_and_new() {
 }
 ```
 
-Every stateful constructor gets a generated **`pub fn new(...) -> Self`** that handles its private `PhantomData` field, and all declared fields are `pub` for direct zero-cost field access (`cells.value`, `cells.rest`). This is exactly how `Row` and `Columns` are built in [`examples/registry`](../03-patterns-and-examples/example-registry.md) (via its `row![]` builder macro).
+Every stateful constructor gets a generated **`pub fn new(...) -> Self`** that handles its private `PhantomData` field, and all declared fields are `pub` for direct field access (`cells.value`, `cells.rest`). This is how `Row` and `Columns` are built in [`examples/registry`](../03-patterns-and-examples/example-registry.md) (via its `row![]` builder macro).
 
 ---
 
@@ -120,18 +120,20 @@ Every stateful constructor gets a generated **`pub fn new(...) -> Self`** that h
 
 For every `zstruct Dom<'a..., Params...>`, `du_t3::program!` automatically inspects all `fn` items, collects every **dyn-compatible** method (`&self` / `&mut self` without generic method parameters or by-value `Self` outside the receiver), and emits:
 
-```rust,compiles
+```rust
 pub trait AsDynTrait<'a..., Params...> { /* dyn-compatible methods */ }
 impl<'a..., Params..., T: Value<'a..., Params...>> AsDynTrait<'a..., Params...> for T { ... }
 ```
 
-Because of that blanket impl, **every** `Dom::Value` witness coerces to `&dyn Dom::AsDynTrait<...>` with zero extra glue — no hand-written `impl`, no `Box`, no wrapper.
+Because of that blanket impl, every `Dom::Value` witness coerces to `&dyn Dom::AsDynTrait<...>` directly, without extra glue traits or heap-allocated wrappers.
 
 ### Example A — Uniform Erased View Over Typed Column Buffers (`examples/registry`)
 
-In `examples/registry`, each column stores a homogeneous `Vec<CellOf<C>>` (`Vec<i64>`, `Vec<Option<f32>>`, `Vec<String>`, `Vec<bool>`) inside `ColumnView::Data<ColumnBuf<C>>`. Every column automatically coerces to `&dyn ColumnView::AsDynTrait`, and heterogeneous inspection is a one-liner:
+In `examples/registry`, each column stores a homogeneous `Vec<CellOf<C>>` (`Vec<i64>`, `Vec<Option<f32>>`, `Vec<String>`, `Vec<bool>`) inside `ColumnView::Data<ColumnBuf<C>>`. Every column automatically coerces to `&dyn ColumnView::AsDynTrait`, so heterogeneous inspection is a single iterator pass:
 
 ```rust,compiles
+du_t3::setup!();
+
 du_t3::program! {
     zstruct ColumnView {
         fn col_name(&self) -> &'static str;
@@ -160,25 +162,25 @@ pub fn print_columns(views: &[&dyn ColumnView::AsDynTrait]) -> Vec<String> {
 }
 ```
 
-(`examples/registry/src/table.rs` does exactly this: `TableRegistry::describe_schema` visits every column through `&dyn ColumnView::AsDynTrait` and calls the inherited `summary()`.)
+(`examples/registry/src/table.rs` does this in `TableRegistry::describe_schema`, visiting every column through `&dyn ColumnView::AsDynTrait` and calling the inherited `summary()`.)
 
 ### Example B — Owned & Borrowed Tensor Storage Behind One `dyn` View (`examples/tensor`)
 
 In `examples/tensor`, `Tensor::as_dyn(&self) -> &dyn BufferStorage::AsDynTrait<BufLen>` erases whether a tensor owns a `Buffer<BufLen, f32>` or borrows a `BufferRef<'a, BufLen, f32>`, while **keeping the compile-time capacity `BufLen` in the trait type**:
 
-```rust,compiles
+```rust
 // From examples/tensor/src/lib.rs:
 //   storage: &dyn BufferStorage::AsDynTrait<N>,
 //   assert_eq!(storage_at(a.as_dyn(), safe_idx!(4 below 6)), 5.0);
 ```
 
-Non-dyn-compatible methods (generic methods or by-value `self` methods) remain callable on `Dom::Data` while being cleanly excluded from `Dom::AsDynTrait`.
+Non-dyn-compatible methods (generic methods or by-value `self` methods) remain callable on `Dom::Data` while being excluded from `Dom::AsDynTrait`.
 
 ---
 
 ## 4. First-Class Lifetimes (`'a`)
 
-Lifetimes are first-class parameters across `zenum`, `zstruct`, `decl zfn`, `zfn`, `impl<'a, ...> zenum|zstruct Dom<'a, ...>`, and attachments — always ordered **before** type parameters. The `SliceView` example in section 1 already exercises the full loop: `zstruct SliceView<'a, N: TNat::Value>`, `impl<'a, N: TNat::Value> SliceView::Interface<'a, N> for BorrowedPacket<'a>`, and `SliceView::Data<'a, N, BorrowedPacket<'a>>` as an ordinary borrowed-carrying Rust struct. The `du_t3::std::TList`/`TVec` domains and `crates/du-t3-corpus/src/lifetimes.rs` (`Borrowed::Data::new(StrRef(s))`, `Box<dyn Borrowed::AsDynTrait<'a>>`) show the same pattern at library scale.
+Lifetimes are first-class parameters across `zenum`, `zstruct`, `decl zfn`, `zfn`, `impl<'a, ...> zenum|zstruct Dom<'a, ...>`, and attachments, always ordered **before** type parameters. The `SliceView<'a, N>` example in section 1 exercises the full loop: `zstruct SliceView<'a, N: TNat::Value>`, `impl<'a, N: TNat::Value> SliceView::Interface<'a, N> for BorrowedPacket<'a>`, and `SliceView::Data<'a, N, BorrowedPacket<'a>>` as an ordinary borrow-carrying Rust struct. For another end-to-end example (including `Box<dyn Borrowed::AsDynTrait<'a>>` and lifetime-parameterized `zenum` / `zfn` definitions), see `crates/du-t3-corpus/src/lifetimes.rs` (`Borrowed::Data::new(StrRef(s))`).
 
 ---
 
@@ -194,9 +196,9 @@ Lifetimes are first-class parameters across `zenum`, `zstruct`, `decl zfn`, `zfn
 | `TFin` | `TFin::to_usize::<I>()`, `TFin::bound::<I>()` | `const usize` |
 | `TVec` | `TNat::to_usize::<V::N>()` | `const usize` |
 
-### Option B — Zero-Plain-Trait Reification via `zstruct` + `zfn` (`examples/tensor`)
+### Option B — Pure-`zstruct` Reification (`examples/tensor`)
 
-You can project *any* custom type-level value into runtime constants without writing a single plain Rust `trait` — just define a tiny `zstruct` carrier and a `zfn` returning inline struct literals (this is the real `examples/tensor/src/size.rs` `USize` bridge):
+You can project any custom type-level value into runtime constants without writing a plain Rust `trait`: define a small `zstruct` carrier and a `zfn` returning inline struct literals (this is the real `examples/tensor/src/size.rs` `USize` bridge):
 
 ```rust,compiles
 du_t3::setup!();
@@ -226,8 +228,8 @@ du_t3::program! {
     }
 }
 
-/// Runtime element count of `N` — projects the DTT computation into a plain
-/// `usize` with zero plain-Rust traits:
+/// Runtime element count of `N`: projects the DTT computation into a plain
+/// `usize` without any hand-written Rust traits.
 #[inline]
 pub fn nat_usize<N>() -> usize
 where
@@ -243,13 +245,13 @@ fn reify_carrier_projects_to_usize() {
 }
 ```
 
-In plain Rust outside `du_t3::program!`, the bound `NatToUSize<N>: USize::Expr` is all a generic function needs to call `NatToUSize<N>` and project `<NatToUSize<N> as USize::Expr>::SIZE` (inside `du_t3::program!`, write `NatToUSize<N>: USize::Value` and `<NatToUSize<N> as USize::Value>::SIZE` and the macro lowers both automatically — see [Functions & Compute Blocks](zfn.md#calling-a-zfn-the-four-handles)).
+In plain Rust outside `du_t3::program!`, the bound `NatToUSize<N>: USize::Expr` is all a generic function needs to call `NatToUSize<N>` and project `<NatToUSize<N> as USize::Expr>::SIZE`. Inside `du_t3::program!`, write `NatToUSize<N>: USize::Value` and `<NatToUSize<N> as USize::Value>::SIZE` and the macro lowers both automatically (see [Functions & Compute Blocks](zfn.md#calling-a-zfn-the-four-handles)).
 
 ---
 
 ## 6. Mixing Ordinary Rust Types, Traits & Pass-Through Items
 
-Parameters inside `du_t3::program!` accept ordinary Rust types (bounded or unbounded — e.g. `zfn KeepClone<T: Clone, ...>` or `zenum Tagged<K: core::fmt::Debug>`), `impl zenum|zstruct Dom { ... }` accepts pass-through Rust items (`pub trait`, `impl`, `pub fn`, `pub const`, `pub type`, `pub macro_rules!`) emitted straight into `pub mod Dom`, and top-level regular Rust `fn` / `impl` / `unsafe impl` items inside `du_t3::program!` rewrite `:=`, `Eval<L> = R`, `where ZfnApp: Dom::Value<...>`, and `<ZfnApp as Dom::Value>::item` automatically:
+Parameters inside `du_t3::program!` accept ordinary Rust types (bounded or unbounded, such as `zfn KeepClone<T: Clone, ...>` or `zenum Tagged<K: core::fmt::Debug>`). `impl zenum|zstruct Dom { ... }` accepts pass-through Rust items (`pub trait`, `impl`, `pub fn`, `pub const`, `pub type`, `pub macro_rules!`) emitted straight into `pub mod Dom`, and top-level regular Rust `fn` / `impl` / `unsafe impl` items inside `du_t3::program!` rewrite `:=`, `Eval<L> = R`, `where ZfnApp: Dom::Value<...>`, and `<ZfnApp as Dom::Value>::item` automatically:
 
 ```rust,compiles
 du_t3::setup!();
@@ -264,58 +266,89 @@ du_t3::program! {
         N
     }
 }
+
+struct StringWrap;
+impl Wrapper::Interface<String> for StringWrap {
+    fn describe() -> &'static str { "String wrapper" }
+}
+
+#[test]
+fn ordinary_rust_types_interop_with_dtt() {
+    assert_eq!(
+        <Wrapper::Data<String, StringWrap> as Wrapper::Value<String>>::describe(),
+        "String wrapper",
+    );
+    assert_defeq::<KeepClone<String, TNat::lit!(5)>, TNat::lit!(5)>();
+}
 ```
 
 ---
 
 ## 7. Runtime Typestate Handles (Indexed Impls & Equality Gates)
 
-A runtime handle such as `Tx<'a, Mode, Depth>` carries its state in type
-parameters bounded by `Dom::Value`:
+A runtime handle such as `Tx<'a, Mode, Depth>` carries its state in type parameters bounded by `Dom::Value`. Two rules keep the typestate sound:
+
+1. **Index-changing operations live in an impl on the indexed form.** Do not simulate a state transition with a boolean gate: the return type would still mention the old index. Putting `rollback_savepoint` on `impl<'a, M: TxMode::Value, D: TNat::Value> Tx<'a, M, TNat::Succ<D>>` means the method is absent at `TNat::Zero`, so misuse is an ordinary Rust method-resolution error (and a `compile_fail` doctest).
+2. **Never write `D: IsDefEq<T>` directly on a `Value`-typed parameter in plain Rust.** `D: TNat::Value` already pins the canonical normal form of `D`; adding `D: IsDefEq<TNat::Zero>` demands a second, conflicting equality and `rustc` reports `E0284` on the `TNat::Value` bound (caught clearly by `cargo-du-t3`). Use one of three clean encodings instead:
+   - **Inside `du_t3::program!`:** write `where D := TNat::Zero` (auto-flipped when the RHS is concrete or an expression) or `where TNat::EqNat<D, TNat::Zero> := TBool::True`.
+   - **Specialized `impl` head:** `impl<'a, M: TxMode::Value> Tx<'a, M, TNat::Zero> { pub fn commit(self) { ... } }`.
+   - **Plain Rust outside `du_t3::program!`:** flip to `TNat::Zero: IsDefEq<D>` or gate with a boolean `zfn` application (`TNat::EqNat<D, TNat::Zero>: IsDefEq<TBool::True>`).
+
+Here is a complete, compiling `Tx` typestate exercising both rules:
 
 ```rust,compiles
+du_t3::setup!();
+use du_t3::std::{TBool, TNat};
+
+du_t3::program! {
+    zenum TxMode { ReadOnly, ReadWrite }
+}
+
 pub struct Tx<'a, M: TxMode::Value, D: TNat::Value> {
-    /* ... */
+    log: &'a mut Vec<&'static str>,
+    _state: core::marker::PhantomData<(M, D)>,
+}
+
+impl<'a, M: TxMode::Value> Tx<'a, M, TNat::Zero> {
+    pub fn begin(log: &'a mut Vec<&'static str>) -> Self {
+        log.push("begin");
+        Self { log, _state: core::marker::PhantomData }
+    }
+}
+
+impl<'a, M: TxMode::Value, D: TNat::Value> Tx<'a, M, D> {
+    pub fn savepoint(self) -> Tx<'a, M, TNat::Succ<D>> {
+        self.log.push("savepoint");
+        Tx { log: self.log, _state: core::marker::PhantomData }
+    }
+
+    pub fn commit(self)
+    where
+        TNat::EqNat<D, TNat::Zero>: IsDefEq<TBool::True>,
+    {
+        self.log.push("commit");
+    }
+}
+
+impl<'a, M: TxMode::Value, D: TNat::Value> Tx<'a, M, TNat::Succ<D>> {
+    pub fn rollback_savepoint(self) -> Tx<'a, M, D> {
+        self.log.push("rollback");
+        Tx { log: self.log, _state: core::marker::PhantomData }
+    }
+}
+
+#[test]
+fn tx_savepoint_depth_is_checked_at_compile_time() {
+    let mut log = Vec::new();
+    let tx = Tx::<TxMode::ReadWrite, TNat::Zero>::begin(&mut log);
+    let sp = tx.savepoint();
+    // Calling `sp.commit()` here fails to compile because depth is 1, not 0:
+    // sp.commit();
+    let tx = sp.rollback_savepoint();
+    tx.commit();
+    assert_eq!(log, vec!["begin", "savepoint", "rollback", "commit"]);
 }
 ```
-
-Two rules keep the typestate sound:
-
-1. **Index-changing operations live in an impl on the indexed form.** Do not
-   simulate a state transition with a boolean gate: the return type would still
-   mention the old index.
-
-   ```rust,compiles
-   impl<'a, M: TxMode::Value, D: TNat::Value> Tx<'a, M, TNat::Succ<D>> {
-       pub fn rollback_savepoint(self) -> Tx<'a, M, D> {
-           /* ... */
-       }
-   }
-   ```
-
-   `rollback_savepoint` is then *absent* at `TNat::Zero`, so misuse is an
-   ordinary Rust method-resolution error (and a `compile_fail` doctest).
-
-2. **Never write `D: IsDefEq<T>` directly on a `Value`-typed parameter in plain
-   Rust.** `D: TNat::Value` already pins the canonical normal form of `D`;
-   adding `D: IsDefEq<TNat::Zero>` demands a second, conflicting equality and
-   `rustc` reports `E0284` on the `TNat::Value` bound (caught clearly by
-   `cargo-du-t3`). Use one of three clean encodings instead:
-
-   - **Inside `du_t3::program!`:** write `where D := TNat::Zero` (auto-flipped
-     when the RHS is concrete or an expression) or `where TNat::EqNat<D, TNat::Zero> := TBool::True`.
-   - **Specialized `impl` head:** `impl<'a, M: TxMode::Value> Tx<'a, M, TNat::Zero> { pub fn commit(self) { ... } }`.
-   - **Plain Rust outside `du_t3::program!`:** flip to `TNat::Zero: IsDefEq<D>`
-     or gate with a boolean `zfn` application:
-
-   ```rust,compiles
-   pub fn commit(self)
-   where
-       TNat::EqNat<D, TNat::Zero>: IsDefEq<TBool::True>,
-   {
-       /* ... */
-   }
-   ```
 
 ---
 
@@ -325,8 +358,8 @@ Two rules keep the typestate sound:
 
 ```rust,does_not_compile
 fn use_dyn(h: &dyn Handler::AsDynTrait) {
-    h.tagged::<u8>(); // generic method — excluded from AsDynTrait
-    h.consume();      // by-value `self` — excluded from AsDynTrait
+    h.tagged::<u8>(); // generic method: excluded from AsDynTrait
+    h.consume();      // by-value `self`: excluded from AsDynTrait
 }
 ```
 

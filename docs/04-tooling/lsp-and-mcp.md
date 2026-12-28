@@ -47,13 +47,13 @@ Triggering **Code Actions** on `?lhs` offers instant replacements like ``Fill ?l
 `cargo-du-t3 lsp` runs comfortably **alongside `rust-analyzer`**: `rust-analyzer` handles regular Rust completions and go-to-definition while `cargo-du-t3` provides `[dtt]` diagnostics, typed-hole hovers, and match-arm / hole-fill code actions.
 
 > **Working smoothly alongside `rust-analyzer`:**
-> 1. Get `du_t3::program!` compiling first (with `cargo du-t3 check` green) — unfinished holes or syntax errors inside the macro leave expansion incomplete, which makes `rust-analyzer`'s symbol table noisy.
+> 1. Get `du_t3::program!` compiling first (with `cargo du-t3 check` green). Unfinished holes or syntax errors inside the macro leave expansion incomplete, which makes `rust-analyzer`'s symbol table noisy.
 > 2. Use `rust-analyzer` for ordinary Rust code (completions, references, rename, navigation).
 > 3. Use `cargo du-t3 check` / `cargo du-t3 test` as the authority for type-level bounds and final verification.
 
 #### Neovim 0.11+ (`vim.lsp.config` / `lsp/du_t3.lua`)
 
-Copy (or symlink) the crate-aware drop-in at [`editors/nvim/lsp/du_t3.lua`](../../editors/nvim/lsp/du_t3.lua) into your Neovim config directory (`~/.config/nvim/lsp/du_t3.lua`):
+Copy (or symlink) the crate-aware drop-in at [`editors/nvim/lsp/du_t3.lua`](https://github.com/levzlotnik/du-t3/blob/main/editors/nvim/lsp/du_t3.lua) into your Neovim config directory (`~/.config/nvim/lsp/du_t3.lua`):
 
 ```lua
 -- ~/.config/nvim/lsp/du_t3.lua
@@ -164,16 +164,16 @@ Every tool has a timeout so a stuck build or slow pass never hangs a session:
 
 ## 3. Recommended Interactive Authoring Loop
 
-Whether you drive these steps from the CLI, your editor's LSP actions, or MCP, the tightest workflow for writing an indexed `zfn` follows the same loop:
+Whether you drive these steps from the CLI (`cargo du-t3 <subcommand>`), your editor's LSP actions, or the optional MCP server (which exposes the same operations with underscores, e.g. `list_program`), the tightest workflow for writing an indexed `zfn` follows the same loop:
 
 ```mermaid
 flowchart LR
-    orient["1. <code>list_program</code> /<br/><code>list_domain</code> /<br/><code>show_definition</code><br/>orient in crate"]
-    arms["2. <code>suggest_arms</code> /<br/><code>find_by_type</code><br/>scaffold exhaustive GADT match,<br/>drop <code>?holes</code> into the bodies"]
-    holes["3. <code>list_holes</code> →<br/><code>inspect_hole</code><br/>read <code>goal.direct</code>, <code>context</code>,<br/>suggestions &amp; matchable bindings"]
-    fill["4. <code>fill_holes</code><br/>batch dry-run sub-holes →<br/><code>apply: true</code>"]
-    verify["5. <code>check</code> / <code>eval</code> /<br/><code>check_eq</code><br/>verify normal forms &amp; DTT passes"]
-    full["6. <code>cargo_verify</code><br/>full Cargo pipeline verification"]
+    orient["1. <code>list-program</code> /<br/><code>list-domain</code> /<br/><code>show-definition</code><br/>orient in crate"]
+    arms["2. <code>suggest-arms</code> /<br/><code>find-by-type</code><br/>scaffold exhaustive GADT match,<br/>drop <code>?holes</code> into the bodies"]
+    holes["3. <code>list-holes</code> →<br/><code>inspect-hole</code><br/>read <code>goal.direct</code>, <code>context</code>,<br/>suggestions &amp; matchable bindings"]
+    fill["4. <code>fill-holes</code><br/>batch dry-run sub-holes →<br/><code>--apply</code>"]
+    verify["5. <code>check</code> / <code>eval</code> /<br/><code>check-eq</code><br/>verify normal forms &amp; DTT passes"]
+    full["6. <code>cargo-verify</code><br/>full Cargo pipeline verification"]
 
     orient --> arms
     arms --> holes
@@ -183,19 +183,19 @@ flowchart LR
     verify --> full
 ```
 
-### Worked Example — Writing `Select` in `examples/registry`
+### Worked Example: Writing `Select` in `examples/registry`
 
-1. **Orient**: `list_program` / `list_domain TVec` / `find_by_type --returns TVec` locate existing schema functions and containers.
-2. **Match local style**: `show_definition RowWidth` shows the crate's indexed `TVec` match pattern (`match S as TVec::Value<ColSpec::AsType, N: TNat::Value = S::N> { ... }`) and its imports.
-3. **Scaffold the match**: `suggest_arms TVec` generates the exhaustive `VNil` / `VCons` arms with index `N` and scrutinee ascription hint. Paste the snippet into `Select`, ascribe `Indices as TVec::Value<ColIndex::AsType<Len>, N: TNat::Value = Indices::N>`, and put `?vnil` / `?vcons` in the two arm bodies.
-4. **Inspect holes**: `list_holes` finds `Select::vnil` and `Select::vcons`; `inspect_hole Select::vnil` reports `TVec::Value<ColSpec::AsType, N = TNat::Zero>` with `TVec::VNil<?t>` as the only constructor candidate, and `inspect_hole Select::vcons` reports the `TNat::Succ<K>` goal along with `matchable_bindings`.
+1. **Orient**: `list-program` / `list-domain TVec` / `find-by-type --returns TVec` locate existing schema functions and containers.
+2. **Match local style**: `show-definition RowWidth` shows the crate's indexed `TVec` match pattern (`match S as TVec::Value<ColSpec::AsType, N: TNat::Value = S::N> { ... }`) and its imports.
+3. **Scaffold the match**: `suggest-arms TVec` generates the exhaustive `VNil` / `VCons` arms with index `N` and scrutinee ascription hint. Paste the snippet into `Select`, ascribe `Indices as TVec::Value<ColIndex::AsType<Len>, N: TNat::Value = Indices::N>`, and put `?vnil` / `?vcons` in the two arm bodies.
+4. **Inspect holes**: `list-holes` finds `Select::vnil` and `Select::vcons`; `inspect-hole Select::vnil` reports `TVec::Value<ColSpec::AsType, N = TNat::Zero>` with `TVec::VNil<?t>` as the only constructor candidate, and `inspect-hole Select::vcons` reports the `TNat::Succ<K>` goal along with `matchable_bindings`.
 5. **Refine & apply**:
    - Apply `Select::vnil = TVec::VNil<ColSpec::AsType>` while `?vcons` stays open.
-   - Dry-run `Select::vcons = TVec::VCons<ColSpec::AsType, TVec::Index<ColSpec::AsType, S, ColIndex::Ix<Len, Head>>, Select<Len, S, Tail>>`, check any `new_holes`, and apply once it typechecks.
+   - Dry-run `Select::vcons = TVec::VCons<ColSpec::AsType, TVec::Index<ColSpec::AsType, S, ColIndex::Ix<Len, Head>>, Select<Len, S, Tail>>`, check any `new_holes`, and apply with `--apply` once it typechecks.
 6. **Verify normal forms & full build**:
    - `eval "RowWidth<ThreeColumnSchema>"` → `du_t3::std::TNat::lit!(28) : du_t3::std::TNat::AsType`
-   - `check_eq "RowWidth<FourColumnSchema>" "du_t3::std::TNat::lit!(29)"` → `equal`
-   - `cargo du-t3 test -p du-t3-example-registry` (or `cargo_verify`) confirms everything compiles and passes.
+   - `check-eq "RowWidth<FourColumnSchema>" "du_t3::std::TNat::lit!(29)"` → `equal`
+   - `cargo du-t3 test -p du-t3-example-registry` (or `cargo du-t3 cargo-verify --mode test`) confirms everything compiles and passes.
 
 ---
 

@@ -1,11 +1,11 @@
 # Recursion Patterns & Guaranteed Termination
 
-Writing recursive functions in `du_t3::program!` looks just like ordinary structural pattern matching in functional languages — you can write simple 1-step recursion, accumulator-passing and parallel traversals, multi-step / course-of-values recurrences (`Half`, `Fib`, pairwise list folding, nested tree walks), and mutually recursive functions.
+Writing recursive functions in `du_t3::program!` looks like ordinary structural pattern matching in functional languages: you can write simple 1-step recursion, accumulator-passing and parallel traversals, multi-step / course-of-values recurrences (`Half`, `Fib`, pairwise list folding, nested tree walks), and mutually recursive functions.
 
 What makes `du-t3` different from raw Rust trait-level recursion is **guaranteed termination by construction**:
 
 - **Every structural recursion pattern terminates automatically** without risking runaway trait-solver loops.
-- **If you accidentally write a non-terminating or non-structural recursive call**, **`rustc`'s type checker itself rejects the function immediately at its definition site (`E0277`)** — with no caller required, without ever hitting `E0275` recursion-limit overflow, and even without running `cargo-du-t3` (which additionally surfaces a dedicated `[dtt] non-termination` diagnostic).
+- **If you accidentally write a non-terminating or non-structural recursive call**, **`rustc`'s type checker itself rejects the function immediately at its definition site (`E0277`)**. No caller is required, it never hits `E0275` recursion-limit overflow, and it catches the bug even without running `cargo-du-t3` (which additionally surfaces a dedicated `[dtt] non-termination` diagnostic).
 
 *(Curious how `du_t3::program!` lowers these recursion patterns onto Rust traits and how `cargo-du-t3` checks mutual cycles? Part V covers the internals in [Kernel Foundations](../05-internals/foundations.md#7-course-of-values-primitives-dttbelow), [Macro & Builtins Compiler](../05-internals/macro-compiler.md#5-recursor-first-recursion-analyzerecursionrs), and [Driver](../05-internals/driver.md#terminationrs--recursor-first--sct).)*
 
@@ -17,7 +17,7 @@ The most common pattern matches on an inductive parameter and recurses directly 
 
 ```rust,compiles
 du_t3::setup!();
-use du_t3::std::{TNat, TVec};
+use du_t3::std::{TList, TNat, TVec};
 
 du_t3::program! {
     use TNat::Add is zfn;
@@ -33,17 +33,29 @@ du_t3::program! {
         }
     }
 
-    /// Type-level 1-step recursion (large elimination `-> Type`): builds nested `TVec` types.
+    /// Type-level 1-step recursion (large elimination `-> Type`): builds nested `TList` types.
     zfn Fam<N: TNat::Value>: Type {
         match N {
             TNat::Zero => Unit::AsType,
-            TNat::Succ<K: TNat::Value> => TVec::AsType<Fam<K>>,
+            TNat::Succ<K: TNat::Value> => TList::AsType<Fam<K>>,
         }
     }
 }
+
+#[test]
+fn one_step_recursion_evaluates() {
+    type V1 = TVec::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2)];
+    type V2 = TVec::lit![TNat::AsType; TNat::lit!(3)];
+    assert_defeq::<
+        VecAppend<TNat::AsType, V1, V2>,
+        TVec::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2), TNat::lit!(3)],
+    >();
+    assert_defeq::<Fam<TNat::Zero>, Unit::AsType>();
+    assert_defeq::<Fam<TNat::lit!(1)>, TList::AsType<Unit::AsType>>();
+}
 ```
 
-Under the hood, `du_t3::program!` lowers 1-step structural recursion onto the domain's structural eliminator, which walks strictly down the finite constructor tree of the scrutinee — leaving no self-referential loop for `rustc` to chase.
+Under the hood, `du_t3::program!` lowers 1-step structural recursion onto the domain's structural eliminator, which walks strictly down the finite constructor tree of the scrutinee and leaves no self-referential loop for `rustc` to chase.
 
 ---
 
@@ -58,9 +70,11 @@ You are not restricted to keeping non-scrutinee arguments constant. As long as t
 
 ```rust,compiles
 du_t3::setup!();
-use du_t3::std::{TFin, TNat, TPair, TVec};
+use du_t3::std::{TBool, TFin, TNat, TPair, TVec};
 
 du_t3::program! {
+    extern TVec::{Head, Tail} is zfn;
+
     /// Parallel recursion: `V1` shrinks structurally while `V2` changes to `TVec::Tail<...>`.
     zfn ZipVec<
         T: Type,
@@ -89,6 +103,18 @@ du_t3::program! {
         }
     }
 }
+
+#[test]
+fn parallel_recursion_and_indexing_evaluate() {
+    type Nats = TVec::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2)];
+    type Bools = TVec::lit![TBool::AsType; TBool::True, TBool::False];
+    type Zipped = ZipVec<TNat::AsType, TBool::AsType, Nats, Bools>;
+
+    type FirstPair = At<TPair::AsType<TNat::AsType, TBool::AsType>, TFin::lit!(0 below 2), Zipped>;
+    assert_defeq::<TPair::Fst<TNat::AsType, TBool::AsType, FirstPair>, TNat::lit!(1)>();
+    assert_defeq::<TPair::Snd<TNat::AsType, TBool::AsType, FirstPair>, TBool::True>();
+    assert_defeq::<At<TNat::AsType, TFin::lit!(1 below 2), Nats>, TNat::lit!(2)>();
+}
 ```
 
 Under the hood, the compiler automatically abstracts the eliminator over the changing arguments (returning a function over the extra parameters), so termination still follows directly from structural descent on `V1` or `I`.
@@ -97,7 +123,7 @@ Under the hood, the compiler automatically abstracts the eliminator over the cha
 
 ## 3. Multi-Step & Course-of-Values Recursion (`Half`, `Fib`, Pairwise & Deep Tree Walks)
 
-You can also destructure **two or more constructors deep** and recurse on *any* structurally smaller sub-term — including calling the function on **both** a child (`M = Succ<K>`) and a grandchild (`K`) in the same arm:
+You can also destructure **two or more constructors deep** and recurse on *any* structurally smaller sub-term, including calling the function on **both** a child (`M = Succ<K>`) and a grandchild (`K`) in the same arm:
 
 ```rust,compiles
 du_t3::setup!();
@@ -117,8 +143,8 @@ du_t3::program! {
         }
     }
 
-    /// Course-of-values Fibonacci: recurses on BOTH depth-1 (`M`) and depth-2 (`K`)
-    /// sub-terms in the same branch!
+    /// Course-of-values Fibonacci: recurses on both depth-1 (`M`) and depth-2 (`K`)
+    /// sub-terms in the same branch.
     zfn Fib<N: TNat::Value>: TNat::Value {
         match N {
             TNat::Zero => TNat::Zero,
@@ -129,15 +155,22 @@ du_t3::program! {
         }
     }
 }
+
+#[test]
+fn multi_step_recurrences_evaluate() {
+    assert_eq!(TNat::to_usize::<Half<TNat::lit!(7)>>(), 3);
+    assert_eq!(TNat::to_usize::<Fib<TNat::lit!(6)>>(), 8);
+    assert_defeq::<Fib<TNat::lit!(6)>, TNat::lit!(8)>();
+}
 ```
 
-The same multi-step support works seamlessly on lists/vectors (`VCons<A, VCons<B, Rest>> => ... PairUp<Rest>`) and arbitrarily nested binary trees (`Node<Node<LL, LR>, R> => ...`). Conceptually, `du_t3::program!` lowers multi-step recursion onto a **course-of-values table** (modeled after Lean 4's `below` / `brecOn`) that pre-computes results for every strictly smaller sub-term in one structural pass — so `rustc` only ever projects from a finite table and can never loop.
+The same multi-step support applies to lists/vectors (`VCons<A, VCons<B, Rest>> => ... PairUp<Rest>`) and arbitrarily nested binary trees (`Node<Node<LL, LR>, R> => ...`). Conceptually, `du_t3::program!` lowers multi-step recursion onto a **course-of-values table** (modeled after Lean 4's `below` / `brecOn`) that pre-computes results for every strictly smaller sub-term in one structural pass. `rustc` only projects from a finite table and can never loop.
 
 ---
 
 ## 4. What Happens When Recursion Does Not Terminate
 
-If a recursive call passes an argument that is **not** a structurally smaller sub-term — for example calling `BadLoop<TNat::Succ<K>>`, `BadLoop<N>`, or recursing on an arbitrary computed expression — **`rustc` rejects the definition immediately on the spot with `E0277`**:
+If a recursive call passes an argument that is **not** a structurally smaller sub-term (for example calling `BadLoop<TNat::Succ<K>>`, `BadLoop<N>`, or recursing on an arbitrary computed expression), **`rustc` rejects the definition immediately on the spot with `E0277`**:
 
 ```rust,does_not_compile
 du_t3::setup!();
@@ -146,7 +179,7 @@ use du_t3::std::TNat;
 du_t3::program! {
     /// Non-structural recursion: `TNat::Succ<K>` is not strictly smaller than `N`.
     /// Rejected immediately by `rustc` at definition time (no caller needed,
-    /// and without ever triggering `E0275` recursion-limit overflow!).
+    /// and without ever triggering `E0275` recursion-limit overflow).
     zfn BadLoop<N: TNat::Value>: TNat::Value {
         match N {
             TNat::Zero => TNat::Zero,
@@ -156,8 +189,8 @@ du_t3::program! {
 }
 ```
 
-- **Plain stable `rustc`:** rejects `BadLoop` at its definition site with **`E0277`** (the course-of-values lookup has no proof that `TNat::Succ<K>` is strictly smaller than `N`). Notice that `rustc` never even tries to expand an infinite call chain and never triggers `E0275` solver overflow!
-- **`cargo-du-t3`:** surfaces the exact same failure as a clean **`[dtt] non-termination`** diagnostic pointing straight at the offending recursive call.
+- **Plain stable `rustc`:** rejects `BadLoop` at its definition site with **`E0277`** (the course-of-values lookup has no proof that `TNat::Succ<K>` is strictly smaller than `N`). `rustc` never tries to expand an infinite call chain and never triggers `E0275` solver overflow.
+- **`cargo-du-t3`:** surfaces the exact same failure as a **`[dtt] non-termination`** diagnostic pointing straight at the offending recursive call.
 
 ---
 
@@ -184,9 +217,27 @@ du_t3::program! {
         }
     }
 }
+
+#[test]
+fn mutual_even_odd_evaluates() {
+    assert_defeq::<Even<TNat::lit!(4)>, TBool::True>();
+    assert_defeq::<Odd<TNat::lit!(4)>, TBool::False>();
+    assert_defeq::<Odd<TNat::lit!(5)>, TBool::True>();
+}
 ```
 
-`cargo-du-t3` verifies mutual call cycles automatically using **Size-Change Termination (SCT)**: every cycle through the call graph must strictly decrease at least one parameter, and any non-terminating mutual cycle is caught proactively with a cycle trace before `rustc` ever evaluates it.
+`cargo-du-t3` verifies mutual call cycles automatically using **Size-Change Termination (SCT)**: every cycle through the call graph must strictly decrease at least one parameter. Any non-terminating mutual cycle is caught proactively with a cycle trace before `rustc` evaluates it:
+
+```rust,driver_error
+du_t3::setup!();
+use du_t3::std::TNat;
+
+du_t3::program! {
+    /// Non-terminating mutual cycle: `N` never decreases across `Ping -> Pong -> Ping`.
+    zfn Ping<N: TNat::Value>: TNat::Value { Pong<N> }
+    zfn Pong<N: TNat::Value>: TNat::Value { Ping<N> }
+}
+```
 
 ---
 
@@ -201,4 +252,4 @@ Even when a function provably terminates, `rustc` enforces a default trait-solve
 | **Positional binary `TBin` / `TNNBin`** | Linear in bit-width `O(W)` | Arithmetic up to ~24–32 bits; literals up to `u128`+ | Variable-width signed/unsigned integers |
 | **Balanced `zstruct` tree `TUint8`..`TUint4096`** | **Logarithmic `O(log W)`** | **Up to 2048×2048 → 4096-bit widening multiplication** | Cryptography, wide fixed-width integers, checksums |
 
-Whenever you need compile-time computation over **wide data** (hundreds or thousands of bits), a balanced **`zstruct` tree** compresses recursion depth from `O(W)` to `O(log W)` — see [Standard Library (`du_t3::std`) & Domain Macros](std-and-macros.md#3-zstruct-based-computation--large-arithmetic-du_t3stdt_uint) for the design and benchmark numbers.
+Whenever you need compile-time computation over **wide data** (hundreds or thousands of bits), a balanced **`zstruct` tree** compresses recursion depth from `O(W)` to `O(log W)`. See [Standard Library (`du_t3::std`) & Domain Macros](std-and-macros.md#3-zstruct-based-computation--large-arithmetic-du_t3stdt_uint) for the design and benchmark numbers.

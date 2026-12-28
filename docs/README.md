@@ -4,8 +4,6 @@
 
 # `du-t3`
 
-*(pronounced **"duty-free"** — checked at compile time, zero runtime baggage)*
-
 </div>
 
 Welcome to the `du-t3` book.

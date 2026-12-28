@@ -1,9 +1,9 @@
 # Reading Diagnostics & Troubleshooting
 
 Every error you hit in `du-t3` comes from one of three layers:
-1. **Macro syntax errors** (`error: du_t3::program!: ...`) — caught during proc-macro expansion with exact token spans.
-2. **Driver `[dtt]` diagnostics** (`error: [dtt] ...`) — exhaustiveness, termination, typed-hole, and normalized `IsDefEq` checks from `cargo-du-t3`.
-3. **Plain `rustc` error codes** (`E0046`, `E0107`, `E0277`, `E0271`, `E0119`, `E0220`, `E0603`, `E0275`, `E0311`, `E0521`, `E0599`) — the underlying trait-solver obligations enforced even under plain stable `cargo check`.
+1. **Macro syntax errors** (`error: du_t3::program!: ...`): caught during proc-macro expansion with exact token spans.
+2. **Driver `[dtt]` diagnostics** (`error: [dtt] ...`): exhaustiveness, termination, typed-hole, and normalized `IsDefEq` checks from `cargo-du-t3`.
+3. **Plain `rustc` error codes** (`E0046`, `E0107`, `E0277`, `E0271`, `E0119`, `E0220`, `E0603`, `E0275`, `E0311`, `E0521`, `E0599`): the underlying trait-solver obligations enforced even under plain stable `cargo check`.
 
 Below are the most common userspace errors with **before/after fixes**. For the full error-code tables backed by all 76 UI test fixtures, see [Type Theory Rosetta Stone & Error Maps](../05-internals/type-theory-and-errors.md).
 
@@ -16,7 +16,7 @@ Below are the most common userspace errors with **before/after fixes**. For the 
 - **Span anchoring**: under plain `rustc`, `E0046` lands on generated matcher boilerplate. Under `cargo du-t3 check`, the driver catches the missing arm before the raw trait-solver error and anchors the `[dtt]` diagnostic **directly on the `zfn` name** with a paste-ready arm.
 - **Fix**: Add the missing arm from the `= help:` note (or run `cargo du-t3 suggest-arms Dom`). If a GADT index makes the arm unreachable (like `VNil` when `N = TNat::Succ<K>`), mark it impossible with `=> !`:
 
-```rust,compiles
+```rust
 match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
     VNil<T> => !,
     VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> => Head,
@@ -24,19 +24,19 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
 ```
 
 ### 1.2 `missing_atb` (`rustc`: `E0107` + `[dtt]`)
-- **Symptom**: `[dtt] match on indexed domain TVec in MyFn must explicitly bind index N via N = ...` (plain `rustc` also reports `E0107: trait takes 2 generic arguments but 1 generic argument was supplied` on the ascription).
+- **Symptom**: `[dtt] match on indexed domain TVec in MyFn must explicitly bind index N via N = ...` (plain `rustc` also reports `E0107: trait takes 2 generic arguments but 1 generic argument was supplied` on the ascription). Here "ATB" stands for *associated type bound* (e.g. `N: TNat::Value = ...`).
 - **Before (rejected)**:
   ```rust,driver_error
-  match V as TVec::Value<T> { /* missing `N: TNat::Value = V::N`! */ }
+  match V as TVec::Value<T> { /* missing `N: TNat::Value = V::N` */ }
   ```
 - **After (compiles)**:
-  ```rust,compiles
+  ```rust
   match V as TVec::Value<T, N: TNat::Value = V::N> { /* ... */ }
   ```
   Always include **both** the index bound (`: TNat::Value`) and its equality (`= V::N` or `= TNat::Succ<K>`). The driver's help line spells it out: ``write `TVec::Value<..., N = ...>` in the `match ... as ...` scrutinee type``.
 
 ### 1.3 `arm_bound_mismatch` (`rustc`: `E0271`)
-- **Symptom**: A pattern field's declared bound disagrees with the constructor's parameter bound — or a forged index refinement (`Tail: TVec::Value<T, N = TNat::Zero>` on a tail whose length is `Succ<K>`) is rejected with `E0271` (never `E0276`).
+- **Symptom**: A pattern field's declared bound disagrees with the constructor's parameter bound, or a forged index refinement (`Tail: TVec::Value<T, N = TNat::Zero>` on a tail whose length is `Succ<K>`) is rejected with `E0271` (never `E0276`).
 - **Before (rejected)**:
   ```rust,does_not_compile
   match N {
@@ -53,7 +53,7 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
   zfn BadRec<N: TNat::Value>: TNat::Value {
       match N {
           TNat::Zero => TNat::Zero,
-          TNat::Succ<K: TNat::Value> => BadRec<N>, // passed `N` instead of `K`!
+          TNat::Succ<K: TNat::Value> => BadRec<N>, // passed `N` instead of `K`
       }
   }
   ```
@@ -79,7 +79,7 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
 
 ### 1.5 `return_type_mismatch` / `let_bound_mismatch`
 - **Symptom**: the body evaluates to the wrong domain, or a `let` binding's declared bound disagrees with its right-hand side.
-- **Before (rejected)** — returning a `TNat` term from a `TBool::Value` function:
+- **Before (rejected)**: returning a `TNat` term from a `TBool::Value` function:
   ```rust,does_not_compile
   du_t3::program! {
       extern TNat::Add is zfn;
@@ -95,7 +95,7 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
 - **Let-bound variant**:
   ```text
   error: [dtt] let binding `S` in `BadLetRecursive` expects `Mode::Value`, but `Double<N>` has type `Nat::AsType`
-    --> tests/ui/bad_let_bound_recursive_preemption.rs:15:13
+    --> src/lib.rs:15:13
      |
   15 |             let S: Mode::Value = Double<N>;
      |             ^^^
@@ -110,7 +110,7 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
 - **Symptom**: `incomplete Config literal in MyFn: missing const MAX_RETRIES`.
 - **Fix**: Supply every non-defaulted `type`, `const`, and `fn` item declared on `zstruct Config`.
 
-### 1.8 `non_structural_recursion` — the `below` Course-of-Values Trap (`rustc`: `E0277`)
+### 1.8 `non_structural_recursion`: the `below` Course-of-Values Trap (`rustc`: `E0277`)
 - **Symptom**: growing recursion (`Succ<K> => Grow<Succ<Succ<K>>>`) is rejected **at definition time** even with zero call sites:
   ```text
   error[E0277]: `Succ<Succ<K>>` is not a structurally smaller sub-term available in `__Below`
@@ -126,7 +126,7 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
 - Under `cargo du-t3 check`, the driver adds the note ``[dtt] non-structural recursive call rejected by course-of-values `below` ``.
 - **Fix**: recurse on a pattern-bound sub-term (`Grow<K>`). See [Recursion Patterns & Guaranteed Termination](../02-language/recursion-and-termination.md) for multi-step recursion.
 
-### 1.9 Missing `extern` / `use ... is zfn` — Unthreaded External Calls
+### 1.9 Missing `extern` / `use ... is zfn` (Unthreaded External Calls)
 - **Symptom**: calling an external `zfn` by qualified path (`TNat::Add<N, N>`) **without** registering it via `extern ... is zfn` or importing it via `use ... is zfn` produces a wall of plain-`rustc` errors:
   ```text
   error[E0277]: `<N as Elim>::Rec<Matcher<N>>` does not satisfy `HasEval`: this expression has no normal form (`__NF`)
@@ -135,6 +135,9 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
   A qualified path alone does not bring the external `zfn`'s evaluation plumbing into the current `program!` block, so `rustc` cannot normalize the call.
 - **Fix**: register the already-in-scope path with `extern` (or import it with `use ... is zfn`) inside the same `program!` block:
   ```rust,compiles
+  du_t3::setup!();
+  use du_t3::std::TNat;
+
   du_t3::program! {
       extern TNat::Add is zfn;   // registers the already-in-scope path `TNat::Add<A, B>`
 
@@ -143,7 +146,7 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
       }
   }
   ```
-  (Or `use TNat::Add is zfn;` to also bind the short name `Add` and `Add__Lambda`; similarly use `extern MyRecord is zstruct;` or `extern TFn is decl zfn;` for already-in-scope external records and Pi signatures.) Functions, `decl zfn` signatures, and `zstruct` projections defined in the same `program!` block resolve automatically — only *external* items need `extern` or `use ... is <kind>`.
+  (Or `use TNat::Add is zfn;` to also bind the short name `Add` and `Add__Lambda`; similarly use `extern MyRecord is zstruct;` or `extern TFn is decl zfn;` for already-in-scope external records and Pi signatures.) Functions, `decl zfn` signatures, and `zstruct` projections defined in the same `program!` block resolve automatically; only *external* items need `extern` or `use ... is <kind>`.
 
 ---
 
@@ -171,17 +174,17 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
 
 ## 3. Subtle Rust & Trait-Solver Pitfalls
 
-### Pitfall 1 — Reifying a `zfn` Call Over an Abstract Generic in Plain Rust Code
+### Pitfall 1: Reifying a `zfn` Call Over an Abstract Generic in Plain Rust Code
 
 Outside `du_t3::program!`, converting a computed `TNat` into a runtime `usize` needs **both** the `::Expr` call bound and the `Reify` bound (or move the `fn`/`impl` inside `du_t3::program!` with `extern RowWidth is zfn;` / `use crate::schema::RowWidth is zfn;` and write `RowWidth<S>: TNat::Value`, which the macro lowers automatically):
 
 ```rust,does_not_compile
 pub fn bad_width<S: TVec::Value<ColSpec::AsType>>() -> usize {
-    TNat::to_usize::<RowWidth<S>>() // missing `RowWidth<S>: TNat::Expr` and `Reify`!
+    TNat::to_usize::<RowWidth<S>>() // missing `RowWidth<S>: TNat::Expr` and `Reify`
 }
 ```
 
-```rust,compiles
+```rust
 pub fn row_width<S: TVec::Value<ColSpec::AsType>>() -> usize
 where
     RowWidth<S>: TNat::Expr,
@@ -191,15 +194,15 @@ where
 }
 ```
 
-Inside `du_t3::program!` (as in `TableRegistry::row_byte_width` and `examples/tensor/src/ops.rs`), import or register cross-module `zfn`s with `use ... is zfn;` / `extern ... is zfn;` and write plain `::Value` and `:=` bounds — the macro generates the internal evaluation bounds for you.
+Inside `du_t3::program!` (as in `TableRegistry::row_byte_width` and `examples/tensor/src/ops.rs`), import or register cross-module `zfn`s with `use ... is zfn;` / `extern ... is zfn;` and write plain `::Value` and `:=` bounds; the macro generates the internal evaluation bounds for you.
 
-### Pitfall 2 — `E0311`: Associated Type May Not Live Long Enough on `&self` Methods
+### Pitfall 2: `E0311`: Associated Type May Not Live Long Enough on `&self` Methods
 
 When a generic `&self` method returns a reference mentioning an unnormalized `zstruct` projection parameterized by a method generic `Ix` (for example `&[CellOf<ColLens::Spec<S, Focus<S, Ix>>>]`), `rustc` cannot prove `Spec: '_` automatically and reports `E0311`.
 
 **Fix**: If the projected type is pure compile-time metadata with no borrowed fields, add `+ 'static` on the `zstruct` field declaration:
 
-```rust,compiles
+```rust
 zstruct ColLens<S: TVec::Value<ColSpec::AsType>> {
     type Spec: ColSpec::Value + 'static;
     type Columns: crate::storage::Columns::Value<S = S>;
@@ -209,21 +212,21 @@ zstruct ColLens<S: TVec::Value<ColSpec::AsType>> {
 
 If the projected type genuinely borrows `'a`, name the lifetime explicitly (`pub fn get<'a>(&'a self) -> ... where Proj: 'a`).
 
-### Pitfall 3 — Nesting `lit!` Directly Before a Closing `>`
+### Pitfall 3: Nesting `lit!` Directly Before a Closing `>`
 
 Bind `lit!` macros to short `type` aliases before passing them as the last argument of an outer generic (the `safe_idx!` macro in `examples/tensor/src/index.rs` exists for this reason):
 
-```rust,compiles
+```rust
 type Two = TNat::lit!(2);
 type Three = TNat::lit!(3);
 type Mat = Shape2<Two, Three>;
 ```
 
-### Pitfall 4 — `IsDefEq` Between *Evaluated* Forms in `where` Clauses
+### Pitfall 4: `IsDefEq` Between *Evaluated* Forms in `where` Clauses
 
 `IsDefEq` already normalizes both sides under `HasEval`, so write the equality directly on the projection terms. The `examples/tensor/src/ops.rs` kernels follow this pattern:
 
-```rust,compiles
+```rust
 pub fn add<NDims, LA, LB, ...>(a: &Tensor<NDims, LA, ...>, b: &Tensor<NDims, LB, ...>) -> ...
 where
     TensorLayout::Shape<NDims, LA>: IsDefEq<TensorLayout::Shape<NDims, LB>>,
@@ -231,18 +234,18 @@ where
     // ...
 ```
 
-Two terms are definitionally equal iff they reduce to the same normal form. If `cargo du-t3 check-eq` reports `not equal`, one side is stuck (usually from a missing `::Expr`/`::Value` bound or a missing `extern` / `use ... is zfn` — see §1.9 and Pitfall 1).
+Two terms are definitionally equal iff they reduce to the same normal form. If `cargo du-t3 check-eq` reports `not equal`, one side is stuck (usually from a missing `::Expr`/`::Value` bound or a missing `extern` / `use ... is zfn`; see §1.9 and Pitfall 1).
 
-### Pitfall 5 — Bare `S::N` Inside an Inline `zstruct` Literal
+### Pitfall 5: Bare `S::N` Inside an Inline `zstruct` Literal
 
 A length-indexed `zstruct` literal like `LayoutSummary::Value<S::N> { ... }` can fail with `E0220: associated type N not found for S` even when `S: TVec::Value<T, N = NDims>` is in scope. Either bind the index as an explicit parameter (`MakeSummary<NDims: TNat::Value, S: TVec::Value<TNat::AsType, N = NDims>>`) or write the fully-qualified projection `<S as TVec::Intro<TNat::AsType>>::N` (used by `Contiguous<S>` and `SchemaLen<S>`).
 
-### Pitfall 6 — `cargo-du-t3` Toolchain or `GLIBC` Linker Errors
+### Pitfall 6: `cargo-du-t3` Toolchain or `GLIBC` Linker Errors
 
 - Run `cargo du-t3 doctor` to check `rustc 1.99.1`, `rustc-dev`, and `rust-src`.
 - On Linux with a non-system `cc` on `PATH`, reinstall with `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc`.
 
-### Pitfall 7 — `D: IsDefEq<T>` Directly on a `Value`-Typed Runtime Parameter
+### Pitfall 7: `D: IsDefEq<T>` Directly on a `Value`-Typed Runtime Parameter
 
 A runtime generic parameter bounded by `Dom::Value` already carries its
 canonical normal-form equality. Adding `D: IsDefEq<TNat::Zero>` in plain Rust
@@ -260,7 +263,7 @@ where
 
 Use one of these clean userspace forms instead:
 
-```rust,compiles
+```rust
 du_t3::program! {
     extern TNat::EqNat is zfn;
 
@@ -280,7 +283,7 @@ Outside `du_t3::program!`, either specialize the `impl` head (`impl Tx<TNat::Zer
 flip to `TNat::Zero: IsDefEq<D>` when the RHS is concrete or an expression, or gate
 with `TNat::EqNat<D, TNat::Zero>: IsDefEq<TBool::True>`. For state that *changes*
 a type-level index (savepoint depth, connection phase, etc.), write a separate `impl`
-on the indexed form (`impl Tx<'a, M, TNat::Succ<D>>`) — see
+on the indexed form (`impl Tx<'a, M, TNat::Succ<D>>`); see
 [Runtime Interop](../02-language/runtime-and-dyn.md#7-runtime-typestate-handles-indexed-impls--equality-gates).
 
 ---

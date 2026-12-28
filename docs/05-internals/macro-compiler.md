@@ -1,6 +1,6 @@
 # Macro & Builtins Compiler (`du-t3-macros` & `du-t3-builtins`)
 
-`crates/du-t3-macros` (re-exported as `du_t3::program!`) and `crates/du-t3-builtins` (10 literal expander proc-macros) form the entire surface-syntax compiler of `du-t3`, lowering into the MLTT + NbE `{formation, intro, elim, conv}` + `{Term, Expr, Value}` Rust trait ABI checked directly by rustc's trait solver.
+`crates/du-t3-macros` (re-exported as `du_t3::program!`) and `crates/du-t3-builtins` (12 literal expander proc-macros) form the entire surface-syntax compiler of `du-t3`, lowering into the MLTT + NbE `{formation, intro, elim, conv}` + `{Term, Expr, Value}` Rust trait ABI checked directly by rustc's trait solver.
 
 ---
 
@@ -68,7 +68,7 @@ flowchart TD
 
 ```ebnf
 Program       := Item*
-Item          := Attrs ( Use | Extern | Zenum | Zstruct | DeclZfn | Zfn | ImplBlock | Attach )
+Item          := Attrs ( Use | Extern | Zenum | Zstruct | DeclZfn | Zfn | ImplBlock | Attach | RustFn | RustImpl )
 
 Use           := "pub"? "use" UseTree ";"      (* qualified path required; `as _` forbidden *)
 Extern        := "extern" ExternTree ";"       (* `zfn`|`zstruct`|`decl zfn` only; `pub`/`as` forbidden *)
@@ -86,23 +86,26 @@ StructItem    := Attrs (
                  | "fn" Ident RustFnSig ( ";" | Block )
                  )
 
-DeclZfn       := "decl" "zfn" Ident Generics? "{" TArgs "}" ( ":" "<" Indices ">" )?
-                 "->" Ret WhereClause? ";"
+DeclZfn       := "decl" "zfn" Ident "{" ( LifetimeParam | Param )*, "}"
+                 ( ":" "<" Param*, ">" )? "<" Param+, ">" "->" Ret WhereClause? ";"
 
 Zfn           := "zfn" Ident Generics ":" Bound WhereClause? "{" UseItem* Body "}"
 UseItem       := "use" RustUseTree ";"
 
-ImplBlock     := "impl" Generics? Ident AngleArgs? "{" ImplItem* "}"
+ImplBlock     := "impl" Generics? ( "zenum" | "zstruct" ) Ident AngleArgs? "{" ImplItem* "}"
 ImplItem      := Attrs ( "pub"? "macro_rules" "!" Ident "{" TokenTree* "}"
                        | Zfn
                        | RustItem )
 
 Attach        := "impl" Generics? "zfn" Path SigTArgs
-                 ( ":" "<" SigIdxBindings ">" )? ( "<" IArgs ">" )?
+                 ( ":" "<" SigIdxBindings ">" )? ( "<" AttachIArgs ">" )?
                  "for" TargetExpr WhereClause? ";"
-SigTArgs      := "{" ( Ident "=" Expr )*, "}"
-SigIdxBindings:= ( Ident "=" Expr ),
-IArgs         := Ident*
+SigTArgs      := "{" ( ( Ident "=" )? Expr )*, "}"
+SigIdxBindings:= ( Ident "=" Expr )*,
+AttachIArgs   := Ident+,
+
+RustFn        := RustVis? RustFnMod* "fn" RustFnHeader Block   (* rewritten inside program! *)
+RustImpl      := "unsafe"? "impl" RustImplHeader Block         (* untagged; rewritten inside program! *)
 
 Generics      := "<" ( LifetimeParam | Param )*, ">"
 LifetimeParam := Lifetime ( ":" Lifetime ( "+" Lifetime )* )?
@@ -212,22 +215,27 @@ du_t3::program! {
 
 ---
 
-## 10. Builtins (`du-t3-builtins`) — 10 Literal Macros
+## 10. Builtins (`du-t3-builtins`) — 12 Literal Macros
 
-`crates/du-t3-builtins` (`proc-macro2` + `quote`, zero `syn`, modules `bigint`/`parse`/`peano`/`radix`) provides **ten** literal expanders re-exported directly under `du_t3::*`:
+`crates/du-t3-builtins` (`proc-macro2` + `quote`, zero `syn`, modules `bigint`/`fixed_uint`/`parse`/`peano`/`radix`/`str_lit`) provides **twelve** literal expanders re-exported directly under `du_t3::*`:
 
 ### Peano literals (2)
 
 1. **`builtin_nat_lit!(n, ZeroPath, SuccPath)`**: expands an unsuffixed non-negative integer `n` (`0..=256`, decimal / `0x` / `0o` / `0b` / `_`) into `n` nested `SuccPath` layers around `ZeroPath`. Automatically unwraps `Delimiter::None` opaque macro groups (`$n:literal`) and enforces `MAX_LITERAL = 256`; negative / fractional / suffixed / too-large values are spanned `compile_error!`s.
 2. **`builtin_fin_lit!(i below n, FZeroPath, FSuccPath, ZeroPath, SuccPath)`**: expands `i below n` into `i` layers of `FSuccPath` around `FZeroPath<(n - i - 1)` layers of `SuccPath` around `ZeroPath>`, rejecting `i >= n` or values `> 256`.
 
+### Fixed-width unsigned integer & UTF-8 string literals (2)
+
+3. **`builtin_uint_lit!(bits, lit, NibbleData, False, True, Data8, Pair8, ..., DataW, PairW)`**: parses an unsuffixed non-negative integer literal (decimal, `0x`, `0o`, or `0b`, with `_` separators, up to 4096 bits) for a power-of-two bit width (`4`, `8..=4096`) into a balanced binary tree of canonical doubling-tower `Data<Pair<Hi, Lo>>` normal forms down to 4-bit nibbles.
+4. **`builtin_str_lit!(str_lit, Empty, Cons, Byte, NibbleData, False, True)`**: parses a Rust string literal (normal `"..."` with escape sequences or raw `r#"..."#`, up to `MAX_STR_BYTES = 256` UTF-8 bytes) into a type-level UTF-8 byte list of nibble pairs.
+
 ### Arbitrary-precision radix literals (8)
 
 All eight parse arbitrary-length unsuffixed integer literals in decimal, `0x`/`0X`, `0o`/`0O`, or `0b`/`0B` (with `_` separators) up to **4096 bits** using pure-Rust arbitrary-precision arithmetic (no `u128` cap), converting into the target base in **LSB-first** constructor order:
 
-3. **`builtin_nn_bin_lit!`** / 4. **`builtin_bin_lit!`** — canonical Coq positive binary constructors (`One`, `X0<P>`, `X1<P>`); the signed variant accepts a leading `-` and normalizes `-0` to `<Zero>`.
-5. **`builtin_nn_hex_lit!`** / 6. **`builtin_hex_lit!`** — base-16 (`<NzMod>::X{1..F}`, `<DigitMod>::X{0..F}`).
-7. **`builtin_nn_oct_lit!`** / 8. **`builtin_oct_lit!`** — base-8 (`O{1..7}` / `O{0..7}`).
-9. **`builtin_nn_dec_lit!`** / 10. **`builtin_dec_lit!`** — base-10 (`D{1..9}` / `D{0..9}`).
+5. **`builtin_nn_bin_lit!`** / 6. **`builtin_bin_lit!`** — canonical Coq positive binary constructors (`One`, `X0<P>`, `X1<P>`); the signed variant accepts a leading `-` and normalizes `-0` to `<Zero>`.
+7. **`builtin_nn_hex_lit!`** / 8. **`builtin_hex_lit!`** — base-16 (`<NzMod>::X{1..F}`, `<DigitMod>::X{0..F}`).
+9. **`builtin_nn_oct_lit!`** / 10. **`builtin_oct_lit!`** — base-8 (`O{1..7}` / `O{0..7}`).
+11. **`builtin_nn_dec_lit!`** / 12. **`builtin_dec_lit!`** — base-10 (`D{1..9}` / `D{0..9}`).
 
-Invalid inputs — negative literals on `nn_*` macros, floats, type suffixes, and wrong argument counts — are rejected with spanned `compile_error!`s. The `du-t3` facade re-exports all ten macros directly under `du_t3::*`.
+Invalid inputs — negative literals on `nn_*` or `builtin_uint_lit!`, unsupported bit widths or overflowing uint literals, strings exceeding 256 bytes, floats, type suffixes, and wrong argument counts — are rejected with spanned `compile_error!`s. The `du-t3` facade re-exports all twelve macros directly under `du_t3::*`.

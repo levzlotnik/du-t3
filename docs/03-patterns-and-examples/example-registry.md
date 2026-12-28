@@ -1,8 +1,8 @@
 # Showcase: Statically Typed Columnar Table (`examples/registry`)
 
-[`examples/registry`](https://github.com/levzlotnik/du-t3/tree/main/examples/registry) builds an in-memory, statically typed columnar database table where **`#![forbid(unsafe_code)]`** is enforced at the crate root, **zero plain Rust `trait`s** exist, and every schema property — column count, fixed row byte width, nullable column count, row cell types, and bounded column access — is proved at compile time by `du-t3`.
+[`examples/registry`](https://github.com/levzlotnik/du-t3/tree/main/examples/registry) builds an in-memory, statically typed columnar database table where **`#![forbid(unsafe_code)]`** is enforced at the crate root, no hand-written plain Rust `trait`s exist, and every schema property (column count, fixed row byte width, nullable column count, row cell types, and bounded column access) is checked at compile time by `du-t3`.
 
-Two tables with different schemas have distinct Rust types, inserting a row with the wrong cell type or missing `Option<...>` wrapper fails to compile, and borrowing column `Ix` (`table.column::<TFin::lit!(1 below 4)>()`) returns an exact typed slice (`&[Option<f32>]`) in O(1) direct struct field accesses with **zero runtime loop** and **zero `Option` fallback**.
+Two tables with different schemas have distinct Rust types, inserting a row with the wrong cell type or missing `Option<...>` wrapper fails to compile, and borrowing column `Ix` (`table.column::<TFin::lit!(1 below 4)>()`) returns an exact typed slice (`&[Option<f32>]`) via direct struct field accesses without any runtime loop or `Option` fallback.
 
 ---
 
@@ -81,9 +81,9 @@ du_t3::program! {
 }
 ```
 
-Inside `impl zenum ColKind`, `ByteWidth` maps each kind to its fixed byte width (`Int -> 8`, `Float -> 4`, `Text -> 16`, `Flag -> 1`), and `Repr<Self, Nullable>` calls `WrapType` once per arm in just **4 clean arms**:
+Inside `impl zenum ColKind`, `ByteWidth` maps each kind to its fixed byte width (`Int -> 8`, `Float -> 4`, `Text -> 16`, `Flag -> 1`), and `Repr<Self, Nullable>` calls `WrapType` once per arm in 4 arms:
 
-```rust,compiles
+```rust
 ColKind::Float => {
     let NullTy: NullableType::Value = WrapType<f32, Nullable>;
     ColRepr::Value {
@@ -99,7 +99,7 @@ ColKind::Float => {
 }
 ```
 
-Because `ColRepr` resolves `CellTy` once, a nullable `Float` (`Option<f32>`) and a non-nullable `Float` (`f32`) share every single downstream buffer, row, lens, and table method!
+Because `ColRepr` resolves `CellTy` once, a nullable `Float` (`Option<f32>`) and a non-nullable `Float` (`f32`) share every downstream buffer, row, lens, and table method.
 
 ---
 
@@ -107,7 +107,7 @@ Because `ColRepr` resolves `CellTy` once, a nullable `Float` (`Option<f32>`) and
 
 A `ColSpec` pairs a computed `ColRepr` with a `const NAME: &'static str`:
 
-```rust,compiles
+```rust
 du_t3::program! {
     extern { TNat::Add, ColKind::ByteWidth, TVec::Index } is zfn;
 
@@ -145,7 +145,7 @@ du_t3::program! {
 
 Each concrete column takes just four lines:
 
-```rust,compiles
+```rust
 pub struct IdCol;
 impl ColSpec::Interface for IdCol {
     type Repr = ColKind::Repr<ColKind::Int, TBool::False>;
@@ -167,7 +167,7 @@ pub type FourColumnSchema = TVec::lit![
 ];
 ```
 
-`schema.rs` also defines `CellOf<C>` (the Rust cell type of a column), `SchemaLen<S>`, the bounded-index witness `ColIndex<Bound>` (`type Ix: TFin::Value<N = Bound>`), and `Select<Len, S, Indices>` so you can project or reorder any compile-time subset of columns by `TVec::Index`!
+`schema.rs` also defines `CellOf<C>` (the Rust cell type of a column), `SchemaLen<S>`, the bounded-index witness `ColIndex<Bound>` (`type Ix: TFin::Value<N = Bound>`), and `Select<Len, S, Indices>` so you can project or reorder any compile-time subset of columns by `TVec::Index`.
 
 ---
 
@@ -175,13 +175,13 @@ pub type FourColumnSchema = TVec::lit![
 
 ### `column.rs`: `ColumnBuf<C>` + Automatic `ColumnView::AsDynTrait`
 
-`ColumnView` is the object-safe face of a column (`col_name`, `kind_tag`, `is_nullable`, `row_count`, `format_cell`, plus an inherited `summary()` default method), and `du_t3::program!` auto-emits **`ColumnView::AsDynTrait`** with a blanket implementation. `ColumnBuf<C: ColSpec::Value>` stores a plain `Vec<CellOf<C>>` and implements `ColumnView::Interface` — so callers can inspect heterogeneous columns uniformly through `&dyn ColumnView::AsDynTrait` while table code keeps the concrete `ColumnBuf<C>` type.
+`ColumnView` is the object-safe face of a column (`col_name`, `kind_tag`, `is_nullable`, `row_count`, `format_cell`, plus an inherited `summary()` default method), and `du_t3::program!` auto-emits **`ColumnView::AsDynTrait`** with a blanket implementation. `ColumnBuf<C: ColSpec::Value>` stores a plain `Vec<CellOf<C>>` and implements `ColumnView::Interface`, so callers can inspect heterogeneous columns uniformly through `&dyn ColumnView::AsDynTrait` while table code keeps the concrete `ColumnBuf<C>` type.
 
 ### `storage.rs`: Stateful `Row` & `Columns` GADTs + `SchemaOps`
 
-Both `Row` and `Columns` are **stateful `zenum`s indexed by `S: TVec::Value<ColSpec::AsType>`** — no `Vec<Box<dyn ...>>`, no runtime downcasts:
+Both `Row` and `Columns` are **stateful `zenum`s indexed by `S: TVec::Value<ColSpec::AsType>`**, avoiding `Vec<Box<dyn ...>>` and runtime downcasts:
 
-```rust,compiles
+```rust
 du_t3::program! {
     /// A runtime row whose index is the schema it belongs to.
     zenum Row: <S: TVec::Value<ColSpec::AsType>> -> Type {
@@ -223,7 +223,7 @@ du_t3::program! {
 }
 ```
 
-`BuildSchemaOps<S>` returns an inline `SchemaOps::Value<TVec::VNil<ColSpec::AsType>> { ... }` literal on `VNil` (with `type Cols = Columns::Empty; type Row = Row::Empty;`) and the carrier `SchemaOps::Data<TVec::VCons<ColSpec::AsType, Head, Tail>, ConsSchemaOps<Head, Tail, BuildSchemaOps<Tail>>>` on `VCons`, where the hand-written `ConsSchemaOps` witness implements `SchemaOps::Interface<TVec::VCons<...>>`. The type aliases `SchemaCols<S>` / `SchemaRow<S>` project the two associated types, and the tiny `row![]` macro expands `row![1_i64, None, String::from("ada"), true]` straight into nested `Row::Cons::new(...)` calls (`row![]` expands to `Row::Empty`).
+`BuildSchemaOps<S>` returns an inline `SchemaOps::Value<TVec::VNil<ColSpec::AsType>> { ... }` literal on `VNil` (with `type Cols = Columns::Empty; type Row = Row::Empty;`) and the carrier `SchemaOps::Data<TVec::VCons<ColSpec::AsType, Head, Tail>, ConsSchemaOps<Head, Tail, BuildSchemaOps<Tail>>>` on `VCons`, where the hand-written `ConsSchemaOps` witness implements `SchemaOps::Interface<TVec::VCons<...>>`. The type aliases `SchemaCols<S>` / `SchemaRow<S>` project the two associated types, and the `row![]` macro expands `row![1_i64, None, String::from("ada"), true]` straight into nested `Row::Cons::new(...)` calls (`row![]` expands to `Row::Empty`).
 
 ---
 
@@ -231,7 +231,7 @@ du_t3::program! {
 
 Instead of walking `Columns` at runtime with a `usize` counter returning `Option`, `lens.rs` computes a compile-time `ColLens<S>` for any bounded index `Ix: TFin::Value<N = S::N>`:
 
-```rust,compiles
+```rust
 du_t3::program! {
     use crate::storage::BuildSchemaOps is zfn;
 
@@ -241,7 +241,8 @@ du_t3::program! {
         fn get(cols: &Self::Columns) -> &ColumnView::Data<ColumnBuf<Self::Spec>>;
     }
 
-    /// Steps past the head column using cross-crate GADT arm-field ATB refinement (`Tail: TVec<..., N = K>`).
+    /// Steps past the head column using cross-crate GADT arm-field associated type
+    /// bound (ATB) refinement (`Tail: TVec::Value<ColSpec::AsType, N = K>`).
     zfn FocusStep<
         K: TNat::Value,
         Prev: TFin::Value<N = K>,
@@ -276,7 +277,7 @@ du_t3::program! {
 
 The head and tail witnesses are plain zero-sized Rust structs implementing `ColLens::Interface<TVec::VCons<ColSpec::AsType, Head, Tail>>`: `HeadLens::get` borrows `&cols.col` directly, and `TailLens::get` recurses with `<Inner as ColLens::Value<Tail>>::get(&cols.rest)`.
 
-Notice the `+ 'static` on `ColLens::Spec` (added via `Head: ColSpec::Value + 'static` in `FocusHead`): because `ColSpec` witnesses are zero-sized compile-time metadata, adding `+ 'static` avoids `E0311` borrow-lifetime errors on `TableRegistry::column(&self)` and `column_view(&self)`.
+The `+ 'static` bound on `ColLens::Spec` (added via `Head: ColSpec::Value + 'static` in `FocusHead`) is deliberate: because `ColSpec` witnesses are zero-sized compile-time metadata, bounding them with `+ 'static` avoids `E0311` borrow-lifetime errors on `TableRegistry::column(&self)` and `column_view(&self)`.
 
 ---
 
@@ -325,7 +326,7 @@ use du_t3_example_registry::{row, FourColumnSchema, TableRegistry};
 let mut table = TableRegistry::<FourColumnSchema>::new();
 table.insert_row(row![5_i64, None, String::from("ada"), true]);
 
-// 1. Infallible statically typed column slices — exact Rust types, zero casts, zero Option!
+// 1. Infallible statically typed column slices: exact Rust types with no casts or Option.
 let ids: &[i64] = table.column::<TFin::lit!(0 below 4)>();
 let scores: &[Option<f32>] = table.column::<TFin::lit!(1 below 4)>();
 assert_eq!(ids, &[5]);
@@ -345,7 +346,7 @@ assert_eq!(score.format_cell(0), Some(String::from("NULL")));
 assert_eq!(table.column_name::<TFin::lit!(2 below 3)>(), "name");
 ```
 
-The schema measures read compile-time `TNat` terms back into runtime `usize` through the `Reify` idiom — `col_count` is literally `TNat::to_usize::<S::N>()` under the bound `Eval<S::N>: TNat::Reify`.
+The schema measures read compile-time `TNat` terms back into runtime `usize` through the `Reify` idiom (`col_count` is `TNat::to_usize::<S::N>()` under the bound `Eval<S::N>: TNat::Reify`).
 
 ### Schema Violations Rejected at Compile Time
 
@@ -356,7 +357,7 @@ All six are `compile_fail` doctests in `lib.rs`:
 let table = TableRegistry::<ThreeColumnSchema>::new();
 let _ = table.column::<TFin::lit!(3 below 4)>(); // E0277
 
-// 2. Wrong arity — a row's length is part of its type:
+// 2. Wrong arity: a row's length is part of its type:
 let mut table = TableRegistry::<FourColumnSchema>::new();
 table.insert_row(row![1_i64]); // E0308
 

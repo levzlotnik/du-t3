@@ -28,14 +28,13 @@
 
 - [`cargo-du-t3` CLI & Build Wrapper](04-tooling/cli.md)
 - [Typed-Hole Driven Development (`?name`)](04-tooling/typed-holes.md)
-- [Editor LSP & AI-Agent MCP Workflow](04-tooling/lsp-and-mcp.md)
-- [Containerized OpenCode Coder (`docker/coder`)](04-tooling/docker-coder.md)
+- [Editor LSP & Optional MCP Server](04-tooling/lsp-and-mcp.md)
 - [Reading Diagnostics & Troubleshooting](04-tooling/troubleshooting.md)
 
 # Part V — Internals & Architecture
 
 - [Kernel & Trait-Solver Foundations](05-internals/foundations.md)
 - [Macro & Builtins Compiler](05-internals/macro-compiler.md)
-- [Driver & Interactive DX Stack](05-internals/driver.md)
+- [Driver & Interactive Tooling](05-internals/driver.md)
 - [Type Theory Rosetta Stone & Error Maps](05-internals/type-theory-and-errors.md)
 - [System Architecture & Testing](05-internals/architecture.md)
