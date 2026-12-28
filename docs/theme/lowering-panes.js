@@ -471,6 +471,7 @@
           seg.querySelectorAll(".dtt-seg-btn").forEach(function (x, xi) { x.classList.toggle("is-on", xi === vi); });
           views.forEach(function (v, i2) { v.wrap.hidden = i2 !== vi; });
           syncViewMeta(view);
+          if (opts.onSelect) opts.onSelect(vi, view);
         });
         seg.appendChild(b);
       });
@@ -487,6 +488,7 @@
       view.wrap.hidden = vi !== 0;
       pane.appendChild(view.wrap);
     });
+    pane._dttSyncMeta = syncViewMeta;
     return pane;
   }
 
@@ -626,6 +628,29 @@
         grid.style.gridTemplateColumns = cols.map(function (c) { return "minmax(0, " + c + "fr)"; }).join(" ");
       }
 
+      var paneViews = [];
+      var paneEls = [];
+      var firstLabels = (titles[0] || (preset && preset.titles[0]) || "").split(" / ").map(function (s) { return s.trim(); });
+      var syncBrokenFixed = groups.length === 2 && groups[0].length === 2 && firstLabels[0] === "Broken" && firstLabels[1] === "Fixed";
+      var activeSourceIdx = 0;
+      var activeOutIdx = 0;
+      var okViews = [];
+
+      function applyBrokenFixed() {
+        var outPane = paneEls[1];
+        var outViews = paneViews[1];
+        if (!outPane || !outViews) return;
+        if (activeSourceIdx === 1) {
+          outViews.forEach(function (v) { v.wrap.hidden = true; });
+          okViews.forEach(function (v, vi) { v.wrap.hidden = vi !== activeOutIdx; });
+          outPane._dttSyncMeta(okViews[activeOutIdx]);
+        } else {
+          okViews.forEach(function (v) { v.wrap.hidden = true; });
+          outViews.forEach(function (v, vi) { v.wrap.hidden = vi !== activeOutIdx; });
+          outPane._dttSyncMeta(outViews[activeOutIdx]);
+        }
+      }
+
       groups.forEach(function (group, gi) {
         var fallbackKind = (preset && preset.kinds[gi]) || DEFAULT_KINDS[gi] || "surface";
         var kind = (group[0].code && detectKind(group[0].code)) || fallbackKind;
@@ -640,7 +665,32 @@
           maybeCollapse(wrap, item.pre, viewKind, item.flags, text);
           return { wrap: wrap, chip: chip, kind: viewKind };
         });
-        grid.appendChild(buildPane(views, gi, kind, title));
+        var opts = syncBrokenFixed ? {
+          onSelect: function (vi) {
+            if (gi === 0) activeSourceIdx = vi;
+            else activeOutIdx = vi;
+            applyBrokenFixed();
+          }
+        } : undefined;
+        var paneEl = buildPane(views, gi, kind, title, opts);
+        if (syncBrokenFixed && gi === 1) {
+          views.forEach(function (v) {
+            var cmd = v.kind === "rustc" ? "cargo check" : "cargo du-t3 check";
+            var pre = makeEl("pre");
+            var code = makeEl("code", "language-text");
+            code.innerHTML = colorizeRun("$ " + cmd + "\n\u2713 compiles cleanly (0 errors)");
+            code.classList.add("dtt-colorized");
+            pre.appendChild(code);
+            var wrap = makeEl("div", "dtt-view dtt-view-run");
+            wrap.hidden = true;
+            wrap.appendChild(pre);
+            paneEl.appendChild(wrap);
+            okViews.push({ wrap: wrap, chip: { cls: "is-ok", text: "\u2713 clean" }, kind: v.kind });
+          });
+        }
+        paneViews.push(views);
+        paneEls.push(paneEl);
+        grid.appendChild(paneEl);
       });
     }
 
