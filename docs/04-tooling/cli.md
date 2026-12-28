@@ -71,37 +71,70 @@ When you run `cargo du-t3 check`, `cargo-du-t3` launches `cargo` with `RUSTC_WOR
 
 ### Example: Plain `cargo check` vs. `cargo du-t3 check`
 
-Suppose you write a non-exhaustive match on `TVec` (forgetting the `VNil` arm):
+Suppose you write a non-exhaustive match on `TVec` (forgetting the `VNil` arm). Under **plain `cargo check`**, `rustc` reports `E0046` on the `match` boilerplate. Under **`cargo du-t3 check`**, the driver anchors the `[dtt]` diagnostic directly on the `zfn` name and suggests the missing arm:
 
-```rust,does_not_compile
+<div class="dtt-flow" data-preset="why" data-titles="Broken / Fixed|cargo du-t3 / cargo check" data-legend="1:Function name|2:Match missing VNil|3:Suggested fix">
+
+```rust,pane-surface
 du_t3::setup!();
 use du_t3::std::{TNat, TVec};
 
 du_t3::program! {
-    zfn BadLen<T: Type, V: TVec::Value<T>>: TNat::Value {
+    /// Length of a vector, forgetting `VNil`.
+    zfn /*[1*/BadLen/*]*/<T: Type, V: TVec::Value<T>>: TNat::Value {
         use TVec::intro::*;
-        match V as TVec::Value<T, N: TNat::Value = V::N> {
-            VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> => TNat::Zero,
-        }
+        /*[2*/match V as TVec::Value<T, N: TNat::Value = V::N> {
+            VCons<T, Head: OfType<T>,
+                  Tail: TVec::Value<T>> => TNat::Zero,
+        }/*]*/
     }
 }
 ```
 
-- Under **plain `cargo check`**, `rustc` still catches the error (`E0046: not all trait items implemented, missing: VNil`), but the span lands on generated matcher boilerplate.
-- Under **`cargo du-t3 check`**, the driver catches the missing arm before the raw trait-solver error appears, anchors the diagnostic **directly on the `zfn` name**, and suggests the missing arm:
+```rust,pane-surface,alt
+du_t3::setup!();
+use du_t3::std::{TNat, TVec};
 
-```text
-error: [dtt] non-exhaustive match on `du_t3::std::TVec` in `BadLen`: missing `VNil`
- --> src/lib.rs:7:9
+du_t3::program! {
+    /// Length of a vector, covering both arms.
+    zfn /*[1*/Len/*]*/<T: Type, V: TVec::Value<T>>: TNat::Value {
+        use TVec::intro::*;
+        /*[2*/match V as TVec::Value<T, N: TNat::Value = V::N> {
+            /*[3*/VNil<T> => TNat::Zero,/*]*/
+            VCons<T, Head: OfType<T>,
+                  Tail: TVec::Value<T>> => TNat::Zero,
+        }/*]*/
+    }
+}
+```
+
+```text,pane-dtt
+error: [dtt] non-exhaustive match on `du_t3::std::TVec` in `/*[1*/BadLen/*]*/`: missing `VNil`
+ --> src/lib.rs:6:9
   |
-7 |     zfn BadLen<T: Type, V: TVec::Value<T>>: TNat::Value {
+6 |     zfn /*[1*/BadLen/*]*/<T: Type, V: TVec::Value<T>>: TNat::Value {
   |         ^^^^^^
   |
   = help: add the missing arm(s):
-              VNil<T> => ...
+              /*[3*/du_t3::std::TVec::VNil<T> => .../*]*/
 
 error: aborting due to 1 previous error
 ```
+
+```text,pane-rustc,alt
+error[E0046]: not all trait items implemented, missing: `VNil`
+ --> src/lib.rs:8:9
+  |
+8 |         /*[2*/match V as TVec::Value<T, N: TNat::Value = V::N> {/*]*/
+  |         ^^^^^ missing `VNil` in implementation
+  |
+  = help: implement the missing item: `type VNil = /* Type */;`
+
+For more information about this error, try `rustc --explain E0046`.
+error: could not compile `why` (lib) due to 1 previous error
+```
+
+</div>
 
 ---
 

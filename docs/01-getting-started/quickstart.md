@@ -140,7 +140,8 @@ du_t3::program! {
         use TList::intro::*;
         match S {
             Nil<TNat::AsType> => TNat::lit!(1),
-            Cons<TNat::AsType, Head: TNat::Value, Tail: TList::Value<TNat::AsType>> =>
+            Cons<TNat::AsType, Head: TNat::Value,
+                 Tail: TList::Value<TNat::AsType>> =>
                 TNat::Mul<Head, Numel<Tail>>,
         }
     }
@@ -158,52 +159,78 @@ du_t3::program! {
             }
         }
 
-        /// Zero-copy reshape: compiles only when `Numel<S>` equals `Numel<S2>`.
+        pub fn len(&self) -> usize {
+            self.data.len()
+        }
+    }
+}
+```
+
+Compare how `reshape` is written **inside `program!`** versus in **plain Rust**, and how callers use it:
+
+<div class="dtt-flow" data-preset="interop" data-titles="Inside program!|Plain Rust|Call site" data-legend="1:Value vs Expr bound|2:Equality (:= vs IsDefEq)|3:Synthesized __CanCall|4:Call site">
+
+```rust,pane-surface
+du_t3::program! {
+    impl<S: TList::Value<TNat::AsType>> ShapedBuf<S> {
         pub fn reshape<S2>(self) -> ShapedBuf<S2>
         where
             S2: TList::Value<TNat::AsType>,
-            Numel<S>: TNat::Value,
-            Numel<S2>: TNat::Value,
-            Numel<S> := Numel<S2>,
+            /*[1*/Numel<S>: TNat::Value,
+            Numel<S2>: TNat::Value,/*]*/
+            /*[2*/Numel<S> := Numel<S2>,/*]*/
         {
             ShapedBuf {
                 data: self.data,
                 _shape: PhantomData,
             }
         }
+    }
+}
+```
 
-        pub fn len(&self) -> usize {
-            self.data.len()
+```rust,pane-rust
+impl<S: TList::Value<TNat::AsType>> ShapedBuf<S> {
+    pub fn reshape_plain<S2>(self) -> ShapedBuf<S2>
+    where
+        S2: TList::Value<TNat::AsType>,
+        /*[1*/Numel<S>: TNat::Expr,
+        Numel<S2>: TNat::Expr,/*]*/
+        /*[2*/Numel<S>: IsDefEq<Numel<S2>>,/*]*/
+        /*[3*/Dtt::Evaluator:
+            Numel__CanCall<S> + Numel__CanCall<S2>,/*]*/
+    {
+        ShapedBuf {
+            data: self.data,
+            _shape: PhantomData,
         }
     }
 }
-
-#[test]
-fn zero_copy_reshape_checked_at_compile_time() {
-    type Two = TNat::lit!(2);
-    type Three = TNat::lit!(3);
-    type S2x3 = TList::lit![TNat::AsType; Two, Three];
-    type S3x2 = TList::lit![TNat::AsType; Three, Two];
-
-    let buf = ShapedBuf::<S2x3>::zeros();
-    assert_eq!(buf.len(), 6);
-
-    // Compiles to a zero-cost move with no runtime shape checks.
-    let reshaped: ShapedBuf<S3x2> = buf.reshape::<S3x2>();
-    assert_eq!(reshaped.len(), 6);
-}
 ```
 
-Reshaping `2 × 3` into `2 × 4` never compiles:
-
-```rust,does_not_compile
+```rust,pane-rust
+type Two = TNat::lit!(2);
+type Three = TNat::lit!(3);
 type Four = TNat::lit!(4);
+type S2x3 = TList::lit![TNat::AsType; Two, Three];
+type S3x2 = TList::lit![TNat::AsType; Three, Two];
 type S2x4 = TList::lit![TNat::AsType; Two, Four];
 
-let bad = ShapedBuf::<S2x3>::zeros().reshape::<S2x4>(); // E0271: 6 != 8
+let buf = ShapedBuf::<S2x3>::zeros();
+assert_eq!(buf.len(), 6);
+
+// Zero-cost move: no runtime shape checks.
+/*[4*/let reshaped: ShapedBuf<S3x2> =
+    buf.reshape::<S3x2>();/*]*/
+assert_eq!(reshaped.len(), 6);
+
+// Rejected (E0271: 6 != 8):
+// reshaped.reshape::<S2x4>();
 ```
 
-Putting the `impl` block inside `du_t3::program!` lets you write plain `Numel<S>: TNat::Value` and `Numel<S> := Numel<S2>` bounds, which the macro lowers automatically. If you write a generic `fn` or `impl` in plain Rust outside `du_t3::program!`, spell out the lowered traits directly: `Numel<S>: TNat::Expr`, `Numel<S2>: TNat::Expr`, `Numel<S>: IsDefEq<Numel<S2>>`, and `Eval<Numel<S>>: TNat::Reify`.
+</div>
+
+Putting `impl` inside `du_t3::program!` lets you write plain `::Value` and `:=` bounds, which the macro lowers automatically to `::Expr`, `IsDefEq`, and `Dtt::Evaluator: Numel__CanCall<...>`.
 
 ---
 
@@ -227,26 +254,36 @@ du_t3::std::TNat::lit!(5) : du_t3::std::TNat::AsType
 
 ### What a `[dtt]` Error Looks Like
 
-Assert a false definitional equality (`2 + 3 == 4`):
+When you assert a false definitional equality (`2 + 3 == 4`), `cargo du-t3 check` normalizes both sides and folds `TNat` chains back into readable literals:
 
-```rust,does_not_compile
+<div class="dtt-flow" data-preset="check" data-titles="Code|cargo du-t3 check" data-legend="1:LHS expression|2:RHS expected|3:Error location">
+
+```rust,pane-surface
 du_t3::setup!();
-assert_defeq::<TNat::Add<TNat::lit!(2), TNat::lit!(3)>, TNat::lit!(4)>();
+use du_t3::std::TNat;
+
+/// Two plus three is not four, and `rustc` knows it.
+pub fn arithmetic() {
+    /*[3*/assert_defeq::<
+        /*[1*/TNat::Add<TNat::lit!(2), TNat::lit!(3)>/*]*/,
+        /*[2*/TNat::lit!(4)/*]*/,
+    >()/*]*/;
+}
 ```
 
-Under `cargo du-t3 check`, the driver normalizes both sides and folds `TNat` chains back into readable literals:
-
-```text
-error: [dtt] definitional equality failed: expected `du_t3::std::TNat::lit!(4)`, found `du_t3::std::TNat::lit!(5)`
-  --> src/lib.rs:42:5
-   |
-42 |     assert_defeq::<TNat::Add<TNat::lit!(2), TNat::lit!(3)>, TNat::lit!(4)>();
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   |
-   = note: the normalized LHS and RHS under `HasEval::__NF` are not equal
+```text,pane-dtt
+error: [dtt] definitional equality failed: expected `/*[2*/du_t3::std::TNat::lit!(4)/*]*/`, found `/*[1*/du_t3::std::TNat::lit!(5)/*]*/`
+ --> src/lib.rs:6:5
+  |
+6 |     /*[3*/assert_defeq::<TNat::Add<TNat::lit!(2), TNat::lit!(3)>, TNat::lit!(4)>()/*]*/;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: the normalized LHS and RHS are not equal
 
 error: aborting due to 1 previous error
 ```
+
+</div>
 
 ---
 

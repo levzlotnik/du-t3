@@ -115,46 +115,52 @@ The same idea applies to `TBool::If`: if your function returns `TNat::Value` (ra
 
 Every `zfn Name<Args...>: RetBound` shows up in user code in four ways:
 
-```rust,compiles
+<div class="dtt-flow" data-preset="interop" data-titles="program! definition|Userspace uses" data-cols="0.95|1.15" data-legend="1:zfn head|2:Return bound vs ::Expr + Reify|3:impl zfn TFn vs Lambda|4:extern TFn vs TList::Map">
+
+```rust,pane-surface
 du_t3::setup!();
 use du_t3::std::{TFn, TList, TNat};
 
 du_t3::program! {
-    extern TFn is decl zfn;
+    /*[4*/extern TFn is decl zfn;/*]*/
     use TNat::Add is zfn;
 
-    zfn Double<N: TNat::Value>: TNat::Value {
+    zfn /*[1*/Double/*]*/<N: TNat::Value>: /*[2*/TNat::Value/*]*/ {
         Add<N, N>
     }
 
-    impl zfn TFn { A = TNat::AsType, B = TNat::AsType } for Double<X>;
+    /*[3*/impl zfn TFn {
+        A = TNat::AsType,
+        B = TNat::AsType,
+    } for Double<X>;/*]*/
 }
+```
 
-/// 1. `Double<...>`: the direct call, an unevaluated expression that
-///    `HasEval` normalizes on demand in `type` aliases and `IsDefEq` bounds.
-type Six = Double<TNat::lit!(3)>;
+```rust,pane-rust
+// 1. Direct call: reduced on demand by `HasEval`.
+type Six = /*[1*/Double/*]*/<TNat::lit!(3)>;
 
-/// 2. `Double<N>: TNat::Expr` (in plain Rust outside `du_t3::program!`) or
-///    `Double<N>: TNat::Value` (inside `du_t3::program!`, where `fn`/`impl`
-///    rewriting lowers it automatically): the calling bound when calling
-///    `Double` generically; `Eval<Double<N>>` is the evaluated normal form.
+// 2. Generic call in plain Rust: spell out `::Expr`
+//    (inside `program!`, write `::Value`) and `Reify`.
 pub fn double_runtime<N: TNat::Value>() -> usize
 where
-    Double<N>: TNat::Expr,
-    Eval<Double<N>>: TNat::Reify,
+    /*[2*/Double<N>: TNat::Expr,
+    Eval<Double<N>>: TNat::Reify,/*]*/
 {
     TNat::to_usize::<Double<N>>()
 }
 
-/// 3. `Double__Lambda`: zero-generic function handle passed to
-///    higher-order `decl zfn` lambdas.
-type Mapped = TList::Map<
+// 3. First-class handle for higher-order `decl zfn`.
+type Mapped = /*[4*/TList::Map/*]*/<
     TNat::AsType,
     TList::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2)],
     TNat::AsType,
-    TFn::Lambda<TNat::AsType, TNat::AsType, Double__Lambda>,
+    /*[3*/TFn::Lambda<TNat::AsType, TNat::AsType,
+                Double__Lambda>/*]*/,
 >;
 ```
+
+</div>
 
 | Handle | Role | When to Use It |
 |---|---|---|

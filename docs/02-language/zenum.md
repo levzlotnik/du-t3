@@ -270,81 +270,195 @@ Every `zenum Dom` re-exports all of its constructors inside the submodule `Dom::
 
 ### Mistake 1 — Forgetting a Constructor Arm
 
-```rust,does_not_compile
-zfn BadVec<T: Type, V: TVec::Value<T>>: TNat::Value {
+Plain `rustc` rejects a missing arm with `E0046: missing: \`VNil\``; `cargo du-t3 check` adds a paste-ready arm skeleton.
+
+<div class="dtt-flow" data-preset="why" data-titles="Broken / Fixed|cargo du-t3 / cargo check" data-legend="1:Function name|2:Match missing VNil|3:Suggested fix">
+
+```rust,pane-surface
+zfn /*[1*/BadVec/*]*/<T: Type, V: TVec::Value<T>>: TNat::Value {
     use TVec::intro::*;
-    match V as TVec::Value<T, N: TNat::Value = V::N> {
+    /*[2*/match V as TVec::Value<T, N: TNat::Value = V::N> {
         VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> => TNat::Zero,
-    }
+    }/*]*/
 }
 ```
 
-`cargo du-t3 check` reports the missing arm with a paste-ready skeleton (plain `rustc` rejects it with `E0046: missing: `VNil``):
+```rust,pane-surface,alt
+zfn /*[1*/BadVec/*]*/<T: Type, V: TVec::Value<T>>: TNat::Value {
+    use TVec::intro::*;
+    /*[2*/match V as TVec::Value<T, N: TNat::Value = V::N> {
+        /*[3*/VNil<T> => TNat::Zero,/*]*/
+        VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> => TNat::Zero,
+    }/*]*/
+}
+```
 
-```text
-error: [dtt] non-exhaustive match on `du_t3::std::TVec` in `BadVec`: missing `VNil`
-  --> src/lib.rs:10:9
-   |
-10 |     zfn BadVec<T: Type, V: TVec::Value<T>>: TNat::Value {
-   |         ^^^^^^
-   |
-   = help: add the missing arm(s):
-               VNil<T> => ...
+```text,pane-dtt
+error: [dtt] non-exhaustive match on `du_t3::std::TVec` in `/*[1*/BadVec/*]*/`: missing `/*[3*/VNil/*]*/`
+ --> src/lib.rs:5:9
+  |
+5 |     zfn /*[1*/BadVec/*]*/<T: Type, V: TVec::Value<T>>: TNat::Value {
+  |         ^^^^^^
+  |
+  = help: add the missing arm(s):
+              /*[3*/du_t3::std::TVec::VNil<T> => .../*]*/
 
 error: aborting due to 1 previous error
 ```
 
+```text,pane-rustc,alt
+error[E0046]: not all trait items implemented, missing: `/*[3*/VNil/*]*/`
+ --> src/lib.rs:7:9
+  |
+7 |         /*[2*/match V as TVec::Value<T, N: TNat::Value = V::N> {/*]*/
+  |         ^^^^^ missing `/*[3*/VNil/*]*/` in implementation
+  |
+  = help: implement the missing item: `type VNil = /* Type */;`
+
+For more information about this error, try `rustc --explain E0046`.
+error: could not compile `zenum_m1` (lib) due to 1 previous error
+```
+
+</div>
+
 ### Mistake 2 — Omitting the Index Binding on an Indexed GADT
 
-```rust,driver_error
-zfn MissingIndexAtb<T: Type, V: TVec::Value<T>>: TNat::Value {
+Although `V: TVec::Value<T>` in a signature takes only 1 generic argument (leaving `N` as an associated type), `match ... as ...` lowers to an internal matcher trait that takes both uniform parameters and every index as explicit generic arguments.
+
+<div class="dtt-flow" data-preset="why" data-titles="Broken / Fixed|cargo du-t3 / cargo check" data-legend="1:Function name|2:Missing index N|3:Explicit index binding">
+
+```rust,pane-surface
+zfn /*[1*/MissingIndexAtb/*]*/<T: Type, V: TVec::Value<T>>: TNat::Value {
     use TVec::intro::*;
-    match V as TVec::Value<T> {
+    match V as /*[2*/TVec::Value<T>/*]*/ {
         VNil<T> => TNat::Zero,
         VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> => TNat::Succ<TNat::Zero>,
     }
 }
 ```
 
-Although `V: TVec::Value<T>` in a signature takes only 1 generic argument (leaving `N` unconstrained as an associated type), `match ... as ...` lowers to an internal matcher trait that takes both uniform parameters and every index as explicit generic arguments, which triggers `E0107` when `N` is omitted. `cargo du-t3 check` pairs `rustc`'s `E0107` with a direct `[dtt]` diagnostic:
-
-```text
-error[E0107]: trait takes 2 generic arguments but 1 generic argument was supplied
-...
-error: [dtt] match on indexed domain `du_t3::std::TVec` in `MissingIndexAtb` must explicitly bind index `N` via `N = ...`
-  --> src/lib.rs:6:9
-   |
-6 |     zfn MissingIndexAtb<T: Type, V: TVec::Value<T>>: TNat::Value {
-   |         ^^^^^^^^^^^^^^^
-   |
-   = help: write `du_t3::std::TVec::Value<..., N = ...>` in the `match ... as ...` scrutinee type
+```rust,pane-surface,alt
+zfn /*[1*/MissingIndexAtb/*]*/<T: Type, V: TVec::Value<T>>: TNat::Value {
+    use TVec::intro::*;
+    match V as /*[3*/TVec::Value<T, N: TNat::Value = V::N>/*]*/ {
+        VNil<T> => TNat::Zero,
+        VCons<T, Head: OfType<T>, Tail: TVec::Value<T>> => TNat::Succ<TNat::Zero>,
+    }
+}
 ```
 
-**Fix**: write `match V as TVec::Value<T, N: TNat::Value = V::N> { ... }`.
+```text,pane-dtt
+error: [dtt] match on indexed domain `du_t3::std::TVec` in `/*[1*/MissingIndexAtb/*]*/` must explicitly bind index `N` via `N = ...`
+  --> src/lib.rs:6:9
+   |
+6 |     zfn /*[1*/MissingIndexAtb/*]*/<T: Type, V: TVec::Value<T>>: TNat::Value {
+   |         ^^^^^^^^^^^^^^^
+   |
+   = help: write `/*[3*/du_t3::std::TVec::Value<..., N = ...>/*]*/` in the `match ... as ...` scrutinee type
+```
+
+```text,pane-rustc,alt
+error[E0107]: trait takes 2 generic arguments but 1 generic argument was supplied
+...
+```
+
+</div>
 
 ### Mistake 3 — Calling a Non-Empty Function on `VNil`
 
-```rust,does_not_compile
-type Bad = TVec::Head<TNat::AsType, TNat::Zero, TVec::VNil<TNat::AsType>>;
+<div class="dtt-flow" data-preset="why" data-titles="Code|cargo du-t3 / cargo check" data-legend="1:Required non-empty length|2:VNil has length Zero">
+
+```rust,pane-surface
+type Bad = TVec::Head<
+    TNat::AsType,
+    /*[1*/TNat::Zero/*]*/,
+    /*[2*/TVec::VNil<TNat::AsType>/*]*/,
+>;
 ```
 
-Plain `rustc` rejects the call with **`E0271`**: `VNil`'s `N` index is `TNat::Zero`, which cannot unify with the required `TNat::Succ<TNat::Zero>`.
+```text,pane-dtt
+error[E0277]: `ArmVNil<AsType, Zero>` does not satisfy `HasEval`: this expression has no normal form (`__NF`)
+  --> src/lib.rs:12:15
+   |
+12 |     trigger::<Bad>();
+   |               ^^^ `ArmVNil<AsType, Zero>` is not evaluable (`HasEval`)
+   = note: required for `du_t3::Dtt::Evaluator` to implement `Head__CanCall<AsType, Zero, /*[2*/VNil<AsType>/*]*/>`
+   = note: [dtt] DTT call/signature mismatch: check argument domain bounds and signature types
+
+error[E0271]: type mismatch resolving `<Succ<Zero> as HasEval>::__NF == Zero`
+  --> src/lib.rs:12:15
+   |
+12 |     trigger::<Bad>();
+   |               ^^^ expected `/*[1*/Zero/*]*/`, found `/*[2*/Succ<Zero>/*]*/`
+   = note: [dtt] definitional equality failed: the normalized LHS and RHS are not equal
+
+error: aborting due to 2 previous errors
+(... 30 more lines in full cargo du-t3 check output ...)
+```
+
+```text,pane-rustc,alt
+error[E0277]: `ArmVNil<AsType, Zero>` does not satisfy `HasEval`: this expression has no normal form (`__NF`)
+  --> src/lib.rs:12:15
+   |
+12 |     trigger::<Bad>();
+   |               ^^^ `ArmVNil<AsType, Zero>` is not evaluable (`HasEval`)
+   |
+   = help: the trait `HasEval` is not implemented for `ArmVNil<AsType, Zero>`
+   = note: required for `Evaluator` to implement `Head__CanCall<AsType, Zero, /*[2*/VNil<AsType>/*]*/>`
+   = note: required for `Head<AsType, /*[1*/Zero/*]*/, /*[2*/VNil<AsType>/*]*/>` to implement `du_t3::OfType<du_t3::std::TNat::AsType>`
+
+error[E0271]: type mismatch resolving `<Succ<Zero> as HasEval>::__NF == Zero`
+  --> src/lib.rs:12:15
+   |
+12 |     trigger::<Bad>();
+   |               ^^^ expected `/*[1*/Zero/*]*/`, found `/*[2*/Succ<Zero>/*]*/`
+(... 26 more lines in full rustc output ...)
+```
+
+</div>
 
 ### Mistake 4 — Omitting `as Dom::Value` on a Compound Scrutinee
 
-```rust,does_not_compile
+<div class="dtt-flow" data-preset="why" data-titles="Broken / Fixed|cargo du-t3 / cargo check" data-legend="1:Compound scrutinee|2:Explicit type required">
+
+```rust,pane-surface
 zfn Bad<M: Mode::Value>: Mode::Value {
-    match Mode::Safe {
+    match /*[1*/Mode::Safe/*]*/ {
         Mode::Fast => Mode::Safe,
         Mode::Safe => Mode::Fast,
     }
 }
 ```
 
-`du_t3::program!` rejects this during macro expansion:
-
-```text
-error: du_t3::program!: `match` on an expression requires an explicit scrutinee type: write `match <expr> as Dom::Value<...>`
+```rust,pane-surface,alt
+zfn Bad<M: Mode::Value>: Mode::Value {
+    match /*[1*/Mode::Safe/*]*/ /*[2*/as Mode::Value/*]*/ {
+        Mode::Fast => Mode::Safe,
+        Mode::Safe => Mode::Fast,
+    }
+}
 ```
 
-**Fix**: write `match Mode::Safe as Mode::Value { ... }`, or match directly on the bare variable `match M { ... }`.
+```text,pane-dtt
+error: du_t3::program!: `match` on an expression requires an explicit scrutinee type: write `/*[2*/match <expr> as Dom::Value<...>/*]*/`
+ --> src/lib.rs:7:15
+  |
+7 |         match /*[1*/Mode::Safe/*]*/ {
+  |               ^^^^
+
+error: aborting due to 1 previous error
+```
+
+```text,pane-rustc,alt
+error: du_t3::program!: `match` on an expression requires an explicit scrutinee type: write `/*[2*/match <expr> as Dom::Value<...>/*]*/`
+ --> src/lib.rs:7:15
+  |
+7 |         match /*[1*/Mode::Safe/*]*/ {
+  |               ^^^^
+
+error: could not compile `zenum_m4` (lib) due to 1 previous error
+```
+
+</div>
+
+*(Proc-macro `compile_error!` fires before the `cargo-du-t3` driver runs, so both outputs are identical. Or match directly on the bare variable `match M { ... }`.)*

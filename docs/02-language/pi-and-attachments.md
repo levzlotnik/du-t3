@@ -75,41 +75,55 @@ du_t3::program! {
     /// 4. Dependent indexed codomain: `Vec<T, n> -> Vec<T, m> -> Vec<T, n + m>`.
     decl zfn AppendSig { T: Type } <V1: TVec::Value<T>, V2: TVec::Value<T>>
         -> TVec::Value<T, N = TNat::Add<V1::N, V2::N>>;
+}
+```
 
-    /// 5. Indexed Pi signature (optional `: <Indices...>`, mirroring `zenum`).
-    decl zfn ZipPi { T: Type, U: Type }: <N: TNat::Value> <V2: TVec::Value<U, N = N>>
-        -> TVec::Value<TPair::AsType<T, U>, N = N>;
+Indexed `decl zfn` signatures (`: <Indices...>`, mirroring `zenum`) attach by implementing `Sig::Interface` directly on `Target__Lambda` (non-indexed signatures use `impl zfn`):
 
-    /// Local 2-element zip function to witness `ZipPi` at `N = 2`.
+<div class="dtt-flow" data-preset="pi"
+  data-titles="decl zfn ZipPi|impl ZipPi::Interface for ZipTwo__Lambda"
+  data-legend="1:Uniform {T, U}|2:Index : <N>|3:Arg <V2>|4:Return ->">
+
+```rust,pane-surface
+du_t3::program! {
+    extern TVec::Zip is zfn;
+
+    /// 5. Indexed Pi signature:
+    decl zfn ZipPi /*[1*/{ T: Type, U: Type }/*]*/
+        /*[2*/: <N: TNat::Value>/*]*/
+        /*[3*/<V2: TVec::Value<U, N = N>>/*]*/
+        /*[4*/-> TVec::Value<TPair::AsType<T, U>, N = N>/*]*/;
+
     zfn ZipTwo<V2: TVec::Value<TNat::AsType, N = TNat::lit!(2)>>:
-        TVec::Value<TPair::AsType<TNat::AsType, TNat::AsType>, N = TNat::lit!(2)>
+        /*[4*/TVec::Value<TPair::AsType<TNat::AsType, TNat::AsType>,
+                    N = TNat::lit!(2)>/*]*/
     {
         TVec::Zip<
-            TNat::AsType,
-            TNat::AsType,
-            V2,
+            TNat::AsType, TNat::AsType, V2,
             TVec::lit![TNat::AsType; TNat::lit!(1), TNat::lit!(2)],
         >
     }
 }
-
-/// Indexed `decl zfn` signatures (`: <Indices...>`) attach by implementing
-/// `Sig::Interface` directly on `Target__Lambda` (non-indexed signatures use `impl zfn`).
-impl ZipPi::Interface<TNat::AsType, TNat::AsType> for ZipTwo__Lambda {
-    type N = TNat::lit!(2);
-    type Apply<V2: TVec::Value<TNat::AsType, N: IsDefEq<Self::N>>> = ZipTwo<V2>;
-}
-
-#[test]
-fn indexed_zip_pi_evaluates() {
-    type V2 = TVec::lit![TNat::AsType; TNat::lit!(10), TNat::lit!(20)];
-    type F = ZipPi::Lambda<TNat::AsType, TNat::AsType, ZipTwo__Lambda>;
-    type Zipped = ZipPi::App<TNat::AsType, TNat::AsType, F, V2>;
-    type First = TVec::Head<TPair::AsType<TNat::AsType, TNat::AsType>, TNat::lit!(1), Zipped>;
-    assert_defeq::<TPair::Fst<TNat::AsType, TNat::AsType, First>, TNat::lit!(1)>();
-    assert_defeq::<TPair::Snd<TNat::AsType, TNat::AsType, First>, TNat::lit!(10)>();
-}
 ```
+
+```rust,pane-rust
+impl ZipPi::Interface/*[1*/<TNat::AsType, TNat::AsType>/*]*/
+    for ZipTwo__Lambda
+{
+    /*[2*/type N = TNat::lit!(2);/*]*/
+
+    type Apply/*[3*/<
+        V2: TVec::Value<TNat::AsType, N: IsDefEq<Self::N>>,
+    >/*]*/ = /*[4*/ZipTwo<V2>/*]*/;
+}
+
+// Call via `ZipPi::Lambda` and `ZipPi::App`:
+type V2 = TVec::lit![TNat::AsType; TNat::lit!(10), TNat::lit!(20)];
+type F = ZipPi::Lambda/*[1*/<TNat::AsType, TNat::AsType, ZipTwo__Lambda>/*]*/;
+type Zipped = ZipPi::App<TNat::AsType, TNat::AsType, F, V2>;
+```
+
+</div>
 
 (`Fam<N>` in example 3 is a large-eliminating `zfn ...: Type`; see [Functions & Compute Blocks](zfn.md#4-large-elimination-computing-types).)
 
@@ -135,36 +149,58 @@ impl [<Lifetimes..., Params...>] zfn SigPath { TArg = Expr, ... }
 - **`for TargetExpr`** is the `zfn` application being attached (attaching to `Target__Lambda`).
 - **Locality rule**: at least one of `SigPath` (a `decl zfn`) or `TargetExpr`'s head (a `zfn` or `zenum` constructor) must be declared in the current `du_t3::program!` block. For partial application or attaching an upstream `zfn` to an upstream signature, write a 1-line local `zfn` in the current block and attach it.
 
-### Example 1 — Direct Attachment & Writing a Higher-Order Combinator (`ApplyTwice`)
+### Example 1 — Attaching `Double` to `NatOp` & `TFn`
 
-```rust,compiles
-du_t3::setup!();
-use du_t3::std::TNat;
+<div class="dtt-flow" data-preset="pi"
+  data-titles="decl zfn|impl zfn|Call site"
+  data-legend="1:Uniform args {..}|2:Value arg <..>|3:Return type|4:__Lambda handle">
 
+```rust,pane-surface
 du_t3::program! {
+    extern TFn is decl zfn;
     use TNat::Add is zfn;
 
-    decl zfn NatOp {} <N: TNat::Value> -> TNat::Value;
+    decl zfn NatOp {} /*[2*/<N: TNat::Value>/*]*/ -> /*[3*/TNat::Value/*]*/;
 
-    /// Higher-order `zfn`: applies any `F: NatOp::Value` twice to `X`.
-    zfn ApplyTwice<F: NatOp::Value, X: TNat::Value>: TNat::Value {
-        NatOp::App<F, NatOp::App<F, X>>
-    }
-
-    zfn Double<N: TNat::Value>: TNat::Value {
+    zfn /*[4*/Double/*]*//*[2*/<N: TNat::Value>/*]*/: /*[3*/TNat::Value/*]*/ {
         Add<N, N>
     }
 
-    /// Attach `Double` to `NatOp` (parameter `X` inferred from `Double<X>`).
-    impl zfn NatOp {} for Double<X>;
-}
-
-#[test]
-fn apply_twice_doubles_twice() {
-    type Res = ApplyTwice<NatOp::Lambda<Double__Lambda>, TNat::lit!(3)>;
-    assert_defeq::<Res, TNat::lit!(12)>();
+    zfn ApplyTwice<F: NatOp::Value, X: TNat::Value>: TNat::Value {
+        NatOp::App<F, NatOp::App<F, X>>
+    }
 }
 ```
+
+```rust,pane-surface
+du_t3::program! {
+    // Attach `Double` to the local `NatOp` signature:
+    impl zfn NatOp {} for /*[4*/Double/*]*/<X>;
+
+    // Attach the same `Double` to stdlib `TFn`:
+    impl zfn TFn /*[1*/{ A = TNat::AsType, B = TNat::AsType }/*]*/
+        for /*[4*/Double/*]*/<X>;
+}
+```
+
+```rust,pane-rust
+type Res = ApplyTwice<
+    NatOp::Lambda</*[4*/Double__Lambda/*]*/>,
+    /*[2*/TNat::lit!(3)/*]*/,
+>;
+assert_defeq::<Res, TNat::lit!(12)>();
+
+type Dbl = TFn::Lambda<
+    /*[1*/TNat::AsType, TNat::AsType/*]*/,
+    /*[4*/Double__Lambda/*]*/,
+>;
+assert_defeq::<
+    TFn::App<TNat::AsType, TNat::AsType, Dbl, TNat::lit!(3)>,
+    TNat::lit!(6),
+>();
+```
+
+</div>
 
 ### Example 2 — Attaching to `du_t3::std::TFn` for `TList::Map`, `TVec::Map`, `TOption::Map`, and `TResult::Map`
 
@@ -346,28 +382,98 @@ Non-indexed `decl zfn` signatures carry their own argument and precondition boun
 
 Even without any call sites, attaching a `Mode`-returning function to `NatOp` fails immediately at the attachment site:
 
-```rust,does_not_compile
-zfn AlwaysFast<N: TNat::Value>: Mode::Value {
+<div class="dtt-flow" data-preset="why"
+  data-titles="Code|cargo du-t3 / cargo check"
+  data-legend="1:Attachment target|2:Return type mismatch|3:Expected signature">
+
+```rust,pane-surface
+zfn /*[1*/AlwaysFast/*]*/<N: TNat::Value>: /*[2*/Mode::Value/*]*/ {
     Mode::Fast
 }
 
-impl zfn NatOp {} for AlwaysFast<N>;
+impl zfn /*[3*/NatOp/*]*/ {} for /*[1*/AlwaysFast/*]*/<N>;
 ```
 
-- Under **plain `rustc`**: **`E0277`** (`the trait bound ... is not satisfied`: the attachment's return bound `Mode::Value` cannot unify with `NatOp`'s declared `TNat::Value` codomain).
-- Under **`cargo du-t3 check`**: reports `call_mismatch` naming `NatOp` and `AlwaysFast`.
+```text,pane-dtt
+[dtt] call_mismatch naming `/*[3*/NatOp/*]*/` and `/*[1*/AlwaysFast/*]*/`
+```
+
+```text,pane-rustc,alt
+error[E0277]: the trait bound ... is not satisfied
+  = note: the attachment's return bound `/*[2*/Mode::Value/*]*/`
+          cannot unify with `/*[3*/NatOp/*]*/`'s declared `TNat::Value` codomain
+```
+
+</div>
 
 ### Mistake 2 — Dependent Codomain Index Mismatch
 
 Trying to attach a function that returns length `Succ<N>` to `AppendSig` (whose indexed codomain demands the exact `TNat::Add<V1::N, V2::N>` equation):
 
-```rust,does_not_compile
+<div class="dtt-flow" data-preset="why"
+  data-titles="Code|cargo du-t3 / cargo check"
+  data-legend="1:Return index N|2:Attachment site">
+
+```rust,pane-surface
 zfn OneTooLong<
     V1: TVec::Value<TNat::AsType>,
     V2: TVec::Value<TNat::AsType>,
->: TVec::Value<TNat::AsType, N = TNat::Succ<TNat::Add<V1::N, V2::N>>> {
+>: TVec::Value<TNat::AsType, /*[1*/N = TNat::Succ<TNat::Add<V1::N, V2::N>>/*]*/> {
     TVec::VCons<TNat::AsType, TNat::Zero, NatVecAppend<V1, V2>>
 }
 
-impl zfn AppendSig { T = TNat::AsType } for OneTooLong<V1, V2>; // E0271: N != Succ<Add<N1, N2>>.
+/*[2*/impl zfn AppendSig { T = TNat::AsType } for OneTooLong<V1, V2>;/*]*/
 ```
+
+```text,pane-dtt
+error[E0271]: type mismatch resolving `</*[1*/Succ<_>/*]*/ as HasEval>::__NF == <_ as Add__CanCall<_, _>>::__Dtt_Out`
+  --> src/lib.rs:29:49
+   |
+29 |     /*[2*/impl zfn AppendSig { T = TNat::AsType } for OneTooLong<V1, V2>;/*]*/
+   |                                                 ^^^^^^^^^^^^^^^^^^ expected associated type, found `/*[1*/Succ<_>/*]*/`
+   |
+   = note: expected associated type `<_ as Add__CanCall<_, _>>::__Dtt_Out`
+                       found struct `/*[1*/Succ<_>/*]*/`
+   = note: required for `<_ as Intro<AsType>>::N` to implement `IsDefEq<Add<_, _>>`
+note: required by a bound in `AppendSig::intro::Interface::Apply`
+  --> src/lib.rs:4:1
+   |
+ 4 | / du_t3::program! {
+...  |
+29 | |     /*[2*/impl zfn AppendSig { T = TNat::AsType } for OneTooLong<V1, V2>;/*]*/
+30 | | }
+   | |_^ required by this bound in `Interface::Apply`
+   = note: the full name for the type has been written to 'target/debug/deps/pi_m2-cbf1ab20c2bb414a.long-type-6674950432446549292.txt'
+   = note: consider using `--verbose` to print the full type name to the console
+   = note: [dtt] definitional equality failed: the normalized LHS and RHS are not equal
+   = note: this error originates in the macro `du_t3::program` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+(... 27 more lines in full cargo du-t3 check output ...)
+```
+
+```text,pane-rustc,alt
+error[E0271]: type mismatch resolving `</*[1*/Succ<_>/*]*/ as HasEval>::__NF == <_ as Add__CanCall<_, _>>::__Dtt_Out`
+  --> src/lib.rs:29:49
+   |
+29 |     /*[2*/impl zfn AppendSig { T = TNat::AsType } for OneTooLong<V1, V2>;/*]*/
+   |                                                 ^^^^^^^^^^^^^^^^^^ expected associated type, found `/*[1*/Succ<_>/*]*/`
+   |
+   = note: expected associated type `<_ as Add__CanCall<_, _>>::__Dtt_Out`
+                       found struct `/*[1*/Succ<_>/*]*/`
+   = note: required for `<_ as Intro<AsType>>::N` to implement `IsDefEq<Add<_, _>>`
+note: required by a bound in `AppendSig::intro::Interface::Apply`
+  --> src/lib.rs:4:1
+   |
+ 4 | / du_t3::program! {
+...  |
+29 | |     /*[2*/impl zfn AppendSig { T = TNat::AsType } for OneTooLong<V1, V2>;/*]*/
+30 | | }
+   | |_^ required by this bound in `Interface::Apply`
+   = note: the full name for the type has been written to 'target/debug/deps/pi_m2-8a757bf7a29947d8.long-type-10376324338513151701.txt'
+   = note: consider using `--verbose` to print the full type name to the console
+   = note: this error originates in the macro `du_t3::program` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+(... 25 more lines in full rustc output ...)
+```
+
+</div>

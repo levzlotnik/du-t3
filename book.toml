@@ -11,8 +11,8 @@ build-dir = "target/book"
 [output.html]
 default-theme = "rust"
 preferred-dark-theme = "ayu"
-additional-css = ["docs/theme/code-badges.css"]
-additional-js = ["docs/theme/mermaid-init.js", "docs/theme/code-badges.js"]
+additional-css = ["docs/theme/code-badges.css", "docs/theme/lowering-panes.css"]
+additional-js = ["docs/theme/mermaid-init.js", "docs/theme/code-badges.js", "docs/theme/lowering-panes.js"]
 git-repository-url = "https://github.com/levzlotnik/du-t3"
 edit-url-template = "https://github.com/levzlotnik/du-t3/edit/main/{path}"
 

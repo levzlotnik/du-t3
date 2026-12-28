@@ -164,6 +164,48 @@ fn multi_step_recurrences_evaluate() {
 }
 ```
 
+<div class="dtt-flow" data-preset="compute"
+  data-titles="Definition|How it reduces|Runtime"
+  data-legend="1:Base cases (0, 1)|2:Depth-2 arm (M, K)|3:Input|4:Result">
+
+```rust,pane-surface
+zfn Fib<N: TNat::Value>: TNat::Value {
+    match N {
+        /*[1*/TNat::Zero => TNat::Zero,/*]*/
+        TNat::Succ<M: TNat::Value> => match M {
+            /*[1*/TNat::Zero => TNat::Succ<TNat::Zero>,/*]*/
+            /*[2*/TNat::Succ<K: TNat::Value> =>
+                Add<Fib<M>, Fib<K>>,/*]*/
+        },
+    }
+}
+
+/*[3*/type In = TNat::lit!(4);/*]*/
+fn main() {
+    assert_defeq::<Fib<In>, TNat::lit!(3)>();
+    /*[4*/println!("Fib<4> = {}", TNat::to_usize::<Fib<In>>());/*]*/
+}
+```
+
+```text,pane-eval
+Fib</*[3*/4/*]*/>
+  ⟶ /*[2*/⟦Add<Fib<3>, Fib<2>>⟧/*]*/  -- M=3, K=2
+  ⟶ Add<⟦Add<Fib<2>, Fib<1>>⟧, Fib<2>>  -- Fib<3>
+  ⟶ Add<Add<⟦Add<Fib<1>, Fib<0>>⟧, 1>, Fib<2>>
+  ⟶ /*[1*/Add<Add<Add<⟦1⟧, ⟦0⟧>, 1>, Fib<2>>/*]*/  -- base cases
+  ⟶ Add<Add<⟦1⟧, 1>, Fib<2>>  -- 1 + 0 = 1
+  ⟶ Add<⟦2⟧, ⟦Add<1, 0>⟧>  -- Fib<2>
+  ⟶ Add<2, ⟦1⟧>  -- 1 + 0 = 1
+  ⟶ /*[4*/lit!(3)/*]*/  -- 2 + 1 = 3
+```
+
+```text,pane-run
+$ cargo run -q
+/*[4*/Fib<4> = 3/*]*/
+```
+
+</div>
+
 The same multi-step support applies to lists/vectors (`VCons<A, VCons<B, Rest>> => ... PairUp<Rest>`) and arbitrarily nested binary trees (`Node<Node<LL, LR>, R> => ...`). Conceptually, `du_t3::program!` lowers multi-step recursion onto a **course-of-values table** (modeled after Lean 4's `below` / `brecOn`) that pre-computes results for every strictly smaller sub-term in one structural pass. `rustc` only projects from a finite table and can never loop.
 
 ---

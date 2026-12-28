@@ -118,51 +118,59 @@ You can construct a `zstruct` value in **two ways**:
 
 Inside any `zfn` body, match arm, `let` binding, or call argument, write `Dom::Value<Args...> { ... }`:
 
-```rust,compiles
-du_t3::setup!();
-use du_t3::std::TBool;
+<div class="dtt-flow" data-preset="interop"
+  data-titles="program! (WrapType literal)|Outside: projecting via Eval / Expr"
+  data-legend="1:zstruct carrier|2:Inline literal|3:Eval<..> for type proj|4:Expr for fn call">
 
+```rust,pane-surface
 du_t3::program! {
-    zstruct NullableType {
+    /*[1*/zstruct NullableType {
         type Ty;
         const IS_NULLABLE: bool;
         fn format_value(cell: &Self::Ty) -> String;
-    }
+    }/*]*/
 
-    /// Wraps `T` as `Option<T>` when `Nullable == True`, else `T`.
-    zfn WrapType<T: ::core::fmt::Display, Nullable: TBool::Value>: NullableType::Value {
+    zfn WrapType<
+        T: ::core::fmt::Display,
+        Nullable: TBool::Value,
+    >: NullableType::Value {
         match Nullable {
-            TBool::True => NullableType::Value {
+            /*[2*/TBool::True => NullableType::Value {
                 type Ty = Option<T>;
                 const IS_NULLABLE: bool = true;
                 fn format_value(cell: &Option<T>) -> String {
-                    match cell {
-                        Some(v) => v.to_string(),
-                        None => String::from("NULL"),
-                    }
+                    cell.as_ref().map_or("NULL".into(), ToString::to_string)
                 }
-            },
-            TBool::False => NullableType::Value {
+            },/*]*/
+            /*[2*/TBool::False => NullableType::Value {
                 type Ty = T;
                 const IS_NULLABLE: bool = false;
-                fn format_value(cell: &T) -> String {
-                    cell.to_string()
-                }
-            },
+                fn format_value(cell: &T) -> String { cell.to_string() }
+            },/*]*/
         }
     }
 }
-
-#[test]
-fn wrap_type_projects_and_formats() {
-    // Outside `du_t3::program!`, wrap the `zfn` call in `Eval<...>` before
-    // projecting a `zstruct` field (`let` bindings inside `program!` already hold `Value`s).
-    type OptI64 = WrapType<i64, TBool::True>;
-    let cell: NullableType::Ty<Eval<OptI64>> = Some(42);
-    assert_eq!(<OptI64 as NullableType::Expr>::format_value(&cell), "42");
-    assert_eq!(<OptI64 as NullableType::Expr>::format_value(&None), "NULL");
-}
 ```
+
+```rust,pane-rust
+// Outside `program!`, normalize `zfn` calls with `Eval<..>`
+// before projecting a `zstruct` type field:
+type OptI64 = WrapType<i64, TBool::True>;
+
+/*[3*/let cell: NullableType::Ty<Eval<OptI64>> = Some(42);/*]*/
+
+// Call associated `fn`s through `Dom::Expr`:
+/*[4*/assert_eq!(
+    <OptI64 as NullableType::Expr>::format_value(&cell),
+    "42",
+);
+assert_eq!(
+    <OptI64 as NullableType::Expr>::format_value(&None),
+    "NULL",
+);/*]*/
+```
+
+</div>
 
 Omitting any required (non-defaulted) item fails in `rustc` (`E0046`) and produces a clear diagnostic in `cargo-du-t3`. Type-level fields in inline literals may also contain named typed holes (`type Tag = ?tag;`).
 
@@ -170,38 +178,69 @@ Omitting any required (non-defaulted) item fails in `rustc` (`E0046`) and produc
 
 For stateful runtime values (buffers, column storage, lens witnesses, connections), implement `Dom::Interface` on an ordinary Rust `struct` and wrap it in `Dom::Data::new(val)`:
 
-```rust
-pub struct IdCol;
+<div class="dtt-flow" data-preset="record"
+  data-titles="zstruct declaration|impl Interface|Usage: Data & AsDynTrait"
+  data-legend="1:ColSpec metadata|2:ColumnView methods|3:State in ColumnBuf|4:dyn dispatch">
 
+```rust,pane-surface
+du_t3::program! {
+    /*[1*/zstruct ColSpec {
+        type Repr: ColRepr::Value;
+        const NAME: &'static str;
+    }/*]*/
+
+    /*[2*/zstruct ColumnView {
+        fn col_name(&self) -> &'static str;
+        fn kind_tag(&self) -> &'static str;
+        fn is_nullable(&self) -> bool;
+        fn row_count(&self) -> usize;
+        fn format_cell(&self, row: usize) -> Option<String>;
+    }/*]*/
+}
+```
+
+```rust,pane-rust
+/*[1*/pub struct IdCol;
 impl ColSpec::Interface for IdCol {
     type Repr = ColKind::Repr<ColKind::Int, TBool::False>;
     const NAME: &'static str = "id";
-}
+}/*]*/
 
-/// Sealed `ColSpec::Value` point usable inside `TVec<ColSpec::AsType>`:
-type IdSpec = ColSpec::Data<IdCol>;
-```
-
-Or with runtime state (from `examples/registry/src/column.rs`):
-
-```rust
-pub struct ColumnBuf<C: ColSpec::Value> {
+/*[3*/pub struct ColumnBuf<C: ColSpec::Value> {
     cells: Vec<CellOf<C>>,
-}
+}/*]*/
 
-impl<C: ColSpec::Value> ColumnView::Interface for ColumnBuf<C> {
-    fn col_name(&self) -> &'static str { <C as ColSpec::Value>::NAME }
-    fn kind_tag(&self) -> &'static str { <ColSpec::Repr<C> as ColRepr::Value>::KIND_TAG }
-    fn is_nullable(&self) -> bool { <ColSpec::Repr<C> as ColRepr::Value>::IS_NULLABLE }
+/*[2*/impl<C: ColSpec::Value> ColumnView::Interface for ColumnBuf<C> {
+    fn col_name(&self) -> &'static str {
+        <C as ColSpec::Value>::NAME
+    }
+    fn kind_tag(&self) -> &'static str {
+        <ColSpec::Repr<C> as ColRepr::Value>::KIND_TAG
+    }
+    fn is_nullable(&self) -> bool {
+        <ColSpec::Repr<C> as ColRepr::Value>::IS_NULLABLE
+    }
     fn row_count(&self) -> usize { self.cells.len() }
     fn format_cell(&self, row: usize) -> Option<String> {
-        self.cells.get(row).map(<ColSpec::Repr<C> as ColRepr::Value>::format_value)
+        self.cells.get(row)
+            .map(<ColSpec::Repr<C> as ColRepr::Value>::format_value)
     }
-}
-
-let col: ColumnView::Data<ColumnBuf<IdSpec>> = ColumnView::Data::new(ColumnBuf::new());
-let erased: &dyn ColumnView::AsDynTrait = &col;
+}/*]*/
 ```
+
+```rust,pane-rust
+// Sealed `ColSpec::Value` point usable inside `TVec<ColSpec::AsType>`:
+/*[1*/type IdSpec = ColSpec::Data<IdCol>;/*]*/
+
+// Wrap runtime state in `ColumnView::Data`:
+/*[3*/let col: ColumnView::Data<ColumnBuf<IdSpec>> =
+    ColumnView::Data::new(ColumnBuf::new());/*]*/
+
+// Coerce directly to the auto-generated object-safe trait:
+/*[4*/let erased: &dyn ColumnView::AsDynTrait = &col;/*]*/
+```
+
+</div>
 
 ---
 
@@ -258,42 +297,140 @@ The arm pattern `Pair::Data<A, B, I: Pair::Interface<A, B>>` binds the matched w
 
 ### Mistake 1 — Missing a Required Item in an Inline Struct Literal
 
-```rust,does_not_compile
-zfn IncompleteConfig<M: Mode::Value>: Config::Value {
-    Config::Value {
+Plain `rustc` reports `E0046: missing: MAX_RETRIES`; `cargo du-t3 check` flags the exact missing item.
+
+<div class="dtt-flow" data-preset="why" data-titles="Broken / Fixed|cargo du-t3 / cargo check" data-legend="1:Function name|2:Inline literal|3:Missing const MAX_RETRIES">
+
+```rust,pane-surface
+zfn /*[1*/IncompleteConfig/*]*/<M: Mode::Value>: Config::Value {
+    /*[2*/Config::Value {
         type Tag = M;
         fn label() -> &'static str { "broken" }
-    }
+    }/*]*/
 }
 ```
 
-`cargo du-t3 check` flags the exact missing item (plain `rustc` reports `E0046: missing: MAX_RETRIES`):
-
-```text
-error: [dtt] incomplete `Config` literal in `IncompleteConfig`: missing `const MAX_RETRIES`
-  --> src/lib.rs:11:9
-   |
-11 |         Config::Value {
-   |         ^^^^^^^^^^^^^^^
-   |
-   = help: provide all items declared by `zstruct Config`: `const MAX_RETRIES`
+```rust,pane-surface,alt
+zfn /*[1*/IncompleteConfig/*]*/<M: Mode::Value>: Config::Value {
+    /*[2*/Config::Value {
+        type Tag = M;
+        /*[3*/const MAX_RETRIES: usize = 3;/*]*/
+        fn label() -> &'static str { "fixed" }
+    }/*]*/
+}
 ```
+
+```text,pane-dtt
+error: [dtt] incomplete `Config` literal in `/*[1*/IncompleteConfig/*]*/`: missing `/*[3*/const MAX_RETRIES/*]*/`
+  --> src/lib.rs:13:9
+   |
+13 |         /*[2*/Config::Value {/*]*/
+   |         ^^^^^^
+   |
+   = help: provide all items declared by `zstruct Config`: `/*[3*/const MAX_RETRIES/*]*/`
+
+error: aborting due to 1 previous error
+```
+
+```text,pane-rustc,alt
+error[E0046]: not all trait items implemented, missing: `/*[3*/MAX_RETRIES/*]*/`
+  --> src/lib.rs:13:9
+   |
+ 8 |         /*[3*/const MAX_RETRIES: usize;/*]*/
+   |               ----------- `MAX_RETRIES` from trait
+...
+13 |         /*[2*/Config::Value {/*]*/
+   |         ^^^^^^ missing `/*[3*/MAX_RETRIES/*]*/` in implementation
+
+For more information about this error, try `rustc --explain E0046`.
+error: could not compile `zstruct_m1` (lib) due to 1 previous error
+```
+
+</div>
 
 ### Mistake 2 — Wrong `type` Field Bound
 
-```rust,does_not_compile
+<div class="dtt-flow" data-preset="why" data-titles="Code|cargo du-t3 / cargo check" data-legend="1:Wrong field type|2:Expected Mode::Value">
+
+```rust,pane-surface
 zfn WrongField<U: Unit::Value>: Config::Value {
     Config::Value {
-        type Tag = TNat::Zero;
+        /*[1*/type Tag = TNat::Zero;/*]*/
         const MAX_RETRIES: usize = 3;
         fn label() -> &'static str { "bad" }
     }
 }
 ```
 
-- Under **`cargo du-t3 check`**: reports `struct_field_type_mismatch` pointing directly at `type Tag = TNat::Zero;` (`expected Mode::Value, found TNat::AsType`).
-- Under **plain `rustc`**: fails with **`E0277`** / **`E0271`** on `Config::Interface::Tag`.
+```text,pane-dtt
+struct_field_type_mismatch at `/*[1*/type Tag = TNat::Zero;/*]*/`
+  expected `/*[2*/Mode::Value/*]*/`, found `/*[1*/TNat::AsType/*]*/`
+```
+
+```text,pane-rustc,alt
+error[E0277] / error[E0271] on Config::Interface::Tag
+```
+
+</div>
 
 ### Mistake 3 — Defaulted vs. Required Items
 
-Items declared *with* a default (`const FORMAT_VERSION: u32 = 1;` or `fn is_empty(&self) -> bool { self.row_count() == 0 }`) may be omitted in both `impl Dom::Interface` and inline literals; items without defaults are always enforced (`E0046` if omitted).
+Defaulted items (`FORMAT_VERSION`, `is_empty`) may be omitted in both `impl Dom::Interface` and inline literals; required items without defaults are enforced with `E0046`.
+
+<div class="dtt-flow" data-preset="why" data-titles="Broken / Fixed|cargo du-t3 / cargo check" data-legend="1:May be omitted|2:Always enforced">
+
+```rust,pane-surface
+zstruct ColumnView {
+    /*[2*/const KIND_TAG: &'static str;/*]*/
+    /*[1*/const FORMAT_VERSION: u32 = 1;/*]*/
+    /*[2*/fn row_count(&self) -> usize;/*]*/
+    /*[1*/fn is_empty(&self) -> bool { self.row_count() == 0 }/*]*/
+}
+
+pub struct BadCol;
+impl ColumnView::Interface for BadCol {}
+```
+
+```rust,pane-surface,alt
+pub struct GoodCol;
+impl ColumnView::Interface for GoodCol {
+    /*[2*/const KIND_TAG: &'static str = "Int";/*]*/
+    /*[2*/fn row_count(&self) -> usize { 0 }/*]*/
+    /*[1*/ // FORMAT_VERSION and is_empty use their defaults /*]*/
+}
+```
+
+```text,pane-dtt
+error[E0046]: not all trait items implemented, missing: `/*[2*/KIND_TAG/*]*/`, `/*[2*/row_count/*]*/`
+  --> src/lib.rs:15:1
+   |
+ 5 |         /*[2*/const KIND_TAG: &'static str;/*]*/
+   |               -------- `KIND_TAG` from trait
+ 6 |         /*[1*/const FORMAT_VERSION: u32 = 1;/*]*/
+ 7 |         /*[2*/fn row_count(&self) -> usize;/*]*/
+   |            --------- `row_count` from trait
+...
+15 | impl ColumnView::Interface for BadCol {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `/*[2*/KIND_TAG/*]*/`, `/*[2*/row_count/*]*/` in implementation
+
+error: aborting due to 1 previous error
+```
+
+```text,pane-rustc,alt
+error[E0046]: not all trait items implemented, missing: `/*[2*/KIND_TAG/*]*/`, `/*[2*/row_count/*]*/`
+  --> src/lib.rs:15:1
+   |
+ 5 |         /*[2*/const KIND_TAG: &'static str;/*]*/
+   |               -------- `KIND_TAG` from trait
+ 6 |         /*[1*/const FORMAT_VERSION: u32 = 1;/*]*/
+ 7 |         /*[2*/fn row_count(&self) -> usize;/*]*/
+   |            --------- `row_count` from trait
+...
+15 | impl ColumnView::Interface for BadCol {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `/*[2*/KIND_TAG/*]*/`, `/*[2*/row_count/*]*/` in implementation
+
+For more information about this error, try `rustc --explain E0046`.
+error: could not compile `zstruct_m3` (lib) due to 1 previous error
+```
+
+</div>

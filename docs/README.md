@@ -12,6 +12,72 @@ Welcome to the `du-t3` book.
 
 > **Scope note:** Formal theorem proving (`Eq`, `Not`, `Decidable`) is intentionally out of scope (some exploratory notes live in [`IDEAS.md`](https://github.com/levzlotnik/du-t3/blob/main/IDEAS.md)). `du-t3` is aimed at practical compile-time invariants: tensor layouts, protocol state machines, length- and bounds-checked containers, typed schemas, and zero-overhead runtime records with lifetimes and `dyn` dispatch.
 
+### At a Glance: Lean 4 vs `du-t3`
+
+Type-level checks fail at compile time with the same dependent-type meaning as Lean 4. Toggle **`cargo du-t3 | cargo check`** on the bottom-right pane to compare `[dtt]` diagnostics with raw `rustc` output (more 2×2 comparisons in [Type Theory Rosetta Stone & Error Maps](05-internals/type-theory-and-errors.md)).
+
+<div class="dtt-flow" data-preset="matrix"
+  data-col-labels="Lean 4|du-t3"
+  data-row-labels="Source|Output"
+  data-titles="Lean 4|du-t3|Lean 4 output|cargo du-t3 / cargo check"
+  data-legend="1:False equality assertion|2:Normalized mismatch (5 vs 4)">
+
+```text,pane-lean
+/*[1*/example : 2 + 3 = 4 := rfl/*]*/
+```
+
+```rust,pane-surface
+du_t3::setup!();
+use du_t3::std::TNat;
+
+fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
+
+pub fn check() {
+    /*[1*/assert_defeq::<TNat::Add<TNat::lit!(2), TNat::lit!(3)>, TNat::lit!(4)>();/*]*/
+}
+```
+
+```text,pane-term
+$ lean def_eq.lean
+def_eq.lean:1:23: error: Type mismatch
+  rfl
+has type
+  ?m.16 = ?m.16
+but is expected to have type
+  /*[2*/2 + 3 = 4/*]*/
+```
+
+```text,pane-dtt
+$ cargo du-t3 check
+error: [dtt] definitional equality failed: /*[2*/expected `du_t3::std::TNat::lit!(4)`, found `du_t3::std::TNat::lit!(5)`/*]*/
+ --> def_eq/src/lib.rs:7:5
+  |
+7 |     assert_defeq::<TNat::Add<TNat::lit!(2), TNat::lit!(3)>, TNat::lit!(4)>();
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: the normalized LHS and RHS are not equal
+```
+
+```text,pane-rustc,alt
+$ cargo check
+error[E0271]: type mismatch resolving `<Succ<_> as HasEval>::__NF == Succ<_>`
+ --> def_eq/src/lib.rs:7:20
+  |
+7 | ...sert_defeq::<TNat::Add<TNat::lit!(2), TNat::lit!(3)>, TNat::lit!(4)>();
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ /*[2*/expected `Succ<Succ<Succ<Succ<Succ<Zero>>>>>`, found `Succ<Succ<Succ<Succ<Zero>>>>`/*]*/
+  |
+  = note: expected struct `Succ<Succ<Succ<Succ<Succ<Zero>>>>>`
+             found struct `Succ<Succ<Succ<Succ<Zero>>>>`
+  = note: required for `Add<Succ<Succ<Zero>>, Succ<_>>` to implement `IsDefEq<Succ<Succ<Succ<Succ<Zero>>>>>`
+note: required by a bound in `assert_defeq`
+ --> def_eq/src/lib.rs:4:20
+  |
+4 | fn assert_defeq<L: IsDefEq<R>, R: HasEval>() {}
+  |                    ^^^^^^^^^^ required by this bound in `assert_defeq`
+```
+
+</div>
+
 ---
 
 ## How This Book Is Organized
