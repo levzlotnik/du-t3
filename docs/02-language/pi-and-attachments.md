@@ -395,7 +395,13 @@ impl zfn /*[3*/NatOp/*]*/ {} for /*[1*/AlwaysFast/*]*/<N>;
 ```
 
 ```text,pane-dtt
-[dtt] call_mismatch naming `/*[3*/NatOp/*]*/` and `/*[1*/AlwaysFast/*]*/`
+error: [dtt] attachment `/*[3*/NatOp/*]*/` for `/*[1*/AlwaysFast/*]*/` expects return type `/*[2*/du_t3::std::TNat::AsType/*]*/`, found `Mode::AsType`
+  --> src/lib.rs:17:5
+   |
+17 |     impl zfn /*[3*/NatOp/*]*/ {} for /*[1*/AlwaysFast/*]*/<N>;
+   |     ^^^^
+
+error: aborting due to 1 previous error
 ```
 
 ```text,pane-rustc,alt
@@ -426,29 +432,15 @@ zfn OneTooLong<
 ```
 
 ```text,pane-dtt
-error[E0271]: type mismatch resolving `</*[1*/Succ<_>/*]*/ as HasEval>::__NF == <_ as Add__CanCall<_, _>>::__Dtt_Out`
-  --> src/lib.rs:29:49
+error: [dtt] attachment `AppendSig` for `OneTooLong` expects `N = du_t3::std::TNat::Add<V1::N, V2::N>`, found `/*[1*/N = du_t3::std::TNat::Succ<du_t3::std::TNat::Add<V1::N, V2::N>>/*]*/`
+  --> src/lib.rs:29:5
    |
 29 |     /*[2*/impl zfn AppendSig { T = TNat::AsType } for OneTooLong<V1, V2>;/*]*/
-   |                                                 ^^^^^^^^^^^^^^^^^^ expected associated type, found `/*[1*/Succ<_>/*]*/`
+   |     ^^^^
    |
-   = note: expected associated type `<_ as Add__CanCall<_, _>>::__Dtt_Out`
-                       found struct `/*[1*/Succ<_>/*]*/`
-   = note: required for `<_ as Intro<AsType>>::N` to implement `IsDefEq<Add<_, _>>`
-note: required by a bound in `AppendSig::intro::Interface::Apply`
-  --> src/lib.rs:4:1
-   |
- 4 | / du_t3::program! {
-...  |
-29 | |     /*[2*/impl zfn AppendSig { T = TNat::AsType } for OneTooLong<V1, V2>;/*]*/
-30 | | }
-   | |_^ required by this bound in `Interface::Apply`
-   = note: the full name for the type has been written to 'target/debug/deps/pi_m2-cbf1ab20c2bb414a.long-type-6674950432446549292.txt'
-   = note: consider using `--verbose` to print the full type name to the console
-   = note: [dtt] definitional equality failed: the normalized LHS and RHS are not equal
-   = note: this error originates in the macro `du_t3::program` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: definitional equality failed: the normalized terms are not equal
 
-(... 27 more lines in full cargo du-t3 check output ...)
+error: aborting due to 1 previous error
 ```
 
 ```text,pane-rustc,alt

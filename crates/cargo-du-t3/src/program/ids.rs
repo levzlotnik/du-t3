@@ -383,6 +383,24 @@ impl<'a> DomainRef<'a> {
         }
     }
 
+    /// Domain `formation::Gate` trait `DefId`, if emitted.
+    pub fn gate(&self) -> Option<DefId> {
+        match self {
+            DomainRef::Zenum(z) => z.gate,
+            DomainRef::Zstruct(s) => s.gate,
+            DomainRef::DeclZfn(d) => d.gate,
+        }
+    }
+
+    /// Domain `formation::seal::Sealed` trait `DefId`, if emitted.
+    pub fn sealed(&self) -> Option<DefId> {
+        match self {
+            DomainRef::Zenum(z) => z.sealed,
+            DomainRef::Zstruct(s) => s.sealed,
+            DomainRef::DeclZfn(d) => d.sealed,
+        }
+    }
+
     /// Domain `elim::small::Matcher` trait `DefId`, if present.
     pub fn small_matcher_trait(&self) -> Option<DefId> {
         match self {

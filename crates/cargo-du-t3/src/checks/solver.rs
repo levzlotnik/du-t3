@@ -16,6 +16,7 @@ use crate::pretty;
 use crate::program::{MatchScrut, Program, ZfnBody, ZfnId};
 
 use super::solver_crawl::{self, NestedIssue};
+use super::solver_return::check_arm_return_index;
 
 /// Syntactically read the `InferType::Type` of a concrete carrier application
 /// by instantiating its own `impl InferType` from `Program::infer_type_impls`,
@@ -121,7 +122,32 @@ fn format_bound<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, tr: ty::TraitRef<
             return pretty::pretty_trait_ref(tcx, prog, synth);
         }
     }
+    if let Some(dom_id) = prog.domain_judgement_to_domain(tr.def_id) {
+        let dom_path = compat::clean_def_path(tcx, dom_id.def_id());
+        let args: Vec<String> = tr
+            .args
+            .types()
+            .skip(1)
+            .map(|ty| pretty::pretty_ty_structural(tcx, prog, ty))
+            .collect();
+        return if args.is_empty() {
+            format!("{dom_path}::Value")
+        } else {
+            format!("{dom_path}::Value<{}>", args.join(", "))
+        };
+    }
     pretty::pretty_trait_ref(tcx, prog, tr)
+}
+
+/// Format an expression term for diagnostics, replacing internal
+/// `BelowLookup` projections with a surface description.
+pub(super) fn format_expr_term<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, ty: Ty<'tcx>) -> String {
+    if let Some((did, _)) = compat::as_projection(ty) {
+        if tcx.parent(did) == prog.kernel.below_lookup {
+            return "non-structural recursive call".to_string();
+        }
+    }
+    compat::format_dtt_ty(tcx, prog, ty)
 }
 
 /// Outcome of checking `rhs` against an expected trait bound `bound_tr`.
@@ -400,7 +426,7 @@ fn check_compute_blocks<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
                         expected_bound,
                         found_type,
                     } => {
-                        let rhs_str = compat::format_dtt_ty(tcx, prog, rhs_ty);
+                        let rhs_str = format_expr_term(tcx, prog, rhs_ty);
                         let message = format!(
                             "[dtt] let binding `{let_name}` in `{fn_name}` expects `{expected_bound}`, but `{rhs_str}` has type `{found_type}`"
                         );
@@ -415,7 +441,7 @@ fn check_compute_blocks<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
                         break;
                     }
                     BoundCheck::TraitUnsatisfied { expected_bound } => {
-                        let rhs_str = compat::format_dtt_ty(tcx, prog, rhs_ty);
+                        let rhs_str = format_expr_term(tcx, prog, rhs_ty);
                         let message = format!(
                             "[dtt] let binding `{let_name}` in `{fn_name}` expects `{expected_bound}`, which `{rhs_str}` does not satisfy"
                         );
@@ -718,7 +744,7 @@ fn check_struct_lits<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagS
                         expected_bound,
                         found_type,
                     } => {
-                        let rhs_str = compat::format_dtt_ty(tcx, prog, rhs_ty);
+                        let rhs_str = format_expr_term(tcx, prog, rhs_ty);
                         let message = format!(
                             "[dtt] field `{}` of `{dom_name}` in `{fn_name}` expects `{expected_bound}`, found `{rhs_str}` (`{found_type}`)",
                             item.name
@@ -733,7 +759,7 @@ fn check_struct_lits<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagS
                         break;
                     }
                     BoundCheck::TraitUnsatisfied { expected_bound } => {
-                        let rhs_str = compat::format_dtt_ty(tcx, prog, rhs_ty);
+                        let rhs_str = format_expr_term(tcx, prog, rhs_ty);
                         let message = format!(
                             "[dtt] field `{}` of `{dom_name}` in `{fn_name}` expects `{expected_bound}`, which `{rhs_str}` does not satisfy",
                             item.name
@@ -800,6 +826,9 @@ fn check_clause_returns<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
 
         let env = compat::param_env(tcx, impl_did);
         let bounds = assoc_type_bounds(tcx, prog, out_assoc, impl_tr.args);
+        if check_arm_return_index(tcx, prog, env, out_assoc, impl_tr.args, &fn_name, out_ty, out_span, sink) {
+            continue;
+        }
         for b in bounds {
             if expected_as_type(tcx, prog, b).is_none() {
                 continue;
@@ -810,7 +839,7 @@ fn check_clause_returns<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
                     expected_bound,
                     found_type,
                 } => {
-                    let rhs_str = compat::format_dtt_ty(tcx, prog, out_ty);
+                    let rhs_str = format_expr_term(tcx, prog, out_ty);
                     let message = format!(
                         "[dtt] return expression `{rhs_str}` in `{fn_name}` does not satisfy `{expected_bound}` (found `{found_type}`)"
                     );
@@ -824,7 +853,7 @@ fn check_clause_returns<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
                     break;
                 }
                 BoundCheck::TraitUnsatisfied { expected_bound } => {
-                    let rhs_str = compat::format_dtt_ty(tcx, prog, out_ty);
+                    let rhs_str = format_expr_term(tcx, prog, out_ty);
                     let message = format!(
                         "[dtt] return expression `{rhs_str}` in `{fn_name}` does not satisfy `{expected_bound}`"
                     );

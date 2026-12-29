@@ -363,8 +363,13 @@ zfn WrongField<U: Unit::Value>: Config::Value {
 ```
 
 ```text,pane-dtt
-struct_field_type_mismatch at `/*[1*/type Tag = TNat::Zero;/*]*/`
-  expected `/*[2*/Mode::Value/*]*/`, found `/*[1*/TNat::AsType/*]*/`
+error: [dtt] field `/*[1*/Tag/*]*/` of `Config` in `WrongField` expects `/*[2*/Mode::Value/*]*/`, found `/*[1*/TNat::Zero/*]*/` (`/*[1*/TNat::AsType/*]*/`)
+  --> src/lib.rs:12:18
+   |
+12 |         /*[1*/type Tag = TNat::Zero;/*]*/
+   |                  ^^^
+
+error: aborting due to 1 previous error
 ```
 
 ```text,pane-rustc,alt

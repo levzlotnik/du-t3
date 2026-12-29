@@ -21,7 +21,7 @@ flowchart TD
     gate{"Structural<br/>error-free?"}
     p2b["Phase 2B: Targeted Solver Checks<br/><code>solver.rs</code> + <code>solver_crawl.rs</code> + <code>def_eq.rs</code> + <code>value_param_eq.rs</code><br/>skips only hole-tainted obligations"]
     hem["<code>holes::check_with_views</code><br/>emits <code>[dtt] typed hole</code> diagnostics with full <code>HoleInfoView</code>"]
-    p3["<code>rustc</code> Trait Solver + Phase 3: <code>DttEmitter</code><br/>suppresses incidental cascades &amp; appends clean <code>[dtt]</code> notes"]
+    p3["<code>rustc</code> Trait Solver + Buffered Output<br/>Phase 2 emits clean <code>[dtt]</code> diagnostics; resolution-time seal errors filtered by span"]
 
     hook --> p1
     p1 --> holes
@@ -67,17 +67,18 @@ flowchart LR
 
 ## 3. Phase 2A & 2B Verification Checks (`checks/`)
 
-`checks::run_all_with_views(tcx, prog, sink, views)` first emits any Phase 1 `prog.abi_errors` (`MalformedDomain`), then runs the 5 Phase 2A structural passes unconditionally; when those produce no errors, Phase 2B runs `solver.rs` (+ `solver_crawl.rs`) and `def_eq.rs`; finally `holes::check_with_views` and `value_param_eq::check` run. `run_all_for_fill` runs the same structural, solver/def-eq, and `value_param_eq` passes without emitting hole diagnostics so `fill_holes` can validate fills even while other functions still contain holes. Phase 2B skips only obligations whose expression carriers contain a hole or transitively reference a hole-tainted `zfn` (`Program::hole_dependent_defs`, computed by `collect/taint.rs`), so a `?hole` in one function can never hide a real `solver`/`def_eq` error in another:
+`checks::run_all_with_views(tcx, prog, sink, views)` first emits any Phase 1 `prog.abi_errors` (`MalformedDomain`), then runs the 5 Phase 2A structural passes unconditionally; when those produce no errors, Phase 2B runs `sites.rs`, `solver.rs` (+ `solver_crawl.rs` / `solver_return.rs`), and `def_eq.rs`; finally `holes::check_with_views` and `value_param_eq::check` run. `run_all_for_fill` runs the same structural, site/solver/def-eq, and `value_param_eq` passes without emitting hole diagnostics so `fill_holes` can validate fills even while other functions still contain holes. Phase 2B skips only obligations whose expression carriers contain a hole or transitively reference a hole-tainted `zfn` (`Program::hole_dependent_defs`, computed by `collect/taint.rs`), so a `?hole` in one function can never hide a real `solver`/`def_eq` error in another:
 
 | Pass | Phase | Responsibility |
 |---|---|---|
 | `exhaustiveness.rs` | 2A (Check 1) | Iterates `Program::local_matches` directly so every `_match_k` (top-level, body-level expression match, or nested match) is checked exactly once: missing arms (`MissingMatchArm` + paste-ready `ctor_skeleton`), duplicate arms (`DuplicateMatchArm`), wrong domain ctor (`WrongArmConstructor`), missing GADT ATB index bindings (`MissingAtb`) |
 | `arm_bounds.rs` | 2A (Check 2) | Constructor validity, arity, and strict match-arm field bounds (`ArmBoundMismatch`); permits only exact declared constructor bounds (instantiated at the pattern args) and the principled `OfType<Dom::AsType<...>>` narrowing; closes the partial-arm gap and preempts `E0271`/`E0284` |
 | `struct_lits.rs` | 2A (Check 3) | Verifies every required (non-defaulted) `type`/`const`/`fn` on `Dom::Interface` is present in `_struct_k::Carrier` (`IncompleteStructLiteral`) |
-| `closed_world.rs` | 2A (Check 4) | Closed-world audit over all 30 expression kinds: rejects any `impl InferType` (local or upstream) targeting a domain `AsType<...>` whose `Self` is neither a canonical introduction (`Ctor`, `Data`, `Lambda`) nor a compiler-emitted carrier (`ZfnApp`, `PiApp`, `Block`, `Match`, `MatchArm`, `PiMotiveStep`, `PiMotiveLam`, or field projection); rejects any local impl of `formation::Gate` / `seal::Sealed` on a non-canonical type (`ClosedWorldViolation`) |
+| `closed_world.rs` | 2A (Check 4) | Closed-world audit over all 30 expression kinds: rejects any `impl InferType` (local or upstream) targeting a domain `AsType<...>` whose `Self` is neither a canonical introduction (`Ctor`, `Data`, `Lambda`) nor a compiler-emitted carrier (`ZfnApp`, `PiApp`, `Block`, `Match`, `MatchArm`, `PiMotiveStep`, `PiMotiveLam`, or field projection); rejects any local impl of `formation::Gate` / `seal::Sealed` on a non-canonical type (`ClosedWorldViolation`); detects seal-privacy leaks via `DefId` and reports their spans for buffered-output filtering (`SealPrivacy`) |
 | `termination.rs` | 2A (Check 5) | Structural termination over the unified call graph of local `zfn`, `_match_k`, `_block_k`, and `_struct_k` modules (details below) |
-| `solver.rs` + `solver_crawl.rs` | 2B (Checks 6–9) | Targeted `InfCx` / `check_predicate` queries + recursive proof-tree crawling, inner-before-outer: `ComputeBlock` `let` bindings on `_Let_d` / `Block__CanCall` associated types (`LetBoundMismatch`, preempts `E0275` on recursive callees), expression scrutinees (`ScrutineeTypeMismatch`), `zstruct` literal field RHSs (`StructFieldTypeMismatch`), and `zfn` arm / direct-body return RHSs on `_ReturnCheck` / `ArmCheck` (`ReturnTypeMismatch`). Obligations referencing a hole-tainted carrier (`Program::ty_contains_hole`) are skipped |
-| `def_eq.rs` | 2B | Real `tcx`-level `IsDefEq`: inspects local `fn` / `const` bodies (via HIR + `compat::lower_hir_ty`, without body `typeck` diagnostics or `.long-type-*.txt` dumps) for concrete `L: IsDefEq<R>` obligations on free functions, trait assoc fns, and inherent assoc fns; normalizes both sides through `du_t3_core::HasEval::__NF` in `tcx`, compares the resulting `Ty<'tcx>` values, and emits `AssertEqMismatch` with pretty `expected` vs `found` terms. Pairs touching hole-tainted carriers are skipped |
+| `sites.rs` | 2B | External DTT site and Pi-attachment validation: walks local user HIR outside generated modules, lowers concrete types via `compat::lower_hir_ty`, validates concrete `zfn`/constructor/`PiApp` applications against declared signature predicates using `DefId` tables and rustc's solver, catches impossible `=> !` arm evaluations, and validates local `impl zfn` attachment return types and domain index equations with surface-only diagnostics |
+| `solver.rs` + `solver_crawl.rs` + `solver_return.rs` | 2B (Checks 6–9) | Targeted `InfCx` / `check_predicate` queries + recursive proof-tree crawling, inner-before-outer: `ComputeBlock` `let` bindings on `_Let_d` / `Block__CanCall` associated types (`LetBoundMismatch`, preempts `E0275` on recursive callees), expression scrutinees (`ScrutineeTypeMismatch`), `zstruct` literal field RHSs (`StructFieldTypeMismatch`), and `zfn` arm / direct-body return RHSs on `_ReturnCheck` / `ArmCheck` (`ReturnTypeMismatch`), including return-index ATB checks (`solver_return.rs`) that report found vs expected indices without lowered projections. Obligations referencing a hole-tainted carrier (`Program::ty_contains_hole`) are skipped |
+| `def_eq.rs` | 2B | Real `tcx`-level `IsDefEq`: inspects local `fn` / `const` bodies (via HIR + `compat::lower_hir_ty`, without body `typeck` diagnostics or `.long-type-*.txt` dumps), local item explicit predicates, and concrete local ADT predicates for `L: IsDefEq<R>` obligations on free functions, trait assoc fns, and inherent assoc fns; normalizes both sides through `du_t3_core::HasEval::__NF` in `tcx`, compares the resulting `Ty<'tcx>` values, and emits `AssertEqMismatch` with pretty `expected` vs `found` terms. Pairs touching hole-tainted carriers are skipped |
 | `holes.rs` | Post-2B emission | Emits `DiagKind::TypedHole` at each `?name` span with full `HoleInfoView` (`site`, `context`, `goal`, `suggestions`); runs after Phase 2B so hole diagnostics never suppress real solver/def-eq checks |
 | `value_param_eq.rs` | Post-2B | Detects direct `D: IsDefEq<Rhs>` bounds on `Value`-typed runtime parameters (using `canonical_to_domain` + `KernelDefs::is_def_eq`, deduplicated across multi-method `impl`s) and emits `DiagKind::ValueParamDefEq` (LSP code `value_param_def_eq`) preempting rustc's confusing `E0284` |
 
@@ -122,7 +123,7 @@ flowchart LR
 
 ---
 
-## 5. `DefId`-Driven Pretty Printer (`pretty.rs`), `diag.rs` & Phase 3 `DttEmitter` (`emitter.rs`)
+## 5. `DefId`-Driven Pretty Printer (`pretty.rs`), `diag.rs` & Buffered Output (`output.rs`)
 
 ### `pretty.rs`
 
@@ -133,15 +134,16 @@ Translates `Ty<'tcx>` and `TraitRef<'tcx>` back into surface `du_t3::program!` s
 - `<V as Dom::intro::Intro<...>>::Idx` projections fold into `V::Idx`; `ComputeBlock` / `_Let_d` `let`-binding projections fold into their local binding name; `_match_k::Input` projections fold into their surface parameter name (`__Self` → `Self`); `ExprKind::Hole` renders as `?name`.
 - `clean_def_path` strips `{formation, intro, elim::small, elim::large, elim, conv}` so paths print as `Dom::AsType` and `Dom::Ctor`.
 
-### `diag.rs` & `DttEmitter`
+### `diag.rs` & `output.rs`
 
 - `diag.rs` defines the `rustc_private`-free wire model (**20 `DiagKind` variants** + in-memory `DiagSink`), serialized directly by MCP/LSP.
-- `DttEmitter` wraps `AnnotateSnippetEmitter` (or `make_capturing_snippet_emitter` during `WorkspaceService` queries): `with_incidental_suppressed` mutes incidental non-`[dtt]` diagnostics while Phase 2 probes malformed definitions; residual `analysis` errors are classified by `compat::diag_plain_text` — `E0271`/`E0277` + `IsDefEq` → `AssertEqMismatch`, `E0277` + `Sealed`/`Gate` → `ClosedWorldViolation`, `E0603` + `seal` → `SealPrivacy`, `E0046` + `Matcher`/`BRecStep` → `MissingMatchArm`, **`E0277` + `BelowLookup` → `NonTermination`** (the course-of-values trap), `E0277`/`E0271`/`E0275` mentioning `Value`/`Expr`/`Term`/`ReturnCheck`/`ArmCheck`/`LargeInfer`/`__NF`/`HasEval`/`__CanCall`/`Normalizes`/`ComputeBlock`/`Elim` → `CallMismatch` / `InferTypeMismatch` / `SolverOverflow` — and appends concise `[dtt]` notes.
+- Every DTT diagnostic is produced by Phase 2A/2B checks using `TyCtxt`, `Program<'tcx>`, `Dtt::ExprKind`, `Dtt::*` markers, `DefId` tables, and rustc's solver — never by substring-matching rustc diagnostic text.
+- `output.rs` installs a buffered emitter (`BufferedEmitter`) in both `DttCallbacks` and `QueryCallbacks` wrapping `AnnotateSnippetEmitter` (or `make_capturing_snippet_emitter` during `WorkspaceService` queries): `with_incidental_suppressed` mutes incidental non-`[dtt]` diagnostics while Phase 2 probes malformed definitions; pre-analysis diagnostics are buffered until `after_expansion`, where callbacks filter any resolution-time diagnostics whose primary span falls inside a `closed_world::seal_privacy_spans` impl span (emitting clean `SealPrivacy` instead) and flush the rest unchanged. Plain Rust errors pass through untouched.
 - Five snapshot files under `crates/cargo-du-t3/tests/snapshots/` lock down exact CLI rendering:
   1. `bad_let_bound_recursive_preemption.stderr` — ``[dtt] let binding `S` in `BadLetRecursive` expects `Mode::Value`, but `Double<N>` has type `Nat::AsType` `` (recursive `let`-bound caught with the pretty domain diff; raw `E0275` overflow **absent**).
   2. `missing_arm_vec.stderr` — ``[dtt] non-exhaustive match on `Vec` in `BadVec`: missing `VNil` `` + paste-ready `VNil<T> => ...` help arm.
   3. `missing_atb_vec.stderr` — paired `E0107` arity error + ``[dtt] match on indexed domain `Vec` ... must explicitly bind index `N` via `N = ...` `` with the `Vec::Value<T, N>` fix-it.
-  4. `nonvacuity_wrong_assert_eq.stderr` — ``[dtt] definitional equality failed: expected `List::Cons<...>`, found `List::Cons<...>` `` with the full normalized Peano/List chains and the `HasEval::__NF` note.
+  4. `nonvacuity_wrong_assert_eq.stderr` — ``[dtt] definitional equality failed: expected `List::Cons<...>`, found `List::Cons<...>` `` with the full normalized Peano/List chains and the `the normalized LHS and RHS are not equal` note.
   5. `sct_mutual_cycle.stderr` — two `[dtt] potential non-termination` errors (`Ping`, `Pong`) with `cycle: Ping -> Pong -> Ping` / `cycle: Pong -> Ping -> Pong` traces and the strictly-smaller-subterm help.
 
 ---

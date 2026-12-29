@@ -41,7 +41,7 @@ flowchart TD
 | `du-t3-macros` | `crates/du-t3-macros` | Yes | 100% stable (zero `syn`) | Modular `program!` compiler: `tokens` → `parse` (10) → `syntax` (7, kind-tagged `use`/`extern`) → `analyze` (11, incl. `recursion` + `bounds`) → `lower` (9, incl. `holes`, `pi_motive`, `carrier`) → `ir` (6) → `emit` (domain + cascade) |
 | `du-t3-builtins` | `crates/du-t3-builtins` | Yes | 100% stable (zero `syn`) | 12 literal proc-macros: 2 Peano (`builtin_nat_lit!`, `builtin_fin_lit!`), `builtin_uint_lit!`, `builtin_str_lit!`, and 8 arbitrary-precision radix (`builtin_{nn_,}{bin,oct,dec,hex}_lit!`) |
 | `du-t3` | `crates/du-t3` | Yes | 100% stable (`#![no_std]`) | User-facing facade re-exporting core, macros, builtins; defines `pub mod std` (`TBool`, `TNat`, `TOrdering`, `TFin`, `TOption`, `TResult`, `TPair`, `TList`, `TVec`, `TFn`, `TFn2`, `TNibble`, `TUint8..TUint4096`, `TByte`, `TStr`, `t_radix` + `Map`/`Foldl`/`Foldr` + `lit!` + `Reify`, default `std` feature), `setup!()`, and opt-in `require-driver` |
-| `cargo-du-t3` | `crates/cargo-du-t3` | Yes | `rustc_private`, Unix (1.99.1) | Single unified `cargo-du-t3` binary + library: `RUSTC_WORKSPACE_WRAPPER`, 3-layer `Program<'tcx>`, `holes/`, Phase 2A/2B, `DttEmitter`, `WorkspaceService`, LSP server (`src/lsp/`), 13-tool MCP server (`src/mcp/`), CLI queries, `init` (`assets/SKILL.md`), and `doctor` |
+| `cargo-du-t3` | `crates/cargo-du-t3` | Yes | `rustc_private`, Unix (1.99.1) | Single unified `cargo-du-t3` binary + library: `RUSTC_WORKSPACE_WRAPPER`, 3-layer `Program<'tcx>`, `holes/`, Phase 2A/2B checks, buffered output (`src/output.rs`), `WorkspaceService`, LSP server (`src/lsp/`), 13-tool MCP server (`src/mcp/`), CLI queries, `init` (`assets/SKILL.md`), and `doctor` |
 | `du-t3-corpus` | `crates/du-t3-corpus` | `false` | 100% stable | End-to-end passing corpus (14 test modules in `tests/pass/`) + 76-fixture failing UI test harness (`tests/fail.rs` + `tests/ui/*.rs`) |
 | `du-t3-example-*` | `examples/{tensor,registry,protocol,bytecode}` | `false` | 100% stable | Flagship showcase crates depending solely on `du-t3` |
 
@@ -58,7 +58,7 @@ flowchart TD
     plain["<code>exec</code> real <code>rustc</code><br/>(zero overhead)"]
     macro["<code>du-t3-macros</code> + <code>du-t3-builtins</code><br/><code>program!{}</code> → <code>{formation,intro,elim,conv}</code> +<br/><code>{Term,Expr,Value}</code> + <code>__du_t3_compute_&lt;Fn&gt;</code> +<br/><code>_match_k</code>/<code>_block_k</code>/<code>_struct_k</code>/<code>_pi_motive</code>/<code>below</code> + <code>holes</code>"]
     driver["<code>cargo_du_t3::run</code> (<code>after_expansion</code>)<br/>Phase 1 <code>Program&lt;'tcx&gt;</code> + <code>holes/</code> → Phase 2A → Phase 2B"]
-    rustc["<code>rustc</code> Trait Solver + Borrow Checker + Codegen<br/>+ Phase 3 <code>DttEmitter</code> (pretty <code>[dtt]</code> diagnostics)"]
+    rustc["<code>rustc</code> Trait Solver + Borrow Checker + Codegen<br/>(Phase 2 emits clean <code>[dtt]</code> diagnostics; buffered output filters resolution-time seal errors)"]
     out(["Verified binary (0B DTT runtime) or JSON / LSP / MCP result"])
 
     user --> cargo
@@ -74,8 +74,8 @@ flowchart TD
 
 1. **Cargo wrapper dispatch**: `cargo-du-t3` invokes `cargo` with `RUSTC_WORKSPACE_WRAPPER = self` (and injects `--cfg du_t3_driver` into `RUSTDOCFLAGS` for `test`/`doc`). Non-`du-t3` crates, probes, build scripts, and proc-macros immediately `exec` plain `rustc`; `du-t3` crates run `cargo_du_t3::run` in-process with `--cfg du_t3_driver`.
 2. **Macro expansion**: `du_t3::setup!();` expands to `use ::du_t3::prelude::*;` (plus the `require-driver` guard if enabled); `du_t3::program! { ... }` runs `parse → analyze/lower → ir → emit`, stamping `Dtt::Expr` tags (30 `ExprKind`s), the 27 `Dtt::*` marker supertraits, and `#[diagnostic::on_unimplemented]` messages onto every emitted item.
-3. **Driver verification (`after_expansion`)**: Phase 1 builds `Program<'tcx>` + `KernelDefs`/`StdDefs` + `holes/`; Phase 2A runs structural, closed-world, and SCT checks; if clean, Phase 2B runs targeted `InfCx` (`solver`/`solver_crawl`) + `IsDefEq` checks; then `holes` and `value_param_eq` emit their diagnostics. Any Phase 2 error aborts cleanly before raw `rustc` cascades.
-4. **`rustc` kernel & Phase 3 (`after_analysis`)**: `rustc` runs its full trait solver (default solver or `-Znext-solver`), borrow checker, coherence checker, and LLVM codegen (erasing all DTT witnesses to 0 runtime overhead). Under `WorkspaceService`, `QueryCallbacks` continues into `after_analysis` whenever Phase 2A/2B is clean and captures full Fluent-rendered `rustc` errors via `make_capturing_snippet_emitter`.
+3. **Driver verification (`after_expansion`)**: Phase 1 builds `Program<'tcx>` + `KernelDefs`/`StdDefs` + `holes/`; Phase 2A runs structural, closed-world/seal-privacy, and SCT checks; if clean, Phase 2B runs external site/attachment validation (`sites`), targeted `InfCx` (`solver`/`solver_crawl`/`solver_return`) + `IsDefEq` checks (`def_eq`); then `holes` and `value_param_eq` emit their diagnostics. Any Phase 2 error aborts cleanly before raw `rustc` cascades, and buffered output filters pre-existing resolution diagnostics by span containment for seal privacy.
+4. **`rustc` kernel (`after_analysis`)**: `rustc` runs its full trait solver (default solver or `-Znext-solver`), borrow checker, coherence checker, and LLVM codegen (erasing all DTT witnesses to 0 runtime overhead). Plain Rust errors pass through unchanged; under `WorkspaceService`, `QueryCallbacks` continues into `after_analysis` whenever Phase 2A/2B is clean and captures full Fluent-rendered `rustc` errors via `make_capturing_snippet_emitter`.
 
 ---
 
@@ -95,7 +95,7 @@ components = ["rustc-dev", "rust-src", "rust-analyzer"]
   - *Type & predicate queries*: `type_of`, `impl_trait_ref`, `predicates_of`, `explicit_predicates_of`, `explicit_supertrait_def_ids` (HIR-direct supertraits so mutual `__CanCall` cycles never trigger `E0391` before SCT), `instantiate_clause`, `item_bounds`, `param_env`, `explicit_param_env`, `elaborate_clauses`, `elaborated_param_env`, `new_projection`, `as_projection`.
   - *Solver & normalization*: `check_predicate`, `predicate_must_hold`, `normalize_ty`, `eval_normalize`, `unique_impl_obligations`, `unify_inherent_impl_args`.
   - *Crate, trait, module & HIR helpers*: `find_crate`, `all_traits_in_crate_graph`, `module_children`, `find_child`, `find_child_mod`, `local_impls_in_mod`, `impl_is_of_trait`, `assoc_items`, `assoc_item_has_default`, `impl_assoc_type`, `impl_assoc_type_by_def`, `lower_hir_ty`, `append_hir_args`.
-  - *Diagnostics*: `make_snippet_emitter`, `make_silent_snippet_emitter`, `make_capturing_snippet_emitter`, `diag_plain_text`.
+  - *Diagnostics*: `make_snippet_emitter`, `make_silent_snippet_emitter`, `make_capturing_snippet_emitter`.
 
 All other driver modules program strictly against `compat.rs`, so upgrading `rustc` is localized to one file.
 

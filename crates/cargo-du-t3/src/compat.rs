@@ -2,13 +2,13 @@
 //!
 //! Every `rustc_*` API that tends to churn across compiler releases lives in
 //! this module so the rest of `du-t3-driver` (`program/`, `checks/*`,
-//! `emitter.rs`) works against a small, uniform surface.
+//! `output.rs`) works against a small, uniform surface.
 
 use std::sync::Arc;
 
 use rustc_errors::annotate_snippet_emitter_writer::AnnotateSnippetEmitter;
 use rustc_errors::emitter::{Destination, stderr_destination};
-use rustc_errors::{AutoStream, ColorChoice, ColorConfig, DiagInner};
+use rustc_errors::{AutoStream, ColorChoice, ColorConfig};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::Defaultness;
 use rustc_hir::def_id::{CrateNum, DefId, LocalDefId, LocalModId, LOCAL_CRATE};
@@ -813,8 +813,8 @@ pub fn normalize_ty_for_display<'tcx>(
     normalize_ty(tcx, param_env, ty)
 }
 
-/// Construct rustc's standard `AnnotateSnippetEmitter` for wrapping inside
-/// `DttEmitter`.
+/// Construct rustc's standard `AnnotateSnippetEmitter` for wrapping inside the
+/// buffered output emitter.
 pub fn make_snippet_emitter(color: ColorConfig, sm: Arc<SourceMap>) -> AnnotateSnippetEmitter {
     AnnotateSnippetEmitter::new(stderr_destination(color)).sm(Some(sm))
 }
@@ -823,7 +823,7 @@ pub fn make_snippet_emitter(color: ColorConfig, sm: Arc<SourceMap>) -> AnnotateS
 /// still carrying the `SourceMap` needed to resolve spans.
 ///
 /// Used by [`crate::run_collecting`] so in-process library calls never write to
-/// stdout/stderr, while `DttEmitter` still records structured diagnostics.
+/// stdout/stderr, while Phase 2 still records structured diagnostics.
 pub fn make_silent_snippet_emitter(sm: Arc<SourceMap>) -> AnnotateSnippetEmitter {
     let writer: Box<dyn std::io::Write + Send> = Box::new(std::io::sink());
     let destination: Destination = AutoStream::new(writer, ColorChoice::Never);
@@ -858,27 +858,6 @@ pub fn make_capturing_snippet_emitter(
     let writer: Box<dyn std::io::Write + Send> = Box::new(SharedBufWriter(buf));
     let destination: Destination = AutoStream::new(writer, ColorChoice::Never);
     AnnotateSnippetEmitter::new(destination).sm(Some(sm))
-}
-
-/// Extract plain concatenated message text from a `DiagInner` for diagnostic
-/// classification.
-pub fn diag_plain_text(diag: &DiagInner) -> String {
-    let mut out = String::new();
-    for (msg, _) in &diag.messages {
-        if let Some(s) = msg.as_str() {
-            out.push_str(s);
-            out.push('\n');
-        }
-    }
-    for child in &diag.children {
-        for (msg, _) in &child.messages {
-            if let Some(s) = msg.as_str() {
-                out.push_str(s);
-                out.push('\n');
-            }
-        }
-    }
-    out
 }
 
 /// Extend a hole's identifier span leftwards to include its leading `?` token.

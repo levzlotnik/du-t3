@@ -38,7 +38,7 @@ du_t3::program! {
 
 /// Layer 3 blessed `.stderr` snapshots: exact normalized driver output for
 /// missing arms, missing ATB bindings, Phase 2B let bounds, SCT cycles, and
-/// Phase 3 `IsDefEq` enrichment.
+/// Phase 2B `IsDefEq` diagnostics.
 #[test]
 fn diagnostic_stderr_snapshots() {
     let env = Env::new();

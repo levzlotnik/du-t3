@@ -8,12 +8,16 @@ mod def_eq;
 mod exhaustiveness;
 mod holes;
 pub(crate) use holes::views as hole_views;
+mod sites;
 mod solver;
 mod solver_crawl;
+mod solver_return;
 mod struct_lits;
 mod termination;
 mod value_param_eq;
 
+pub(crate) use closed_world::{check_seal_privacy, seal_privacy_spans};
+pub(crate) use sites::is_generated_def;
 pub(crate) use exhaustiveness::{ctor_skeleton, ctor_skeleton_with_subst};
 pub(crate) use solver::syntactic_infer_type;
 
@@ -21,7 +25,7 @@ use std::collections::BTreeMap;
 
 use rustc_middle::ty::TyCtxt;
 
-use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic, HoleInfoView};
+use crate::diag::{self, DiagKind, DiagSink, DttDiagnostic, HoleInfoView, Severity};
 use crate::program::{HoleId, Program};
 
 /// Run all Phase 2A structural checks and named typed-hole checks, followed by
@@ -47,21 +51,62 @@ pub fn run_all_with_views<'tcx>(
         );
     }
 
+    let initial_err_count = tcx.dcx().err_count();
     exhaustiveness::check(tcx, prog, sink);
     arm_bounds::check(tcx, prog, sink);
     struct_lits::check(tcx, prog, sink);
     closed_world::check(tcx, prog, sink);
     termination::check(tcx, prog, sink);
-
-    if tcx.dcx().has_errors().is_none() {
+    if !has_phase_errors(tcx, sink, initial_err_count) {
+        sites::check(tcx, prog, sink);
+    }
+    if !has_phase_errors(tcx, sink, initial_err_count) {
         solver::check(tcx, prog, sink);
     }
-    if tcx.dcx().has_errors().is_none() {
+    if !has_phase_errors(tcx, sink, initial_err_count) {
         def_eq::check(tcx, prog, sink);
     }
 
     holes::check_with_views(tcx, prog, sink, hole_views);
     value_param_eq::check(tcx, prog, sink);
+    finalize_phase_errors(tcx, sink, initial_err_count);
+}
+
+/// Whether Phase 2 has recorded any structured error, discarding incidental
+/// rustc diagnostics raised by internal probes when the sink is clean.
+fn has_phase_errors<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    sink: &DiagSink,
+    initial_err_count: usize,
+) -> bool {
+    if sink
+        .snapshot()
+        .iter()
+        .any(|diag| diag.severity == Severity::Error)
+    {
+        return true;
+    }
+    if initial_err_count == 0 && tcx.dcx().has_errors().is_some() {
+        tcx.dcx().reset_err_count();
+    }
+    false
+}
+
+/// Clear incidental rustc error state once all Phase 2 checks finish.
+fn finalize_phase_errors<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    sink: &DiagSink,
+    initial_err_count: usize,
+) {
+    if initial_err_count == 0
+        && !sink
+            .snapshot()
+            .iter()
+            .any(|diag| diag.severity == Severity::Error)
+        && tcx.dcx().has_errors().is_some()
+    {
+        tcx.dcx().reset_err_count();
+    }
 }
 
 /// Run all non-hole checks for speculative hole-fill validation. Named typed
@@ -76,17 +121,21 @@ pub fn run_all_for_fill<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &Di
         );
     }
 
+    let initial_err_count = tcx.dcx().err_count();
     exhaustiveness::check(tcx, prog, sink);
     arm_bounds::check(tcx, prog, sink);
     struct_lits::check(tcx, prog, sink);
     closed_world::check(tcx, prog, sink);
     termination::check(tcx, prog, sink);
-
-    if tcx.dcx().has_errors().is_none() {
+    if !has_phase_errors(tcx, sink, initial_err_count) {
+        sites::check(tcx, prog, sink);
+    }
+    if !has_phase_errors(tcx, sink, initial_err_count) {
         solver::check(tcx, prog, sink);
     }
-    if tcx.dcx().has_errors().is_none() {
+    if !has_phase_errors(tcx, sink, initial_err_count) {
         def_eq::check(tcx, prog, sink);
     }
     value_param_eq::check(tcx, prog, sink);
+    finalize_phase_errors(tcx, sink, initial_err_count);
 }

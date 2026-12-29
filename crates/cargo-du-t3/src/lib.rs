@@ -12,14 +12,18 @@
 //!   producing deep-embedded `ExprKind<'tcx>` trees and typed IDs.
 //! - **Phase 2A (`checks::{exhaustiveness, arm_bounds, struct_lits, closed_world, termination}`)**:
 //!   structural cross-checks preempting `E0046`, `E0119`, `E0271`/`E0284`,
-//!   closing `InferType` & `Gate`, and checking Size-Change Termination.
-//! - **Phase 2B (`checks::{solver, solver_crawl, def_eq, holes, value_param_eq}`)**:
-//!   targeted `InfCx` checks on `ComputeBlock` `let` bindings (preempting
-//!   `E0275` overflow), expression scrutinees, `zstruct` field RHSs, `zfn` arm
-//!   return RHSs, concrete `IsDefEq` obligations, named typed holes (`?name`),
-//!   and direct `IsDefEq` bounds on `Value`-typed parameters (`ValueParamDefEq`).
-//! - **Phase 3 (`emitter`)**: `DttEmitter` wrapper for remaining userspace
-//!   `analysis` diagnostics (concrete `IsDefEq`, external calls, `E0603`).
+//!   closed-world and seal-privacy enforcement via `DefId` checks, and
+//!   Size-Change Termination.
+//! - **Phase 2B (`checks::{sites, solver, solver_crawl, solver_return, def_eq, holes, value_param_eq}`)**:
+//!   external DTT site and Pi-attachment validation, targeted `InfCx` checks
+//!   on `ComputeBlock` `let` bindings (preempting `E0275` overflow),
+//!   expression scrutinees, `zstruct` field RHSs, `zfn` arm / body return RHSs
+//!   and return-index ATBs, concrete and non-body `IsDefEq` obligations, named
+//!   typed holes (`?name`), and direct `IsDefEq` bounds on `Value`-typed
+//!   parameters (`ValueParamDefEq`).
+//! - **`output`**: buffered emitter wrapper that defers pre-analysis diagnostics,
+//!   suppresses incidental non-`[dtt]` noise during Phase 2 probes, and filters
+//!   resolution-time seal-privacy errors by primary-span containment.
 //! - **`pretty`**: DTT term printer folding lowered `rustc` types back into
 //!   surface syntax.
 //! - **`diag`**: structured `DttDiagnostic` data model and thread-safe
@@ -56,7 +60,7 @@ pub mod service;
 mod callbacks;
 mod checks;
 mod compat;
-mod emitter;
+mod output;
 
 /// The `rustc -vV` fingerprint this `cargo-du-t3` binary was compiled against.
 pub const BUILT_RUSTC_VERSION: &str = match option_env!("DU_T3_RUSTC_VERSION") {

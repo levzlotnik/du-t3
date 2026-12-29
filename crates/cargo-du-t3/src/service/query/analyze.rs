@@ -75,7 +75,7 @@ pub(super) fn analyze_fill<'tcx>(tcx: TyCtxt<'tcx>, sink: &DiagSink) -> FillAnal
         };
     };
     let hole_views = checks::hole_views(tcx, &prog);
-    crate::emitter::with_incidental_suppressed(|| {
+    crate::output::with_incidental_suppressed(|| {
         checks::run_all_for_fill(tcx, &prog, sink)
     });
     let summary = build_summary(tcx, &prog, &hole_views, &crate_name);
@@ -194,7 +194,7 @@ pub(super) fn analyze<'tcx>(tcx: TyCtxt<'tcx>, sink: &DiagSink) -> AnalysisOutpu
         };
     };
     let hole_views = checks::hole_views(tcx, &prog);
-    crate::emitter::with_incidental_suppressed(|| {
+    crate::output::with_incidental_suppressed(|| {
         checks::run_all_with_views(tcx, &prog, sink, &hole_views)
     });
     let summary = build_summary(tcx, &prog, &hole_views, &crate_name);
@@ -263,13 +263,13 @@ pub(super) fn analyze_check<'tcx>(
     let hole_count = spans.len();
     if include_holes {
         let hole_views = checks::hole_views(tcx, &prog);
-        crate::emitter::with_incidental_suppressed(|| {
+        crate::output::with_incidental_suppressed(|| {
             checks::run_all_with_views(tcx, &prog, sink, &hole_views)
         });
     } else {
         let empty: BTreeMap<crate::program::HoleId, crate::diag::HoleInfoView> =
             BTreeMap::new();
-        crate::emitter::with_incidental_suppressed(|| {
+        crate::output::with_incidental_suppressed(|| {
             checks::run_all_with_views(tcx, &prog, sink, &empty)
         });
     }
