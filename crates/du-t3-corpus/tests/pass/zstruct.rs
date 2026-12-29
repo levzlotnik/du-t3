@@ -159,3 +159,45 @@ fn heterogeneous_runtime_erasure() {
     handlers.push(Box::new(Handler::Data::new(Counter { hits: 9, id: 2 })));
     assert_eq!(handlers[2].label(), "counter-2");
 }
+
+#[allow(dead_code)]
+mod producer {
+    du_t3::setup!();
+
+    pub trait Tagged<T> {}
+    impl Tagged<u8> for i64 {}
+
+    du_t3::program! {
+        zstruct Producer {
+            type Wrap<T>;
+            type Out: core::fmt::Debug + Tagged<Self::Wrap<u8>>;
+            fn get(&self) -> Self::Out;
+            fn wrap(&self) -> Self::Wrap<u8>;
+            fn consume(self) -> i64;
+        }
+    }
+
+    pub struct Answer(pub i64);
+
+    impl Producer::Interface for Answer {
+        type Wrap<T> = T;
+        type Out = i64;
+        fn get(&self) -> Self::Out {
+            self.0
+        }
+        fn wrap(&self) -> Self::Wrap<u8> {
+            7
+        }
+        fn consume(self) -> i64 {
+            self.0
+        }
+    }
+}
+
+#[test]
+fn as_dyn_trait_returns_non_gat_assoc() {
+    let p = producer::Producer::Data::new(producer::Answer(42));
+    let dyn_p: &dyn producer::Producer::AsDynTrait<Out = i64> = &p;
+    assert_eq!(dyn_p.get(), 42);
+    assert_eq!(format!("{:?}", dyn_p.get()), "42");
+}
