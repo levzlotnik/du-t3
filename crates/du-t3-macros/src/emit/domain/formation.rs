@@ -6,7 +6,7 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::{quote, quote_spanned};
 
 use crate::analyze::{BoundMode, bound_implies_has_eval, is_type_bound, translate_bound};
-use crate::emit::render::{decls_with_lifetimes, impl_head, life_names, phantom_tuple};
+use crate::emit::render::{decls_with_lifetimes, impl_head, life_names};
 use crate::ir::DomainIndexTable;
 use crate::syntax::LifetimeParam;
 use crate::tokens::app;
@@ -34,7 +34,12 @@ pub fn emit_formation_mod(
     let mut eval_out_args: Vec<TokenStream> = life_names(lifetimes);
 
     for (n, b) in params {
-        all_unbounded.push((n.clone(), TokenStream::new()));
+        let ub = if crate::emit::domain::zstruct::has_maybe_sized(b) {
+            quote! { ?Sized }
+        } else {
+            TokenStream::new()
+        };
+        all_unbounded.push((n.clone(), ub));
         all_names.push(quote! { #n });
         if is_type_bound(b) {
             all_eval_pairs.push((n.clone(), quote! { Type }));
@@ -76,10 +81,9 @@ pub fn emit_formation_mod(
             pub struct AsType;
         }
     } else {
-        let tuple = phantom_tuple(phantoms);
         quote_spanned! { dom_span =>
             #[doc = "The type former, parameterized by the domain parameters and indices."]
-            pub struct AsType<#struct_decl>(::core::marker::PhantomData<fn() -> #tuple>);
+            pub struct AsType<#struct_decl>(::core::marker::PhantomData<(#(::core::marker::PhantomData<fn() -> #phantoms>),*)>);
         }
     };
 

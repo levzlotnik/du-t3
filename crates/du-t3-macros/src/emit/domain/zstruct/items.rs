@@ -177,6 +177,66 @@ pub fn struct_item_decl(i: &StructItem, table: &DomainIndexTable) -> TokenStream
     }
 }
 
+/// Detect a return type that is exactly `&['a] Self` or `&['a] mut Self`.
+enum SelfRet {
+    None,
+    Ref,
+    RefMut,
+}
+
+/// Inspect the return type after `->` in a record `fn` signature.
+fn self_return_kind(sig: &TokenStream) -> SelfRet {
+    let toks: Vec<TokenTree> = sig.clone().into_iter().collect();
+    let mut i = 0usize;
+    let mut ret_start = None;
+    while i + 1 < toks.len() {
+        if matches!(&toks[i], TokenTree::Punct(p) if p.as_char() == '-' && p.spacing() == proc_macro2::Spacing::Joint)
+            && matches!(&toks[i + 1], TokenTree::Punct(p) if p.as_char() == '>')
+        {
+            ret_start = Some(i + 2);
+            break;
+        }
+        i += 1;
+    }
+    let Some(start) = ret_start else {
+        return SelfRet::None;
+    };
+    let mut rest = &toks[start..];
+    if let Some(where_idx) = rest
+        .iter()
+        .position(|t| matches!(t, TokenTree::Ident(id) if id == "where"))
+    {
+        rest = &rest[..where_idx];
+    }
+    let Some(TokenTree::Punct(amp)) = rest.first() else {
+        return SelfRet::None;
+    };
+    if amp.as_char() != '&' {
+        return SelfRet::None;
+    }
+    let mut j = 1usize;
+    if matches!(rest.get(j), Some(TokenTree::Punct(p)) if p.as_char() == '\'')
+        && matches!(rest.get(j + 1), Some(TokenTree::Ident(_)))
+    {
+        j += 2;
+    }
+    let is_mut = if matches!(rest.get(j), Some(TokenTree::Ident(id)) if id == "mut") {
+        j += 1;
+        true
+    } else {
+        false
+    };
+    if matches!(rest.get(j), Some(TokenTree::Ident(id)) if id == "Self") && j + 1 == rest.len() {
+        if is_mut {
+            SelfRet::RefMut
+        } else {
+            SelfRet::Ref
+        }
+    } else {
+        SelfRet::None
+    }
+}
+
 /// The forwarding expression of a record `fn` on `Data<..., I>`: through
 /// `self.0` when the method has a receiver, through `I::` when static.
 fn forward_call(
@@ -184,12 +244,24 @@ fn forward_call(
     receiver: Receiver,
     params: &[TokenStream],
     turbofish: &TokenStream,
+    self_ret: SelfRet,
 ) -> TokenStream {
-    match receiver {
+    let raw = match receiver {
         Receiver::None => quote! { I::#name #turbofish (#(#params),*) },
         Receiver::Ref | Receiver::RefMut | Receiver::Value => {
             quote! { self.0.#name #turbofish (#(#params),*) }
         }
+    };
+    match self_ret {
+        SelfRet::None => raw,
+        SelfRet::Ref => quote! {
+            let __inner: &I = #raw;
+            unsafe { &*(__inner as *const I as *const Self) }
+        },
+        SelfRet::RefMut => quote! {
+            let __inner: &mut I = #raw;
+            unsafe { &mut *(__inner as *mut I as *mut Self) }
+        },
     }
 }
 
@@ -223,7 +295,7 @@ pub fn struct_item_forward(i: &StructItem) -> Result<TokenStream, (Span, String)
             } else {
                 quote! { ::<#(#generics),*> }
             };
-            let call = forward_call(name, receiver, &params, &turbofish);
+            let call = forward_call(name, receiver, &params, &turbofish, self_return_kind(sig));
             let decl = decl_sig(sig);
             Ok(quote_spanned! { name.span() => fn #name #decl { #call } })
         }

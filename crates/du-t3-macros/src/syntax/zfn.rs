@@ -86,8 +86,11 @@ pub struct Let {
     pub name: Ident,
     /// The declared bound.
     pub bound: TokenStream,
-    /// The right-hand side expression.
+    /// The right-hand side expression (empty when `rhs_body` is `Some`).
     pub rhs: TokenStream,
+    /// Structured right-hand side body (`match` or `if` / `else`) when used in
+    /// `let Name: Bound = match/if ...;`.
+    pub rhs_body: Option<Box<Body>>,
 }
 
 /// A struct literal value of a `zstruct` domain.

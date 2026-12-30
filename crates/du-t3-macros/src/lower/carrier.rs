@@ -163,6 +163,68 @@ fn subst_let_bound(ts: &TokenStream, map: &[(String, TokenStream)]) -> TokenStre
     rewrite_groups(ts, GroupMode::All, &mut step)
 }
 
+/// Substitute earlier `let` projections throughout a structured `Body`.
+fn subst_body_idents(b: &Body, map: &[(String, TokenStream)]) -> Body {
+    if map.is_empty() {
+        return b.clone();
+    }
+    match b {
+        Body::Expr(e) => Body::Expr(subst_idents(e, map)),
+        Body::Match(m) => Body::Match(crate::syntax::Match {
+            span: m.span,
+            scrut: subst_idents(&m.scrut, map),
+            ty: m.ty.as_ref().map(|t| subst_idents(t, map)),
+            arms: m
+                .arms
+                .iter()
+                .map(|a| crate::syntax::Arm {
+                    span: a.span,
+                    rhs_span: a.rhs_span,
+                    ctor: a.ctor.clone(),
+                    args: a.args.clone(),
+                    body: subst_body_idents(&a.body, map),
+                })
+                .collect(),
+        }),
+        Body::Lets(lets, tail) => Body::Lets(
+            lets.iter()
+                .map(|l| Let {
+                    span: l.span,
+                    name: l.name.clone(),
+                    bound: subst_idents(&l.bound, map),
+                    rhs: subst_idents(&l.rhs, map),
+                    rhs_body: l.rhs_body.as_ref().map(|rb| Box::new(subst_body_idents(rb, map))),
+                })
+                .collect(),
+            Box::new(subst_body_idents(tail, map)),
+        ),
+        Body::StructLit(sl) => {
+            let mut sl = sl.clone();
+            sl.targs = sl.targs.iter().map(|t| subst_idents(t, map)).collect();
+            sl.items = sl
+                .items
+                .into_iter()
+                .map(|item| match item {
+                    LitItem::Type {
+                        name,
+                        generics,
+                        rhs,
+                        where_clause,
+                    } => LitItem::Type {
+                        name,
+                        generics,
+                        rhs: subst_idents(&rhs, map),
+                        where_clause: subst_idents(&where_clause, map),
+                    },
+                    other => other,
+                })
+                .collect();
+            Body::StructLit(sl)
+        }
+        Body::Impossible(sp) => Body::Impossible(*sp),
+    }
+}
+
 /// Lower a `let` compute block into ONE `_block_k` child module (`Block` +
 /// topological-frontier `_Let_d` supertraits + `Block__CanCall` + `Block__LocalEval`).
 pub(crate) fn lower_block(
@@ -177,14 +239,20 @@ pub(crate) fn lower_block(
     let mut scan = TokenStream::new();
     for l in lets {
         let b = &l.bound;
-        let r = &l.rhs;
+        let r = match &l.rhs_body {
+            Some(rb) => scan_body(rb),
+            None => l.rhs.clone(),
+        };
         scan.extend(quote! { #b #r });
     }
     scan.extend(scan_body(tail));
     scan.extend(ret.clone());
     scan.extend(collect_needed_root_params(&scan, &ctx.self_call, &ctx.rec));
 
-    let has_hole = lets.iter().any(|l| contains_hole(&l.rhs)) || body_contains_hole(tail);
+    let has_hole = lets
+        .iter()
+        .any(|l| contains_hole(&l.rhs) || l.rhs_body.as_deref().is_some_and(body_contains_hole))
+        || body_contains_hole(tail);
     let (caps_amb, cap_lifetimes) = if has_hole {
         (ambient.to_vec(), lifetimes.to_vec())
     } else {
@@ -226,9 +294,16 @@ pub(crate) fn lower_block(
 
     for l in lets {
         let structs_before = block_ctx.struct_counter.get();
-        let lowered =
-            rewrite_inline_struct_lits(&l.rhs, &cap_lifetimes, &let_ambient, &mut block_ctx)?;
-        let created_struct_lit = block_ctx.struct_counter.get() > structs_before;
+        let matches_before = block_ctx.match_counter.get();
+        let lowered = if let Some(rb) = &l.rhs_body {
+            let subst_rb = subst_body_idents(rb, &let_proj_map);
+            lower_body(&subst_rb, &cap_lifetimes, &let_ambient, &l.bound, &mut block_ctx)?
+        } else {
+            let rhs_lit = crate::lower::body::rewrite_literal_suffixes(&l.rhs);
+            rewrite_inline_struct_lits(&rhs_lit, &cap_lifetimes, &let_ambient, &mut block_ctx)?
+        };
+        let created_struct_lit = block_ctx.struct_counter.get() > structs_before
+            || block_ctx.match_counter.get() > matches_before;
         let let_amb_pairs = Amb::as_pairs(&let_ambient);
         let rhs = rewrite_holes(&lowered.expr, &cap_lifetimes, &let_amb_pairs, &mut block_ctx)?;
         let (rhs, rec_obs) = rewrite_structural_self_calls(
