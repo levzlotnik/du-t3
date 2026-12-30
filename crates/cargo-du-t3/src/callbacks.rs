@@ -7,6 +7,7 @@ use rustc_driver::{Callbacks, Compilation};
 use rustc_interface::interface;
 use rustc_middle::ty::TyCtxt;
 
+use crate::abi::ABI;
 use crate::checks;
 use crate::compat;
 use crate::diag::DiagSink;
@@ -74,14 +75,16 @@ impl Callbacks for DttCallbacks {
     ) -> Compilation {
         if tcx.dcx().has_errors().is_some() {
             if let Some(prog) = Program::collect(tcx) {
-                let spans = checks::seal_privacy_spans(tcx, &prog);
+                let abi = ABI::from_program(tcx, &prog);
+                let ir = abi.reconstruct_ir();
+                let spans = checks::seal_privacy_spans(tcx, ir.program());
                 if !spans.is_empty() {
                     let dropped = output::drop_diagnostics_in_spans(&self.buffer, &spans);
                     if dropped > 0 && tcx.dcx().err_count() == dropped {
                         tcx.dcx().reset_err_count();
                     }
                     output::with_incidental_suppressed(|| {
-                        checks::check_seal_privacy(tcx, &prog, &self.sink)
+                        checks::check_seal_privacy(tcx, ir.program(), &self.sink)
                     });
                     output::flush_all(&self.buffer, tcx.dcx());
                     return if tcx.dcx().has_errors().is_some() {
@@ -99,7 +102,9 @@ impl Callbacks for DttCallbacks {
             output::flush_all(&self.buffer, tcx.dcx());
             return Compilation::Continue;
         };
-        output::with_incidental_suppressed(|| checks::run_all(tcx, &prog, &self.sink));
+        let abi = ABI::from_program(tcx, &prog);
+        let ir = abi.reconstruct_ir();
+        output::with_incidental_suppressed(|| ir.check_all(&self.sink));
         output::flush_all(&self.buffer, tcx.dcx());
 
         if tcx.dcx().has_errors().is_some() {

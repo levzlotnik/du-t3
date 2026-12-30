@@ -106,6 +106,8 @@ pub struct KernelDefs {
     pub below_pair_fst_assoc: DefId,
     /// `du_t3_core::Dtt::BelowLookup`.
     pub below_lookup: DefId,
+    /// `du_t3_core::Dtt::MacroIrMeta` (optional for older kernels).
+    pub macro_ir_meta: Option<DefId>,
     /// `du_t3_core::Dtt::ExprKind` meta-domain module `DefId`.
     pub expr_kind_mod: DefId,
     /// `Dtt::ExprKind::Zenum`.

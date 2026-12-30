@@ -35,8 +35,45 @@ pub fn run_all<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
     run_all_with_views(tcx, prog, sink, &views);
 }
 
-/// Run every check using precomputed hole views so service passes never render
-/// each hole twice.
+/// Run ABI-layer checks (`abi_errors` and closed-world `InferType` / `Gate` /
+/// `Sealed` invariants).
+pub fn check_abi_layer<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
+    for err in &prog.abi_errors {
+        tcx.dcx().struct_span_err(err.span, err.message.clone()).emit();
+        sink.push(
+            DttDiagnostic::error(DiagKind::MalformedDomain, err.message.clone())
+                .with_span(diag::span_info(tcx.sess.source_map(), err.span)),
+        );
+    }
+    closed_world::check(tcx, prog, sink);
+}
+
+/// Run semantic IR checks (exhaustiveness, arm bounds, struct literals,
+/// termination/SCT, external sites, solver checks, `IsDefEq`, typed holes, and
+/// `ValueParamDefEq`).
+pub fn check_ir_layer<'tcx>(tcx: TyCtxt<'tcx>, prog: &Program<'tcx>, sink: &DiagSink) {
+    let views = holes::views(tcx, prog);
+    let initial_err_count = tcx.dcx().err_count();
+    exhaustiveness::check(tcx, prog, sink);
+    arm_bounds::check(tcx, prog, sink);
+    struct_lits::check(tcx, prog, sink);
+    termination::check(tcx, prog, sink);
+    if !has_phase_errors(tcx, sink, initial_err_count) {
+        sites::check(tcx, prog, sink);
+    }
+    if !has_phase_errors(tcx, sink, initial_err_count) {
+        solver::check(tcx, prog, sink);
+    }
+    if !has_phase_errors(tcx, sink, initial_err_count) {
+        def_eq::check(tcx, prog, sink);
+    }
+    holes::check_with_views(tcx, prog, sink, &views);
+    value_param_eq::check(tcx, prog, sink);
+    finalize_phase_errors(tcx, sink, initial_err_count);
+}
+
+/// Run all ABI and semantic IR checks using precomputed hole views so service
+/// passes never render each hole twice.
 pub fn run_all_with_views<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
