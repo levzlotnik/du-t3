@@ -98,10 +98,22 @@ pub use du_t3_macros::program;
 ///
 /// ```
 /// du_t3::setup!();
-/// use du_t3::std::TNat;
 ///
-/// type Sum = du_t3::eval!(TNat::Add<TNat::lit!(2), TNat::lit!(3)>);
-/// assert_defeq::<Sum, TNat::lit!(5)>();
+/// du_t3::program! {
+///     zenum Nat {
+///         Zero,
+///         Succ<N: Nat::Value>,
+///     }
+///
+///     zfn Inc<N: Nat::Value>: Nat::Value {
+///         Nat::Succ<N>
+///     }
+/// }
+///
+/// fn main() {
+///     type One = du_t3::eval!(Inc<Nat::Zero>);
+///     assert_defeq::<One, Nat::Succ<Nat::Zero>>();
+/// }
 /// ```
 #[macro_export]
 macro_rules! eval {
