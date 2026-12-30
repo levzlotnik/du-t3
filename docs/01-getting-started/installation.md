@@ -78,7 +78,7 @@ Run `doctor` to check that the binary, toolchain, and required components are in
 
 ```bash
 $ cargo du-t3 doctor
-cargo-du-t3 0.1.1
+cargo-du-t3 0.1.2
   built rustc:   rustc 1.99.1 (58cf8f9c3 2026-10-13)
   active rustc:  rustc 1.99.1 (58cf8f9c3 2026-10-13) (matches)
   sysroot:       /home/you/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu
