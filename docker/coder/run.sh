@@ -380,8 +380,17 @@ if [[ -n "$WORKFLOW" ]]; then
   fi
 fi
 
+if [[ -n "${DU_T3_CODER_CONTAINER_NAME:-}" ]]; then
+  DOCKER_ARGS+=(--name "$DU_T3_CODER_CONTAINER_NAME")
+fi
+
 if [[ "$TIMEOUT_SECS" != "0" ]]; then
-  exec timeout -s TERM -k 25s "${TIMEOUT_SECS}" docker "${DOCKER_ARGS[@]}" "$IMAGE" "${OPENCODE_RUN_ARGS[@]}"
+  timeout -s TERM -k 25s "${TIMEOUT_SECS}" docker "${DOCKER_ARGS[@]}" "$IMAGE" "${OPENCODE_RUN_ARGS[@]}"
+  STATUS=$?
+  if [[ -n "${DU_T3_CODER_CONTAINER_NAME:-}" ]]; then
+    docker rm -f "$DU_T3_CODER_CONTAINER_NAME" >/dev/null 2>&1 || true
+  fi
+  exit "$STATUS"
 else
   exec docker "${DOCKER_ARGS[@]}" "$IMAGE" "${OPENCODE_RUN_ARGS[@]}"
 fi

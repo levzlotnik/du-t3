@@ -132,6 +132,8 @@ impl<'a..., Params..., T: Value<'a..., Params...>> AsDynTrait<'a..., Params...> 
 
 Because of that blanket impl, every `Dom::Value` witness coerces to `&dyn Dom::AsDynTrait<...>` directly, without extra glue traits or heap-allocated wrappers.
 
+Methods that reference **non-GAT associated types** (`Self::Assoc`) are also included on `AsDynTrait`: the referenced non-GAT `type Assoc` items are re-declared on `AsDynTrait` (dropping any bound or `where` clause that mentions bare `Self` or a GAT, while keeping dyn-safe bounds like `Debug`), so callers can erase with `&dyn Dom::AsDynTrait<..., Assoc = ConcreteTy>`. Methods mentioning bare `Self` or GAT applications (`Self::Gat<...>`) remain excluded from `AsDynTrait`.
+
 ### Example A — Uniform Erased View Over Typed Column Buffers (`examples/registry`)
 
 In `examples/registry`, each column stores a homogeneous `Vec<CellOf<C>>` (`Vec<i64>`, `Vec<Option<f32>>`, `Vec<String>`, `Vec<bool>`) inside `ColumnView::Data<ColumnBuf<C>>`. Every column automatically coerces to `&dyn ColumnView::AsDynTrait`, so heterogeneous inspection is a single iterator pass:

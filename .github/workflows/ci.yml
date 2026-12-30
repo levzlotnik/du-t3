@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 9 * * 1"
 
 env:
   CARGO_TERM_COLOR: always
@@ -65,3 +67,26 @@ jobs:
 
       - name: Build documentation book
         run: mdbook build
+
+  toolchain-matrix:
+    name: Toolchain Matrix (${{ matrix.channel }})
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.channel != 'stable' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, beta, nightly]
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Rust ${{ matrix.channel }}
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.channel }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: matrix-${{ matrix.channel }}
+
+      - name: Check workspace tests on ${{ matrix.channel }}
+        run: cargo test

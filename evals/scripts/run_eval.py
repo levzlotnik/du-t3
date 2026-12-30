@@ -146,18 +146,29 @@ def run_one_task(
     copy_seed_to_scratch(seed_dir, scratch_dir)
     env = os.environ.copy()
     env["DU_T3_CODER_IMAGE"] = image
+    container_name = f"du-t3-eval-{campaign}-{task_id}-iter-{iteration:02d}-{stamp}"
+    env["DU_T3_CODER_CONTAINER_NAME"] = container_name
 
     t0 = time.monotonic()
     print(f"[start] {task['short_id']} ({task_id}) -> {log_dir}", flush=True)
-    proc = subprocess.run(cmd, cwd=root, env=env, check=False)
+    try:
+        proc = subprocess.run(cmd, cwd=root, env=env, check=False)
+        rc = proc.returncode
+    finally:
+        subprocess.run(
+            ["docker", "rm", "-f", container_name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if not keep_scratch and scratch_dir.exists():
+            shutil.rmtree(scratch_dir, ignore_errors=True)
     elapsed = time.monotonic() - t0
     print(
-        f"[done]  {task['short_id']} ({task_id}) exit={proc.returncode} wall={elapsed:.1f}s",
+        f"[done]  {task['short_id']} ({task_id}) exit={rc} wall={elapsed:.1f}s",
         flush=True,
     )
-    if not keep_scratch and scratch_dir.exists():
-        shutil.rmtree(scratch_dir, ignore_errors=True)
-    return task, log_dir, proc.returncode, elapsed
+    return task, log_dir, rc, elapsed
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -105,6 +105,7 @@ match V as TVec::Value<T, N: TNat::Value = TNat::Succ<K>> {
 ### 1.6 `assert_eq_mismatch` (`rustc`: `E0271` / `E0277` on `IsDefEq`)
 - **Symptom**: `[dtt] definitional equality failed: expected ..., found ...`.
 - **Debug recipe**: run `cargo du-t3 check-eq "<lhs>" "<rhs>"` (or `cargo du-t3 eval` on each side). If one side fails to reduce and stays stuck as `MyFn<...>`, verify that every argument satisfies `MyFn`'s domain bounds and `where` clauses.
+- **Tip — index equality syntax**: inside `du_t3::program!` `where` clauses, write `N := TNat::Add<A, B>` (with `:=`, which lowers to `IsDefEq`) or `Eval<TNat::Add<A, B>> = N` rather than Rust's `=` on unnormalized expressions.
 
 ### 1.7 `incomplete_struct_literal` (`rustc`: `E0046`)
 - **Symptom**: `incomplete Config literal in MyFn: missing const MAX_RETRIES`.

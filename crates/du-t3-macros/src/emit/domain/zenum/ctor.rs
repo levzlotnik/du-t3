@@ -98,17 +98,28 @@ pub fn emit_intro_ctor(
 
     let ctor_doc = format!("The {cname} constructor.");
     let struct_def = if c.runtime_fields.is_empty() {
-        let field = if names.is_empty() {
-            TokenStream::new()
+        let (field, new_body) = if names.is_empty() {
+            (TokenStream::new(), quote! { Self })
         } else {
             let mut phantoms: Vec<TokenStream> = life_phantoms(&z.lifetimes);
             phantoms.extend(view.generics.iter().map(|(n, _)| quote! { #n }));
             let tuple = phantom_tuple(&phantoms);
-            quote! { (::core::marker::PhantomData<fn() -> #tuple>) }
+            (
+                quote! { (::core::marker::PhantomData<fn() -> #tuple>) },
+                quote! { Self(::core::marker::PhantomData) },
+            )
         };
+        let new_doc = format!("Construct a `{cname}` value.");
         quote_spanned! { cname.span() =>
             #[doc = #ctor_doc]
             pub struct #applied #field;
+
+            #struct_head #applied {
+                #[doc = #new_doc]
+                pub const fn new() -> Self {
+                    #new_body
+                }
+            }
         }
     } else {
         let struct_generics = angle(&struct_decl);

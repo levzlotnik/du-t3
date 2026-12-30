@@ -5,7 +5,7 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 
 use crate::analyze::bound_implies_has_eval;
-use crate::emit::render::{angle, decls_with_lifetimes, impl_head, life_names, life_phantoms, phantom_tuple};
+use crate::emit::render::{angle, decls_with_lifetimes, impl_head, life_names, life_phantoms};
 use crate::syntax::LifetimeParam;
 use crate::tokens::app;
 
@@ -70,7 +70,14 @@ pub fn emit_elim_mod(c: &ElimConfig<'_>) -> TokenStream {
 
     let unb_pairs: Vec<(Ident, TokenStream)> = params
         .iter()
-        .map(|(n, _)| (n.clone(), TokenStream::new()))
+        .map(|(n, b)| {
+            let ub = if crate::emit::domain::zstruct::has_maybe_sized(b) {
+                quote! { ?Sized }
+            } else {
+                TokenStream::new()
+            };
+            (n.clone(), ub)
+        })
         .collect();
     let unb_decl = decls_with_lifetimes(lifetimes, &unb_pairs);
     let unb_head = impl_head(&unb_decl);
@@ -80,6 +87,8 @@ pub fn emit_elim_mod(c: &ElimConfig<'_>) -> TokenStream {
         .map(|(n, b)| {
             let nb = if bound_implies_has_eval(b) {
                 quote! { HasEval }
+            } else if crate::emit::domain::zstruct::has_maybe_sized(b) {
+                quote! { ?Sized }
             } else {
                 TokenStream::new()
             };
@@ -107,8 +116,7 @@ pub fn emit_elim_mod(c: &ElimConfig<'_>) -> TokenStream {
     } else {
         let mut ph: Vec<TokenStream> = life_phantoms(lifetimes);
         ph.extend(unb_pairs.iter().map(|(n, _)| quote! { #n }));
-        let tuple = phantom_tuple(&ph);
-        quote! { pub struct SortBump<#unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+        quote! { pub struct SortBump<#unb_decl>(::core::marker::PhantomData<(#(::core::marker::PhantomData<fn() -> #ph>),*)>); }
     };
 
     let larger_type_trait = app(quote! { LargerType }, &names);
@@ -129,7 +137,6 @@ pub fn emit_elim_mod(c: &ElimConfig<'_>) -> TokenStream {
     let sw_app = app(quote! { SortWrap }, &sw_names);
     let mut sw_ph: Vec<TokenStream> = life_phantoms(lifetimes);
     sw_ph.extend(sw_unb.iter().map(|(n, _)| quote! { #n }));
-    let sw_tuple = phantom_tuple(&sw_ph);
 
     let mut sw_typed = params.to_vec();
     sw_typed.push((out_ty_id.clone(), quote! { Type }));
@@ -153,8 +160,7 @@ pub fn emit_elim_mod(c: &ElimConfig<'_>) -> TokenStream {
     } else {
         let mut ph: Vec<TokenStream> = life_phantoms(lifetimes);
         ph.extend(unb_pairs.iter().map(|(n, _)| quote! { #n }));
-        let tuple = phantom_tuple(&ph);
-        quote! { pub struct DefaultMotive<#unb_decl>(::core::marker::PhantomData<fn() -> #tuple>); }
+        quote! { pub struct DefaultMotive<#unb_decl>(::core::marker::PhantomData<(#(::core::marker::PhantomData<fn() -> #ph>),*)>); }
     };
     let dm_app = app(quote! { DefaultMotive }, &names);
 
@@ -230,7 +236,7 @@ pub fn emit_elim_mod(c: &ElimConfig<'_>) -> TokenStream {
                 }
 
                 #[doc = "Canonical wrapper encoding any `Type` into `SortBump`."]
-                pub struct SortWrap<#sw_unb_decl>(::core::marker::PhantomData<fn() -> #sw_tuple>);
+                pub struct SortWrap<#sw_unb_decl>(::core::marker::PhantomData<(#(::core::marker::PhantomData<fn() -> #sw_ph>),*)>);
 
                 #sw_unb_head Dtt::Expr for #sw_app {
                     type __DttExprKind = Dtt::ExprKind::SortWrap<#as_type>;

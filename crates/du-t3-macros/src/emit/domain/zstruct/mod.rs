@@ -9,7 +9,7 @@ mod dyn_trait;
 mod elim;
 mod items;
 
-use proc_macro2::{Ident, Span, TokenStream};
+use proc_macro2::{Ident, Span, TokenStream, TokenTree};
 use quote::{quote, quote_spanned};
 
 use crate::analyze::{
@@ -66,6 +66,46 @@ fn flip_canonical_is_def_eq(pred: &TokenStream, value_params: &[String]) -> Toke
     }
     let inner: TokenStream = rtoks[consumed + 1..end - 1].iter().cloned().collect();
     quote! { #inner: IsDefEq<#lhs_id> }
+}
+
+/// Whether a bound token stream contains `?Sized`.
+pub(crate) fn has_maybe_sized(ts: &TokenStream) -> bool {
+    let toks: Vec<TokenTree> = ts.clone().into_iter().collect();
+    toks.windows(2).any(|w| {
+        matches!(&w[0], TokenTree::Punct(p) if p.as_char() == '?')
+            && matches!(&w[1], TokenTree::Ident(id) if id == "Sized")
+    })
+}
+
+/// Whether a token stream mentions the identifier `Self`.
+fn mentions_self(ts: &TokenStream) -> bool {
+    for tok in ts.clone() {
+        match tok {
+            TokenTree::Ident(id) if id == "Self" => return true,
+            TokenTree::Group(g) if mentions_self(&g.stream()) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Rewrite `Self::` paths to `<target>::` (preserving groups).
+fn rewrite_self_to(ts: &TokenStream, target: &Ident) -> TokenStream {
+    let mut step = |toks: &[TokenTree], i: usize| {
+        if matches!(&toks[i], TokenTree::Ident(id) if id == "Self")
+            && matches!(
+                (toks.get(i + 1), toks.get(i + 2)),
+                (Some(TokenTree::Punct(p1)), Some(TokenTree::Punct(p2)))
+                    if p1.as_char() == ':' && p2.as_char() == ':'
+            )
+        {
+            return Some(crate::tokens::Step::one(vec![TokenTree::Ident(
+                target.clone(),
+            )]));
+        }
+        None
+    };
+    crate::tokens::rewrite_groups(ts, crate::tokens::GroupMode::All, &mut step)
 }
 
 /// Emit one `zstruct` module, followed by the lowered items of the
@@ -147,7 +187,14 @@ pub fn emit_zstruct(
     let i_ident = Ident::new("I", Span::call_site());
     let mut data_unbounded_pairs: Vec<(Ident, TokenStream)> = params
         .iter()
-        .map(|(n, _)| (n.clone(), TokenStream::new()))
+        .map(|(n, b)| {
+            let ub = if has_maybe_sized(b) {
+                quote! { ?Sized }
+            } else {
+                TokenStream::new()
+            };
+            (n.clone(), ub)
+        })
         .collect();
     data_unbounded_pairs.push((i_ident.clone(), TokenStream::new()));
     let data_unbounded_decl = decls_with_lifetimes(lifetimes, &data_unbounded_pairs);
@@ -172,7 +219,8 @@ pub fn emit_zstruct(
                 && (crate::analyze::has_value_conjunct(bound)
                     || crate::analyze::has_of_type_conjunct(bound))
             {
-                let strong_b = translate_bound(bound, BoundMode::RawValue, Some(table));
+                let strong_b =
+                    rewrite_self_to(&translate_bound(bound, BoundMode::RawValue, Some(table)), &i_ident);
                 iface_value_args.push(quote! { #iname: #strong_b });
             }
         }
@@ -198,8 +246,7 @@ pub fn emit_zstruct(
         let mut phantom_names: Vec<TokenStream> = life_phantoms(lifetimes);
         phantom_names.extend(params.iter().map(|(n, _)| quote! { #n }));
         phantom_names.push(quote! { #i_ident });
-        let tuple = phantom_tuple(&phantom_names);
-        quote! { , ::core::marker::PhantomData<fn() -> #tuple> }
+        quote! { , ::core::marker::PhantomData<(#(::core::marker::PhantomData<fn() -> #phantom_names>),*)> }
     };
 
     let mut formation_phantoms: Vec<TokenStream> = life_phantoms(lifetimes);
@@ -424,7 +471,7 @@ fn emit_projections(
         };
         if gat_args.is_empty() && gat_where.is_empty() {
             if let Some(vp) = parse_value_bound(bound) {
-                if vp.indices.is_empty() {
+                if vp.indices.is_empty() && !vp.positional.iter().any(mentions_self) {
                     projections.push(emit_nominal_projection(
                         name,
                         &vp,

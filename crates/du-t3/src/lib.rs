@@ -91,6 +91,25 @@ pub use du_t3_builtins::*;
 /// The surface-syntax compiler, re-exported from `du-t3-macros`.
 pub use du_t3_macros::program;
 
+/// Evaluate a type-level expression inline as a Rust type.
+///
+/// Expands directly to `$crate::Eval<...>`, keeping call sites readable in
+/// type aliases, `where` clauses, and function signatures:
+///
+/// ```
+/// du_t3::setup!();
+/// use du_t3::std::TNat;
+///
+/// type Sum = du_t3::eval!(TNat::Add<TNat::lit!(2), TNat::lit!(3)>);
+/// assert_defeq::<Sum, TNat::lit!(5)>();
+/// ```
+#[macro_export]
+macro_rules! eval {
+    ($($expr:tt)*) => {
+        $crate::Eval<$($expr)*>
+    };
+}
+
 /// Import the `du_t3` prelude with one line.
 ///
 /// Expands to `use $crate::prelude::*;`, bringing `Expr`, `HasEval`, `Eval`,
