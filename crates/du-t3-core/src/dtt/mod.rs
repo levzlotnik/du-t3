@@ -210,3 +210,11 @@ pub trait BelowLookup<Target> {
 impl<Target, Ans, Rest> BelowLookup<Target> for BelowPair<BelowEntry<Target, Ans>, Rest> {
     type Ans = Ans;
 }
+
+/// Trait-reflected Macro IR payload emitted inside `#[cfg(du_t3_dump_ir)]`
+/// marker modules by `du_t3::program!` so `cargo du-t3 analysis --stage macro`
+/// can collect local and cross-crate Macro IR with zero filesystem side effects.
+pub trait MacroIrMeta {
+    /// Serialized JSON snapshot of one `du_t3::program!` invocation.
+    const JSON: &'static str;
+}

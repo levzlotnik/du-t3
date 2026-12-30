@@ -352,7 +352,13 @@ mod parse;
 mod syntax;
 mod tokens;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use proc_macro::TokenStream;
+
+/// Monotonic sequence counter giving each emitted `#[cfg(du_t3_dump_ir)]`
+/// marker module a unique name within the crate.
+static NEXT_MACRO_IR_ID: AtomicUsize = AtomicUsize::new(0);
 
 /// Lower `du_t3::program!` surface syntax (`zenum`, `zstruct`, `zfn`, and
 /// `impl zenum|zstruct Dom { ... }` blocks) into traits and impls checked by
@@ -361,7 +367,12 @@ use proc_macro::TokenStream;
 pub fn program(input: TokenStream) -> TokenStream {
     let stream: proc_macro2::TokenStream = input.into();
     match parse::parse_items(stream) {
-        Ok(items) => emit::expand(&items).into(),
+        Ok(items) => {
+            let mut out = emit::expand(&items);
+            let seq = NEXT_MACRO_IR_ID.fetch_add(1, Ordering::Relaxed);
+            out.extend(ir::dump::emit_macro_ir_meta(&items, seq));
+            out.into()
+        }
         Err(err) => err.into_compile_error().into(),
     }
 }

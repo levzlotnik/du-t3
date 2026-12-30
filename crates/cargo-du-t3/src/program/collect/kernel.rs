@@ -90,6 +90,7 @@ fn resolve_kernel_defs(tcx: TyCtxt<'_>, kernel_crate: CrateNum, root: DefId) -> 
         .find(|(n, _, kind)| n.as_str() == "Fst" && matches!(kind, ty::AssocKind::Type { .. }))
         .map(|(_, d, _)| d)?;
     let below_lookup = compat::find_child(tcx, dtt_mod, "BelowLookup")?.0;
+    let macro_ir_meta = compat::find_child(tcx, dtt_mod, "MacroIrMeta").map(|(d, _)| d);
 
     let expr_kind_mod = compat::find_child_mod(tcx, dtt_mod, "ExprKind")?;
     let ek_intro = compat::find_child_mod(tcx, expr_kind_mod, "intro")?;
@@ -137,6 +138,7 @@ fn resolve_kernel_defs(tcx: TyCtxt<'_>, kernel_crate: CrateNum, root: DefId) -> 
         below_pair_proj,
         below_pair_fst_assoc,
         below_lookup,
+        macro_ir_meta,
         expr_kind_mod,
         expr_kind_zenum: compat::find_child(tcx, ek_intro, "Zenum")?.0,
         expr_kind_zenum_ctor: compat::find_child(tcx, ek_intro, "ZenumCtor")?.0,

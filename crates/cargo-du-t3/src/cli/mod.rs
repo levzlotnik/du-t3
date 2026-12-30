@@ -8,6 +8,7 @@
 //! - Project scaffolding (`init`) and toolchain preflight (`doctor`)
 //! - In-process stdio servers (`mcp`, `lsp`)
 
+mod analysis;
 mod doctor;
 mod init;
 mod query;
@@ -49,6 +50,7 @@ fn help_text(program: &str) -> String {
          \x20 eval             Evaluate a DTT expression or surface block: eval <expr>\n\
          \x20 check-eq         Decide definitional equality: check-eq <lhs> <rhs>\n\
          \x20 cargo-verify     Run `cargo check|test|doc` under a deadline (`--mode`)\n\
+         \x20 analysis         Dump compiler stage artifacts (`--stage macro|expanded|abi|dtt`, `--out-dir`)\n\
          \n\
          Project & servers:\n\
          \x20 init           Configure an existing crate or bootstrap a new one (`--with-mcp`, `--with-skill`)\n\
@@ -171,6 +173,7 @@ pub fn main() -> ExitCode {
         "eval" => query::run_eval(tail),
         "check-eq" => query::run_check_eq(tail),
         "cargo-verify" => query::run_cargo_verify(tail),
+        "analysis" => analysis::run_analysis(tail),
         "init" => init::run_init(tail),
         "doctor" => doctor::run_doctor(tail),
         "mcp" => run_mcp(tail),

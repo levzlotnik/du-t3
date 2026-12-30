@@ -48,14 +48,17 @@ extern crate rustc_session;
 extern crate rustc_span;
 extern crate rustc_trait_selection;
 
+pub mod abi;
 pub mod cli;
 pub mod diag;
 pub mod holes;
+pub mod ir;
 pub mod lsp;
 pub mod mcp;
 pub mod pretty;
 pub mod program;
 pub mod service;
+pub mod snapshot;
 
 mod callbacks;
 mod checks;

@@ -110,6 +110,51 @@ impl WorkspaceService {
         overlays.remove(file);
     }
 
+    /// Return the resolved `rustc` arguments for the root package.
+    pub fn rustc_args_for_root(&self) -> Result<Vec<String>, String> {
+        Ok(self.context(None)?.rustc_args.clone())
+    }
+
+    /// Run `f` against a fresh `TyCtxt` and collected [`crate::program::Program`]
+    /// for the root package, appending `extra_rustc_args` to the invocation.
+    /// When `dump_macro_ir` is true, sets `DU_T3_DUMP_IR=1` so `du_t3::program!`
+    /// emits `Dtt::MacroIrMeta` marker modules.
+    pub fn run_with_program_args<R, F>(
+        &self,
+        dump_macro_ir: bool,
+        extra_rustc_args: &[String],
+        f: F,
+    ) -> Result<R, String>
+    where
+        R: Send + 'static,
+        F: for<'tcx> FnOnce(rustc_middle::ty::TyCtxt<'tcx>, &crate::program::Program<'tcx>) -> R
+            + Send
+            + 'static,
+    {
+        let ctx = self.context(None)?;
+        let mut args: Vec<String> =
+            Vec::with_capacity(ctx.rustc_args.len() + extra_rustc_args.len());
+        args.extend(extra_rustc_args.iter().cloned());
+        args.extend(ctx.rustc_args.iter().cloned());
+        let prev_dump_ir = dump_macro_ir.then(|| std::env::var_os("DU_T3_DUMP_IR"));
+        if dump_macro_ir {
+            unsafe {
+                std::env::set_var("DU_T3_DUMP_IR", "1");
+            }
+        }
+        let res = crate::run_with_program(&args, f)
+            .ok_or_else(|| "failed to collect DTT program for crate".to_string());
+        if let Some(prev) = prev_dump_ir {
+            unsafe {
+                match prev {
+                    Some(v) => std::env::set_var("DU_T3_DUMP_IR", v),
+                    None => std::env::remove_var("DU_T3_DUMP_IR"),
+                }
+            }
+        }
+        res
+    }
+
     /// Return a scoped, grouped program index for `package`.
     pub fn list_program(
         &self,
