@@ -45,6 +45,6 @@ pub use scrut::{
     scrut_intro_no_atbs, scrut_value_no_atbs, split_scrut_type, strip_scrut_atb_bounds,
 };
 pub use telescope::{
-    Receiver, fn_forward, fn_generic_params, fn_has_generics, fn_mentions_self, is_type_bound,
+    Receiver, fn_forward, fn_generic_params, fn_has_generics, is_type_bound,
     receiver_of, split_generic_params, split_pat_args,
 };

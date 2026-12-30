@@ -5,7 +5,6 @@
 use proc_macro2::{Delimiter, Ident, TokenStream, TokenTree};
 use quote::quote;
 
-use crate::analyze::capture::token_occurs;
 use crate::convention::names;
 use crate::syntax::Arg;
 use crate::tokens::{angle_end, single_ident, split_commas};
@@ -135,12 +134,6 @@ pub fn fn_has_generics(sig: &TokenStream) -> bool {
         sig.clone().into_iter().next(),
         Some(TokenTree::Punct(p)) if p.as_char() == '<'
     )
-}
-
-/// Whether a record `fn` signature mentions the identifier `Self` (which makes
-/// it non-dyn-compatible).
-pub fn fn_mentions_self(sig: &TokenStream) -> bool {
-    token_occurs("Self", sig)
 }
 
 /// The generic parameters of a record `fn` signature, rendered for a
