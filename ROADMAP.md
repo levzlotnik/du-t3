@@ -1,6 +1,6 @@
 # `du-t3` Roadmap
 
-`du-t3` is currently at **`v0.1.1`**: the stable-Rust library crates (`du-t3-core`, `du-t3-builtins`, `du-t3-macros`, `du-t3` with `#![no_std]` `du_t3::std`), the four example crates (`tensor`, `protocol`, `bytecode`, `registry`), and the optional `cargo-du-t3` CLI/LSP/MCP companion binary are working across `rustc 1.99.1` through `1.103.0-nightly` (including the next-generation trait solver).
+`du-t3` is currently at **`v0.1.2`**: the stable-Rust library crates (`du-t3-core`, `du-t3-builtins`, `du-t3-macros`, `du-t3` with `#![no_std]` `du_t3::std`), the four example crates (`tensor`, `protocol`, `bytecode`, `registry`), and the optional `cargo-du-t3` CLI/LSP/MCP companion binary are working across `rustc 1.99.1` through `1.103.0-nightly` (including the next-generation trait solver).
 
 Formal theorem proving (`Eq`, `Not`, `Decidable`) remains intentionally out of scope for now; exploratory notes live in [`IDEAS.md`](IDEAS.md).
 
