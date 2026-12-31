@@ -259,7 +259,7 @@ zstruct ColumnView {
     exact arm skeletons and ATB hints instead of guessing.
 - **Surface sugar (`v0.2` Wave 1)**:
   - **Suffixed literals (`{literal}_{Domain}`)**: any literal with an uppercase-initial suffix rewrites automatically to `{Domain}::lit!(literal)` (e.g. `0_TNat`, `10_TNat`, `"hi"_TStr`, `0xdeadbeef_TUint1024`). Lowercase Rust suffixes (`u8`, `usize`) are untouched.
-  - **`if` / `else if` / `else`**: desugars lazily into nested `match Cond as TBool::Value` (supports optional `as MyBool::Value`; `else` is required).
+  - **`if` / `else if` / `else`**: desugars lazily into nested `match Cond as TBool::Value` against the kernel `TBool` domain (`else` is required).
   - **`match` / `if` in `let` RHSs**: `let X: Bound = match ...;` and `let X: Bound = if ...;` work directly inside compute blocks without extracting helper `zfn`s.
   - **Multi-scrutinee tuple `match (A, B)`**: desugars into nested decision-tree matches (no `_` wildcard — arms must be exhaustive).
   - **Inline `du_t3::eval!(...)`**: expands to `Eval<{expr}>` directly in any Rust type position outside `du_t3::program!`.

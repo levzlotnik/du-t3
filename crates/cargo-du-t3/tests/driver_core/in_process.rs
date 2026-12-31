@@ -270,7 +270,7 @@ pub type PMatcher = du_t3_corpus::__du_t3_compute_Add::_match_0::Matcher<Nat::Ze
 pub type PMatchArm = du_t3_corpus::__du_t3_compute_Add::_match_0::ArmZero<Nat::Zero>;
 pub type PStructCarrier = du_t3_corpus::__du_t3_compute_MakeConfig::_match_0::_struct_0::Carrier;
 pub type PBlock = du_t3_corpus::__du_t3_compute_AddThenDouble::_block_0::Block<Nat::Zero, Nat::Zero>;
-pub type PInternalType = du_t3_corpus::__du_t3_compute_Add::_match_0::MatchAsType;
+pub type PMatchAsType = du_t3_corpus::__du_t3_compute_Add::_match_0::MatchAsType;
 pub type PSortBump = Nat::elim::large::SortBump;
 pub type PSortWrap = Nat::elim::large::SortWrap<Nat::AsType>;
 pub type PDefaultMotive = Nat::elim::large::DefaultMotive;
@@ -382,11 +382,11 @@ pub type PBelowEntry = Dtt::BelowEntry<Nat::Zero, Nat::Zero>;
             "du_t3_corpus::AddThenDouble"
         );
 
-        let ExprKind::InternalType(internal) = lookup("PInternalType").expect("PInternalType")
+        let ExprKind::MatchAsType(mat) = lookup("PMatchAsType").expect("PMatchAsType")
         else {
-            panic!("expected InternalType");
+            panic!("expected MatchAsType");
         };
-        assert_eq!(tcx.item_name(internal.def_id).as_str(), "MatchAsType");
+        assert_eq!(tcx.item_name(mat.def_id).as_str(), "MatchAsType");
 
         let ExprKind::SortBump(sb) = lookup("PSortBump").expect("PSortBump") else {
             panic!("expected SortBump");

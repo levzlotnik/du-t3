@@ -15,7 +15,9 @@ use crate::convention::names;
 use crate::diagnostics::Error;
 use crate::ir::DomainIndexTable;
 use crate::syntax::{Arg, Match};
-use crate::tokens::{app, first_span, path_ts, same_tokens, single_ident, split_top_level};
+use crate::tokens::{
+    app, first_span, path_ts, same_tokens, single_ident, split_domain_suffix, split_top_level,
+};
 
 /// One associated-type index binding inside `Dom::Value<Params..., Idx [: Bound] = Value>`.
 #[derive(Clone)]
@@ -264,7 +266,8 @@ pub fn arm_field_bounds(
     (v.clone(), v)
 }
 
-/// Resolve the scrutinee type of a `match`: the explicit `as ...` type, or the
+/// Resolve the scrutinee type of a `match`: the explicit `as ...` type, the
+/// `{Dom}::Value` inferred from a `{literal}_{Dom}` literal scrutinee, or the
 /// ambient bound of a bare scrutinee variable when `as ...` is omitted.
 pub fn resolve_match_ty(
     m: &Match,
@@ -272,6 +275,16 @@ pub fn resolve_match_ty(
 ) -> Result<TokenStream, Error> {
     if let Some(ty) = &m.ty {
         return Ok(ty.clone());
+    }
+    {
+        let mut iter = m.scrut.clone().into_iter();
+        if let (Some(TokenTree::Literal(lit)), None) = (iter.next(), iter.next()) {
+            let s = lit.to_string();
+            if let Some((_, dom)) = split_domain_suffix(&s) {
+                let dom_ident = Ident::new(dom, lit.span());
+                return Ok(quote! { #dom_ident::Value });
+            }
+        }
     }
     let Some(id) = single_ident(&m.scrut) else {
         return Err(Error::new(

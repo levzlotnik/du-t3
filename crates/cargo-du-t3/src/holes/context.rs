@@ -310,8 +310,9 @@ pub(crate) fn extract_context<'tcx>(
 }
 
 /// Whether a captured type parameter is an internal match induction-hypothesis
-/// carrier (bounded solely by `OfType<InternalType>`, `LargeInfer<SortBump>`,
-/// `BelowPairType`, or an internal `_pi_motive` Pi domain owned by `owner_fn`).
+/// carrier (bounded solely by `OfType<MatchAsType>`, `OfType<TypeSort>`,
+/// `LargeInfer<SortBump>`, `BelowPairType`, or an internal `_pi_motive` Pi
+/// domain owned by `owner_fn`).
 fn is_internal_ih_binding<'tcx>(
     tcx: TyCtxt<'tcx>,
     prog: &Program<'tcx>,
@@ -324,7 +325,8 @@ fn is_internal_ih_binding<'tcx>(
             matches!(
                 prog.exprs.get(&adt.did()).map(|e| &e.kind),
                 Some(
-                    ExprKind::InternalType(_)
+                    ExprKind::MatchAsType(_)
+                        | ExprKind::TypeSort(_)
                         | ExprKind::SortBump(_)
                         | ExprKind::BelowPairType(_)
                 )

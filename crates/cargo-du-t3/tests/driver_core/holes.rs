@@ -232,12 +232,12 @@ fn holes_phase2_diagnostics_exact() {
 
     assert_eq!(
         by_key["SecondDirectHole::rhs"].expected.as_deref(),
-        Some("du_t3::std::TBool::Value")
+        Some("du_t3::TBool::Value")
     );
     assert_eq!(
         by_key["SecondDirectHole::rhs"].notes,
         vec![
-            "in scope: `B: du_t3::std::TBool::Value`",
+            "in scope: `B: du_t3::TBool::Value`",
             "matching in scope: B",
         ]
     );

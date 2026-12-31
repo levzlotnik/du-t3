@@ -157,7 +157,7 @@ pub fn emit_zfn(spec: &CascadeSpec, table: &DomainIndexTable) -> TokenStream {
             #[doc(hidden)]
             pub struct TypeSort;
             impl Dtt::Expr for TypeSort {
-                type __DttExprKind = Dtt::ExprKind::InternalType;
+                type __DttExprKind = Dtt::ExprKind::TypeSort;
             }
             impl Dtt::HasEval for TypeSort {
                 type __NF = Self;

@@ -13,9 +13,10 @@ use crate::compat;
 use super::expr_kind::{
     BRecMatcherExpr, BRecMotiveExpr, BRecStepImplExpr, BelowEntryExpr, BelowLargeMatcherExpr,
     BelowMotiveFamilyExpr, BelowPairExpr, BelowPairTypeExpr, BlockExpr, DefaultMotiveExpr,
-    ExprKind, HoleExpr, InternalTypeExpr, MatchArmExpr, MatchExpr, MatcherExpr, MotiveExpr,
-    PiAppExpr, PiLambdaExpr, PiMotiveLamExpr, PiMotiveStepExpr, PiTypeExpr, SortBumpExpr, SortWrapExpr, StructCarrierExpr, ZenumCtorExpr, ZenumTypeExpr, ZfnAppExpr,
-    ZfnTermExpr, ZstructDataExpr, ZstructTypeExpr,
+    ExprKind, HoleExpr, IndexPlaceholderExpr, MatchArmExpr, MatchAsTypeExpr, MatchExpr,
+    MatcherExpr, MotiveExpr, PiAppExpr, PiLambdaExpr, PiMotiveLamExpr, PiMotiveStepExpr,
+    PiTypeExpr, SortBumpExpr, SortWrapExpr, StructCarrierExpr, TypeSortExpr, ZenumCtorExpr,
+    ZenumTypeExpr, ZfnAppExpr, ZfnTermExpr, ZstructDataExpr, ZstructTypeExpr,
 };
 use super::ids::{DeclZfnId, DomainId, ZenumId, ZfnId, ZfnTarget, ZstructId};
 use super::types::KernelDefs;
@@ -100,7 +101,9 @@ impl_expr_views!(
     (MatchExpr, Match),
     (PiMotiveStepExpr, PiMotiveStep),
     (PiMotiveLamExpr, PiMotiveLam),
-    (InternalTypeExpr, InternalType),
+    (MatchAsTypeExpr, MatchAsType),
+    (TypeSortExpr, TypeSort),
+    (IndexPlaceholderExpr, IndexPlaceholder),
     (HoleExpr, Hole),
     (SortBumpExpr, SortBump),
     (SortWrapExpr, SortWrap),
@@ -479,9 +482,47 @@ impl<'tcx> ExprDecode<'tcx> for PiMotiveLamExpr<'tcx> {
     }
 }
 
-impl<'tcx> ExprDecode<'tcx> for InternalTypeExpr<'tcx> {
+impl<'tcx> ExprDecode<'tcx> for MatchAsTypeExpr<'tcx> {
     fn kind_tag(kernel: &KernelDefs) -> DefId {
-        kernel.expr_kind_internal_type
+        kernel.expr_kind_match_as_type
+    }
+    fn decode(
+        _tcx: TyCtxt<'tcx>,
+        def_id: DefId,
+        self_ty: Ty<'tcx>,
+        kind_args: &[Ty<'tcx>],
+        _classify_child: &impl Fn(Ty<'tcx>) -> Option<ExprKind<'tcx>>,
+    ) -> Option<Self> {
+        let &[] = kind_args else { return None; };
+        Some(Self {
+            ty: self_ty,
+            def_id,
+        })
+    }
+}
+
+impl<'tcx> ExprDecode<'tcx> for TypeSortExpr<'tcx> {
+    fn kind_tag(kernel: &KernelDefs) -> DefId {
+        kernel.expr_kind_type_sort
+    }
+    fn decode(
+        _tcx: TyCtxt<'tcx>,
+        def_id: DefId,
+        self_ty: Ty<'tcx>,
+        kind_args: &[Ty<'tcx>],
+        _classify_child: &impl Fn(Ty<'tcx>) -> Option<ExprKind<'tcx>>,
+    ) -> Option<Self> {
+        let &[] = kind_args else { return None; };
+        Some(Self {
+            ty: self_ty,
+            def_id,
+        })
+    }
+}
+
+impl<'tcx> ExprDecode<'tcx> for IndexPlaceholderExpr<'tcx> {
+    fn kind_tag(kernel: &KernelDefs) -> DefId {
+        kernel.expr_kind_index_placeholder
     }
     fn decode(
         _tcx: TyCtxt<'tcx>,
@@ -684,7 +725,9 @@ fn decode_tree<'tcx>(
         (MatchExpr, Match),
         (PiMotiveStepExpr, PiMotiveStep),
         (PiMotiveLamExpr, PiMotiveLam),
-        (InternalTypeExpr, InternalType),
+        (MatchAsTypeExpr, MatchAsType),
+    (TypeSortExpr, TypeSort),
+    (IndexPlaceholderExpr, IndexPlaceholder),
         (HoleExpr, Hole),
         (SortBumpExpr, SortBump),
         (SortWrapExpr, SortWrap),

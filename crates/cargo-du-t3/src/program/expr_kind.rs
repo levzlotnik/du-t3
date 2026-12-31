@@ -361,10 +361,28 @@ pub struct PiMotiveLamExpr<'tcx> {
     pub owner: ZfnTermExpr<'tcx>,
 }
 
-/// An internal synthetic motive type former (`MatchAsType`, `TypeSort`).
+/// A `_match_k::MatchAsType` motive type former.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InternalTypeExpr<'tcx> {
-    /// The internal type former.
+pub struct MatchAsTypeExpr<'tcx> {
+    /// The `MatchAsType` type former.
+    pub ty: Ty<'tcx>,
+    /// The struct `DefId`.
+    pub def_id: DefId,
+}
+
+/// A `__du_t3_compute_<Fn>::TypeSort` type-returning sort.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeSortExpr<'tcx> {
+    /// The `TypeSort` type former.
+    pub ty: Ty<'tcx>,
+    /// The struct `DefId`.
+    pub def_id: DefId,
+}
+
+/// An erased index argument slot placeholder (`Dtt::ExprKind::IndexPlaceholder`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexPlaceholderExpr<'tcx> {
+    /// The placeholder type.
     pub ty: Ty<'tcx>,
     /// The struct `DefId`.
     pub def_id: DefId,
@@ -554,7 +572,7 @@ pub struct BelowEntryExpr<'tcx> {
     pub def_id: DefId,
 }
 
-/// Deep-embedded, statically type-safe mirror of all 30 `Dtt::ExprKind` variants.
+/// Deep-embedded, statically type-safe mirror of all 32 `Dtt::ExprKind` variants.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExprKind<'tcx> {
     /// `zenum` type former (`Dom::AsType<...>`).
@@ -591,8 +609,12 @@ pub enum ExprKind<'tcx> {
     PiMotiveStep(PiMotiveStepExpr<'tcx>),
     /// Pi-motive per-constructor lambda witness (`_match_0::Lam_<Ctor>`).
     PiMotiveLam(PiMotiveLamExpr<'tcx>),
-    /// Internal synthetic motive type former (`MatchAsType`, `TypeSort`).
-    InternalType(InternalTypeExpr<'tcx>),
+    /// Match motive type former (`_match_k::MatchAsType`).
+    MatchAsType(MatchAsTypeExpr<'tcx>),
+    /// Type-returning clause-function sort (`__du_t3_compute_<Fn>::TypeSort`).
+    TypeSort(TypeSortExpr<'tcx>),
+    /// Erased index argument slot placeholder (`Dtt::ExprKind::IndexPlaceholder`).
+    IndexPlaceholder(IndexPlaceholderExpr<'tcx>),
     /// Named typed hole (`<zfn>::holes::<name>::Hole<...>`).
     Hole(HoleExpr<'tcx>),
     /// Large-elimination lifted universe sort former (`elim::large::SortBump<...>`).
@@ -640,7 +662,9 @@ impl<'tcx> ExprKind<'tcx> {
             ExprKind::Match(e) => e.ty,
             ExprKind::PiMotiveStep(e) => e.ty,
             ExprKind::PiMotiveLam(e) => e.ty,
-            ExprKind::InternalType(e) => e.ty,
+            ExprKind::MatchAsType(e) => e.ty,
+            ExprKind::TypeSort(e) => e.ty,
+            ExprKind::IndexPlaceholder(e) => e.ty,
             ExprKind::Hole(e) => e.ty,
             ExprKind::SortBump(e) => e.ty,
             ExprKind::SortWrap(e) => e.ty,
@@ -676,7 +700,9 @@ impl<'tcx> ExprKind<'tcx> {
             ExprKind::Match(e) => e.def_id,
             ExprKind::PiMotiveStep(e) => e.def_id,
             ExprKind::PiMotiveLam(e) => e.def_id,
-            ExprKind::InternalType(e) => e.def_id,
+            ExprKind::MatchAsType(e) => e.def_id,
+            ExprKind::TypeSort(e) => e.def_id,
+            ExprKind::IndexPlaceholder(e) => e.def_id,
             ExprKind::Hole(e) => e.def_id,
             ExprKind::SortBump(e) => e.def_id,
             ExprKind::SortWrap(e) => e.def_id,

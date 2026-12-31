@@ -66,7 +66,7 @@ toolchain differs).
   7 judgement traits (`Expr` with `__DttExprKind`, `HasEval` with `__NF` plus
   the `Eval<X>` projection alias, `IsDefEq<Rhs>`, `Type`, `InferType`,
   `Normalizes`, `OfType<T>`), uniform `pub mod Unit` and `pub mod Void`
-  (`Void::Absurd`), self-hosted `pub mod Dtt` (`Dtt::ExprKind` 30-constructor
+  (`Void::Absurd`), self-hosted `pub mod Dtt` (`Dtt::ExprKind` 32-constructor
   relational `zenum`, sealed `IsDomainKind` / `IsMotiveKind` / `IsMatcherKind` /
   `IsHoleEnclosingKind`, `Hole<In, Enclosing>`, the sealed computation singleton
   `Dtt::Evaluator` behind `Dtt::CanCompute` / `Dtt::ComputeBlockLayer` /
@@ -176,6 +176,11 @@ lookup sees the default-features `libdu_t3.rlib`):
 
 ## Conventions that are easy to get wrong
 
+- **Kernel construct reflection discipline**: EVERY new construct added to the
+  kernel (especially within domains) MUST get either a dedicated global kernel
+  marker trait (`Dtt::{NewTrait}` to be supertraited from) if it is a trait, OR
+  a dedicated `Dtt::ExprKind` constructor if it is an expression. Never reuse or
+  bundle unrelated constructs under a shared catch-all tag.
 - **Trait-system reflection, never string matching (and no unapproved fallbacks)**:
   `du-t3-driver` must ALWAYS obtain structural information through the trait
   system itself — `Dtt::ExprKind`, the 26 global `Dtt::*` marker supertraits

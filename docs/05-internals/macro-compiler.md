@@ -161,7 +161,7 @@ Hole          := "?" Ident   (* non-keyword, unique per zfn after normalizing r#
 
 `lower/match_.rs` + `lower/match_arm.rs` + `lower/match_atb.rs` lower top-level, nested, and expression-scrutinee `match`es into `MatchCaptureSpec` (`_match_k`) modules with capture stripping, arm-level bound restoration, same-block index unification, synthetic `ArmCheck::__RetIdx_<Idx>` non-vacuous return-index checking, `=> !` impossible arms, and definition-time scrutinee ATB checks. `emit/cascade/match_.rs` renders all four kinds:
 
-- **`Small`**: stripped `Input` (`Dtt::MatchInput`), `ArmCheck` with synthetic `__RetIdx_<Idx>`, `MatchAsType` (`Dtt::ExprKind::InternalType`, evaluating to `RetAsType` when non-indexed), `Motive` (`Dtt::SmallMotive`), `Matcher` (`Dtt::SmallMatcher`); computing arms emit `Arm<Ctor>__CanCall<...>: Dtt::CanCompute` + `HasEval` + `ArmCheck` (`emit/cascade/match_carrier.rs`).
+- **`Small`**: stripped `Input` (`Dtt::MatchInput`), `ArmCheck` with synthetic `__RetIdx_<Idx>`, `MatchAsType` (`Dtt::ExprKind::MatchAsType`, evaluating to `RetAsType` when non-indexed), `Motive` (`Dtt::SmallMotive`), `Matcher` (`Dtt::SmallMatcher`); computing arms emit `Arm<Ctor>__CanCall<...>: Dtt::CanCompute` + `HasEval` + `ArmCheck` (`emit/cascade/match_carrier.rs`).
 - **`SmallBelow`**: Lean-exact `Dom::below::{MotiveFamily, BRecStep, BRecMatcher}` + `Dtt::BelowPairProj` projections.
 - **`Large`**: direct `Dom::elim::large::{DefaultMotive, Matcher, SortWrap}` with `LargeInfer<SortBump>` arms (`emit/cascade/match_large.rs`), giving unconditional `impl Type` on the `zfn` expression.
 - **`LargeBelow`**: `Dom::below::BRecStep` with `Motive = large::SortBump` and `LargeInfer<SortBump>` arms (plus nested `LargeBelow` matchers).

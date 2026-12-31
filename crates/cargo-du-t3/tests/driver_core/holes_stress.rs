@@ -272,7 +272,7 @@ fn holes_heavy_stress_large_zfns_and_nested_zstructs_exact() {
         ]
     );
 
-    let tbool = "du_t3::std::TBool::Value";
+    let tbool = "du_t3::TBool::Value";
     let tnat = "du_t3::std::TNat::Value";
     let tlist_nat = "du_t3::std::TList::Value<du_t3::std::TNat::AsType>";
 

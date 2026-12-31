@@ -152,7 +152,7 @@ impl<X> Normalizes for X where
 ///
 /// struct BadNf;
 /// impl Expr for BadNf {
-///     type __DttExprKind = Dtt::ExprKind::InternalType;
+///     type __DttExprKind = Dtt::ExprKind::ZenumCtor<Void::AsType>;
 /// }
 /// impl HasEval for BadNf {
 ///     type __NF = Self;
@@ -163,7 +163,7 @@ impl<X> Normalizes for X where
 ///
 /// struct BadTerm;
 /// impl Expr for BadTerm {
-///     type __DttExprKind = Dtt::ExprKind::InternalType;
+///     type __DttExprKind = Dtt::ExprKind::ZenumCtor<Unit::AsType>;
 /// }
 /// impl HasEval for BadTerm {
 ///     type __NF = BadNf;
@@ -209,6 +209,11 @@ pub mod Unit;
 #[path = "void.rs"]
 pub mod Void;
 
+/// The boolean kernel domain (`zenum TBool { True, False }` MLTT ABI plus
+/// logical connectives, conditionals, and `const` reification).
+#[path = "t_bool/mod.rs"]
+pub mod TBool;
+
 /// The self-hosted DTT meta-domain: hand-written relational `ExprKind`
 /// (`zenum`) and the core judgement re-exports.
 #[path = "dtt/mod.rs"]
@@ -219,7 +224,7 @@ pub mod Dtt;
 /// witnesses reach `Unit`, `Void`, and `Dtt`.
 pub mod prelude {
     pub use crate::{
-        Dtt, Eval, Expr, HasEval, InferType, IsDefEq, Normalizes, OfType, Type, Unit, Void,
+        Dtt, Eval, Expr, HasEval, InferType, IsDefEq, Normalizes, OfType, TBool, Type, Unit, Void,
         assert_defeq,
     };
 }

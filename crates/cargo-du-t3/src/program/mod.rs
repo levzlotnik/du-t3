@@ -26,10 +26,11 @@ pub use expr_decode::classify_expr_kind;
 pub use expr_kind::{
     BRecMatcherExpr, BRecMotiveExpr, BRecStepImplExpr, BelowEntryExpr, BelowLargeMatcherExpr,
     BelowMotiveFamilyExpr, BelowPairExpr, BelowPairTypeExpr, BlockExpr, DefaultMotiveExpr,
-    DomainTypeExpr, ExprKind, HoleEnclosingExpr, HoleExpr, InternalTypeExpr, MatchArmExpr,
-    MatchExpr, MatcherExpr, MatcherLikeExpr, MotiveExpr, MotiveLikeExpr, PiAppExpr, PiLambdaExpr,
-    PiMotiveLamExpr, PiMotiveStepExpr, PiTypeExpr, SortBumpExpr, SortWrapExpr, StructCarrierExpr,
-    ZenumCtorExpr, ZenumTypeExpr, ZfnAppExpr, ZfnTermExpr, ZstructDataExpr, ZstructTypeExpr,
+    DomainTypeExpr, ExprKind, HoleEnclosingExpr, HoleExpr, IndexPlaceholderExpr, MatchArmExpr,
+    MatchAsTypeExpr, MatchExpr, MatcherExpr, MatcherLikeExpr, MotiveExpr, MotiveLikeExpr,
+    PiAppExpr, PiLambdaExpr, PiMotiveLamExpr, PiMotiveStepExpr, PiTypeExpr, SortBumpExpr,
+    SortWrapExpr, StructCarrierExpr, TypeSortExpr, ZenumCtorExpr, ZenumTypeExpr, ZfnAppExpr,
+    ZfnTermExpr, ZstructDataExpr, ZstructTypeExpr,
 };
 #[allow(unused_imports)]
 pub use ids::{

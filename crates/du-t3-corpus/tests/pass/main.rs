@@ -27,5 +27,5 @@ pub mod mul_add_bits;
 pub mod pi_types;
 pub mod recursion;
 mod surface;
-mod wave1_sugar;
+mod surface_sugar;
 mod zstruct;

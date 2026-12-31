@@ -16,7 +16,7 @@ use super::ids::{
 };
 
 /// Fixed `DefId`s of the `du_t3_core` kernel traits, `Dtt::Evaluator`, 27
-/// global marker supertraits, `Dtt::BelowPairProj`, and all 30 `Dtt::ExprKind`
+/// global marker supertraits, `Dtt::BelowPairProj`, and all 32 `Dtt::ExprKind`
 /// tags.
 #[derive(Clone, Debug)]
 pub struct KernelDefs {
@@ -144,8 +144,12 @@ pub struct KernelDefs {
     pub expr_kind_pi_motive_step: DefId,
     /// `Dtt::ExprKind::PiMotiveLam`.
     pub expr_kind_pi_motive_lam: DefId,
-    /// `Dtt::ExprKind::InternalType`.
-    pub expr_kind_internal_type: DefId,
+    /// `Dtt::ExprKind::MatchAsType`.
+    pub expr_kind_match_as_type: DefId,
+    /// `Dtt::ExprKind::TypeSort`.
+    pub expr_kind_type_sort: DefId,
+    /// `Dtt::ExprKind::IndexPlaceholder`.
+    pub expr_kind_index_placeholder: DefId,
     /// `Dtt::ExprKind::Hole`.
     pub expr_kind_hole: DefId,
     /// `Dtt::ExprKind::SortBump`.

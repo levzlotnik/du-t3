@@ -759,7 +759,9 @@ flowchart TD
 | 15 | `Match<In>` | `_match_k::Match<...>` (nested match carrier) | `In`: `Expr<__DttExprKind = Zfn>` |
 | 16 | `PiMotiveStep<Dom, M, Of>` | `_match_0::Step_<Ctor><...>` | `Dom`: `IsDomainKind`, `M`: `IsMotiveKind<Dom>`, `Of`: `IsMatcherKind<Dom, M>` |
 | 17 | `PiMotiveLam<Sig, Fn>` | `_match_0::Lam_<Ctor><...>` | `Sig`: `Pi`, `Fn`: `Zfn` |
-| 18 | `InternalType` | `MatchAsType`, `TypeSort` (synthetic `Type`-sort formers only) | — |
+| 18 | `MatchAsType` | `_match_k::MatchAsType` motive type formers | — |
+| 19 | `TypeSort` | `__du_t3_compute_<Fn>::TypeSort` type-returning sorts | — |
+| 20 | `IndexPlaceholder` | Erased index argument slots on `AsType` inside `ZenumCtor` | — |
 | 19 | `Hole<In, Enclosing>` | `<zfn>::holes::<name>::Hole<Caps...>` | `In`: `Zfn`, `Enclosing`: `IsHoleEnclosingKind` |
 | 20 | `SortBump<Dom>` | `elim::large::SortBump<...>` | `Dom`: `IsDomainKind` |
 | 21 | `SortWrap<Dom>` | `elim::large::SortWrap<..., OutTy>` | `Dom`: `IsDomainKind` |
