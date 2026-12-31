@@ -212,8 +212,8 @@ async fn call_raw(
     client.call_tool(params).await.expect("tool call completes")
 }
 
-/// The thirteen tool names the server must advertise.
-const TOOL_NAMES: [&str; 13] = [
+/// The fourteen tool names the server must advertise.
+const TOOL_NAMES: [&str; 14] = [
     "check",
     "list_holes",
     "inspect_hole",
@@ -226,6 +226,7 @@ const TOOL_NAMES: [&str; 13] = [
     "inspect_goal",
     "eval",
     "check_eq",
+    "analysis",
     "cargo_verify",
 ];
 
