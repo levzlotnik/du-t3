@@ -1,12 +1,11 @@
 //! The official `rmcp` Model Context Protocol server for `du-t3`.
 //!
-//! [`DttMcpServer`] wraps a [`WorkspaceService`] and exposes thirteen tools:
+//! [`DttMcpServer`] wraps a [`WorkspaceService`] and exposes fourteen tools:
 //! `check`, `list_holes`, `inspect_hole`, `fill_holes`, `list_program`,
 //! `list_domain`, `find_by_type`, `show_definition`, `suggest_arms`,
-//! `inspect_goal`, `eval`, `check_eq`, and `cargo_verify`. Every tool invokes
-//! the blocking Rust service on Tokio's blocking pool under a wall-clock
-//! deadline and returns crisp JSON text; no subprocess and no temporary JSON
-//! files are involved.
+//! `inspect_goal`, `eval`, `check_eq`, `analysis`, and `cargo_verify`. Every
+//! tool invokes the blocking Rust service on Tokio's blocking pool under a
+//! wall-clock deadline and returns crisp JSON text.
 //!
 //! The in-process tools are bounded by `DU_T3_MCP_TIMEOUT_SECS` (default
 //! 120s), while `cargo_verify` — which runs Cargo's complete
@@ -26,7 +25,7 @@ use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::service::{CargoVerifyMode, WorkspaceService};
+use crate::service::{AnalysisStage, CargoVerifyMode, WorkspaceService};
 
 /// Default maximum errors returned by `check` before truncation.
 const DEFAULT_MAX_ERRORS: usize = 50;
@@ -285,6 +284,34 @@ pub struct CheckEqParams {
     #[serde(default)]
     pub imports: Vec<String>,
     /// Optional Cargo package name.
+    #[serde(default)]
+    pub package: Option<String>,
+}
+
+/// Parameters of `analysis`.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub struct AnalysisParams {
+    /// Directory where requested stage files (`macro.json`, `expanded.rs`,
+    /// `abi.json`, `dtt.json`) are written. The tool returns only a compact
+    /// file manifest so you can read or grep the artifacts directly.
+    pub out_dir: String,
+    /// Stages to emit: `macro`, `expanded`, `abi`, `dtt` (defaults to `["dtt"]`).
+    #[serde(default)]
+    pub stages: Vec<String>,
+    /// Optional inline `du_t3::program!` snippet (or bare program items).
+    /// When omitted, analyzes the workspace crate.
+    #[serde(default)]
+    pub code: Option<String>,
+    /// Optional item path filter applied to `dtt`.
+    #[serde(default)]
+    pub item: Option<String>,
+    /// Include dependency items in `macro`, `abi`, and `dtt` (default false).
+    #[serde(default)]
+    pub include_deps: bool,
+    /// Pretty-print JSON artifacts (default true).
+    #[serde(default)]
+    pub pretty: Option<bool>,
+    /// Optional Cargo package name (also supplies `--extern` flags for inline `code`).
     #[serde(default)]
     pub package: Option<String>,
 }
@@ -625,6 +652,45 @@ impl DttMcpServer {
         .await
     }
 
+    /// Export compiler pipeline artifacts (`macro`, `expanded`, `abi`, `dtt`) to `out_dir`.
+    #[tool(name = "analysis", description = "Export du-t3 compiler pipeline artifacts (`macro.json`, `expanded.rs`, `abi.json`, `dtt.json`) to `out_dir` for either the workspace crate or an optional inline `du_t3::program!` snippet (`code`). Returns only a compact manifest of written file paths, byte counts, and line counts so you can read or grep the files directly without flooding context.")]
+    async fn analysis(
+        &self,
+        params: Parameters<AnalysisParams>,
+    ) -> Result<CallToolResult, String> {
+        with_fast_timeout("analysis", async {
+            let service = self.service.clone();
+            let p = params.0;
+            let mut stages = Vec::new();
+            for raw in &p.stages {
+                match AnalysisStage::parse(raw) {
+                    Ok(stage) => {
+                        if !stages.contains(&stage) {
+                            stages.push(stage);
+                        }
+                    }
+                    Err(msg) => return Ok(error_result(msg)),
+                }
+            }
+            let out_dir = PathBuf::from(p.out_dir);
+            let pretty = p.pretty.unwrap_or(true);
+            let joined = tokio::task::spawn_blocking(move || {
+                service.run_analysis(
+                    &stages,
+                    &out_dir,
+                    p.item.as_deref(),
+                    p.include_deps,
+                    pretty,
+                    p.code.as_deref(),
+                    p.package.as_deref(),
+                )
+            })
+            .await;
+            join_result(joined)
+        })
+        .await
+    }
+
     /// Run `cargo check`, `cargo test`, or `cargo doc --no-deps` for final verification.
     #[tool(name = "cargo_verify", description = "Run `cargo check`, `cargo test [filter]`, or `RUSTDOCFLAGS=\"-D warnings\" cargo doc --no-deps` through Cargo's full manifest/target/build-script pipeline in the project directory, reporting exit status plus captured stdout/stderr tails. Use after `check`/`fill_holes` for authoritative end-of-iteration verification.")]
     async fn cargo_verify(
@@ -675,7 +741,7 @@ impl DttMcpServer {
 #[tool_handler(
     router = self.tool_router,
     name = "du_t3_mcp",
-    instructions = "DTT tools for Rust crates written with du_t3::program!: check runs all DTT checks in-process and returns diagnostics (typed holes hidden unless include_holes) plus a holes summary; list_holes paginates named typed holes; inspect_hole deep-dives one hole with goal obligations, suggestions, and matchable bindings; fill_holes batch-tests hole fills in one compiler pass and optionally applies them; list_program returns a scoped/grouped program index; list_domain describes any local or stdlib domain in full; find_by_type searches functions by return/takes types; show_definition returns surface source plus enclosing imports; suggest_arms gives paste-ready match arms; inspect_goal reports the proof context at a cursor; eval normalizes type-level expressions (unfolding zstruct carriers); check_eq decides IsDefEq; cargo_verify runs the full `cargo check`, `cargo test`, or `cargo doc --no-deps` pipeline under a deadline."
+    instructions = "DTT tools for Rust crates written with du_t3::program!: check runs all DTT checks in-process and returns diagnostics (typed holes hidden unless include_holes) plus a holes summary; list_holes paginates named typed holes; inspect_hole deep-dives one hole with goal obligations, suggestions, and matchable bindings; fill_holes batch-tests hole fills in one compiler pass and optionally applies them; list_program returns a scoped/grouped program index; list_domain describes any local or stdlib domain in full; find_by_type searches functions by return/takes types; show_definition returns surface source plus enclosing imports; suggest_arms gives paste-ready match arms; inspect_goal reports the proof context at a cursor; eval normalizes type-level expressions (unfolding zstruct carriers); check_eq decides IsDefEq; analysis writes compiler pipeline artifacts (macro.json, expanded.rs, abi.json, dtt.json) to out_dir for the crate or an inline snippet and returns only a file manifest; cargo_verify runs the full `cargo check`, `cargo test`, or `cargo doc --no-deps` pipeline under a deadline."
 )]
 impl ServerHandler for DttMcpServer {}
 
