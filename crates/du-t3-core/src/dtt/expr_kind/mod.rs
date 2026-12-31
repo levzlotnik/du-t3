@@ -48,9 +48,9 @@ pub mod intro;
 
 pub use intro::{
     BRecMatcher, BRecMotive, BRecStepImpl, BelowEntry, BelowLargeMatcher, BelowMotiveFamily,
-    BelowPair, BelowPairType, Block, DefaultMotive, Hole, InternalType, Intro, Match, MatchArm,
-    Matcher, Motive, Pi, PiApp, PiLambda, PiMotiveLam, PiMotiveStep, SortBump, SortWrap,
-    StructCarrier, Zenum, ZenumCtor, Zfn, ZfnApp, Zstruct, ZstructData,
+    BelowPair, BelowPairType, Block, DefaultMotive, Hole, IndexPlaceholder, Intro, Match, MatchArm,
+    MatchAsType, Matcher, Motive, Pi, PiApp, PiLambda, PiMotiveLam, PiMotiveStep, SortBump,
+    SortWrap, StructCarrier, TypeSort, Zenum, ZenumCtor, Zfn, ZfnApp, Zstruct, ZstructData,
 };
 
 /// The elimination position: the motive, the exhaustive 30-arm matcher, and
@@ -250,9 +250,17 @@ pub mod conv {
     {
         type Rec<M: ElimMatcher> = M::PiMotiveLam<Sig, Fn>;
     }
-    /// `InternalType` eliminates to its arm.
-    impl Elim for intro::InternalType {
-        type Rec<M: ElimMatcher> = M::InternalType;
+    /// `MatchAsType` eliminates to its arm.
+    impl Elim for intro::MatchAsType {
+        type Rec<M: ElimMatcher> = M::MatchAsType;
+    }
+    /// `TypeSort` eliminates to its arm.
+    impl Elim for intro::TypeSort {
+        type Rec<M: ElimMatcher> = M::TypeSort;
+    }
+    /// `IndexPlaceholder` eliminates to its arm.
+    impl Elim for intro::IndexPlaceholder {
+        type Rec<M: ElimMatcher> = M::IndexPlaceholder;
     }
     /// `Hole` eliminates to its arm.
     impl<

@@ -222,8 +222,16 @@ binary_kind!(
     PiMotiveLam[Sig: Expr<__DttExprKind = Pi>][Fn: Expr<__DttExprKind = Zfn>]
 );
 unit_kind!(
-    /// Kind tag for internal synthetic motive type formers (`MatchAsType`, `TypeSort`).
-    InternalType
+    /// Kind tag for `_match_k::MatchAsType` motive type formers.
+    MatchAsType
+);
+unit_kind!(
+    /// Kind tag for `__du_t3_compute_<Fn>::TypeSort` type-returning sorts.
+    TypeSort
+);
+unit_kind!(
+    /// Kind tag for erased index argument slots on `AsType` inside `ZenumCtor`.
+    IndexPlaceholder
 );
 binary_kind!(
     /// Kind tag for named typed holes (`?name`) inside function `In` and

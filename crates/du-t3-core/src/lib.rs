@@ -152,7 +152,7 @@ impl<X> Normalizes for X where
 ///
 /// struct BadNf;
 /// impl Expr for BadNf {
-///     type __DttExprKind = Dtt::ExprKind::InternalType;
+///     type __DttExprKind = Dtt::ExprKind::ZenumCtor<Void::AsType>;
 /// }
 /// impl HasEval for BadNf {
 ///     type __NF = Self;
@@ -163,7 +163,7 @@ impl<X> Normalizes for X where
 ///
 /// struct BadTerm;
 /// impl Expr for BadTerm {
-///     type __DttExprKind = Dtt::ExprKind::InternalType;
+///     type __DttExprKind = Dtt::ExprKind::ZenumCtor<Unit::AsType>;
 /// }
 /// impl HasEval for BadTerm {
 ///     type __NF = BadNf;

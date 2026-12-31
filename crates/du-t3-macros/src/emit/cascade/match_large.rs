@@ -221,7 +221,7 @@ pub(crate) fn emit_match_as_type(
             pub struct #match_as_type_id<#mat_unb_decl>(::core::marker::PhantomData<fn() -> #mat_phantom>);
 
             impl<#mat_unb_decl> Dtt::#expr_id for #mat_app {
-                type #expr_kind_id = Dtt::ExprKind::InternalType;
+                type #expr_kind_id = Dtt::ExprKind::MatchAsType;
             }
             impl<#mat_eval_decl> Dtt::#has_eval_id for #mat_app {
                 type #eval_out_id = #mat_eval_out;
@@ -238,7 +238,7 @@ pub(crate) fn emit_match_as_type(
                 pub struct #match_as_type_id;
 
                 impl Dtt::#expr_id for #match_as_type_id {
-                    type #expr_kind_id = Dtt::ExprKind::InternalType;
+                    type #expr_kind_id = Dtt::ExprKind::MatchAsType;
                 }
                 impl Dtt::#has_eval_id for #match_as_type_id {
                     type #eval_out_id = #nf_body;
@@ -273,7 +273,7 @@ pub(crate) fn emit_match_as_type(
                 pub struct #match_as_type_id<#mat_unb_decl>(::core::marker::PhantomData<fn() -> #mat_phantom>);
 
                 impl<#mat_unb_decl> Dtt::#expr_id for #mat_app {
-                    type #expr_kind_id = Dtt::ExprKind::InternalType;
+                    type #expr_kind_id = Dtt::ExprKind::MatchAsType;
                 }
                 impl<#mat_eval_decl> Dtt::#has_eval_id for #mat_app {
                     type #eval_out_id = #nf_body;
@@ -289,7 +289,7 @@ pub(crate) fn emit_match_as_type(
             pub struct #match_as_type_id;
 
             impl Dtt::#expr_id for #match_as_type_id {
-                type #expr_kind_id = Dtt::ExprKind::InternalType;
+                type #expr_kind_id = Dtt::ExprKind::MatchAsType;
             }
             impl Dtt::#has_eval_id for #match_as_type_id {
                 type #eval_out_id = Self;

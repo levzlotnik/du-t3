@@ -18,7 +18,7 @@ impl TNat::below::MotiveFamily for ConstNatFam {
 
 struct BadZeroArm<B>(core::marker::PhantomData<fn() -> B>);
 impl<B> Expr for BadZeroArm<B> {
-    type __DttExprKind = Dtt::ExprKind::InternalType;
+    type __DttExprKind = Dtt::ExprKind::ZenumCtor<TNat::AsType>;
 }
 impl<B: Dtt::BelowPairProj> InferType for BadZeroArm<B> {
     type Type = TNat::AsType;

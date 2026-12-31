@@ -172,7 +172,7 @@ pub fn emit_intro_ctor(
 
     let mut kind_as_type_args: Vec<TokenStream> = view.ret_coords.clone();
     for _ in &z.indices {
-        kind_as_type_args.push(quote! { Dtt::ExprKind::InternalType });
+        kind_as_type_args.push(quote! { Dtt::ExprKind::IndexPlaceholder });
     }
     let kind_as_type = app(quote! { AsType }, &kind_as_type_args);
 

@@ -62,31 +62,16 @@ pub mod intro {
     /// `Tt` satisfies the introduction judgement.
     impl Intro for Tt {}
 
-    /// Negative-polarity evaluation carrier for `Tt` (computes `Tt`'s NF).
-    #[doc(hidden)]
-    pub struct Tt__LocalEval;
-
-    impl Dtt::Expr for Tt__LocalEval {
-        type __DttExprKind = Dtt::ExprKind::InternalType;
-    }
-
-    impl HasEval for Tt__LocalEval {
-        type __NF = Tt;
-    }
-
-    /// `Tt` evaluates by delegating to `Tt__LocalEval`.
-    impl HasEval for Tt
-    where
-        Tt__LocalEval: HasEval,
-    {
-        type __NF = Eval<Tt__LocalEval>;
+    /// `Tt` is already in canonical normal form.
+    impl HasEval for Tt {
+        type __NF = Self;
     }
 
     /// `Tt` is sealed.
     impl seal::Sealed for Tt {}
 }
 
-pub use intro::{Intro, Tt, Tt__LocalEval};
+pub use intro::{Intro, Tt};
 
 /// Lambda token for constructor `Unit::Tt`.
 pub struct Tt__Lambda;

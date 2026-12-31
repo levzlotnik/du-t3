@@ -81,8 +81,14 @@ pub trait Matcher: Dtt::Matcher {
         Sig: Expr<__DttExprKind = intro::Pi>,
         Fn: Expr<__DttExprKind = intro::Zfn>,
     >: InferType<Type: IsDefEq<<Self::ElimMotive as Motive>::At<intro::PiMotiveLam<Sig, Fn>>>>;
-    /// The `InternalType` arm.
-    type InternalType: InferType<Type: IsDefEq<<Self::ElimMotive as Motive>::At<intro::InternalType>>>;
+    /// The `MatchAsType` arm.
+    type MatchAsType: InferType<Type: IsDefEq<<Self::ElimMotive as Motive>::At<intro::MatchAsType>>>;
+    /// The `TypeSort` arm.
+    type TypeSort: InferType<Type: IsDefEq<<Self::ElimMotive as Motive>::At<intro::TypeSort>>>;
+    /// The `IndexPlaceholder` arm.
+    type IndexPlaceholder: InferType<
+        Type: IsDefEq<<Self::ElimMotive as Motive>::At<intro::IndexPlaceholder>>,
+    >;
     /// The `Hole` arm.
     type Hole<
         In: Expr<__DttExprKind = intro::Zfn>,

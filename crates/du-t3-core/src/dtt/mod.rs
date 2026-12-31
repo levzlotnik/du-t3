@@ -121,15 +121,15 @@ impl<T: ?Sized> BelowMotiveFamily for T {}
 pub trait BRecStep {}
 impl<T: ?Sized> BRecStep for T {}
 
-/// The 30-constructor relational syntactic kind of every `Expr` (`Zenum`,
+/// The 32-constructor relational syntactic kind of every `Expr` (`Zenum`,
 /// `ZenumCtor`, `Zstruct`, `ZstructData`, `Pi`, `PiLambda`, `Zfn`, `ZfnApp`,
 /// `PiApp`, `Motive`, `Matcher`, `MatchArm`, `StructCarrier`, `Block`, `Match`,
-/// `PiMotiveStep`, `PiMotiveLam`, `InternalType`, `Hole`, `SortBump`,
-/// `SortWrap`, `DefaultMotive`, `BelowLargeMatcher`, `BRecMotive`,
-/// `BRecMatcher`, `BelowMotiveFamily`, `BRecStepImpl`, `BelowPairType`,
-/// `BelowPair`, `BelowEntry`), bootstrapped with the uniform
-/// `{formation, intro, elim, conv}` `zenum` MLTT ABI so any expression can be
-/// classified before querying evaluation.
+/// `PiMotiveStep`, `PiMotiveLam`, `MatchAsType`, `TypeSort`,
+/// `IndexPlaceholder`, `Hole`, `SortBump`, `SortWrap`, `DefaultMotive`,
+/// `BelowLargeMatcher`, `BRecMotive`, `BRecMatcher`, `BelowMotiveFamily`,
+/// `BRecStepImpl`, `BelowPairType`, `BelowPair`, `BelowEntry`), bootstrapped
+/// with the uniform `{formation, intro, elim, conv}` `zenum` MLTT ABI so any
+/// expression can be classified before querying evaluation.
 #[path = "expr_kind/mod.rs"]
 pub mod ExprKind;
 

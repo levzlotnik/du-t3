@@ -172,7 +172,9 @@ impl Dtt::ExprKind::elim::Matcher for ExprKindTagMatcher {
         Sig: Expr<__DttExprKind = Dtt::ExprKind::Pi>,
         Fn: Expr<__DttExprKind = Dtt::ExprKind::Zfn>,
     > = ArmTag<30>;
-    type InternalType = ArmTag<15>;
+    type MatchAsType = ArmTag<15>;
+    type TypeSort = ArmTag<31>;
+    type IndexPlaceholder = ArmTag<32>;
     type Hole<
         In: Expr<__DttExprKind = Dtt::ExprKind::Zfn>,
         Enclosing: Expr<__DttExprKind: Dtt::ExprKind::IsHoleEnclosingKind>,
@@ -381,7 +383,9 @@ where
         Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
     Dtt::ExprKind::PiMotiveLam<SamplePi, SampleZfn>:
         Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
-    Dtt::ExprKind::InternalType: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::MatchAsType: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::TypeSort: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
+    Dtt::ExprKind::IndexPlaceholder: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
     Dtt::ExprKind::Hole<SampleZfn, SampleZfnApp>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
     Dtt::ExprKind::SortBump<SampleType>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
     Dtt::ExprKind::SortWrap<SampleType>: Dtt::ExprKind::Value + Dtt::ExprKind::Expr,
@@ -429,8 +433,12 @@ where
     <Dtt::ExprKind::PiMotiveLam<SamplePi, SampleZfn> as Dtt::ExprKind::Elim>::Rec<
         ExprKindTagMatcher,
     >: IsDefEq<ArmTag<30>>,
-    <Dtt::ExprKind::InternalType as Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>:
+    <Dtt::ExprKind::MatchAsType as Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>:
         IsDefEq<ArmTag<15>>,
+    <Dtt::ExprKind::TypeSort as Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>:
+        IsDefEq<ArmTag<31>>,
+    <Dtt::ExprKind::IndexPlaceholder as Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>:
+        IsDefEq<ArmTag<32>>,
     <Dtt::ExprKind::Hole<SampleZfn, SampleZfnApp> as Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>:
         IsDefEq<ArmTag<16>>,
     <Dtt::ExprKind::SortBump<SampleType> as Dtt::ExprKind::Elim>::Rec<ExprKindTagMatcher>:
@@ -531,7 +539,9 @@ fn expr_kind_all_30_constructors_are_zero_sized() {
         core::mem::size_of::<Dtt::ExprKind::PiMotiveLam<SamplePi, SampleZfn>>(),
         0
     );
-    assert_eq!(core::mem::size_of::<Dtt::ExprKind::InternalType>(), 0);
+    assert_eq!(core::mem::size_of::<Dtt::ExprKind::MatchAsType>(), 0);
+    assert_eq!(core::mem::size_of::<Dtt::ExprKind::TypeSort>(), 0);
+    assert_eq!(core::mem::size_of::<Dtt::ExprKind::IndexPlaceholder>(), 0);
     assert_eq!(
         core::mem::size_of::<Dtt::ExprKind::Hole<SampleZfn, SampleZfnApp>>(),
         0
@@ -584,14 +594,14 @@ fn below_primitives_check() {
     /// Non-normalizable syntactic terms proving `BelowPair` needs zero `Normalizes` bounds.
     struct UnreducedA;
     impl Expr for UnreducedA {
-        type __DttExprKind = Dtt::ExprKind::InternalType;
+        type __DttExprKind = Dtt::ExprKind::ZenumCtor<Unit::AsType>;
     }
     impl InferType for UnreducedA {
         type Type = Unit::AsType;
     }
     struct UnreducedB;
     impl Expr for UnreducedB {
-        type __DttExprKind = Dtt::ExprKind::InternalType;
+        type __DttExprKind = Dtt::ExprKind::ZenumCtor<Void::AsType>;
     }
     impl InferType for UnreducedB {
         type Type = Void::AsType;
