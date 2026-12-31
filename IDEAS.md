@@ -20,7 +20,7 @@ if TNat::Lt<A, B> {
 }
 ```
 
-`else` would be required (every `zfn` branch must produce a value), with `TBool` resolved from the caller's scope (or an explicit `if Cond as MyBool::Value` override) so `du-t3-macros` keeps zero dependency on `du-t3::std`.
+`else` is required (every `zfn` branch must produce a value), targeting the kernel `TBool` domain directly.
 
 ---
 

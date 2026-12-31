@@ -338,3 +338,49 @@ where
     let toks: Vec<TokenTree> = ts.clone().into_iter().collect();
     go(&toks, mode, probe)
 }
+
+/// Split a `{literal}_{Domain}` token string (e.g. `"42_TNat"`,
+/// `"0xdeadbeef_TUint1024"`, `"\"hello\"_TStr"`) into
+/// `(base_literal, domain_ident)` iff the suffix starts with an ASCII
+/// uppercase letter (leaving Rust suffixes such as `1_u64` / `2_usize` alone).
+pub fn split_domain_suffix(s: &str) -> Option<(&str, &str)> {
+    let idx = if let Some(rest) = s.strip_prefix('"') {
+        let mut escaped = false;
+        let mut end_quote = None;
+        for (i, ch) in rest.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                end_quote = Some(1 + i + 1);
+                break;
+            }
+        }
+        let after = end_quote?;
+        let tail = s.get(after..)?;
+        if tail.is_empty() {
+            return None;
+        }
+        after
+    } else if s.starts_with('\'') {
+        return None;
+    } else {
+        s.rfind('_')?
+    };
+    let (base, raw_suffix) = s.split_at(idx);
+    let dom = raw_suffix.strip_prefix('_').unwrap_or(raw_suffix);
+    if base.is_empty() || dom.is_empty() {
+        return None;
+    }
+    let mut chars = dom.chars();
+    if !chars.next()?.is_ascii_uppercase() {
+        return None;
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    Some((base, dom))
+}

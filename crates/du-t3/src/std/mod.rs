@@ -176,7 +176,6 @@
 //! }
 //! ```
 
-mod t_bool;
 mod t_fin;
 mod t_fn;
 mod t_list;
@@ -190,7 +189,7 @@ mod t_str;
 pub mod t_uint;
 mod t_vec;
 
-pub use t_bool::TBool;
+pub use du_t3_core::TBool;
 pub use t_fin::TFin;
 pub use t_fn::{TFn, TFn2};
 pub use t_list::TList;

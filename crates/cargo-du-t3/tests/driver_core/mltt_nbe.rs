@@ -450,7 +450,7 @@ fn workspace_service_queries_over_mltt_nbe_abi() {
 
     let ill_typed_eval = svc
         .eval(
-            "du_t3::std::TNat::Add<du_t3::std::TBool::True, du_t3::std::TNat::Zero>",
+            "du_t3::std::TNat::Add<du_t3::TBool::True, du_t3::std::TNat::Zero>",
             &[],
             Some("du-t3-corpus"),
         )

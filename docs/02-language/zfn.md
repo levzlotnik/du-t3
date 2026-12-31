@@ -152,7 +152,7 @@ Use quoting type aliases (`type Buf<N, T> = Buffer<Eval<N>, T>;`) whenever a run
 Inside `du_t3::program!`, several shorthand forms lower directly to the core `match` / `let` / `lit!` ABI with zero extra runtime or solver overhead:
 
 - **Suffixed literals (`{literal}_{Domain}`)**: any literal with an uppercase-initial suffix lowers by convention to `{Domain}::lit!(literal)` (e.g. `0_TNat`, `10_TNat`, `"hi"_TStr`, `0xdeadbeef_TUint1024`). Lowercase Rust suffixes (`u8`, `usize`) are untouched.
-- **`if` / `else if` / `else`**: desugars lazily into nested `match Cond as TBool::Value { ... }` (`else` is required; optional `as MyBool::Value` overrides the boolean domain).
+- **`if` / `else if` / `else`**: desugars lazily into nested `match Cond as TBool::Value { ... }` against the kernel `TBool` domain (`else` is required).
 - **`match` / `if` in `let` RHSs**: write `let X: Bound = match ...;` or `let X: Bound = if ...;` directly inside a compute block without extracting helper `zfn`s.
 - **Tuple `match (A, B)`**: matches multiple scrutinees simultaneously via nested decision-tree desugaring (all arms must be explicit — `_` wildcards are intentionally unsupported).
 - **Inline `du_t3::eval!(...)`**: outside `du_t3::program!`, expands to `Eval<{expr}>` so type-level expressions can appear inline in any Rust type position.

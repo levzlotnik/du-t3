@@ -402,42 +402,18 @@ fn desugar_tuple_match(
     })
 }
 
-/// Extract the domain path prefix preceding `::Value` (or all leading
-/// identifier segments) for `if cond as Dom::Value { ... } else { ... }`.
-fn bool_dom_path(ty: &TokenStream, span: Span) -> Vec<Ident> {
-    let toks: Vec<TokenTree> = ty.clone().into_iter().collect();
-    if let Some((segs, _)) = crate::tokens::leading_path(&toks) {
-        if segs.len() >= 2 && segs.last().is_some_and(|id| id == "Value") {
-            return segs[..segs.len() - 1].to_vec();
-        }
-        if !segs.is_empty() {
-            return segs;
-        }
-    }
-    vec![Ident::new("TBool", span)]
-}
-
-/// Desugar `if <cond> [as Dom::Value] { <then> } else [if ... | { <else> }]`
-/// directly into a lazy `match` on `Dom::True` / `Dom::False`.
+/// Desugar `if <cond> { <then> } else [if ... | { <else> }]` directly into a
+/// lazy `match` on kernel `TBool::True` / `TBool::False`.
 fn parse_if(c: &mut Cur) -> Result<Body, Error> {
     let span = c.span();
     c.expect_ident("if", "to begin `if` expression")?;
-    let cond = c.take_until_brace_or_ident("as");
+    let cond = c.take_until_brace();
     if cond.is_empty() {
         return Err(Error::new(
             c.span(),
             "expected condition expression after `if`",
         ));
     }
-    let explicit_ty = if c.eat_ident("as") {
-        let ty = c.take_until_brace();
-        if ty.is_empty() {
-            return Err(Error::new(c.span(), "expected boolean type after `as`"));
-        }
-        Some(ty)
-    } else {
-        None
-    };
     let then_ts = c.expect_brace("expected `{ ... }` body after `if` condition")?;
     let then_span = c.span();
     let then_body = parse_braced_body(then_ts)?;
@@ -454,19 +430,12 @@ fn parse_if(c: &mut Cur) -> Result<Body, Error> {
         let else_ts = c.expect_brace("expected `{ ... }` or `if` after `else`")?;
         parse_braced_body(else_ts)?
     };
-    let dom = match &explicit_ty {
-        Some(ty) => bool_dom_path(ty, span),
-        None => vec![Ident::new("TBool", span)],
-    };
-    let mut true_ctor = dom.clone();
-    true_ctor.push(Ident::new("True", span));
-    let mut false_ctor = dom;
-    false_ctor.push(Ident::new("False", span));
-    let match_ty = explicit_ty.unwrap_or_else(|| quote! { TBool::Value });
+    let true_ctor = vec![Ident::new("TBool", span), Ident::new("True", span)];
+    let false_ctor = vec![Ident::new("TBool", span), Ident::new("False", span)];
     Ok(Body::Match(Match {
         span,
         scrut: cond,
-        ty: Some(match_ty),
+        ty: Some(quote! { TBool::Value }),
         arms: vec![
             Arm {
                 span,

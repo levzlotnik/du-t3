@@ -348,7 +348,7 @@ du_t3::program! {
         .unwrap_or_else(|| panic!("missing clean nested-call diagnostic: {checked:#?}"));
     assert!(
         bad.message.contains("nested call `Flip<Wrap::Num<A>>`")
-            && bad.message.contains("`du_t3::std::TBool::Value`"),
+            && bad.message.contains("`du_t3::TBool::Value`"),
         "unexpected diagnostic message: {bad:#?}"
     );
     assert_eq!(
@@ -522,14 +522,14 @@ du_t3::program! {
         .expect("NonIndexed A matchable binding");
     assert_eq!(
         binding.scrutinee_hint.as_deref(),
-        Some("du_t3::std::TBool::Value"),
+        Some("du_t3::TBool::Value"),
         "non-indexed zenum hint must not carry `<...>`: {binding:#?}"
     );
     assert!(
         binding
             .arms
             .iter()
-            .any(|arm| arm.starts_with("du_t3::std::TBool::True")),
+            .any(|arm| arm.starts_with("du_t3::TBool::True")),
         "constructor arms must be path-qualified: {binding:#?}"
     );
 

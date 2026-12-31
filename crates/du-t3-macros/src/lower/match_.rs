@@ -196,8 +196,9 @@ pub(crate) fn lower_nested_match(
                 )
             }
             None => {
+                let scrut_lit = crate::lower::body::rewrite_literal_suffixes(&inner.scrut);
                 let scrut_lowered =
-                    rewrite_inline_struct_lits(&inner.scrut, lifetimes, ambient, ctx)?;
+                    rewrite_inline_struct_lits(&scrut_lit, lifetimes, ambient, ctx)?;
                 let mut matcher_path = ctx.mod_path.clone();
                 matcher_path.push(mod_name.clone());
                 let matcher_ident = Ident::new("Matcher", inner.span);

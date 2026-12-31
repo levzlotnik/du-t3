@@ -11,7 +11,7 @@ use crate::lower::holes::rewrite_holes;
 use crate::lower::match_::lower_nested_match;
 use crate::lower::{Amb, LowerCtx};
 use crate::syntax::{Body, LifetimeParam};
-use crate::tokens::{GroupMode, Step, rewrite_groups};
+use crate::tokens::{GroupMode, Step, rewrite_groups, split_domain_suffix};
 
 /// Rewrite convention-based `{literal}_{Domain}` suffixes (where `Domain`
 /// starts with an ASCII uppercase letter, leaving Rust numeric suffixes such
@@ -31,50 +31,6 @@ pub(crate) fn rewrite_literal_suffixes(ts: &TokenStream) -> TokenStream {
         Some(Step::one(expanded.into_iter().collect()))
     };
     rewrite_groups(ts, GroupMode::All, &mut step)
-}
-
-/// Split `"42_TNat"`, `"0xdeadbeef_TUint1024"`, or `"\"hello\"_TStr"` into
-/// `(base_literal, domain_ident)` iff the suffix starts with `A..=Z`.
-fn split_domain_suffix(s: &str) -> Option<(&str, &str)> {
-    let idx = if let Some(rest) = s.strip_prefix('"') {
-        let mut escaped = false;
-        let mut end_quote = None;
-        for (i, ch) in rest.char_indices() {
-            if escaped {
-                escaped = false;
-                continue;
-            }
-            if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                end_quote = Some(1 + i + 1);
-                break;
-            }
-        }
-        let after = end_quote?;
-        let tail = s.get(after..)?;
-        if tail.is_empty() {
-            return None;
-        }
-        after
-    } else if s.starts_with('\'') {
-        return None;
-    } else {
-        s.rfind('_')?
-    };
-    let (base, raw_suffix) = s.split_at(idx);
-    let dom = raw_suffix.strip_prefix('_').unwrap_or(raw_suffix);
-    if base.is_empty() || dom.is_empty() {
-        return None;
-    }
-    let mut chars = dom.chars();
-    if !chars.next()?.is_ascii_uppercase() {
-        return None;
-    }
-    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return None;
-    }
-    Some((base, dom))
 }
 
 /// The lowered form of a `Body`: its resulting type expression, any bubbled
