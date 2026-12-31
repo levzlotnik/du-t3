@@ -1,0 +1,43 @@
+name: Build cargo-du-t3
+
+on:
+  workflow_call:
+    inputs:
+      artifact-name:
+        type: string
+        default: cargo-du-t3-linux-x86_64
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build cargo-du-t3 (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install pinned Rust toolchain (1.99.1 + rustc-dev + rust-src)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          components: rustc-dev, rust-src
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: driver-1.99.1
+
+      - name: Build cargo-du-t3
+        env:
+          RUSTC_BOOTSTRAP: "1"
+        run: cargo build -p cargo-du-t3
+
+      - name: Upload cargo-du-t3 binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: target/debug/cargo-du-t3
+          retention-days: 1
