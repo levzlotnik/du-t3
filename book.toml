@@ -18,3 +18,6 @@ edit-url-template = "https://github.com/levzlotnik/du-t3/edit/main/{path}"
 
 [output.html.playground]
 runnable = false
+
+[preprocessor.du-t3-analysis]
+command = "python3 tools/mdbook_analysis.py"

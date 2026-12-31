@@ -35,6 +35,7 @@ Query commands (add `--json` for machine-readable output):
   inspect-goal     Inspect proof goal at cursor: inspect-goal <file:line:col>
   eval             Evaluate a DTT expression or surface block: eval <expr>
   check-eq         Decide definitional equality: check-eq <lhs> <rhs>
+  analysis         Export `macro.json`, `expanded.rs`, `abi.json`, `dtt.json`
   cargo-verify     Run `cargo check|test|doc` under a deadline (`--mode`)
 
 Project & servers:
@@ -342,3 +343,30 @@ $ cargo du-t3 check --json -p du-t3-example-tensor
   "diagnostics": []
 }
 ```
+
+---
+
+## 4. Pipeline Analysis (`cargo du-t3 analysis`)
+
+Export structured artifacts for every layer of the `du-t3` compiler pipeline:
+
+- `macro` → `macro.json` (lossless `MacroIR` reflected from `Dtt::MacroIrMeta`)
+- `expanded` → `expanded.rs` (cleaned `rustc -Zunpretty=expanded` output)
+- `abi` → `abi.json` (raw trait-level `ABI` database: `ExprKind` trees, `Gate`s, `InferType` impls, `abi_errors`)
+- `dtt` → `dtt.json` (reconstructed semantic `DttIR`)
+
+```bash
+# Export all four stages for a crate
+cargo du-t3 analysis --stage macro --stage expanded --stage abi --stage dtt \
+  --out-dir target/analysis/ --project-dir examples/bytecode
+
+# Inspect an inline du_t3::program! snippet (reuses the workspace's du-t3 externs)
+cargo du-t3 analysis --stage macro --stage expanded --stage abi --stage dtt \
+  --code 'zenum Switch { On, Off }' --out-dir target/analysis-inline/
+
+# Read the snippet from a file or stdin
+cargo du-t3 analysis --stage dtt --code-file snippet.rs --out-dir target/analysis-inline/
+cargo du-t3 analysis --stage dtt --stdin -o dtt.json < snippet.rs
+```
+
+The mdBook preprocessor in `tools/mdbook_analysis.py` calls this command automatically for `<div class="dtt-flow" data-analyze>` blocks (see [Doc Panes Gallery](../appendix/doc-panes.md)).
