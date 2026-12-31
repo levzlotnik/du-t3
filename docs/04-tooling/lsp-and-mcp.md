@@ -147,7 +147,8 @@ This creates two opt-in files:
 | 10 | **`inspect_goal`** | `file`, `line`, `col?`, `package?` | Inspect enclosing `zfn`, return bound, bindings in scope, scrutinee domain, missing arms, and holes at a cursor |
 | 11 | **`eval`** | `expr`, `imports?`, `package?` | Evaluate a type expression **or** full `du_t3::program!` block and return `{ normalized, inferred_type }` (unfolding `zstruct` values) |
 | 12 | **`check_eq`** | `lhs`, `rhs`, `imports?`, `package?` | Decide `IsDefEq<Lhs, Rhs>`, returning both normalized sides |
-| 13 | **`cargo_verify`** | `mode?`, `test_filter?`, `package?`, `timeout_secs?` | Run `cargo check`, `cargo test [filter]`, or `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` through Cargo and return exit status plus output tails |
+| 13 | **`analysis`** | `out_dir`, `stages?`, `code?`, `item?`, `include_deps?`, `pretty?`, `package?` | Write `macro.json`, `expanded.rs`, `abi.json`, `dtt.json` to `out_dir` for the crate or an inline `du_t3::program!` snippet and return only a compact file manifest |
+| 14 | **`cargo_verify`** | `mode?`, `test_filter?`, `package?`, `timeout_secs?` | Run `cargo check`, `cargo test [filter]`, or `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` through Cargo and return exit status plus output tails |
 
 ### Wall-Clock Deadlines
 
@@ -155,7 +156,7 @@ Every tool has a timeout so a stuck build or slow pass never hangs a session:
 
 | Environment variable | Applies to | Default |
 |---|---|---|
-| `DU_T3_MCP_TIMEOUT_SECS` | Fast in-process queries (`check`, `list_holes`, `inspect_hole`, `fill_holes`, `list_program`, `list_domain`, `find_by_type`, `show_definition`, `suggest_arms`, `inspect_goal`, `eval`, `check_eq`) | 120s |
+| `DU_T3_MCP_TIMEOUT_SECS` | Fast in-process queries (`check`, `list_holes`, `inspect_hole`, `fill_holes`, `list_program`, `list_domain`, `find_by_type`, `show_definition`, `suggest_arms`, `inspect_goal`, `eval`, `check_eq`, `analysis`) | 120s |
 | `DU_T3_CARGO_CHECK_TIMEOUT_SECS` | `cargo_verify` (plus a 5s outer margin) | 600s |
 | `DU_T3_CARGO_TIMEOUT_SECS` | Nested Cargo runs (dependency build 300s; metadata/child cargo 120s) | 300s / 120s |
 | `DU_T3_LOCK_TIMEOUT_SECS` | Waiting on the service lock behind a running analysis | 30s |

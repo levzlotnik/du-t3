@@ -590,3 +590,20 @@ pub mod LenVec {
 ```
 
 </div>
+
+---
+
+## Live `pipeline` — Auto-Populated by `tools/mdbook_analysis.py`
+
+Adding `data-analyze` to a `dtt-flow` block runs `cargo du-t3 analysis` against the `pane-surface` snippet during `mdbook build` (cached by content hash under `target/book-analysis/`), populating `expanded.rs`, `macro.json`, `abi.json`, and `dtt.json` automatically:
+
+<div class="dtt-flow" data-preset="pipeline" data-analyze data-stages="macro,expanded,abi,dtt" data-max-lines="120">
+
+```rust,pane-surface
+zenum Switch {
+    On,
+    Off,
+}
+```
+
+</div>

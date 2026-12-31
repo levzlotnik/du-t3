@@ -15,10 +15,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build-driver:
+    name: Build cargo-du-t3
+    uses: ./.github/workflows/build-driver.yml
+
   build:
+    needs: build-driver
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+
+      - name: Install pinned Rust toolchain (1.99.1 + rustc-dev + rust-src)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          components: rustc-dev, rust-src
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: book-1.99.1
+
+      - name: Download cargo-du-t3 binary
+        uses: actions/download-artifact@v4
+        with:
+          name: cargo-du-t3-linux-x86_64
+          path: target/debug
+
+      - name: Ensure cargo-du-t3 is executable
+        run: chmod +x target/debug/cargo-du-t3
 
       - name: Install mdBook
         uses: peaceiris/actions-mdbook@v2

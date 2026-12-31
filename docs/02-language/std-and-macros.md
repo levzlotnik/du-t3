@@ -26,6 +26,8 @@ Enabled by default via the `std` feature on `du-t3` (disable with `default-featu
 
 All stdlib `lit!` macros are `$crate`-relative: `du_t3::std::TNat::lit!(4)`, `du_t3::std::TFin::lit!(2 below 5)`, `du_t3::std::t_uint::lit!(0xCAFE as u16)`, `du_t3::std::TStr::lit!("hello")`, `du_t3::std::TList::lit![...]`, and `du_t3::std::TVec::lit![...]` work from any downstream crate with no constructor imports.
 
+> **Suffixed literal sugar inside `du_t3::program!`:** Any literal with an uppercase-initial suffix lowers automatically by convention to `{Domain}::lit!(literal)` — for example **`0_TNat`**, **`10_TNat`**, **`"hi"_TStr`**, or **`0xCAFE_TUint16`**. Lowercase Rust numeric suffixes (`u8`, `usize`, etc.) are left untouched.
+
 ---
 
 ## 2. Core Domains & Combinators (`TNat`, `TFin`, `TVec`, `TOption`, `TFn` / `TFn2`)

@@ -40,7 +40,9 @@
   var KINDS = {
     surface: { chip: "program!", family: "code" },
     rust: { chip: "Rust", family: "code" },
+    macro: { chip: "MacroIR", family: "text" },
     lowered: { chip: "generated", family: "code" },
+    abi: { chip: "ABI", family: "text" },
     ir: { chip: "driver", family: "text" },
     dtt: { chip: "[dtt]", family: "terminal" },
     rustc: { chip: "rustc", family: "terminal" },
@@ -52,6 +54,7 @@
 
   var PRESETS = {
     lowering: { kinds: ["surface", "lowered", "ir"], titles: ["du_t3::program!", "Emitted Rust", "Driver view"], cols: [1, 1.35, 1] },
+    pipeline: { kinds: ["surface", "lowered", "macro"], titles: ["du_t3::program!", "Expanded Rust", "MacroIR / ABI / DttIR"], cols: [0.95, 1.2, 1.2] },
     interop: { kinds: ["surface", "rust", "rust"], titles: ["Inside program!", "Plain Rust", "Call site"], cols: [1, 1, 1] },
     check: { kinds: ["surface", "dtt"], titles: ["Code", "cargo du-t3 check"], cols: [1, 1.1] },
     why: { kinds: ["surface", "dtt"], titles: ["Code", "cargo du-t3 / cargo check"], cols: [1, 1.15] },
