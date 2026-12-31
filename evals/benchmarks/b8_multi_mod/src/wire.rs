@@ -25,10 +25,10 @@ du_t3::program! {
         zfn ByteSize<Self>: TNat::Value {
             use FieldTag::intro::*;
             match Self {
-                U8 => TNat::lit!(1),
-                U16 => TNat::lit!(2),
-                U32 => TNat::lit!(4),
-                Flag => TNat::lit!(1),
+                U8 => 1_TNat,
+                U16 => 2_TNat,
+                U32 => 4_TNat,
+                Flag => 1_TNat,
             }
         }
     }

@@ -48,14 +48,14 @@ du_t3::program! {
 
     /// Increment a natural by 1 (`1 + N`).
     zfn AddOne<N: TNat::Value>: TNat::Value {
-        TNat::Add<TNat::lit!(1), N>
+        TNat::Add<1_TNat, N>
     }
 
     impl zfn TFn { A = TNat::AsType, B = TNat::AsType } for AddOne<N>;
 
     /// Predicate checking whether `N == 2`.
     zfn IsTwo<N: TNat::Value>: TBool::Value {
-        TNat::EqNat<N, TNat::lit!(2)>
+        TNat::EqNat<N, 2_TNat>
     }
 
     impl zfn TFn { A = TNat::AsType, B = TBool::AsType } for IsTwo<N>;

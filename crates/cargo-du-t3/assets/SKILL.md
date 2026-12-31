@@ -257,6 +257,12 @@ zstruct ColumnView {
     ```
   - Use **`du_t3_mcp_suggest_arms`** (or `cargo du-t3 suggest-arms <Dom>`) to get
     exact arm skeletons and ATB hints instead of guessing.
+- **Surface sugar (`v0.2` Wave 1)**:
+  - **Suffixed literals (`{literal}_{Domain}`)**: any literal with an uppercase-initial suffix rewrites automatically to `{Domain}::lit!(literal)` (e.g. `0_TNat`, `10_TNat`, `"hi"_TStr`, `0xdeadbeef_TUint1024`). Lowercase Rust suffixes (`u8`, `usize`) are untouched.
+  - **`if` / `else if` / `else`**: desugars lazily into nested `match Cond as TBool::Value` (supports optional `as MyBool::Value`; `else` is required).
+  - **`match` / `if` in `let` RHSs**: `let X: Bound = match ...;` and `let X: Bound = if ...;` work directly inside compute blocks without extracting helper `zfn`s.
+  - **Multi-scrutinee tuple `match (A, B)`**: desugars into nested decision-tree matches (no `_` wildcard — arms must be exhaustive).
+  - **Inline `du_t3::eval!(...)`**: expands to `Eval<{expr}>` directly in any Rust type position outside `du_t3::program!`.
 
 ### 5. Compute Blocks (`let ...; tail`), Inline Struct Literals & Mixed Arms
 
@@ -378,6 +384,7 @@ deadline (the authoritative check).
 | `du_t3_mcp_inspect_goal` | `cargo du-t3 inspect-goal <file>:<line>:<col>` | Goal & context at cursor |
 | `du_t3_mcp_eval` | `cargo du-t3 eval "<expr or block>" --json` | Normalize expression/block (unfolding zstructs) + infer type |
 | `du_t3_mcp_check_eq` | `cargo du-t3 check-eq "<lhs>" "<rhs>" --json` | Decide `IsDefEq` |
+| `du_t3_mcp_analysis` | `cargo du-t3 analysis --stage ... --out-dir <dir>` | Export `macro.json`, `expanded.rs`, `abi.json`, `dtt.json` (crate or inline `--code`) |
 | `du_t3_mcp_cargo_verify` | `cargo du-t3 cargo-verify --mode check\|test\|doc` | Full Cargo pipeline (manifest, targets, build scripts) |
 
 ### Using `rust-analyzer` Alongside `du_t3_mcp`

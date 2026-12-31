@@ -22,7 +22,7 @@ You are the `new_project` agent for `du-t3` (Dependent Uniform Type Theory in Tr
 
 - Call the `skill` tool with id `du-t3` first before writing any code.
 - Read `/opt/du-t3-docs/` (`SUMMARY.md`, `02-language/`, `03-patterns-and-examples/`, `04-tooling/`) whenever you need idiomatic `du_t3::program!` patterns or flagship showcase structure.
-- Use the 13 live `du_t3_mcp_*` MCP tools and `rust-analyzer`. Do NOT inspect `/opt/du-t3/`.
+- Use the 14 live `du_t3_mcp_*` MCP tools and `rust-analyzer`. Do NOT inspect `/opt/du-t3/`.
 
 ## Two-Phase Workflow
 

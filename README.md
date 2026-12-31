@@ -373,6 +373,8 @@ assert_eq!(to_hex::<Prod>(), "00000000000000030000000a00000008");
 
 See the [Standard Library guide](https://levzlotnik.github.io/du-t3/02-language/std-and-macros.html) for the full API.
 
+> **Surface sugar in `v0.2`:** Inside `du_t3::program!`, you can also write suffixed literals (`0_TNat`, `"hi"_TStr`, `0xCAFE_TUint16` → `{Domain}::lit!(...)`), lazy `if` / `else if` / `else` chains, `match`/`if` inside `let` RHSs, and tuple `match (A, B)` (exhaustive, no `_`). Outside `program!`, `du_t3::eval!(...)` expands directly to `Eval<{expr}>` in any Rust type position.
+
 ---
 
 ## Examples (`examples/`)
